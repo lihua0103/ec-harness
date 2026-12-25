@@ -11,6 +11,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { resolve } from 'node:path';
 import { isIsolatedTestRun } from './isolated-test-target.js';
+import { resolveControlSchemaTarget } from './control-schema-url.js';
 
 export const CONTROL_DB_PREFIX = 'ecctlx_';
 
@@ -50,11 +51,6 @@ function withDatabaseName(connectionString: string, database: string): string {
   const url = new URL(connectionString);
   url.pathname = `/${encodeURIComponent(database)}`;
   return url.toString();
-}
-
-/** 连接串里的库名段（withDatabaseName 的逆操作；schema 策略下控制面就落在应用库）。 */
-function databaseNameOfUrl(connectionString: string): string {
-  return decodeURIComponent(new URL(connectionString).pathname.replace(/^\//, ''));
 }
 
 /** path → 稳定库名（不含连接信息，诊断与 deferDatabaseDrop 之类的调用方用）。 */
@@ -108,10 +104,11 @@ export function resolveControlStoreTarget(baseUrl: string, path: string, env: No
     };
   }
   const schema = controlStoreSchemaName(path);
+  const { database, connectionString } = resolveControlSchemaTarget(baseUrl, schema);
   return {
-    database: databaseNameOfUrl(baseUrl),
+    database,
     schema,
-    connectionString: `${baseUrl}?options=${encodeURIComponent(`-c search_path=${schema}`)}`,
+    connectionString,
     explicit: false,
   };
 }

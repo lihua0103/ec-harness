@@ -98,4 +98,5 @@ if (out) {
   await writeFile(out, `${JSON.stringify(summary, null, 2)}\n`, 'utf8');
 }
 console.log(JSON.stringify(summary));
-process.exit(counts.error > 0 ? 1 : 0);
+// S-12：409 conflict 意味着同 reportId 但内容不同的上报被拒，按失败退出而不是当成功吞掉。
+process.exit(counts.error > 0 || counts.conflict > 0 ? 1 : 0);

@@ -106,7 +106,7 @@ export type CopyKey =
   | 'home.noMatches'
   | 'home.querying'
   | 'home.empty'
-  | 'home.noActive'
+  | 'home.noActive' | 'home.retry'
   | 'home.end'
   | 'home.new'
   | 'home.newLabel'
@@ -197,6 +197,8 @@ export type CopyKey =
   | 'rail.launch'
   | 'rail.materials'
   | 'panel.formation.title' | 'panel.formation.cancelRequested' | 'panel.formation.error'
+  | 'panel.formation.notFound'
+  | 'panel.formation.start' | 'panel.formation.starting'
   | 'panel.formation.plan' | 'panel.formation.scenario' | 'panel.formation.steps' | 'panel.formation.empty'
   | 'panel.formation.degradations' | 'panel.formation.noDegradations'
   | 'panel.formation.resolutions' | 'panel.formation.noResolutions'
@@ -219,7 +221,7 @@ export type CopyKey =
   | 'panel.diagnosis.byState' | 'panel.diagnosis.byRole' | 'panel.diagnosis.byProject'
   | 'panel.diagnosis.empty' | 'panel.diagnosis.countLine'
   | 'panel.diagnosis.recentFailures' | 'panel.diagnosis.noFailures' | 'panel.diagnosis.failureLine'
-  | 'panel.plan.title' | 'panel.plan.trimmed' | 'panel.plan.error'
+  | 'panel.plan.title' | 'panel.plan.trimmed' | 'panel.plan.error' | 'panel.plan.notFound'
   | 'panel.plan.goals' | 'panel.plan.noGoals' | 'panel.plan.goalLine' | 'panel.plan.projectSuffix'
   | 'panel.plan.versions' | 'panel.plan.noVersions' | 'panel.plan.versionLine' | 'panel.plan.versionNoEvidence'
   | 'panel.plan.decisionSummary' | 'panel.plan.decisionNone' | 'panel.plan.owned' | 'panel.plan.ownedHint'
@@ -281,6 +283,23 @@ export type CopyKey =
   | 'panel.knowledgeReview.lens.refresh'
   | 'panel.knowledgeReview.lens.pending'
   | 'panel.knowledgeReview.lens.incomplete'
+  | 'panel.knowledgeReview.title' | 'brand.name'
+  | 'panel.knowledgeReview.intro'
+  | 'panel.knowledgeReview.loadFailed' | 'panel.knowledgeReview.deniedPresentation'
+  | 'panel.knowledgeReview.empty'
+  | 'panel.knowledgeReview.accept' | 'panel.knowledgeReview.export' | 'panel.knowledgeReview.exportFailed'
+  | 'panel.knowledgeReview.unverified' | 'panel.knowledgeReview.activationNote'
+  | 'panel.knowledgeReview.revision' | 'panel.knowledgeReview.run' | 'panel.knowledgeReview.noSourceRun'
+  | 'panel.knowledgeReview.sourceCase' | 'panel.knowledgeReview.syntheticCases'
+  | 'panel.knowledgeReview.hygiene' | 'panel.knowledgeReview.hygieneNone'
+  | 'panel.knowledgeReview.release' | 'panel.knowledgeReview.release.current' | 'panel.knowledgeReview.release.withdrawn'
+  | 'panel.knowledgeReview.audit.title' | 'panel.knowledgeReview.audit.none' | 'panel.knowledgeReview.audit.acceptedEvent'
+  | 'panel.knowledgeReview.audit.receipts'
+  | 'panel.knowledgeReview.refs.title' | 'panel.knowledgeReview.refs.none'
+  | 'panel.knowledgeReview.state.title' | 'panel.knowledgeReview.state.revoke' | 'panel.knowledgeReview.state.supersede'
+  | 'panel.knowledgeReview.state.conflict' | 'panel.knowledgeReview.state.confirmHint' | 'panel.knowledgeReview.state.reason'
+  | 'panel.knowledgeReview.state.reasonRequired' | 'panel.knowledgeReview.state.confirm' | 'panel.knowledgeReview.state.cancel'
+  | 'panel.knowledgeReview.state.working' | 'panel.knowledgeReview.state.failed' | 'panel.knowledgeReview.state.done'
   | 'panel.knowledgeReview.lens.fieldLine'
   | 'panel.knowledgeReview.lens.field.at' | 'panel.knowledgeReview.lens.field.viewerRole'
   | 'panel.knowledgeReview.lens.field.viewerSubject' | 'panel.knowledgeReview.lens.field.revision'
@@ -292,6 +311,23 @@ export type CopyKey =
   | 'panel.knowledgeReview.lens.code.KNOWLEDGE_LENS_REQUEST_INVALID' | 'panel.knowledgeReview.lens.code.KNOWLEDGE_SERVICE_UNAVAILABLE'
   | 'panel.knowledgeReview.lens.code.KNOWLEDGE_WITHDRAWN' | 'panel.knowledgeReview.lens.code.KNOWLEDGE_CANDIDATE_CHANNEL_CLOSED'
   | 'panel.knowledgeReview.lens.code.KNOWLEDGE_LENS_NOT_CANDIDATE'
+  | 'panel.knowledgeInventory.title' | 'panel.knowledgeInventory.intro' | 'panel.knowledgeInventory.readonly'
+  | 'panel.knowledgeInventory.authorityNote' | 'panel.knowledgeInventory.query' | 'panel.knowledgeInventory.querying'
+  | 'panel.knowledgeInventory.loadFailed' | 'panel.knowledgeInventory.denied' | 'panel.knowledgeInventory.anomaly'
+  | 'panel.knowledgeInventory.totalRevisions' | 'panel.knowledgeInventory.distinctItems'
+  | 'panel.knowledgeInventory.latestRevisions' | 'panel.knowledgeInventory.historyRevisions'
+  | 'panel.knowledgeInventory.state.ACTIVE' | 'panel.knowledgeInventory.state.CANDIDATE' | 'panel.knowledgeInventory.state.REVOKED'
+  | 'panel.knowledgeInventory.state.SUPERSEDED' | 'panel.knowledgeInventory.state.CONFLICT'
+  | 'panel.knowledgeInventory.nonCardRevisions' | 'panel.knowledgeInventory.incompleteCardRevisions'
+  | 'panel.knowledgeInventory.unparseableRevisions' | 'panel.knowledgeInventory.heldCandidates'
+  | 'panel.knowledgeReview.hold.title' | 'panel.knowledgeReview.hold.note' | 'panel.knowledgeReview.hold.hold'
+  | 'panel.knowledgeReview.hold.resume' | 'panel.knowledgeReview.hold.confirmHint' | 'panel.knowledgeReview.hold.reason'
+  | 'panel.knowledgeReview.hold.reasonFixed' | 'panel.knowledgeReview.hold.evidenceRef' | 'panel.knowledgeReview.hold.evidenceHint'
+  | 'panel.knowledgeReview.hold.evidenceInvalid' | 'panel.knowledgeReview.hold.confirm'
+  | 'panel.knowledgeReview.hold.cancel' | 'panel.knowledgeReview.hold.working' | 'panel.knowledgeReview.hold.failed'
+  | 'panel.knowledgeReview.hold.done' | 'panel.knowledgeReview.hold.unchanged' | 'panel.knowledgeReview.hold.heldBadge'
+  | 'panel.knowledgeReview.hold.reason.TEST_ARTIFACT' | 'panel.knowledgeReview.hold.reason.EMPTY_PAYLOAD'
+  | 'panel.knowledgeReview.hold.reason.VERIFIED_DUPLICATE' | 'panel.knowledgeReview.hold.reason.DISPROVED'
   | 'page.coverage.title' | 'page.coverage.subtitle' | 'page.coverage.error' | 'page.coverage.empty'
   | 'page.coverage.col.plugin' | 'page.coverage.col.scenarioFamily' | 'page.coverage.col.pageSet'
   | 'page.coverage.col.edcFamily' | 'page.coverage.col.active' | 'page.coverage.col.candidate'
@@ -300,9 +336,32 @@ export type CopyKey =
   | 'status.FINALIZING' | 'status.CANCELLING' | 'status.SUCCEEDED' | 'status.FAILED'
   | 'status.CANCELLED' | 'status.UNKNOWN'
   | 'runSession.unavailableTitle' | 'runSession.missing' | 'runSession.unknown' | 'runSession.released' | 'runSession.unavailable'
+  | 'runSession.projected'
   | 'runHistory.title' | 'runHistory.open' | 'runHistory.opening' | 'runHistory.unavailableHint' | 'runHistory.empty'
   | 'runHistory.sessionChat' | 'runHistory.sessionChatHint' | 'runHistory.runPrefix'
+  | 'runConversation.title' | 'runConversation.projectedBadge' | 'runConversation.readOnly' | 'runConversation.projectedHint'
+  | 'runConversation.empty' | 'runConversation.loading' | 'runConversation.loadError' | 'runConversation.retry'
+  | 'runConversation.noItems' | 'runConversation.kind.input' | 'runConversation.kind.status' | 'runConversation.kind.step'
+  | 'runConversation.kind.activity' | 'runConversation.kind.result' | 'runConversation.kind.failure' | 'runConversation.kind.artifact'
+  | 'runConversation.stepMeta' | 'runConversation.roleMeta' | 'runConversation.errorCode'
+  | 'runConversation.artifactEmpty' | 'runConversation.candidate'
+  | 'runConversation.inputLabel' | 'runConversation.inputPlaceholder' | 'runConversation.send' | 'runConversation.sending'
+  | 'runConversation.inputRequired' | 'runConversation.modelRequired' | 'runConversation.sendError'
+  | 'runConversation.neutralBadge' | 'runConversation.submitted' | 'runConversation.toolStrip'
+  | 'runConversation.stepDivider' | 'runConversation.statusUpdate' | 'runConversation.failureSentence'
+  | 'runConversation.technicalDetails' | 'runConversation.showMore' | 'runConversation.showLess'
+  | 'runConversation.continueHint' | 'runConversation.retryRun'
+  | 'runConversation.status.running' | 'runConversation.status.queued' | 'runConversation.status.starting'
+  | 'runConversation.status.succeeded' | 'runConversation.status.completed' | 'runConversation.status.failed'
+  | 'runConversation.status.cancelled' | 'runConversation.status.unknown' | 'runConversation.status.not-started'
+  | 'goal.taskMissing'
+  | 'panel.runOverview.expand' | 'panel.runOverview.collapse'
+  | 'brief.goalExpand' | 'brief.goalCollapse'
+  | 'brief.failureArtifactMismatch' | 'brief.failureLaunch' | 'brief.failureGeneric'
+  | 'redact.workspacePath'
+  | 'console.noRunHint' | 'console.viewResults'
   | 'action.submitting' | 'action.requesting' | 'action.confirming' | 'action.archiving' | 'action.creatingConversation'
+  | 'action.confirmStopped'
   | 'detail.collapse' | 'detail.expand' | 'pager.previous' | 'pager.next' | 'time.unknown'
   | 'collab.title' | 'collab.body'
   | 'panel.collab.title' | 'panel.collab.error' | 'panel.collab.revision' | 'panel.collab.revisionUnknown'
@@ -318,11 +377,12 @@ export type CopyKey =
   | 'panel.collab.commentSubmitting' | 'panel.collab.commentPosted' | 'panel.collab.commentEmpty'
   | 'panel.collab.stale' | 'panel.collab.writeError'
   | 'settings.title' | 'settings.subtitle' | 'settings.identity' | 'settings.identityBadge'
+  | 'settings.reviewFailed'
   | 'settings.form' | 'settings.operator' | 'settings.isolation' | 'settings.dataAuth' | 'settings.audit' | 'settings.auditHint'
   | 'settings.modelCatalog' | 'settings.modelCatalogHint' | 'audit.title' | 'audit.unavailable'
   | 'nav.decisions' | 'nav.audit' | 'nav.facts' | 'nav.spot-checks'
   | 'page.decisions.title' | 'page.decisions.subtitle' | 'page.decisions.total' | 'page.decisions.list'
-  | 'page.decisions.empty' | 'page.decisions.error'
+  | 'page.decisions.empty' | 'page.decisions.error' | 'page.decisions.detailError'
   | 'panel.decision.title' | 'panel.decision.escalatedFlag' | 'panel.decision.rowLine'
   | 'panel.decision.status.PENDING' | 'panel.decision.status.ESCALATED' | 'panel.decision.status.DECIDED'
   | 'panel.decision.status.EXPIRED' | 'panel.decision.status.WITHDRAWN'
@@ -330,6 +390,7 @@ export type CopyKey =
   | 'panel.decision.blocked.evidence' | 'panel.decision.blocked.counterEvidence'
   | 'panel.decision.code.DECISION_PACKAGE_CLOSED' | 'panel.decision.code.DECISION_PACKAGE_EXPIRED'
   | 'panel.decision.code.DECISION_ACTOR_NOT_ROUTED' | 'panel.decision.code.PLATFORM_AUTHORIZATION_DENIED'
+  | 'panel.decision.code.PLATFORM_REQUEST_TIMEOUT'
   | 'panel.decision.side.for' | 'panel.decision.side.against' | 'panel.decision.side.both'
   | 'panel.decision.subject' | 'panel.decision.status' | 'panel.decision.recommendation'
   | 'panel.decision.validUntil' | 'panel.decision.waitPolicy'
@@ -361,7 +422,7 @@ export type CopyKey =
   | 'panel.audit.pager' | 'panel.audit.pageLine'
   | 'panel.audit.col.sequence' | 'panel.audit.col.createdAt' | 'panel.audit.col.actor'
   | 'panel.audit.col.action' | 'panel.audit.col.target' | 'panel.audit.col.details'
-  | 'panel.audit.code.PLATFORM_AUTHORIZATION_DENIED'
+  | 'panel.audit.code.PLATFORM_AUTHORIZATION_DENIED' | 'panel.audit.code.PLATFORM_REQUEST_TIMEOUT'
   | 'panel.audit.completeness.title' | 'panel.audit.completeness.line' | 'panel.audit.completeness.ratio'
   | 'panel.audit.completeness.error'
   | 'panel.audit.autonomy.title' | 'panel.audit.autonomy.total' | 'panel.audit.autonomy.typeFilter'
@@ -517,6 +578,7 @@ const COPY: Record<Locale, Partial<Record<CopyKey, string>>> = {
     "runSession.unknown": "当前宿主不识别该运行会话（它可能属于另一个 home，或已被删除）。",
     "runSession.released": "该运行会话的引用已释放，无法在当前视图挂载。",
     "runSession.unavailable": "运行会话暂时不可载入。",
+    "runSession.projected": "该运行在不同执行域执行；对话以运行投影展示，不跨 home 挂载宿主会话。",
     "runHistory.title": "运行历史",
     "runHistory.open": "打开运行",
     "runHistory.opening": "正在打开该运行的原生会话…",
@@ -525,6 +587,58 @@ const COPY: Record<Locale, Partial<Record<CopyKey, string>>> = {
     "runHistory.sessionChat": "会话对话",
     "runHistory.sessionChatHint": "绑定会话的实时问答",
     "runHistory.runPrefix": "运行",
+    "runConversation.title": "运行对话",
+    "runConversation.projectedBadge": "运行投影",
+    "runConversation.readOnly": "只读结果",
+    "runConversation.projectedHint": "该运行在独立执行域执行，下面的对话由运行记录投影得到。",
+    "runConversation.empty": "该运行没有对话记录",
+    "runConversation.loading": "正在读取运行对话…",
+    "runConversation.loadError": "无法读取运行对话：{message}",
+    "runConversation.retry": "重试",
+    "runConversation.noItems": "该运行还没有记录条目。",
+    "runConversation.kind.input": "目标",
+    "runConversation.kind.status": "状态",
+    "runConversation.kind.step": "步骤",
+    "runConversation.kind.activity": "AI 工作过程",
+    "runConversation.kind.result": "结果",
+    "runConversation.kind.failure": "失败原因",
+    "runConversation.kind.artifact": "成果",
+    "runConversation.stepMeta": "步骤 {stepId}",
+    "runConversation.roleMeta": "角色 {roleId}",
+    "runConversation.errorCode": "错误码 {code}",
+    "runConversation.artifactEmpty": "成果信息未记录",
+    "runConversation.candidate": "候选（未生效）",
+    "runConversation.inputLabel": "继续输入",
+    "runConversation.inputPlaceholder": "发送将创建新的运行",
+    "runConversation.send": "发送",
+    "runConversation.sending": "正在发起…",
+    "runConversation.inputRequired": "请输入要发送的内容。",
+    "runConversation.modelRequired": "没有可用模型，无法发起运行；请先在设置中登记模型目录。",
+    "runConversation.sendError": "发起运行失败：{message}",
+    "runConversation.neutralBadge": "运行记录",
+    "runConversation.submitted": "已提交任务",
+    "runConversation.toolStrip": "AI 工作过程 · {count} 步",
+    "runConversation.stepDivider": "执行步骤",
+    "runConversation.statusUpdate": "运行状态更新",
+    "runConversation.status.running": "运行中",
+    "runConversation.status.queued": "已排队",
+    "runConversation.status.starting": "启动中",
+    "runConversation.status.succeeded": "已完成",
+    "runConversation.status.completed": "已完成",
+    "runConversation.status.failed": "失败",
+    "runConversation.status.cancelled": "已停止",
+    "runConversation.status.unknown": "结果未知",
+    "runConversation.status.not-started": "未启动",
+    "goal.taskMissing": "未填写任务",
+    "runConversation.failureSentence": "运行失败，可重试。",
+    "runConversation.technicalDetails": "技术详情",
+    "runConversation.showMore": "展开全部",
+    "runConversation.showLess": "收起",
+    "runConversation.continueHint": "发送将创建新的运行。",
+    "runConversation.retryRun": "重试运行",
+    "console.noRunHint": "还没有运行记录——发送第一条消息开始工作。",
+    "console.viewResults": "查看成果",
+    "action.confirmStopped": "确认已停止",
     "action.submitting": "提交中…",
     "action.requesting": "请求中…",
     "action.confirming": "确认中…",
@@ -576,6 +690,7 @@ const COPY: Record<Locale, Partial<Record<CopyKey, string>>> = {
     "panel.collab.writeError": "操作失败：{message}",
     "settings.title": "平台设置",
     "settings.subtitle": "执行模型、平台连接与运行状态。业务平台独立维护，执行引擎通过版本化适配层接入。",
+    "settings.reviewFailed": "复核未通过：该候选可能已被他人处理或修订号已变化，请刷新后重试。",
     "settings.identity": "身份与部署",
     "settings.identityBadge": "单操作者部署",
     "settings.form": "部署形态",
@@ -611,6 +726,7 @@ const COPY: Record<Locale, Partial<Record<CopyKey, string>>> = {
     'home.querying': "正在读取工作…",
     'home.empty': "还没有工作。新建一项即可开始。",
     'home.noActive': "没有进行中的工作。",
+    'home.retry': "重试",
     'home.end': "没有更多结果",
     'home.new': "＋ 新建工作",
     'home.newLabel': "新建工作",
@@ -675,6 +791,12 @@ const COPY: Record<Locale, Partial<Record<CopyKey, string>>> = {
     'brief.format.table': '表格',
     'brief.format.document': '文档',
     'brief.format.script': '脚本',
+    'brief.goalExpand': '查看完整任务书',
+    'brief.goalCollapse': '收起任务书',
+    'brief.failureArtifactMismatch': '运行启动失败：工作区插件工件校验不一致。',
+    'brief.failureLaunch': '运行启动失败：执行器未能启动工作进程。',
+    'brief.failureGeneric': '运行失败：具体原因见技术详情。',
+    'redact.workspacePath': '工作区内路径',
     'brief.format.file': '文件',
     'desk.crumbDetail': '工作详情',
     'desk.crumbSession': '工作会话',
@@ -745,6 +867,9 @@ const COPY: Record<Locale, Partial<Record<CopyKey, string>>> = {
     'panel.formation.title': '队形与步骤',
     'panel.formation.cancelRequested': '已请求取消',
     'panel.formation.error': '无法读取该工作的队形：{message}',
+    'panel.formation.notFound': '尚未生成队形：该工作还没有发起运行。',
+    'panel.formation.start': '发起队形',
+    'panel.formation.starting': '发起中…',
     'panel.formation.plan': '计划 {planId} · 版本 {revision}',
     'panel.formation.scenario': '场景 {scenarioId} · 最大并发 {count}',
     'panel.formation.steps': '步骤',
@@ -808,6 +933,7 @@ const COPY: Record<Locale, Partial<Record<CopyKey, string>>> = {
     'panel.plan.title': '计划活动',
     'panel.plan.trimmed': '已按权限裁剪 {count} 项',
     'panel.plan.error': '无法读取该工作的计划活动：{message}',
+    'panel.plan.notFound': '尚未生成计划：该工作还没有发起运行。',
     'panel.plan.goals': '目标与岗位',
     'panel.plan.noGoals': '没有可见的角色目标。',
     'panel.plan.goalLine': '岗位 {roleId}：{goal}{project}',
@@ -917,6 +1043,8 @@ const COPY: Record<Locale, Partial<Record<CopyKey, string>>> = {
     'panel.runOverview.planLine': '修订 {revision} · 触发证据：{evidence}',
     'panel.runOverview.evidenceLine': '{name}（{origin}）',
     'panel.runOverview.originUnknown': '来源未记录',
+    'panel.runOverview.expand': '展开运行概览',
+    'panel.runOverview.collapse': '收起总览',
     'panel.residency.title': '区域驻留',
     'panel.residency.region': '所在区域',
     'panel.residency.release': '发布驻留',
@@ -946,6 +1074,88 @@ const COPY: Record<Locale, Partial<Record<CopyKey, string>>> = {
     'panel.knowledgeReview.lens.unavailable': '复核内容缺失或与当前修订不符，请刷新候选清单后重新读取。',
     'panel.knowledgeReview.lens.accept': '确认本次临床复核',
     'panel.knowledgeReview.lens.refresh': '刷新候选',
+    'panel.knowledgeReview.title': '知识审核',
+    'brand.name': 'EMERALD 企业 AI',
+    'panel.knowledgeReview.intro': '候选（CANDIDATE）仅在本评审面可见并恒标未验证；技术验证通过（VALIDATED）不自动激活；只有受众指针下发布（ACTIVE）才可被业务消费。本面不提供模型自批的激活入口。',
+    'panel.knowledgeReview.loadFailed': '无法读取知识候选：',
+    'panel.knowledgeReview.deniedPresentation': '知识候选暂不可读：企业知识审核签发器未配置（KNOWLEDGE_SERVICE_PRESENTATION_DENIED）。这是部署配置缺口，不是当前账号权限问题；请联系管理员装配审核签发器后重试。',
+    'panel.knowledgeReview.empty': '评审面无候选（候选存在性计数见零命中诊断）。',
+    'panel.knowledgeReview.accept': '提交验收命令',
+    'panel.knowledgeReview.export': '导出回执',
+    'panel.knowledgeReview.exportFailed': '回执导出失败',
+    'panel.knowledgeReview.unverified': '未验证：候选不进快照、对业务 Run 不可见。',
+    'panel.knowledgeReview.activationNote': '验证通过不自动激活；是否可消费由受众指针发布决定。',
+    'panel.knowledgeReview.revision': '修订',
+    'panel.knowledgeReview.run': '运行',
+    'panel.knowledgeReview.noSourceRun': '无来源 Run',
+    'panel.knowledgeReview.sourceCase': '来源个案：',
+    'panel.knowledgeReview.syntheticCases': '合成用例：',
+    'panel.knowledgeReview.hygiene': '卫生类别计数：',
+    'panel.knowledgeReview.hygieneNone': '无命中',
+    'panel.knowledgeReview.release': '发布：',
+    'panel.knowledgeReview.release.current': '生效（指针 v',
+    'panel.knowledgeReview.release.withdrawn': '已撤回（指针 v',
+    'panel.knowledgeReview.audit.title': '激活审计',
+    'panel.knowledgeReview.audit.none': '暂无已记录的验收/回执事件',
+    'panel.knowledgeReview.audit.acceptedEvent': '验收事件',
+    'panel.knowledgeReview.audit.receipts': '验证回执',
+    'panel.knowledgeReview.refs.title': '引用/依据留痕',
+    'panel.knowledgeReview.refs.none': '暂无随行引用留痕（引用方查询接口未装配）',
+    'panel.knowledgeReview.state.title': '状态处置',
+    'panel.knowledgeReview.state.revoke': '标撤回',
+    'panel.knowledgeReview.state.supersede': '标替代',
+    'panel.knowledgeReview.state.conflict': '标冲突',
+    'panel.knowledgeReview.state.confirmHint': '二次确认：提交后写入该候选的状态与审计事件（历史保留、不改写）；请填写原因后确认。',
+    'panel.knowledgeReview.state.reason': '原因',
+    'panel.knowledgeReview.state.reasonRequired': '原因必填',
+    'panel.knowledgeReview.state.confirm': '确认提交',
+    'panel.knowledgeReview.state.cancel': '取消',
+    'panel.knowledgeReview.state.working': '提交中…',
+    'panel.knowledgeReview.state.failed': '状态处置失败：',
+    'panel.knowledgeReview.state.done': '已提交状态处置，清单已刷新',
+    'panel.knowledgeInventory.title': '知识盘点摘要',
+    'panel.knowledgeInventory.intro': '服务端独立统计（签发器不可用不影响本统计）：修订总数、独立条目、最新与历史修订分列；非卡、不完整卡、不可解析三类独立列出、均不代表无效；授权拒绝或数据异常显式呈现，不伪装为 0。',
+    'panel.knowledgeInventory.readonly': '只读盘点',
+    'panel.knowledgeInventory.authorityNote': '只读盘点不代表审核授权；处置须使用受信企业审核入口。本地（local-operator）形态不能替企业审核签发。',
+    'panel.knowledgeInventory.query': '盘点查询',
+    'panel.knowledgeInventory.querying': '盘点中…',
+    'panel.knowledgeInventory.loadFailed': '盘点失败：',
+    'panel.knowledgeInventory.denied': '知识盘点暂不可读（KNOWLEDGE_SERVICE_PRESENTATION_DENIED）。这是部署形态缺口：本地（local-operator）形态不能替企业审核签发，处置须使用受信企业审核入口；不是当前账号权限问题。',
+    'panel.knowledgeInventory.anomaly': '盘点数据异常：服务端返回不是有效统计（缺字段或非数字），按合同不显示为 0。',
+    'panel.knowledgeInventory.totalRevisions': '修订总数：',
+    'panel.knowledgeInventory.distinctItems': '独立条目：',
+    'panel.knowledgeInventory.latestRevisions': '最新修订：',
+    'panel.knowledgeInventory.historyRevisions': '历史修订：',
+    'panel.knowledgeInventory.state.ACTIVE': '激活：',
+    'panel.knowledgeInventory.state.CANDIDATE': '候选：',
+    'panel.knowledgeInventory.state.REVOKED': '撤回：',
+    'panel.knowledgeInventory.state.SUPERSEDED': '替代：',
+    'panel.knowledgeInventory.state.CONFLICT': '冲突：',
+    'panel.knowledgeInventory.nonCardRevisions': '非卡修订：',
+    'panel.knowledgeInventory.incompleteCardRevisions': '适用信息不完整卡修订：',
+    'panel.knowledgeInventory.unparseableRevisions': '不可解析修订：',
+    'panel.knowledgeInventory.heldCandidates': '暂隔候选：',
+    'panel.knowledgeReview.hold.title': '暂隔/恢复',
+    'panel.knowledgeReview.hold.note': '暂隔为可逆隔离态：暂隔期间禁止验收与终态处置；恢复固定理由 RELEASE_HOLD。',
+    'panel.knowledgeReview.hold.hold': '暂隔',
+    'panel.knowledgeReview.hold.resume': '恢复',
+    'panel.knowledgeReview.hold.confirmHint': '二次确认：提交后写入版本化暂隔记录与审计事件（历史保留）；证据编号仅限不含正文的系统引用。',
+    'panel.knowledgeReview.hold.reason': '暂隔理由',
+    'panel.knowledgeReview.hold.reasonFixed': '恢复理由固定为 RELEASE_HOLD',
+    'panel.knowledgeReview.hold.evidenceRef': '证据编号（必填，系统引用不含正文）',
+    'panel.knowledgeReview.hold.evidenceHint': '证据编号仅限内部证据编号（如 QA-1234）：禁路径、网址、电邮与正文；无需上传业务资料。',
+    'panel.knowledgeReview.hold.evidenceInvalid': '证据编号格式不符：以字母或数字开头，仅含字母、数字、点、下划线、连字符，最长 96 字符（如 QA-1234）。',
+    'panel.knowledgeReview.hold.confirm': '确认提交',
+    'panel.knowledgeReview.hold.cancel': '取消',
+    'panel.knowledgeReview.hold.working': '提交中…',
+    'panel.knowledgeReview.hold.failed': '暂隔/恢复失败：',
+    'panel.knowledgeReview.hold.done': '已提交暂隔/恢复，清单已刷新',
+    'panel.knowledgeReview.hold.unchanged': '服务端返回无变化（防重复，未新增记录）',
+    'panel.knowledgeReview.hold.heldBadge': '暂隔中（禁止验收与终态处置）',
+    'panel.knowledgeReview.hold.reason.TEST_ARTIFACT': '测试工件',
+    'panel.knowledgeReview.hold.reason.EMPTY_PAYLOAD': '空载荷',
+    'panel.knowledgeReview.hold.reason.VERIFIED_DUPLICATE': '已证实重复',
+    'panel.knowledgeReview.hold.reason.DISPROVED': '已被证伪',
     'panel.knowledgeReview.lens.pending': '请先核对项目、岗位和本次修订的处理方法。',
     'panel.knowledgeReview.lens.incomplete': '当前修订缺少有效的技术验证回执。',
     'panel.knowledgeReview.lens.fieldLine': '{field}：{value}',
@@ -1036,6 +1246,7 @@ const COPY: Record<Locale, Partial<Record<CopyKey, string>>> = {
     'page.decisions.list': '待办',
     'page.decisions.empty': '没有待你处理的决定包。',
     'page.decisions.error': '无法读取决定包：{message}',
+    'page.decisions.detailError': '无法读取决定包详情：{message}',
     'panel.decision.title': '决定包详情',
     'panel.decision.escalatedFlag': '已升级',
     'panel.decision.rowLine': '岗位 {post} · 到期 {until}',
@@ -1052,6 +1263,7 @@ const COPY: Record<Locale, Partial<Record<CopyKey, string>>> = {
     'panel.decision.code.DECISION_PACKAGE_EXPIRED': '该决定包已过有效期，操作未被受理。',
     'panel.decision.code.DECISION_ACTOR_NOT_ROUTED': '你不在该决定包的路由范围内，不能操作。',
     'panel.decision.code.PLATFORM_AUTHORIZATION_DENIED': '平台拒绝该操作：当前主体没有相应授权。',
+    'panel.decision.code.PLATFORM_REQUEST_TIMEOUT': '请求超时，未完成；请重试。',
     'panel.decision.side.for': '正方',
     'panel.decision.side.against': '反方',
     'panel.decision.side.both': '正反两方',
@@ -1136,6 +1348,7 @@ const COPY: Record<Locale, Partial<Record<CopyKey, string>>> = {
     'panel.audit.col.target': '对象',
     'panel.audit.col.details': '细节',
     'panel.audit.code.PLATFORM_AUTHORIZATION_DENIED': '平台拒绝该操作：当前主体没有相应授权。',
+    'panel.audit.code.PLATFORM_REQUEST_TIMEOUT': '请求超时，未完成；请重试。',
     'panel.audit.completeness.title': '自治审计四要素齐全率',
     'panel.audit.completeness.line': '已齐全 {complete} / 共 {total} 条',
     'panel.audit.completeness.ratio': '齐全率 {ratio}',
@@ -1385,6 +1598,7 @@ const COPY: Record<Locale, Partial<Record<CopyKey, string>>> = {
     "runSession.unknown": "The host does not recognize this run session (it may belong to another home, or was deleted).",
     "runSession.released": "The run session reference was already released and cannot be mounted in the current view.",
     "runSession.unavailable": "The run session is temporarily unavailable.",
+    "runSession.projected": "This run executes in another execution domain; its conversation is shown as a run projection without mounting cross-home sessions.",
     "runHistory.title": "Run history",
     "runHistory.open": "Open run",
     "runHistory.opening": "Opening the run's native session…",
@@ -1393,6 +1607,58 @@ const COPY: Record<Locale, Partial<Record<CopyKey, string>>> = {
     "runHistory.sessionChat": "Session chat",
     "runHistory.sessionChatHint": "Live Q&A bound to the session",
     "runHistory.runPrefix": "Run",
+    "runConversation.title": "Run conversation",
+    "runConversation.projectedBadge": "Run projection",
+    "runConversation.readOnly": "Read-only result",
+    "runConversation.projectedHint": "This run executed in an execution domain; the conversation below is projected from its run record.",
+    "runConversation.empty": "This run has no conversation record",
+    "runConversation.loading": "Loading the run conversation…",
+    "runConversation.loadError": "Could not read the run conversation: {message}",
+    "runConversation.retry": "Retry",
+    "runConversation.noItems": "This run has no recorded items yet.",
+    "runConversation.kind.input": "Goal",
+    "runConversation.kind.status": "Status",
+    "runConversation.kind.step": "Step",
+    "runConversation.kind.activity": "AI activity",
+    "runConversation.kind.result": "Result",
+    "runConversation.kind.failure": "Failure",
+    "runConversation.kind.artifact": "Artifact",
+    "runConversation.stepMeta": "Step {stepId}",
+    "runConversation.roleMeta": "Role {roleId}",
+    "runConversation.errorCode": "Error code {code}",
+    "runConversation.artifactEmpty": "Artifact facts not recorded",
+    "runConversation.candidate": "Candidate (not effective)",
+    "runConversation.inputLabel": "Continue input",
+    "runConversation.inputPlaceholder": "Sending starts a new run",
+    "runConversation.send": "Send",
+    "runConversation.sending": "Starting…",
+    "runConversation.inputRequired": "Type something to send.",
+    "runConversation.modelRequired": "No model is available to start a run; register a model catalog in settings first.",
+    "runConversation.sendError": "Could not start the run: {message}",
+    "runConversation.neutralBadge": "Run record",
+    "runConversation.submitted": "Task submitted",
+    "runConversation.toolStrip": "AI activity · {count} steps",
+    "runConversation.stepDivider": "Step",
+    "runConversation.statusUpdate": "Run status update",
+    "runConversation.status.running": "Running",
+    "runConversation.status.queued": "Queued",
+    "runConversation.status.starting": "Starting",
+    "runConversation.status.succeeded": "Completed",
+    "runConversation.status.completed": "Completed",
+    "runConversation.status.failed": "Failed",
+    "runConversation.status.cancelled": "Stopped",
+    "runConversation.status.unknown": "Unknown result",
+    "runConversation.status.not-started": "Not started",
+    "goal.taskMissing": "Task not filled in",
+    "runConversation.failureSentence": "The run failed. You can retry.",
+    "runConversation.technicalDetails": "Technical details",
+    "runConversation.showMore": "Show all",
+    "runConversation.showLess": "Collapse",
+    "runConversation.continueHint": "Sending starts a new run.",
+    "runConversation.retryRun": "Retry run",
+    "console.noRunHint": "No run yet — send your first message to start.",
+    "console.viewResults": "View results",
+    "action.confirmStopped": "Confirm stopped",
     "action.submitting": "Submitting…",
     "action.requesting": "Requesting…",
     "action.confirming": "Confirming…",
@@ -1444,6 +1710,7 @@ const COPY: Record<Locale, Partial<Record<CopyKey, string>>> = {
     "panel.collab.writeError": "The operation failed: {message}",
     "settings.title": "Platform settings",
     "settings.subtitle": "Execution model, platform connection and runtime status. Business platforms are maintained independently; the engine connects through a versioned adapter.",
+    "settings.reviewFailed": "The review did not go through: the candidate may have been handled by someone else or its revision changed. Refresh and try again.",
     "settings.identity": "Identity & deployment",
     "settings.identityBadge": "Single-operator deployment",
     "settings.form": "Deployment form",
@@ -1479,6 +1746,7 @@ const COPY: Record<Locale, Partial<Record<CopyKey, string>>> = {
     'home.querying': "Loading work…",
     'home.empty': "No work yet. Create work to get started.",
     'home.noActive': "No active work.",
+    'home.retry': "Retry",
     'home.end': "No more results",
     'home.new': "+ New work",
     'home.newLabel': "New work",
@@ -1543,6 +1811,12 @@ const COPY: Record<Locale, Partial<Record<CopyKey, string>>> = {
     'brief.format.table': 'Table',
     'brief.format.document': 'Document',
     'brief.format.script': 'Script',
+    'brief.goalExpand': 'View the full task brief',
+    'brief.goalCollapse': 'Hide the task brief',
+    'brief.failureArtifactMismatch': 'The run failed to start: workspace plugin artifact verification failed.',
+    'brief.failureLaunch': 'The run failed to start: the executor could not launch the worker.',
+    'brief.failureGeneric': 'The run failed: see technical details.',
+    'redact.workspacePath': 'workspace path',
     'brief.format.file': 'File',
     'desk.crumbDetail': 'Work details',
     'desk.crumbSession': 'Work conversation',
@@ -1613,6 +1887,9 @@ const COPY: Record<Locale, Partial<Record<CopyKey, string>>> = {
     'panel.formation.title': 'Formation and steps',
     'panel.formation.cancelRequested': 'Cancellation requested',
     'panel.formation.error': 'Could not read this work\u2019s formation: {message}',
+    'panel.formation.notFound': 'No formation yet: start a run to generate it.',
+    'panel.formation.start': 'Start formation',
+    'panel.formation.starting': 'Starting…',
     'panel.formation.plan': 'Plan {planId} · version {revision}',
     'panel.formation.scenario': 'Scenario {scenarioId} · max concurrency {count}',
     'panel.formation.steps': 'Steps',
@@ -1676,6 +1953,7 @@ const COPY: Record<Locale, Partial<Record<CopyKey, string>>> = {
     'panel.plan.title': 'Plan activity',
     'panel.plan.trimmed': '{count} items trimmed by permissions',
     'panel.plan.error': 'Could not read this work\u2019s plan activity: {message}',
+    'panel.plan.notFound': 'No plan yet: start a run to generate it.',
     'panel.plan.goals': 'Goals and roles',
     'panel.plan.noGoals': 'No visible role goal.',
     'panel.plan.goalLine': 'Role {roleId}: {goal}{project}',
@@ -1785,6 +2063,8 @@ const COPY: Record<Locale, Partial<Record<CopyKey, string>>> = {
     'panel.runOverview.planLine': 'Revision {revision} \u00b7 Triggering evidence: {evidence}',
     'panel.runOverview.evidenceLine': '{name} ({origin})',
     'panel.runOverview.originUnknown': 'Source not recorded',
+    'panel.runOverview.expand': 'Show run overview',
+    'panel.runOverview.collapse': 'Hide overview',
     'panel.residency.title': 'Region residency',
     'panel.residency.region': 'Region',
     'panel.residency.release': 'Release residency',
@@ -1814,6 +2094,88 @@ const COPY: Record<Locale, Partial<Record<CopyKey, string>>> = {
     'panel.knowledgeReview.lens.unavailable': 'Review details are missing or do not match this revision. Refresh the list and read again.',
     'panel.knowledgeReview.lens.accept': 'Confirm clinical review',
     'panel.knowledgeReview.lens.refresh': 'Refresh candidates',
+    'panel.knowledgeReview.title': 'Knowledge review',
+    'brand.name': 'EMERALD Enterprise AI',
+    'panel.knowledgeReview.intro': 'CANDIDATE rows are visible only on this review surface and are always marked unverified; passing technical validation (VALIDATED) does not activate; only release under an audience pointer (ACTIVE) makes them consumable. This surface offers no model self-approval entry.',
+    'panel.knowledgeReview.loadFailed': 'Unable to load knowledge candidates: ',
+    'panel.knowledgeReview.deniedPresentation': 'Knowledge candidates are temporarily unavailable: the enterprise review delegation issuer is not configured (KNOWLEDGE_SERVICE_PRESENTATION_DENIED). This is a deployment configuration gap, not a permission problem with your account; contact an administrator to assemble the issuer, then retry.',
+    'panel.knowledgeReview.empty': 'No candidates on the review surface (candidate existence counts appear in the zero-hit diagnosis).',
+    'panel.knowledgeReview.accept': 'Submit acceptance command',
+    'panel.knowledgeReview.export': 'Export receipts',
+    'panel.knowledgeReview.exportFailed': 'Failed to export receipts',
+    'panel.knowledgeReview.audit.title': 'Activation audit',
+    'panel.knowledgeReview.audit.none': 'No recorded acceptance or receipt events',
+    'panel.knowledgeReview.audit.acceptedEvent': 'Acceptance event',
+    'panel.knowledgeReview.audit.receipts': 'Validation receipts',
+    'panel.knowledgeReview.refs.title': 'Citation / basis trail',
+    'panel.knowledgeReview.refs.none': 'No inline citation trail (reference-party query not assembled)',
+    'panel.knowledgeReview.state.title': 'State disposition',
+    'panel.knowledgeReview.state.revoke': 'Mark revoked',
+    'panel.knowledgeReview.state.supersede': 'Mark superseded',
+    'panel.knowledgeReview.state.conflict': 'Mark conflict',
+    'panel.knowledgeReview.state.confirmHint': 'Double confirmation: submitting records the state and audit event for this candidate (history is kept, never rewritten); fill in a reason, then confirm.',
+    'panel.knowledgeReview.state.reason': 'Reason',
+    'panel.knowledgeReview.state.reasonRequired': 'Reason is required',
+    'panel.knowledgeReview.state.confirm': 'Confirm submission',
+    'panel.knowledgeReview.state.cancel': 'Cancel',
+    'panel.knowledgeReview.state.working': 'Submitting…',
+    'panel.knowledgeReview.state.failed': 'State disposition failed: ',
+    'panel.knowledgeReview.state.done': 'State disposition submitted; list refreshed',
+    'panel.knowledgeInventory.title': 'Knowledge inventory summary',
+    'panel.knowledgeInventory.intro': 'Server-side independent statistics (signer unavailability does not affect this inventory): total revisions, distinct items, latest vs history revisions listed separately; non-card, incomplete-card and unparseable revisions are three independent categories, none of them means invalid; authorization denials and data anomalies are shown explicitly, never disguised as 0.',
+    'panel.knowledgeInventory.readonly': 'Read-only inventory',
+    'panel.knowledgeInventory.authorityNote': 'Read-only inventory is not review authorization; dispositions must use the trusted enterprise review entry. The local (local-operator) shape cannot substitute enterprise review issuance.',
+    'panel.knowledgeInventory.query': 'Run inventory',
+    'panel.knowledgeInventory.querying': 'Counting…',
+    'panel.knowledgeInventory.loadFailed': 'Inventory failed: ',
+    'panel.knowledgeInventory.denied': 'Knowledge inventory is temporarily unavailable (KNOWLEDGE_SERVICE_PRESENTATION_DENIED). This is a deployment-shape gap: the local (local-operator) shape cannot substitute enterprise review issuance; dispositions must use the trusted enterprise review entry. This is not a permission problem with the current account.',
+    'panel.knowledgeInventory.anomaly': 'Inventory data anomaly: the server response is not a valid summary (missing fields or non-numeric values); per contract it is never displayed as 0.',
+    'panel.knowledgeInventory.totalRevisions': 'Total revisions: ',
+    'panel.knowledgeInventory.distinctItems': 'Distinct items: ',
+    'panel.knowledgeInventory.latestRevisions': 'Latest revisions: ',
+    'panel.knowledgeInventory.historyRevisions': 'History revisions: ',
+    'panel.knowledgeInventory.state.ACTIVE': 'ACTIVE: ',
+    'panel.knowledgeInventory.state.CANDIDATE': 'CANDIDATE: ',
+    'panel.knowledgeInventory.state.REVOKED': 'REVOKED: ',
+    'panel.knowledgeInventory.state.SUPERSEDED': 'SUPERSEDED: ',
+    'panel.knowledgeInventory.state.CONFLICT': 'CONFLICT: ',
+    'panel.knowledgeInventory.nonCardRevisions': 'Non-card revisions: ',
+    'panel.knowledgeInventory.incompleteCardRevisions': 'Incomplete-card revisions: ',
+    'panel.knowledgeInventory.unparseableRevisions': 'Unparseable revisions: ',
+    'panel.knowledgeInventory.heldCandidates': 'Held candidates: ',
+    'panel.knowledgeReview.hold.title': 'Hold / resume',
+    'panel.knowledgeReview.hold.note': 'Hold is a reversible quarantine: acceptance and terminal dispositions are disabled while held; resume always uses RELEASE_HOLD.',
+    'panel.knowledgeReview.hold.hold': 'Hold',
+    'panel.knowledgeReview.hold.resume': 'Resume',
+    'panel.knowledgeReview.hold.confirmHint': 'Double confirmation: submits a versioned hold record and audit event (history preserved); the evidence reference is a system-only reference without payload content.',
+    'panel.knowledgeReview.hold.reason': 'Hold reason',
+    'panel.knowledgeReview.hold.reasonFixed': 'Resume reason is fixed to RELEASE_HOLD',
+    'panel.knowledgeReview.hold.evidenceRef': 'Evidence reference (required, system-only, no payload content)',
+    'panel.knowledgeReview.hold.evidenceHint': 'The evidence reference is an internal evidence number only (e.g. QA-1234): no paths, URLs, emails or payload content; no business material uploads.',
+    'panel.knowledgeReview.hold.evidenceInvalid': 'Invalid evidence reference format: must start with a letter or digit, contain only letters, digits, dot, underscore and hyphen, up to 96 characters (e.g. QA-1234).',
+    'panel.knowledgeReview.hold.confirm': 'Confirm',
+    'panel.knowledgeReview.hold.cancel': 'Cancel',
+    'panel.knowledgeReview.hold.working': 'Submitting…',
+    'panel.knowledgeReview.hold.failed': 'Hold/resume failed: ',
+    'panel.knowledgeReview.hold.done': 'Hold/resume submitted; list refreshed',
+    'panel.knowledgeReview.hold.unchanged': 'Server reported no change (idempotent, no new record)',
+    'panel.knowledgeReview.hold.heldBadge': 'Held (acceptance and terminal dispositions disabled)',
+    'panel.knowledgeReview.hold.reason.TEST_ARTIFACT': 'Test artifact',
+    'panel.knowledgeReview.hold.reason.EMPTY_PAYLOAD': 'Empty payload',
+    'panel.knowledgeReview.hold.reason.VERIFIED_DUPLICATE': 'Verified duplicate',
+    'panel.knowledgeReview.hold.reason.DISPROVED': 'Disproved',
+    'panel.knowledgeReview.unverified': 'Unverified: candidates do not enter snapshots and stay invisible to business Runs.',
+    'panel.knowledgeReview.activationNote': 'Passing validation does not activate automatically; consumption is decided by audience pointer release.',
+    'panel.knowledgeReview.revision': 'Revision',
+    'panel.knowledgeReview.run': 'Run',
+    'panel.knowledgeReview.noSourceRun': 'No source Run',
+    'panel.knowledgeReview.sourceCase': 'Source case: ',
+    'panel.knowledgeReview.syntheticCases': 'Synthetic cases: ',
+    'panel.knowledgeReview.hygiene': 'Hygiene category counts: ',
+    'panel.knowledgeReview.hygieneNone': 'none',
+    'panel.knowledgeReview.release': 'Release: ',
+    'panel.knowledgeReview.release.current': 'current (pointer v',
+    'panel.knowledgeReview.release.withdrawn': 'withdrawn (pointer v',
     'panel.knowledgeReview.lens.pending': 'Check the project, source role and method for this revision before confirming.',
     'panel.knowledgeReview.lens.incomplete': 'This revision has no valid technical validation receipt.',
     'panel.knowledgeReview.lens.fieldLine': '{field}: {value}',
@@ -1904,6 +2266,7 @@ const COPY: Record<Locale, Partial<Record<CopyKey, string>>> = {
     'page.decisions.list': 'To decide',
     'page.decisions.empty': 'No decision package needs you.',
     'page.decisions.error': 'Could not read decision packages: {message}',
+    'page.decisions.detailError': 'Could not read decision package detail: {message}',
     'panel.decision.title': 'Decision package',
     'panel.decision.escalatedFlag': 'Escalated',
     'panel.decision.rowLine': 'Post {post} · due {until}',
@@ -1920,6 +2283,7 @@ const COPY: Record<Locale, Partial<Record<CopyKey, string>>> = {
     'panel.decision.code.DECISION_PACKAGE_EXPIRED': 'This package has expired; the operation was not accepted.',
     'panel.decision.code.DECISION_ACTOR_NOT_ROUTED': 'You are not routed for this package and cannot act on it.',
     'panel.decision.code.PLATFORM_AUTHORIZATION_DENIED': 'The platform denied the operation: this principal has no such authorization.',
+    'panel.decision.code.PLATFORM_REQUEST_TIMEOUT': 'The request timed out before completing; please retry.',
     'panel.decision.side.for': 'Supporting',
     'panel.decision.side.against': 'Counter',
     'panel.decision.side.both': 'Both sides',
@@ -2004,6 +2368,7 @@ const COPY: Record<Locale, Partial<Record<CopyKey, string>>> = {
     'panel.audit.col.target': 'Target',
     'panel.audit.col.details': 'Details',
     'panel.audit.code.PLATFORM_AUTHORIZATION_DENIED': 'The platform denied the operation: this principal has no such authorization.',
+    'panel.audit.code.PLATFORM_REQUEST_TIMEOUT': 'The request timed out before completing; please retry.',
     'panel.audit.completeness.title': 'Autonomy audit completeness',
     'panel.audit.completeness.line': 'Complete {complete} of {total}',
     'panel.audit.completeness.ratio': 'Completeness {ratio}',

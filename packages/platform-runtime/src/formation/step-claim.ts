@@ -56,6 +56,7 @@ export function claimStep(formation: Formation, request: { stepId: string; runId
 }
 
 /** 提交步骤结果：runId 必须等于 activeRunId；过期 worker 晚到返回 STALE_ATTEMPT_SUBMISSION 且状态不变；
+ *  步骤须处于 RUNNING（UNKNOWN 租约仍在，须按证据走 resolveUnknownStep 收口，否则返回 STEP_NOT_RUNNING）；
  *  DONE 时一并记录 inputRevision（该步消费的输入修订，供稿步骤即主笔草稿的修订）。 */
 export function markStep(
   formation: Formation,
@@ -66,6 +67,7 @@ export function markStep(
   if (step.activeRunId === undefined || step.activeRunId !== request.runId) {
     return { ok: false, code: 'STALE_ATTEMPT_SUBMISSION' };
   }
+  if (step.state !== 'RUNNING') return { ok: false, code: 'STEP_NOT_RUNNING' };
   const marked = replaceStep(formation, request.stepId, (item) => applyOutcome(item, request));
   return { ok: true, formation: marked };
 }

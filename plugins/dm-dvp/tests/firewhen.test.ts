@@ -84,3 +84,43 @@ test('空逻辑与未闭合引号给出明确诊断', () => {
   assert.equal(unclosed.status, 'freeform');
   assert.ok(unclosed.diagnostics.some((d) => d.code === 'UNCLOSED_STRING'));
 });
+
+test('structured：TODAY() 无参函数按函数操作数收拢，不降级 freeform', () => {
+  const result = parseLogic('fire when AE.AE_ENDAT > TODAY()');
+  assert.equal(result.status, 'structured');
+  assert.deepEqual(result.fields, ['AE.AE_ENDAT'], 'TODAY() 不计为字段，不触发 RELATED_FIELDS_REQUIRED');
+  const [first] = collectComparisons(result.ast!);
+  assert.equal(first.right?.kind, 'function');
+  assert.equal((first.right as { name: string }).name, 'TODAY');
+});
+
+test('其余 WORD() 保持既有行为：无参函数白名单外仍降级 freeform', () => {
+  assert.equal(parseLogic('fire when X > OTHERFN()').status, 'freeform');
+});
+
+test('时间规则函数白名单：TimeDiffMinutes 四参与 MinuteOfDay 单参按函数操作数收拢', () => {
+  const diff = parseLogic('fire when Sample Time is not missing and TimeDiffMinutes(SV.VISDAT, Sample Time, V1.VSDAT, Col Time) > 30');
+  assert.equal(diff.status, 'structured');
+  assert.deepEqual(diff.fields, ['Sample Time', 'SV.VISDAT', 'V1.VSDAT', 'Col Time'], '函数参数内字段全部收集');
+  const [guardComp, fnComp] = collectComparisons(diff.ast!);
+  assert.equal(guardComp.right?.kind, 'null');
+  assert.equal(fnComp.left.kind, 'function');
+  assert.equal((fnComp.left as { name: string }).name, 'TimeDiffMinutes');
+
+  const minute = parseLogic('fire when MINUTEOFDAY(Draw Time) >= 720');
+  assert.equal(minute.status, 'structured', '函数名大小写不敏感');
+  assert.deepEqual(minute.fields, ['Draw Time']);
+  const [mComp] = collectComparisons(minute.ast!);
+  assert.equal((mComp.left as { name: string }).name, 'MinuteOfDay', '函数名归一为规范大小写');
+});
+
+test('时间规则函数参数数不符显式降级，不静默', () => {
+  const badDiff = parseLogic('fire when TimeDiffMinutes(A.B, A.C) > 0');
+  assert.equal(badDiff.status, 'freeform');
+  assert.ok(badDiff.diagnostics.some((d) => d.code === 'FUNCTION_ARITY'));
+  const badMinute = parseLogic('fire when MinuteOfDay(A.B, A.C) > 0');
+  assert.equal(badMinute.status, 'freeform');
+  assert.ok(badMinute.diagnostics.some((d) => d.code === 'FUNCTION_ARITY'));
+  const badMinuteZero = parseLogic('fire when MinuteOfDay(A.B) >');
+  assert.equal(badMinuteZero.status, 'freeform');
+});

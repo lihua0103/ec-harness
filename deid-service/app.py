@@ -6,6 +6,7 @@ import json
 import re
 import time
 import os
+import hmac
 import tempfile
 from pathlib import Path
 from typing import List, Dict, Optional
@@ -13,7 +14,7 @@ from dataclasses import dataclass, asdict
 
 import torch
 from transformers import AutoModelForCausalLM, AutoTokenizer
-from fastapi import FastAPI, File, UploadFile, HTTPException
+from fastapi import FastAPI, Depends, File, UploadFile, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
@@ -23,6 +24,59 @@ import uvicorn
 MODEL_NAME = "Qwen/Qwen2.5-3B-Instruct"
 MAX_TEXT_LENGTH = 4000  # 单次处理最大文本长度
 CHUNK_SIZE = 2000  # 分块处理避免超长
+CHUNK_OVERLAP = 200  # 分块重叠：跨边界实体由相邻块的重叠区完整覆盖
+SENTENCE_SEPARATORS = ("。", "！", "？", "；", ";", "!", "?", "\n")  # 分块优先落在句/段边界
+
+
+# ============ 服务安全配置（P-27） ============
+def _env_int(name, default):
+    """读取整数环境变量；配置非法时显式失败，不静默回退默认。"""
+    raw = os.environ.get(name, "").strip()
+    if not raw:
+        return default
+    try:
+        return int(raw)
+    except ValueError:
+        raise SystemExit(f"环境变量 {name}={raw!r} 必须为整数")
+
+
+MAX_UPLOAD_BYTES = _env_int("DEID_MAX_UPLOAD_BYTES", 10 * 1024 * 1024)
+DEID_HOST = os.environ.get("DEID_HOST", "127.0.0.1")
+DEID_PORT = _env_int("DEID_PORT", 8088)
+DEID_API_KEY = os.environ.get("DEID_API_KEY", "").strip()
+
+
+def auth_failure(provided):
+    """鉴权判定：未配置 DEID_API_KEY 时放行（默认仅回环监听）；配置后要求 X-API-Key 匹配。"""
+    if not DEID_API_KEY:
+        return None
+    if not provided or not hmac.compare_digest(provided, DEID_API_KEY):
+        return "缺少或错误的 API Key"
+    return None
+
+
+async def require_api_key(request: Request) -> None:
+    reason = auth_failure(request.headers.get("x-api-key", ""))
+    if reason:
+        raise HTTPException(status_code=401, detail=reason)
+
+
+async def read_limited(upload, max_bytes):
+    """限量读取上传内容：超过 max_bytes 抛 413，不静默截断。"""
+    size_hint = getattr(upload, "size", None)
+    if size_hint is not None and size_hint > max_bytes:
+        raise HTTPException(status_code=413, detail=f"上传超过大小上限 {max_bytes} 字节")
+    chunks = []
+    total = 0
+    while True:
+        chunk = await upload.read(65536)
+        if not chunk:
+            break
+        total += len(chunk)
+        if total > max_bytes:
+            raise HTTPException(status_code=413, detail=f"上传超过大小上限 {max_bytes} 字节")
+        chunks.append(chunk)
+    return b"".join(chunks)
 
 # ============ 脱敏实体类型 ============
 ENTITY_TYPES = {
@@ -122,17 +176,26 @@ class DeidEngine:
         self.entity_counter = {}
 
     def rule_based_extract(self, text: str) -> List[Entity]:
-        """基于规则的实体提取"""
+        """基于规则的实体提取（有捕获组时按捕获组的真实 span 记录，标签保留在原文）"""
         entities = []
         for etype, patterns in RULE_PATTERNS.items():
             for pattern in patterns:
                 for match in re.finditer(pattern, text):
-                    entity_text = match.group(1) if match.groups() else match.group(0)
+                    if match.groups():
+                        entity_text = match.group(1)
+                        if entity_text is None:
+                            continue
+                        start, end = match.start(1), match.end(1)
+                    else:
+                        entity_text = match.group(0)
+                        start, end = match.start(), match.end()
+                    if not entity_text.strip():
+                        continue
                     entities.append(Entity(
-                        text=entity_text.strip(),
+                        text=entity_text,
                         type=etype,
-                        start=match.start(),
-                        end=match.end(),
+                        start=start,
+                        end=end,
                         confidence=0.95,
                     ))
         return entities
@@ -163,14 +226,16 @@ class DeidEngine:
                 entities = []
                 for item in items:
                     if isinstance(item, dict) and "text" in item and "type" in item:
-                        # 在原文中定位
-                        idx = text.find(item["text"])
-                        if idx != -1:
+                        item_text = str(item["text"])
+                        if not item_text:
+                            continue
+                        # 定位原文中的全部出现，避免只替换首次出现
+                        for m in re.finditer(re.escape(item_text), text):
                             entities.append(Entity(
-                                text=item["text"],
-                                type=item["type"],
-                                start=idx,
-                                end=idx + len(item["text"]),
+                                text=item_text,
+                                type=str(item["type"]),
+                                start=m.start(),
+                                end=m.end(),
                                 confidence=0.85,
                             ))
                 return entities
@@ -179,15 +244,36 @@ class DeidEngine:
         return []
 
     def deduplicate(self, entities: List[Entity]) -> List[Entity]:
-        """去重，保留置信度高的"""
+        """去重：同一 span 只保留置信度最高的一条，保留不同位置的同名实体"""
         seen = set()
         result = []
-        for e in sorted(entities, key=lambda x: -x.confidence):
-            key = (e.text, e.type)
+        for e in sorted(entities, key=lambda x: (x.start, -(x.end - x.start), -x.confidence)):
+            key = (e.start, e.end)
             if key not in seen:
                 seen.add(key)
                 result.append(e)
         return result
+
+    @staticmethod
+    def resolve_overlaps(entities: List[Entity]) -> List[Entity]:
+        """重叠消解：同一位置优先保留更长区间，被完全覆盖的短实体（如规则整段与 LLM 子串）丢弃。
+        交叠但延伸更远的实体不得整条丢弃——把已选区间扩展为并集、由更长者作代表，
+        否则长实体在已选短实体之外的部分会在原文残留（CR-03）。"""
+        selected: List[Entity] = []
+        for e in sorted(entities, key=lambda x: (x.start, -(x.end - x.start), -x.confidence)):
+            if selected and e.start < selected[-1].end:
+                if e.end > selected[-1].end:
+                    anchor = max((selected[-1], e), key=lambda x: x.end - x.start)
+                    selected[-1] = Entity(
+                        text=anchor.text,
+                        type=anchor.type,
+                        start=selected[-1].start,
+                        end=e.end,
+                        confidence=max(selected[-1].confidence, e.confidence),
+                    )
+                continue
+            selected.append(e)
+        return selected
 
     def replace_entities(self, text: str, entities: List[Entity]) -> str:
         """替换实体为占位符"""
@@ -204,27 +290,46 @@ class DeidEngine:
             result = result[:e.start] + placeholder + result[e.end:]
         return result
 
+    @staticmethod
+    def split_chunks(text: str) -> List[tuple]:
+        """分块：带 CHUNK_OVERLAP 重叠并尽量落在句/段边界，返回 (起点, 块文本) 列表，避免切断实体"""
+        n = len(text)
+        if n <= CHUNK_SIZE:
+            return [(0, text)]
+        step = CHUNK_SIZE - CHUNK_OVERLAP
+        chunks: List[tuple] = []
+        start = 0
+        while start < n:
+            end = min(start + CHUNK_SIZE, n)
+            if end < n:
+                # 回退到最近句/段边界；块长不得小于 step，保证推进
+                cut = max(text.rfind(sep, start, end) for sep in SENTENCE_SEPARATORS)
+                if cut + 1 - start > step:
+                    end = cut + 1
+            chunks.append((start, text[start:end]))
+            if end >= n:
+                break
+            start = end - CHUNK_OVERLAP
+        return chunks
+
     def process(self, text: str) -> DeidResult:
         start_time = time.time()
 
         # 分块处理长文本
         if len(text) > CHUNK_SIZE:
-            chunks = [text[i:i+CHUNK_SIZE] for i in range(0, len(text), CHUNK_SIZE)]
             all_entities = []
-            offset = 0
-            for chunk in chunks:
+            for offset, chunk in self.split_chunks(text):
                 rule_entities = self.rule_based_extract(chunk)
                 llm_entities = self.llm_extract(chunk)
                 for e in rule_entities + llm_entities:
                     e.start += offset
                     e.end += offset
                     all_entities.append(e)
-                offset += len(chunk)
-            entities = self.deduplicate(all_entities)
+            entities = self.resolve_overlaps(self.deduplicate(all_entities))
         else:
             rule_entities = self.rule_based_extract(text)
             llm_entities = self.llm_extract(text)
-            entities = self.deduplicate(rule_entities + llm_entities)
+            entities = self.resolve_overlaps(self.deduplicate(rule_entities + llm_entities))
 
         # 替换
         deidentified = self.replace_entities(text, entities)
@@ -263,7 +368,7 @@ async def startup():
 async def index():
     return HTMLResponse(content=HTML_PAGE)
 
-@app.post("/api/deid", response_model=DeidResponse)
+@app.post("/api/deid", response_model=DeidResponse, dependencies=[Depends(require_api_key)])
 async def deid_text(request: TextRequest):
     if not request.text.strip():
         raise HTTPException(status_code=400, detail="Text cannot be empty")
@@ -277,9 +382,9 @@ async def deid_text(request: TextRequest):
         model_used=result.model_used,
     )
 
-@app.post("/api/deid-file")
+@app.post("/api/deid-file", dependencies=[Depends(require_api_key)])
 async def deid_file(file: UploadFile = File(...)):
-    content = await file.read()
+    content = await read_limited(file, MAX_UPLOAD_BYTES)
     text = content.decode("utf-8", errors="replace")
     if len(text) > MAX_TEXT_LENGTH:
         text = text[:MAX_TEXT_LENGTH]
@@ -456,6 +561,21 @@ HTML_PAGE = """<!DOCTYPE html>
     </div>
 
     <script>
+        // 实体类型白名单：LLM 输出的未受控类型一律降级为 OTHER，渲染只走 textContent
+        const KNOWN_TYPES = new Set(['SPONSOR', 'PROJECT', 'PERSON', 'ADDRESS', 'DATE', 'ID', 'OTHER']);
+
+        function renderEntityTag(e) {
+            const tag = document.createElement('div');
+            tag.className = 'entity-tag';
+            const typeSpan = document.createElement('span');
+            typeSpan.className = 'type';
+            typeSpan.textContent = KNOWN_TYPES.has(e.type) ? e.type : 'OTHER';
+            tag.appendChild(typeSpan);
+            tag.appendChild(document.createTextNode(': '));
+            tag.appendChild(document.createTextNode(String(e.text)));
+            return tag;
+        }
+
         async function processText() {
             const text = document.getElementById('inputText').value;
             if (!text.trim()) {
@@ -484,10 +604,7 @@ HTML_PAGE = """<!DOCTYPE html>
                 const entitiesDiv = document.getElementById('entities');
                 entitiesDiv.innerHTML = '';
                 result.entities.forEach(e => {
-                    const tag = document.createElement('div');
-                    tag.className = 'entity-tag';
-                    tag.innerHTML = `<span class="type">${e.type}</span>: ${e.text}`;
-                    entitiesDiv.appendChild(tag);
+                    entitiesDiv.appendChild(renderEntityTag(e));
                 });
 
                 document.getElementById('stats').textContent =
@@ -527,10 +644,7 @@ HTML_PAGE = """<!DOCTYPE html>
                 const entitiesDiv = document.getElementById('entities');
                 entitiesDiv.innerHTML = '';
                 result.entities.forEach(e => {
-                    const tag = document.createElement('div');
-                    tag.className = 'entity-tag';
-                    tag.innerHTML = `<span class="type">${e.type}</span>: ${e.text}`;
-                    entitiesDiv.appendChild(tag);
+                    entitiesDiv.appendChild(renderEntityTag(e));
                 });
 
                 document.getElementById('stats').textContent =
@@ -556,5 +670,5 @@ HTML_PAGE = """<!DOCTYPE html>
 
 if __name__ == "__main__":
     print("Starting DeID Service...")
-    print("Access at http://localhost:8088")
-    uvicorn.run(app, host="0.0.0.0", port=8088)
+    print(f"Access at http://{DEID_HOST}:{DEID_PORT}")
+    uvicorn.run(app, host=DEID_HOST, port=DEID_PORT)

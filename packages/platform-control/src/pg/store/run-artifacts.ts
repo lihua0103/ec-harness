@@ -29,6 +29,7 @@ function decodeRun(row: Record<string, unknown>): RunRecord {
       ? { idempotencyKey: String(row.idempotency_key) }
       : {}),
     model: body.model ?? null,
+    anchor: body.anchor ?? null,
     dispatchedThrough:
       row.dispatched_through === null || row.dispatched_through === undefined
         ? body.dispatchedThrough ?? null
@@ -296,11 +297,20 @@ export function runSetResult(conn: PgConnection, runId: string, result: RunRecor
 
 export function runMarkReconciled(conn: PgConnection, runId: string, at: string): void {
   const current = readRun(conn, runId);
-  if (!current) throw new Error('RUN_NOT_FOUND');
-  const next: RunRecord = { ...current, reconciledAt: at, updatedAt: at };
-  const update = conn.prepare('UPDATE runs SET body=?, updated_at=? WHERE run_id=?')
-    .run(canonical(next), at, runId);
-  if (Number(update.changes) !== 1) throw new Error('RUN_NOT_FOUND');
+  // CR-02：平台错误码外抛，不抛裸 Error（调用方按 code 识别 RUN_NOT_FOUND / RUN_REVISION_STALE）。
+  if (!current) throw new PlatformError('RUN_NOT_FOUND', runId);
+  // CAS 推进（C-18）：WHERE 带 revision 护栏，并发写已推进时零命中显式报 stale；
+  // body 内 snapshot.revision 与列同步 +1，保住 decodeRun 的一致性断言。
+  const revision = current.snapshot.revision;
+  const next: RunRecord = {
+    ...current,
+    reconciledAt: at,
+    updatedAt: at,
+    snapshot: { ...current.snapshot, revision: revision + 1 },
+  };
+  const update = conn.prepare('UPDATE runs SET body=?, updated_at=?, revision=? WHERE run_id=? AND revision=?')
+    .run(canonical(next), at, revision + 1, runId, revision);
+  if (Number(update.changes) !== 1) throw new PlatformError('RUN_REVISION_STALE', runId);
 }
 
 export function runEventsAfter(

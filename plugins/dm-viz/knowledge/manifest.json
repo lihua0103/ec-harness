@@ -2,8 +2,8 @@
   "schemaVersion": 2,
   "pluginId": "ec-clinical-dm-viz",
   "clinicalRoleRequirements": [
-    {"id": "clinical.dm", "version": "1.0.0"},
-    {"id": "clinical.stats", "version": "1.0.0"}
+    {"id": "clinical.dm", "version": "2.0.0"},
+    {"id": "clinical.stats", "version": "2.0.0"}
   ],
 
   "owner": "dm-viz 维护者",
@@ -107,6 +107,13 @@
     },
     {
       "tool": "dm_viz_build",
+      "topics": [
+        "selection",
+        "pipeline"
+      ]
+    },
+    {
+      "tool": "dm_viz_source_case_check",
       "topics": [
         "selection",
         "pipeline"

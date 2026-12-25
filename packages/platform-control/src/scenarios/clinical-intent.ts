@@ -18,6 +18,9 @@ const applications = {
   'participants.produce': 'ec.participants',
   'viz.denominator': 'ec.viz',
   'build.field': 'ec.build',
+  'edc.build': 'ec.build',
+  'dvp.distill': 'ec.dvp',
+  'edc.distill': 'ec.build',
 } as const;
 type Task = keyof typeof applications;
 type Application = (typeof applications)[Task];
@@ -114,7 +117,7 @@ const terms = {
   listing: 'listing listings 数据清单 列表程序 清单程序 列表清单 列示表 列表输出 核查清单 明细表',
   participants: 'participants participant profile profiles chronology chronological timeline timelines 档案 概况 时间线 时间轴 画像 访视顺序 事件顺序 受试者概览 访视轨迹 受试者轨迹 就诊轨迹 访视历程 就诊历程 随访历程 访视序列',
   viz: 'viz 分母 denominator 去重人数 唯一受试者 唯一访视 去重计数',
-  build: '构建 建库 visibility conditional 字段配置 字段属性 字段显示 显隐 条件显示 条件展示 联动显示 只读字段 设为只读',
+  build: '构建 建库 库设计 edc构建 edcbuild als crf matrix rave visibility conditional 字段配置 字段属性 字段显示 显隐 条件显示 条件展示 联动显示 只读字段 设为只读',
   create: '新建 新写 创建 首版 第一版 初版 初始 起始 零起点 从无到有 从零 从头 全新 首次 起草 新编 新做 新增 拟定 首稿 初稿 草拟 编制 编写 制作 产出 开发 生成 制定 开立 编制成稿 create produce draft drafting initial first new generate develop scratch',
   edit: '重写 改写 重拟 修编 修整 重新编写 重新撰写 修订 修正 修补 修改 更改 调整 改动 改为 更新 补充 补齐 补写 补上 增补 改版 勘误 调校 订正 修改版 迭代 变更 重构 改 补 revise amend edit change update rewrite rework revision redraft split',
   batch: '换个批 更换输入 替换输入 切换数据 换源 换一份数据 换一版数据 更新数据 切换批 复用程序复跑 换批 替换批次 切换批次 替换数据 更换批次 更新批次 换个数据 换一批 更换数据 换数据 新批次 下一批 新一批 另一批 重新出数 重新计算 重新生成结果 新数据 另批 换个批次 复跑 重跑 再跑 重新跑 再执行 跑一遍 跑一次 再来一遍 续跑 重新运行 重新执行 复算 重算 rerun re-run',
@@ -122,8 +125,9 @@ const terms = {
   negative: '不 不做 不是 不要 不再 不用 无需 禁止 不允许 别 未 并非 不能 没有 不必 无意 勿 避免 not never no without',
   boundary: '但 但是 而是 反而 仅需 只 只要 仅 仅仅 只需 就 同时 再 并 以及 还要 另外 然后 也 和 或 或者 还是 and or but only instead',
   context: '如果 若 假如 假设 是否 没定 待定 不确定 否则 才 则 或许 可能 二选一 不知道 if unless otherwise whether',
-  object: '先 之后 之前 规则 模板 用例 质疑 方案 现有 已有 原有 既有 上版 上一版 旧版 存量 原版 逻辑 程序 代码 数据 数据集 批次 清单 结果 需求 口径 访视 档案页 受试者 参与者 患者 事件 排序 统计 图表 图形 看板 仪表盘 趋势 去重 计数 人数 按人 记录数 观察 观测 百分比 比例 单位 分子 频数 统计图 图表页 图形展示 表格 总数 百分率 逐条 唯一 实例 人次 每人 去重后 数据库 字段 表单 表单项 矩阵 属性 条件 显示 隐藏 只读 可见 可写 可编辑 必填 选填 触发 控制 配置 edc crf als matrix rave form field data batch dataset extract existing program code logic records subject subjects unique visit visits sequence order chart',
+  object: '先 之后 之前 规则 模板 用例 质疑 方案 现有 已有 原有 既有 上版 上一版 旧版 存量 原版 逻辑 程序 代码 数据 数据集 批次 清单 结果 需求 口径 访视 档案页 受试者 参与者 患者 事件 排序 统计 图表 图形 看板 仪表盘 趋势 去重 计数 人数 按人 记录数 观察 观测 百分比 比例 单位 分子 频数 统计图 图表页 图形展示 表格 总数 百分率 逐条 唯一 实例 人次 每人 去重后 数据库 字段 表单 表单项 矩阵 属性 条件 显示 隐藏 只读 可见 可写 可编辑 必填 选填 触发 控制 配置 edc form field data batch dataset extract existing program code logic records subject subjects unique visit visits sequence order chart',
   action: '预判 建议稿 候选 草案 仅供参考 replace switch fresh refresh suggest configure prepare use map run again 做 写 设计 形成 输出 整理 校对 核实 确认 检查 复核 审核 对照 分析 汇总 计算 画 计算方式 确定 展示 评审 会诊 对练 建议 看一下 看看 讨论 暂停 停止 暂缓 拒绝 取消 复用 替换 更换 搭建 运行 执行 预览 处理 帮忙',
+  distill: '学习 沉淀 经验提炼 经验 归因 对照差异 差异归因',
 };
 const classes = new Map<string, string>();
 for (const [category, words] of Object.entries(terms)) {
@@ -254,9 +258,14 @@ function checkSignals(signals: readonly string[], appId: Application, text: stri
     && !modifiers.excludedCharts && !positive.has('action') && !positive.has('build') && !positive.has('viz')) return 'unclear';
   if (appId === 'ec.dvp') {
     if (positive.has('batch')) return 'conflict';
+    if (positive.has('distill')) return 'dvp.distill';
     if (!positive.has('create') && !positive.has('edit')) return 'unspecified';
     if (positive.has('create') && positive.has('edit')) return 'unclear';
     return positive.has('edit') ? 'dvp.revise' : 'dvp.produce';
+  }
+  if (appId === 'ec.build') {
+    if (positive.has('distill')) return 'edc.distill';
+    return 'unique';
   }
   if (appId === 'ec.listing') {
     if (/更新数据(?:库|结构|定义|逻辑|处理|规则|映射)/.test(text)) return 'unclear';

@@ -2,6 +2,8 @@ import { createHash } from 'node:crypto';
 import { parseCardMeta, type CardMeta } from './safety.js';
 import { parseKnowledgeAuthority, type KnowledgeAuthority } from './authority/authority-meta.js';
 import { parseEvidenceAttributes, type EvidenceAttributes } from './applicability/evidence-tags.js';
+import { parseCandidatePattern } from './experience/candidate-pattern.js';
+import type { ExperiencePatternV1 } from './experience/pattern-v1.js';
 export type Scope = 'shared' | 'plugin' | 'project';
 export type State = 'CANDIDATE' | 'ACTIVE' | 'CONFLICT' | 'SUPERSEDED' | 'REVOKED';
 export type KnowledgeKind = 'technical_method' | 'edc_method' | 'scenario_method' | 'project_decision';
@@ -9,6 +11,9 @@ export interface KnowledgeContext {
   pluginId: string;
   projectId?: string;
   scenario?: string;
+  /** 学习链岗位维度：capture/propose 携带处理岗位与方案版本；缺省不参与指纹与行为。 */
+  roleId?: string;
+  roleVersion?: string;
   edc?: string;
   /** 租户与区域（KA07/08）：服务端从 Principal 派生；工具参数只能收窄，永不扩大。 */
   orgId?: string;
@@ -55,6 +60,9 @@ export interface KnowledgeDraft {
   scenarios: string[];
   edc: string[];
   topics: string[];
+  /** 岗位维度（Phase 0 role 贯通）：capture 上下文 roleId 写入；缺省/空 = 未声明岗位维度，
+   *  检索 role 过滤视为全岗位适用（存量兼容，不因过滤消失）。写入时排序去重，保证摘要稳定。 */
+  roles?: string[];
   preconditions: string[];
   notApplicable: string[];
   counterexamples: string[];
@@ -73,6 +81,9 @@ export interface KnowledgeDraft {
   evidenceAttributes?: EvidenceAttributes;
   /** 由 evidenceAttributes 派生的 edc-family/phase/study-type 标签；写入时重算，调用方提供值被忽略。 */
   evidenceTags?: readonly string[];
+  /** EL-10：显式完整 ExperiencePattern v1（封闭 schema 单点校验；随候选同事务落库；
+   *  缺省兼容历史无模式候选，不补默认字段）。 */
+  pattern?: ExperiencePatternV1;
 }
 export interface KnowledgeRecord extends KnowledgeDraft {
   revision: number;
@@ -156,6 +167,8 @@ export function validateContext(context: KnowledgeContext): void {
   identifier(context.pluginId);
   if (context.projectId !== undefined) identifier(context.projectId);
   if (context.scenario !== undefined) identifier(context.scenario);
+  if (context.roleId !== undefined) identifier(context.roleId);
+  if (context.roleVersion !== undefined) identifier(context.roleVersion);
   if (context.edc !== undefined) identifier(context.edc);
   if (context.orgId !== undefined) identifier(context.orgId);
   if (context.region !== undefined) identifier(context.region);
@@ -261,6 +274,18 @@ export function normalizeDraft(value: KnowledgeDraft): KnowledgeDraft {
       throw new Error('KNOWLEDGE_LIST_INVALID');
     result[key] = [...new Set(list)];
   }
+  // 岗位维度（Phase 0 role 贯通）：封闭校验 + 排序去重（摘要稳定）；空数组与缺省同义，不落键。
+  if (value.roles !== undefined) {
+    const roles = value.roles;
+    if (
+      !Array.isArray(roles) ||
+      roles.length > 32 ||
+      roles.some((r) => typeof r !== 'string' || !r || r.length > 160 || !/^[a-zA-Z0-9][a-zA-Z0-9._:/-]*$/.test(r))
+    )
+      throw new Error('KNOWLEDGE_ROLES_INVALID');
+    const unique = [...new Set(roles)].sort();
+    if (unique.length) result.roles = unique;
+  }
   if (value.claims !== undefined) {
     const claims = value.claims;
     if (
@@ -295,6 +320,10 @@ export function normalizeDraft(value: KnowledgeDraft): KnowledgeDraft {
       result.evidenceAttributes = parsed.attributes;
       result.evidenceTags = parsed.tags;
     }
+  }
+  // EL-10：候选模式随记录体同修订落库；缺省不写键（旧候选摘要不变），显式值过封闭 schema，不补默认字段。
+  if (value.pattern !== undefined) {
+    result.pattern = parseCandidatePattern(value.pattern);
   }
   if (canonical(result).length > 200000) throw new Error('KNOWLEDGE_DRAFT_TOO_LARGE');
   return result as unknown as KnowledgeDraft;

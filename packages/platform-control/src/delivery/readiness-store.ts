@@ -222,6 +222,15 @@ function selectLatestObservations(db: PgConnection, workId: string): ReadinessOb
   return rows.map((row) => decodeObservationRow(row));
 }
 
+/** DEV-01：某应用全部 Work 行的去重项目归属（项目域不由请求提交，一律从 Work 行反查）；
+ *  含归档 Work——条件按应用登记，读域不因 Work 归档消失。没有 Work 返回空数组。只读。 */
+export function workProjectsByApp(db: PgConnection, appId: string): string[] {
+  const rows = db
+    .prepare('SELECT DISTINCT project_id FROM works WHERE app_id=? AND project_id IS NOT NULL ORDER BY project_id')
+    .all(appId) as Array<Record<string, unknown>>;
+  return rows.map((row) => String(row.project_id));
+}
+
 /** 只有独立夹具需要建表，已迁移控制库直接读写。 */
 export function openReadinessStore(db: PgConnection): ReadinessStore {
   if (!db.migratedControlSchema) applyReadinessSchema(db);

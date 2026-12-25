@@ -8,6 +8,9 @@ export interface KnowledgeContext {
     pluginId: string;
     projectId?: string;
     scenario?: string;
+    /** 学习链岗位维度：capture/propose 携带处理岗位与方案版本；缺省不参与指纹与行为。 */
+    roleId?: string;
+    roleVersion?: string;
     edc?: string;
     /** 租户与区域（KA07/08）：服务端从 Principal 派生；工具参数只能收窄，永不扩大。 */
     orgId?: string;
@@ -53,6 +56,9 @@ export interface KnowledgeDraft {
     scenarios: string[];
     edc: string[];
     topics: string[];
+    /** 岗位维度（Phase 0 role 贯通）：capture 上下文 roleId 写入；缺省/空 = 未声明岗位维度，
+     *  检索 role 过滤视为全岗位适用（存量兼容，不因过滤消失）。写入时排序去重，保证摘要稳定。 */
+    roles?: string[];
     preconditions: string[];
     notApplicable: string[];
     counterexamples: string[];

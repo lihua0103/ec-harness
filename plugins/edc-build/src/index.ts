@@ -1,5 +1,5 @@
-/** EDC 构建插件入口：只接线（inject/apply/注册种子与验证器/注册三工具），不含业务逻辑。
- *  业务逻辑在 src/kernel（编译/对账/经验/基准）与 src/edc（族适配器）。 */
+/** EDC 构建插件入口：只接线（inject/apply/注册种子与验证器/注册工具），不含业务逻辑。
+ *  业务逻辑在 src/kernel（编译/对账/经验/基准/对照/设计编译/沉淀）与 src/edc（族适配器）。 */
 import type { Context } from '@deepseek-ai/cordis';
 import { defineTool, type InferValue, type ToolExecution } from '@deepseek-ai/dsh-tools';
 import type {} from '@deepseek-ai/dsh-skill';
@@ -16,9 +16,48 @@ import { reconcile } from './kernel/reconcile.js';
 import { benchmark } from './kernel/benchmark.js';
 import { droppedRows } from './kernel/ops.js';
 import { edcBuildAdapterFor } from './edc/registry.js';
+import { emitSpreadsheetML, parseSpreadsheetML } from './edc/rave/xls.js';
+import { applyAlsPartialRebind, EDC_ALS_PARTIAL_REBIND_FLAG, edcAlsPartialRebindEnabled, type AlsPartialRebindPatch } from './edc/rave/shared-dictionary.js';
 import { edcBuildSeeds, EDC_BUILD_PLUGIN_ID, EDC_BUILD_SEED_VERSION } from './knowledge-seeds.js';
 import { reviewMethods, reviewConsumerMethods } from './review-methods.js';
 import { edcBuildValidatorSuites } from './knowledge-validators.js';
+import { executeAlsDiffTool } from './kernel/tools/als-diff-tool.js';
+import { executeFromDesignTool, executeAlsNormalizeTool } from './kernel/tools/design-compile-tool.js';
+import { executeKnowledgeCaptureTool, type CaptureKnowledge } from './kernel/knowledge-capture.js';
+import type { CaptureRuntime } from './kernel/learning-case-open.js';
+import { executeAttributeRoundTool } from './kernel/attribution/index.js';
+import { executeAlsEvidenceVerifyTool } from './edc/rave/als-evidence-tool.js';
+import { EDC_BUILD_SKILL_NAME, EDC_BUILD_SKILL_DESCRIPTION, EDC_BUILD_SKILL_CONTENT } from './skill.js';
+
+export { alsDiffRound } from './kernel/als-diff/index.js';
+export { benchmarkWorkbooks, type BenchmarkWorkbooksInput } from './kernel/benchmark-workbooks.js';
+export { normalizeAlsWorkbook, designToSpreadsheetML } from './kernel/design-compile/index.js';
+export { readAlsWorkbook } from './model/als-workbook.js';
+export { readAlsEvidence } from './edc/rave/als-evidence-grid.js';
+export { compareAlsEvidence, verifyAlsEvidenceSpreadsheetMl, validateAlsEvidenceExpectation } from './edc/rave/als-evidence-compare.js';
+export type {
+  AlsEvidenceActual,
+  AlsEvidenceDifference,
+  AlsEvidenceDictionaryActual,
+  AlsEvidenceDictionaryEntryActual,
+  AlsEvidenceDictionaryEntryExpectation,
+  AlsEvidenceDictionaryExpectation,
+  AlsEvidenceDraftActual,
+  AlsEvidenceDraftExpectation,
+  AlsEvidenceExpectation,
+  AlsEvidenceFieldActual,
+  AlsEvidenceFieldExpectation,
+  AlsEvidenceFormActual,
+  AlsEvidenceFormExpectation,
+  AlsEvidenceGridActual,
+  AlsEvidenceGridExpectation,
+  AlsEvidenceMatrixActual,
+  AlsEvidenceMatrixExpectation,
+  AlsEvidenceMode,
+  AlsEvidenceReport,
+  AlsEvidenceSheetReport,
+  AlsEvidenceSource,
+} from './edc/rave/als-evidence-types.js';
 
 export const name = 'ec-clinical-edc-build';
 export const inject = ['tools', 'skills', 'userQuestions', 'clinicalKnowledge'];
@@ -63,6 +102,42 @@ function parseJsonObjectParam(value: string | undefined, invalidCode: string): R
   return result;
 }
 
+/** 读取属性；抛错（如 cordis 根上下文未 inject）时返回 undefined。 */
+function safeGet(source: unknown, key: string): unknown {
+  try {
+    if (source === null || (typeof source !== 'object' && typeof source !== 'function')) return undefined;
+    return (source as Record<string, unknown>)[key];
+  } catch {
+    return undefined;
+  }
+}
+
+/** 从本次 Run 的知识工作进程读取器取运行上下文：只保留字符串字段与 learningCaseOpen 函数。 */
+function captureRuntimeOf(ctx: Context): CaptureRuntime {
+  let reader: unknown;
+  try {
+    reader = ctx.get?.('clinicalWorkerKnowledge');
+  } catch {
+    reader = undefined;
+  }
+  const text = (key: 'runId' | 'roleId' | 'roleVersion'): string | undefined => {
+    const value = safeGet(reader, key);
+    return typeof value === 'string' && value.trim() ? value : undefined;
+  };
+  const opener = safeGet(reader, 'learningCaseOpen');
+  const runId = text('runId');
+  const roleId = text('roleId');
+  const roleVersion = text('roleVersion');
+  return {
+    ...(runId !== undefined ? { runId } : {}),
+    ...(roleId !== undefined ? { roleId } : {}),
+    ...(roleVersion !== undefined ? { roleVersion } : {}),
+    ...(typeof opener === 'function'
+      ? { learningCaseOpen: opener.bind(reader) as (request: unknown, input: unknown) => unknown }
+      : {}),
+  };
+}
+
 /** Platform knowledge is installed independently; EDC Build does not own/close its service. */
 export function apply(ctx: Context): void {
   const knowledge = ctx.clinicalKnowledge;
@@ -94,6 +169,14 @@ export function apply(ctx: Context): void {
         ? error.message : 'KNOWLEDGE_IMPORT_UNAVAILABLE' };
     }
   }
+  // 智能体说明（EDC 构建师）：文本常量在 src/skill.ts；假 ctx 测试未提供 skills 时跳过注册。
+  ctx.skills?.register({
+    name: EDC_BUILD_SKILL_NAME,
+    description: EDC_BUILD_SKILL_DESCRIPTION,
+    content: EDC_BUILD_SKILL_CONTENT,
+    source: 'bundled',
+    invocation: { modelInvocable: true, userInvocable: true },
+  });
   // 种子导入状态随每个工具结果回传（含失败原因），不再静默丢弃。
   const knowledgeState = async (task: 'compile' | 'reconcile' | 'benchmark', family: string) => ({
     seeds: seedState,
@@ -131,6 +214,24 @@ export function apply(ctx: Context): void {
     }
   };
   const string_type = { type: 'string' as const };
+  ctx.tools.register(
+    defineTool({
+      name: 'edc_build_als_evidence_verify',
+      description:
+        '只读证据核对：真实 ALS 字节（Rave SpreadsheetML base64）↔ 用户提供的外部独立期望 JSON。'
+        + '逐表输出 OID/五项计数与一致率、差异（超限截断并附总数）与未核项、实际与期望摘要；'
+        + '外部期望来源未核，formalAcceptance=false，不得据此激活或作为正式验收；存在差异不报对账成功。不改任何文件。',
+      parameters: {
+        alsBase64: { ...string_type, required: true as const, description: '真实 ALS 字节的 base64 内容（SpreadsheetML）。' },
+        expectationJson: { ...string_type, required: true as const, description: '用户提供的外部独立期望 JSON（不得由同一 ALS 字节自证；上限 2MiB）。' },
+      },
+      output,
+      async execute(args, exec) {
+        exec.signal.throwIfAborted();
+        return run(() => executeAlsEvidenceVerifyTool(args, exec.signal));
+      },
+    }),
+  );
   ctx.tools.register(
     defineTool({
       name: 'edc_build_compile',
@@ -340,4 +441,194 @@ export function apply(ctx: Context): void {
       },
     }),
   );
+  ctx.tools.register(
+    defineTool({
+      name: 'edc_build_als_diff',
+      description:
+        'AI 库设计对照人工 ALS：baseline（人工基线）与 generated（AI 生成）各可为 base64 字符串或工作目录内真实文件路径'
+        + '（路径解析后必须位于进程工作目录或其子目录内）；逐层比对并落盘差异集 manifest、逐条差异 NDJSON、'
+        + '归因模板与完整对照差异 Excel，返回 12 项指标与产物路径。',
+      parameters: {
+        roundId: { ...string_type, required: true as const, description: '轮次 ID（如 R1）。' },
+        runId: { ...string_type, description: '本轮 Run ID；缺省取本次 Run 的真实 runId。' },
+        baseline: { ...string_type, required: true as const, description: '人工基线 ALS：base64 字符串，或工作目录内真实文件路径。' },
+        generated: { ...string_type, required: true as const, description: 'AI 生成的库设计 ALS：base64 字符串，或工作目录内真实文件路径。' },
+        outDir: { ...string_type, required: true as const, description: '产物输出目录（不存在则创建）。' },
+      },
+      output,
+      async execute(args, exec) {
+        exec.signal.throwIfAborted();
+        return run(() => executeAlsDiffTool(args, captureRuntimeOf(ctx).runId));
+      },
+    }),
+  );
+  ctx.tools.register(
+    defineTool({
+      name: 'edc_build_from_design',
+      description:
+        '设计 JSON（project/edcFamily/folders/forms/fields/dictionaries）→ Rave SpreadsheetML 草稿（base64 + sha256 + draftName + 摘要与告警）。'
+        + 'outDir 可选：给出时落盘到 outDir/edc-build/<draftName>.xml 并在返回中带 filePath。生成物需业务审核。',
+      parameters: {
+        design: {
+          type: 'object',
+          additionalProperties: true as const,
+          required: true as const,
+          description: '设计 JSON 对象（形状见 src/kernel/design-compile/types.ts 的 DesignInput）。',
+        },
+        outDir: { ...string_type, description: '可选输出目录；给定时草稿写入 outDir/edc-build/<draftName>.xml。' },
+      },
+      output,
+      async execute(args, exec) {
+        exec.signal.throwIfAborted();
+        return run(() => executeFromDesignTool(args));
+      },
+    }),
+  );
+  ctx.tools.register(
+    defineTool({
+      name: 'edc_build_als_normalize',
+      description:
+        '任意格式 ALS 工作簿（SpreadsheetML 或 Rave 导出 xlsx；base64 字符串或工作目录内真实文件路径）→ 规范化为 Rave SpreadsheetML 草稿'
+        + '（base64 + sha256 + draftName + 摘要与告警）。outDir 可选：给出时落盘到 outDir/edc-build/<draftName>.xml 并返回 filePath。',
+      parameters: {
+        workbook: { ...string_type, required: true as const, description: '待规范化 ALS：base64 字符串，或工作目录内真实文件路径。' },
+        outDir: { ...string_type, description: '可选输出目录；给定时草稿写入 outDir/edc-build/<draftName>.xml。' },
+      },
+      output,
+      async execute(args, exec) {
+        exec.signal.throwIfAborted();
+        return run(() => executeAlsNormalizeTool(args));
+      },
+    }),
+  );
+  ctx.tools.register(
+    defineTool({
+      name: 'edc_build_attribute_round',
+      description:
+        '对一轮 ALS 对照差异逐条归因（三分账）：读取 round-<roundId>-attribution.template.json / diff.json / items.ndjson，'
+        + '每条按 id 归入 t1/t2/t3/templateDrift/pluginDefect/unclassified；id 必须覆盖模板全部条目且不重复，'
+        + '非 unclassified 的 reason 去空白不少于 10 字符。写出 round-<roundId>-attribution.json；'
+        + 't2 条目数大于 0 时另生成只含 T2 的子差异集（round-<roundId>-diff.t2.json 与 round-<roundId>-items.t2.ndjson）'
+        + '并用沉淀合同校验逻辑自检。',
+      parameters: {
+        roundId: { ...string_type, required: true as const, description: '轮次 ID（与对照产出的 roundId 一致，如 R1）。' },
+        runId: { ...string_type, description: '本轮 Run ID；缺省取本次 Run 的真实 runId。' },
+        directory: { ...string_type, required: true as const, description: '工作目录路径；对照产物必须落在该目录内。' },
+        attribution: {
+          type: 'array',
+          required: true as const,
+          items: {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              id: { type: 'string' },
+              class: { type: 'string', enum: ['t1', 't2', 't3', 'templateDrift', 'pluginDefect', 'unclassified'] },
+              reason: { type: 'string' },
+            },
+          },
+          description: '逐条归因：每项 {id, class, reason}；id 必须恰好覆盖模板条目一次。',
+        },
+      },
+      output,
+      async execute(args, exec) {
+        exec.signal.throwIfAborted();
+        return run(() => executeAttributeRoundTool(args, captureRuntimeOf(ctx).runId));
+      },
+    }),
+  );
+  ctx.tools.register(
+    defineTool({
+      name: 'edc_build_als_dictionary_rebind',
+      description:
+        'ALS 共享字典「新建 + 部分引用重绑」：只为变更字段新建字典条目并重绑其引用，禁止改写/删除共享旧条目；'
+        + '未变更字段绑定、引用计数与旧条目摘要保持不变（报告附证据）。alsBase64 为 Rave SpreadsheetML；'
+        + 'patchJson 为 {changedFields:[FieldOID], newEntries:[{entryId,values:[CodedData]}], rebind:{FieldOID→新entryId}}。'
+        + '开关 EDC_ALS_PARTIAL_REBIND_V1 默认关：关闭时 fail-closed 拒绝，不改任何文件。生成物需业务审核。',
+      parameters: {
+        alsBase64: { ...string_type, required: true as const, description: '当前 ALS 的 base64 内容（SpreadsheetML）。' },
+        patchJson: { ...string_type, required: true as const, description: '部分重绑补丁 JSON（changedFields/newEntries/rebind）。' },
+      },
+      output,
+      async execute(args, exec) {
+        exec.signal.throwIfAborted();
+        return run(() => {
+          if (!edcAlsPartialRebindEnabled()) {
+            return {
+              ok: false,
+              code: 'EDC_ALS_PARTIAL_REBIND_DISABLED',
+              detail: `开关 ${EDC_ALS_PARTIAL_REBIND_FLAG} 未开启：不执行共享字典重绑；旧构建/对账路径不受影响。`,
+            };
+          }
+          const alsBuffer = decodeInput(args.alsBase64, 'ALS_INPUT_TOO_LARGE');
+          let patch: AlsPartialRebindPatch;
+          try {
+            patch = JSON.parse(args.patchJson) as AlsPartialRebindPatch;
+          } catch {
+            throw new EdcBuildError('ALS_REBIND_PATCH_INVALID', 'patchJson 不是合法 JSON');
+          }
+          const sheets = parseSpreadsheetML(alsBuffer);
+          const { sheets: nextSheets, report } = applyAlsPartialRebind({ sheets, patch });
+          const emitted = emitSpreadsheetML(nextSheets);
+          return {
+            ok: true,
+            alsBase64: emitted.toString('base64'),
+            sha256: createHash('sha256').update(emitted).digest('hex'),
+            report,
+            notice: '共享字典部分重绑产物：共享旧条目与未变更字段保持原样（摘要/引用计数见 report）；进入目标 EDC 前需业务审核。',
+          };
+        });
+      },
+    }),
+  );
+  if (!consumer) {
+    ctx.tools.register(
+      defineTool({
+        name: 'edc_build_knowledge_capture',
+        description:
+          '把 edc-build 对照差异中逐条确认为可迁移经验（T2）的条目沉淀为 CANDIDATE 知识（不激活）。'
+          + '必带 directory+diffManifestPath 指向本轮 edc_build_als_diff 产出的 edc-build-round-diff 差异集 manifest；'
+          + '基线必须是平台已登记的 edc-build 模板，差异为 0、非全 T2 归因、逐条证据不符或角色推理校验未通过（如照抄参考原文）一律拒绝。'
+          + '抽象只接受安全六字段（applicability/method/validationStrategy/limitations/syntheticCases/version）与 title/topics；写入止于 CANDIDATE。',
+        parameters: {
+          sourceCaseId: { ...string_type, description: '来源学习个案 ID（必须处于 PENDING）；不给时由本工具按差异清单的来源运行新开一个个案再沉淀。' },
+          projectId: { ...string_type, required: true as const, description: '平台项目 UUID（不是项目名/代号）。' },
+          directory: { ...string_type, required: true as const, description: '工作目录路径；差异集 manifest 必须落在此目录内。' },
+          diffManifestPath: { ...string_type, required: true as const, description: '本轮差异集 manifest 路径（相对 directory）：edc_build_als_diff 产出的 round-<roundId>-diff.json。' },
+          schemaVersion: { type: 'number', required: true as const, enum: [1], description: '固定 1：安全抽象捕获合同版本。' },
+          idempotencyKey: { ...string_type, required: true as const, description: 'UUIDv4 幂等键；同键重复提交幂等返回。' },
+          applicability: { type: 'array', items: { type: 'string' }, required: true as const, description: '适用前提 1–16 条（每条≤512 字符），只写通用判据。' },
+          method: { ...string_type, required: true as const, description: '方法正文（去项目化的通用判据，≤4096 字符）。' },
+          validationStrategy: { ...string_type, required: true as const, description: '可由已安装验证器复现的窄声明（≤512 字符）。' },
+          limitations: { type: 'array', items: { type: 'string' }, required: true as const, description: '不适用边界 1–16 条（每条≤512 字符）。' },
+          syntheticCases: {
+            type: 'array',
+            required: true as const,
+            description: '至少一个合成案例 {input,expected}（≤16 个）；只用合成字面量，不含真实数据。',
+            items: {
+              type: 'object',
+              additionalProperties: false,
+              properties: { input: { type: 'string' }, expected: { type: 'string' } },
+            },
+          },
+          version: { ...string_type, required: true as const, description: '语义化版本 x.y.z。' },
+          title: { ...string_type, required: true as const, description: '必填：1–200 字符内容化标题（去项目化）。' },
+          topics: { type: 'array', items: { type: 'string' }, required: true as const, description: '必填 facet topics（非空数组）。' },
+          cardMeta: { type: 'object', additionalProperties: true, description: '可选判定卡元数据（封闭键校验在平台服务层执行）。' },
+          roleId: {
+            ...string_type,
+            description: '可选；缺省取本次 Run 绑定的处理岗位（带入平台安全捕获 context，不进入抽象正文）。',
+          },
+          scenario: {
+            ...string_type,
+            description: '可选：场景标识（带入平台安全捕获 context，不进入抽象正文）。',
+          },
+        },
+        output,
+        async execute(args, exec) {
+          exec.signal.throwIfAborted();
+          return run(() => executeKnowledgeCaptureTool(args, knowledge as unknown as CaptureKnowledge, captureRuntimeOf(ctx)));
+        },
+      }),
+    );
+  }
 }

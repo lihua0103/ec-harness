@@ -69,6 +69,25 @@ export interface LearningCaseRecord {
     createdAt: string;
     updatedAt: string;
 }
+/** 学习信号临床语义（v22）：岗位维度 + 产物引用/摘要 + 来源事件摘要（kind/runId）。
+ *  与结构化纠正的 ClinicalCorrection 段区分：后者含完整受控位置与前后动作。 */
+export interface LearningSignalClinicalSummary {
+    readonly kind: LearningCaseSourceEvent['kind'];
+    readonly runId: string;
+    readonly eventId?: string;
+    readonly contributor?: string;
+    readonly projectionVersion?: string;
+    readonly inputDigest?: string;
+    readonly artifactDigest?: string;
+}
+export interface LearningSignalClinicalSemantics {
+    readonly roleId: string;
+    readonly scenario?: string;
+    readonly roleVersion?: string;
+    readonly artifactRef: string;
+    readonly artifactDigest: string;
+    readonly clinical: LearningSignalClinicalSummary;
+}
 export declare function parseLearningCaseSourceEvent(value: unknown, pluginId?: string): LearningCaseSourceEvent;
 export interface KnowledgeReleaseEntry {
     knowledgeId: string;

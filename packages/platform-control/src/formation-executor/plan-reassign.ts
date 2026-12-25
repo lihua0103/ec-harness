@@ -9,6 +9,13 @@
  */
 import type { OrchestrationPlan, PlanStep } from '@ec-clinical/platform-runtime';
 import type { OrchestrationPlanRecord } from '../orchestration-plan-store.js';
+import {
+  createFrozenRoleContextStrict,
+  hasFrozenRoleContext,
+  isFrozenRoleContextError,
+  parseFrozenPlanStrict,
+  type FrozenOrchestrationPlan,
+} from '../scenarios/frozen-role-runtime.js';
 
 /** 该 Work 没有活动计划。 */
 export const PLAN_NOT_FOUND = 'PLAN_NOT_FOUND';
@@ -131,18 +138,23 @@ const succeedOf = (
   auditSummary: { planId: plan.planId, fromRevision: plan.version, toRevision: plan.version + (changes.length > 0 ? 1 : 0), changes },
 });
 
-/** 计划文档解析：不是合法 JSON 或没有 steps 数组按无文档处理（后续改动一律 STEP_NOT_FOUND）。 */
-const planDocumentOf = (document: string): OrchestrationPlan | undefined => {
+/** 计划文档解析（改派先校原）：无 frozenRoleContext 键的历史文档沿用原宽松合同（合法 JSON 且有
+ *  steps 数组，损坏按无文档 → STEP_NOT_FOUND）；声明该键（含非法 null）必须严格解析，坏件或旧运行时
+ *  缺能力抛 PlatformError，不降级、不吞为 STEP_NOT_FOUND。 */
+const planDocumentOf = (document: string): FrozenOrchestrationPlan | undefined => {
   let parsed: unknown;
   try {
     parsed = JSON.parse(document);
   } catch {
     return undefined;
   }
-  if (typeof parsed !== 'object' || parsed === null || !Array.isArray((parsed as { steps?: unknown }).steps)) {
-    return undefined;
+  if (!hasFrozenRoleContext(parsed)) {
+    if (typeof parsed !== 'object' || parsed === null || !Array.isArray((parsed as { steps?: unknown }).steps)) {
+      return undefined;
+    }
+    return parsed as FrozenOrchestrationPlan;
   }
-  return parsed as OrchestrationPlan;
+  return parseFrozenPlanStrict(parsed);
 };
 
 /** 输入合法性：改动清单为空或有空的 toRoleId 都拒绝。 */
@@ -184,22 +196,31 @@ const effectiveChangesOf = (changes: readonly ReassignChange[], steps: readonly 
   return effective;
 };
 
-/** 新计划文档：原文档的拷贝，只改受影响步骤的 roleId，version 加 1、补 parentVersion。 */
+/** 新计划文档：原文档的拷贝，只改受影响步骤的 roleId，version 加 1、补 parentVersion；
+ *  原计划带 frozenRoleContext 时按真实改派版重新绑定（供材不变、执行清单取新步骤，
+ *  供材混入执行或错配抛 FrozenRoleContextError）。 */
 const newDocumentOf = (
   version: number,
   changes: readonly EffectiveChange[],
-  document: OrchestrationPlan,
-): OrchestrationPlan => {
+  document: FrozenOrchestrationPlan,
+): FrozenOrchestrationPlan => {
+  const { frozenRoleContext: previousContext, ...base } = document;
   const toRoleByStepId = new Map(changes.map((change): [string, string] => [change.stepId, change.toRoleId]));
-  return {
-    ...document,
-    version: version + 1,
-    parentVersion: version,
-    steps: document.steps.map((step) => {
-      const toRoleId = toRoleByStepId.get(step.stepId);
-      return toRoleId === undefined ? step : { ...step, roleId: toRoleId };
-    }),
-  };
+  const steps = document.steps.map((step) => {
+    const toRoleId = toRoleByStepId.get(step.stepId);
+    return toRoleId === undefined ? step : { ...step, roleId: toRoleId };
+  });
+  const nextBase = { ...base, version: version + 1, parentVersion: version, steps };
+  if (previousContext === undefined) return nextBase;
+  const executionRoles = [...new Set(steps.map((step) => step.roleId))];
+  const frozenRoleContext = createFrozenRoleContextStrict({
+    scenarioId: previousContext.scenarioId,
+    scenarioDigest: previousContext.scenarioDigest,
+    supplierRoles: previousContext.supplierRoles,
+    executionRoles,
+    planWithoutContext: nextBase as unknown as Record<string, unknown>,
+  });
+  return { ...nextBase, frozenRoleContext };
 };
 
 /** 改派后的新计划版本行：旧版本行不动，SUPERSEDED 由端口在 CAS 里落。 */
@@ -208,23 +229,20 @@ const newRecordOf = (
   workId: string,
   plan: OrchestrationPlanRecord,
   changes: readonly EffectiveChange[],
-  document: OrchestrationPlan,
-): OrchestrationPlanRecord => {
-  const newPlan = newDocumentOf(plan.version, changes, document);
-  return {
-    workId,
-    planId: plan.planId,
-    version: plan.version + 1,
-    parentVersion: plan.version,
-    scenarioId: plan.scenarioId,
-    triggerObservationRef: null,
-    changeReason: `reassign:${changes.length}`,
-    status: 'ACTIVE',
-    digest: ports.digestOf(newPlan),
-    document: JSON.stringify(newPlan),
-    createdAt: ports.now(),
-  };
-};
+  newPlan: OrchestrationPlan,
+): OrchestrationPlanRecord => ({
+  workId,
+  planId: plan.planId,
+  version: plan.version + 1,
+  parentVersion: plan.version,
+  scenarioId: plan.scenarioId,
+  triggerObservationRef: null,
+  changeReason: `reassign:${changes.length}`,
+  status: 'ACTIVE',
+  digest: ports.digestOf(newPlan),
+  document: JSON.stringify(newPlan),
+  createdAt: ports.now(),
+});
 
 /** 执行一次改派：先按预览规则判定，全部通过才先 CAS 置旧版本、再落新版本；CAS 失败时
  *  尚未写任何新数据。没有生效改派时返回成功但什么都不写。 */
@@ -243,7 +261,14 @@ export function reassignPlan(ports: ReassignPorts, input: ReassignInput): Reassi
   if (changes.length === 0) {
     return succeedOf(plan, [], untouchedSteps, []);
   }
+  let newPlan: OrchestrationPlan;
+  try {
+    newPlan = newDocumentOf(plan.version, changes, document);
+  } catch (error) {
+    if (isFrozenRoleContextError(error)) return failOf(REASSIGN_INPUT_INVALID);
+    throw error;
+  }
   if (!ports.supersedePlan(plan.planId, plan.version)) return failOf(PLAN_REVISION_CONFLICT);
-  ports.saveNewPlan(newRecordOf(ports, input.workId, plan, changes, document));
+  ports.saveNewPlan(newRecordOf(ports, input.workId, plan, changes, newPlan));
   return succeedOf(plan, changes.map((change) => change.stepId), untouchedSteps, changes);
 }

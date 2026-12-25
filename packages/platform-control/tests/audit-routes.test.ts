@@ -12,7 +12,8 @@ import type { Principal } from '../src/policy.js';
 import { PlatformError } from '../src/registry.js';
 import type { AutonomyAuditRow } from '../src/autonomy-audit-store.js';
 import { autonomyAuditCompletenessOf, autonomyAuditRecordOf } from '../src/autonomy/audit-recorder.js';
-import { auditChainHead, auditIntegrityOf } from '../src/autonomy/audit-integrity.js';
+import { auditChainHead } from '../src/autonomy/audit-integrity.js';
+import { readAuditIntegrity } from '../src/autonomy/audit-integrity-checkpoint.js';
 import type { PgConnection } from '../src/pg/pg-connection.js';
 import {
   handleAuditRequest,
@@ -69,7 +70,7 @@ const autonomyRows = (store: PlatformStore, filter: AutonomyAuditFilterQuery & {
   return [...bySequence.values()].sort((left, right) => right.sequence - left.sequence);
 };
 
-/** 端口适配：操作审计用 store.auditList 取全量后过滤分页；完整性用 auditIntegrityOf（锚点未确认）。 */
+/** 端口适配：操作审计用 store.auditList 取全量后过滤分页；完整性用 readAuditIntegrity（锚点未确认）。 */
 const auditDeps = (
   store: PlatformStore,
   db: PgConnection,
@@ -83,7 +84,7 @@ const auditDeps = (
     );
     return { items: rows.slice(query.offset, query.offset + query.limit), total: rows.length };
   },
-  integrity: () => auditIntegrityOf(db, { anchorConfirmed: false }),
+  integrity: () => readAuditIntegrity(db, { anchorConfirmed: false, now: () => '2026-12-10T00:00:00.000Z' }),
   autonomyQuery: (query) => {
     const rows = autonomyRows(store, query);
     return { items: rows.slice(query.offset, query.offset + query.limit), total: rows.length };
@@ -183,6 +184,9 @@ test('审计链完整性：连续链 headDigest 与 auditChainHead 口径一致�
     headDigest: GENESIS,
     firstBrokenSequence: null,
     anchorConfirmed: false,
+    verifiedThroughSequence: 0,
+    asOf: '2026-12-10T00:00:00.000Z',
+    pending: false,
   });
 
   auditEntry('PROJECT_CREATED', 'project-1')(store);
@@ -195,6 +199,9 @@ test('审计链完整性：连续链 headDigest 与 auditChainHead 口径一致�
     headDigest: string;
     firstBrokenSequence: number | null;
     anchorConfirmed: boolean;
+    verifiedThroughSequence: number;
+    asOf: string | null;
+    pending: boolean;
   };
   const ascending = store.auditList(0, 100).items.slice().reverse();
   assert.equal(body.entries, 3);
@@ -202,6 +209,40 @@ test('审计链完整性：连续链 headDigest 与 auditChainHead 口径一致�
   assert.equal(body.continuous, true);
   assert.equal(body.firstBrokenSequence, null);
   assert.equal(body.anchorConfirmed, false);
+  assert.equal(body.verifiedThroughSequence, 3);
+  assert.equal(body.asOf, '2026-12-10T00:00:00.000Z');
+  assert.equal(body.pending, false);
+});
+
+test('审计链完整性：pending=true 时 continuous 按 fail-closed 置 false，进度字段原样带出', async () => {
+  const deps: AuditRouteDeps = {
+    authorize: () => undefined,
+    auditList: () => ({ items: [], total: 0 }),
+    integrity: () => ({
+      count: 2,
+      headDigest: GENESIS,
+      chainConsistent: true,
+      breaks: [],
+      gaps: [],
+      anchor: 'UNCONFIRMED',
+      verifiedThroughSequence: 2,
+      asOf: '2026-12-10T00:00:00.000Z',
+      pending: true,
+    }),
+    autonomyQuery: () => ({ items: [], total: 0 }),
+    completeness: () => ({ total: 0, complete: 0, ratio: 0, corrupted: 0 }),
+  };
+  const result = await call(deps, '/api/audit/integrity');
+  assert.deepEqual(result.body, {
+    continuous: false,
+    entries: 2,
+    headDigest: GENESIS,
+    firstBrokenSequence: null,
+    anchorConfirmed: false,
+    verifiedThroughSequence: 2,
+    asOf: '2026-12-10T00:00:00.000Z',
+    pending: true,
+  });
 });
 
 test('自治审计检索：按 type 命中、逗号多类型、traceId 与时间区间过滤，且只读本租户', async (t) => {
@@ -263,7 +304,8 @@ test('自治审计检索：按 type 命中、逗号多类型、traceId 与时间
 test('四要素齐全率：ratio 在 0–1，缺依据计入不齐全，零事件时 ratio 为 null', async (t) => {
   const { store, deps } = fixture(t);
 
-  const empty = await call(deps, '/api/audit/completeness');
+  // C-13：齐全率按主体租户下推统计；行落在 tenant-a，读取用同租户主体。
+  const empty = await call(deps, '/api/audit/completeness', tenantOperator);
   assert.deepEqual(empty.body, { total: 0, complete: 0, ratio: null, corrupted: 0 });
 
   store.autonomyAuditAppend(autonomyAuditRecordOf(event()));
@@ -274,7 +316,7 @@ test('四要素齐全率：ratio 在 0–1，缺依据计入不齐全，零事�
     at: '2026-12-11T00:00:00.000Z',
   })));
 
-  const body = (await call(deps, '/api/audit/completeness')).body as {
+  const body = (await call(deps, '/api/audit/completeness', tenantOperator)).body as {
     total: number;
     complete: number;
     ratio: number | null;
@@ -287,7 +329,7 @@ test('四要素齐全率：ratio 在 0–1，缺依据计入不齐全，零事�
   assert.equal(typeof body.ratio, 'number');
   assert.ok(body.ratio !== null && body.ratio >= 0 && body.ratio <= 1);
 
-  const onlyRelease = await call(deps, '/api/audit/completeness?type=AUTO_RELEASE');
+  const onlyRelease = await call(deps, '/api/audit/completeness?type=AUTO_RELEASE', tenantOperator);
   assert.deepEqual(onlyRelease.body, { total: 1, complete: 1, ratio: 1, corrupted: 0 });
 });
 
@@ -300,7 +342,7 @@ test('分页：limit 缺省 50、超出按 200、offset 缺省 0；非法分页�
       seen.push(query);
       return { items: [], total: 0 };
     },
-    integrity: () => ({ count: 0, headDigest: GENESIS, chainConsistent: true, breaks: [], anchor: 'UNCONFIRMED' }),
+    integrity: () => ({ count: 0, headDigest: GENESIS, chainConsistent: true, breaks: [], gaps: [], anchor: 'UNCONFIRMED' }),
     autonomyQuery: (query) => {
       seenAutonomy.push({ limit: query.limit, offset: query.offset, tenantId: query.tenantId });
       return { items: [], total: 0 };

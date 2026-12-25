@@ -53,21 +53,32 @@ function ensureSchema(db: PgConnection): void {
   ensured.add(db);
 }
 
-/** 按五段唯一键取已登记结果；无记录返回 null。只读。 */
+/** 幂等记录保留窗口（C-11）：键只需覆盖客户端重试窗口，到期即失效并被清理，表不再无界增长。 */
+const IDEMPOTENCY_TTL_MS = 24 * 60 * 60 * 1000;
+/** 过期清理节流：登记写入时顺带清理，同进程至少间隔该值才再扫一次（避免每次登记都全表删）。 */
+const IDEMPOTENCY_PURGE_INTERVAL_MS = 60 * 60 * 1000;
+let lastPurgeAtMs = 0;
+
+/** 按五段唯一键取已登记结果；无记录返回 null。已过期（含超过 TTL 的存量 NULL 行）一律忽略。
+ *  只读。 */
 export function findIdempotent(db: PgConnection, scope: IdempotencyScope): IdempotentRecord | null {
   ensureSchema(db);
+  const now = new Date().toISOString();
   const row = db
     .prepare(
       `SELECT request_digest, result_ref FROM idempotency_records
-        WHERE tenant=? AND subject=? AND action=? AND resource=? AND idempotency_key=?`,
+        WHERE tenant=? AND subject=? AND action=? AND resource=? AND idempotency_key=?
+          AND ((expires_at IS NOT NULL AND expires_at > ?) OR (expires_at IS NULL AND created_at > ?))`,
     )
-    .get(scope.tenant, scope.subject, scope.action, scope.resource, scope.idempotencyKey) as
+    .get(scope.tenant, scope.subject, scope.action, scope.resource, scope.idempotencyKey, now, now) as
     | { request_digest: string; result_ref: string }
     | undefined;
   return row ? { requestDigest: String(row.request_digest), resultRef: String(row.result_ref) } : null;
 }
 
-/** 登记一次已提交结果；同键已存在时保留先落的那一行（并发下第二个事务撞到唯一键不覆盖）。 */
+/** 登记一次已提交结果；同键已存在时保留先落的那一行（并发下第二个事务撞到唯一键不覆盖）。
+ *  写入按策略带 expires_at（created_at+TTL），并按节流间隔顺带清理已过期行（清理失败原样
+ *  上抛，不静默吞掉——登记与清理同在调用方事务内，失败即命令失败）。 */
 export function recordIdempotent(
   db: PgConnection,
   scope: IdempotencyScope,
@@ -75,6 +86,15 @@ export function recordIdempotent(
   resultRef: string,
 ): void {
   ensureSchema(db);
+  const nowMs = Date.now();
+  if (nowMs - lastPurgeAtMs >= IDEMPOTENCY_PURGE_INTERVAL_MS) {
+    lastPurgeAtMs = nowMs;
+    // 存量行的 expires_at 为 NULL：按 created_at+TTL 等效过期，一并在窗口外清掉（C-11 收口）。
+    db.prepare(
+      `DELETE FROM idempotency_records
+        WHERE (expires_at IS NOT NULL AND expires_at <= ?) OR (expires_at IS NULL AND created_at <= ?)`,
+    ).run(new Date(nowMs).toISOString(), new Date(nowMs - IDEMPOTENCY_TTL_MS).toISOString());
+  }
   db.prepare(
     `INSERT INTO idempotency_records(tenant,subject,action,resource,idempotency_key,request_digest,result_ref,created_at,expires_at)
      VALUES(?,?,?,?,?,?,?,?,?)
@@ -87,7 +107,7 @@ export function recordIdempotent(
     scope.idempotencyKey,
     requestDigest,
     resultRef,
-    new Date().toISOString(),
-    null,
+    new Date(nowMs).toISOString(),
+    new Date(nowMs + IDEMPOTENCY_TTL_MS).toISOString(),
   );
 }

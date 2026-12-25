@@ -8,7 +8,7 @@ import { parseOrchestrationPlan, type OrchestrationPlan } from '@ec-clinical/pla
 import { PlatformError } from '../registry.js';
 import type { Principal } from '../policy.js';
 import type { RunRecord } from '../store.js';
-import type { FormationSnapshot } from '../formation-store.js';
+import type { FormationSnapshot, FormationStepState } from '../formation-store.js';
 import type { OrchestrationPlanRecord } from '../orchestration-plan-store.js';
 import { planCanonicalJson, planDigestOf } from '../orchestration-plan-digest.js';
 import { formationForScenario, assertRoleBounds } from '../scenarios/formations.js';
@@ -26,6 +26,7 @@ import { contextBudgetFor, segment, type ContextBudgetConfig } from '../orchestr
 import { pinSegmentSource, type SegmentSourceRef } from '../orchestration/context-source.js';
 import { depthLimitViolation } from '../orchestration/plan-depth.js';
 import { mergeBudgetExtension, type BudgetExtensionField } from '../autonomy/budget-extension.js';
+import { RETRYABLE_STEP_STATES } from './formation-executor.js';
 import { evaluatePlan } from '../orchestration/plan-evaluation.js';
 import { validatePlan } from '../orchestration/plan-validator.js';
 import {
@@ -144,6 +145,22 @@ export interface FormationServiceDeps extends FormationPortsDeps {
   /** IDN-03：把仍处 QUEUED 的 Run 取消为 CANCELLED（revision 护栏 + run_events 留痕）；
    *  未注入时跳过取消，只置步骤 CANCELLED。 */
   runStateCancel?(runId: string, actorId: string): boolean;
+  /** C-38：把仍非终态的步骤 Run 走完整取消流程（QUEUED 之外的 STARTING/RUNNING 等）；
+   *  返回是否取消成功；未注入时预算降级只清槽 + 取消 QUEUED，派发中的如实审计后保持现状。 */
+  runCancel?(runId: string, actorId: string): Promise<boolean>;
+  /** A01-W2 r3（CR05/06/07）：预算停单同步事务（同库同连接，接线方注入 store.transaction）。
+   *  注入时步骤落库、QUEUED 同步取消及其审计、预算停单审计在同一事务内，任一失败整体回滚、
+   *  下一拍按同语义重试；action 必须纯同步（绝不跨 await）。未注入时按直写路径兼容
+   *  （内存端口与测试夹具），落库校验失败仍抛错回滚语义一致。 */
+  budgetTransaction?<T>(action: () => T): T;
+  /** W1c（QA01）：启动批外层同步事务（同库同连接，接线方注入 store.transaction）。
+   *  注入时 launch 在事务内执行：对本批以仅覆盖 createStepRun 的端口跑同步 launchReadySteps
+   * （建 Run、认领、落补丁与尝试行），executor 认领失败抛错即整批回滚、下一拍重试，不留孤儿；
+   * 派发（dispatchStepRuns）只在提交后。未注入时保持原直写行为。 */
+  launchTransaction?(
+    formationId: string,
+    launch: (createStepRun: FormationPortsDeps['createStepRun']) => string[],
+  ): string[];
   /** 队形执行开关（部署配置 formation.enabled）；关闭时所有入口零操作。 */
   enabled(): boolean;
 }
@@ -245,10 +262,70 @@ export function planRevisionDecision(
   return { shouldRevise: state !== 'PENDING' && !alreadyRecorded, marker, nextVersion };
 }
 
+/** 预算停单步骤可写性（DEV-03，对照 C-38/C-39）：只允许两类现值落 SKIPPED——可再尝试状态
+ *  （PENDING/FAILED，C-39 同集合），或仍持有认领的在跑状态（RUNNING/UNKNOWN 且带 activeRunId，
+ *  按 C-38 清槽并取消其 Run）。终态（DONE/SKIPPED/DEGRADED/CANCELLED）与无主的在跑状态一律
+ *  不得覆写。纯函数，便于测试。 */
+export const budgetStopWritable = (
+  state: FormationStepState | undefined,
+  activeRunId?: string,
+): boolean => {
+  if (state === undefined) return false;
+  if (RETRYABLE_STEP_STATES.includes(state)) return true;
+  return (state === 'RUNNING' || state === 'UNKNOWN') && activeRunId !== undefined;
+};
+
+/** 预算停单的落库状态与降级去向（R12 死锁修复）：停止清单命中可降级供稿——contribution 层
+ *  （stop.substitute 有值）或 consult/self-repair 层命中场景 degradable 表里的供稿步骤——时落
+ *  DEGRADED，degradedTo 记补位角色；整合门禁（canIntegrate/integrationInputs）只认 DONE/DEGRADED
+ *  的供稿，落 SKIPPED 会让 integrate 永远 PENDING、队形永不终态。非供稿层保持 SKIPPED。
+ *  纯函数，便于测试。 */
+export const budgetStopResolution = (
+  stop: { readonly stepId: string; readonly substitute?: string },
+  degradable: Readonly<Record<string, string>>,
+): { state: 'DEGRADED' | 'SKIPPED'; degradedTo?: string } => {
+  const degradedTo = stop.substitute ?? degradable[stop.stepId];
+  if (degradedTo === undefined) return { state: 'SKIPPED' };
+  return { state: 'DEGRADED', degradedTo };
+};
+
 /** 用途：装配队形服务；全部落库与建 Run 都经 deps，模块自身不接触存储。
  *  参数：deps 为服务依赖。
  *  返回：start / get / pump / onRunTerminal 四个入口。 */
 export const createFormationService = (deps: FormationServiceDeps): FormationControlService => {
+  /** A01-W2：泵周期三类审计（预算停单/计划评估/上下文分段）的已记语义签名，按 formationId 分键；
+   *  null 表示该类事件本拍不存在（签名清空，事件同态重现时按首次重记，不被旧签名误吞）。
+   *  实例内存态：重启即空，下一拍按首次重记；每拍泵先按活动清单剪键，内存有界于活动队形数。
+   *  签名用真实结构规范化：预算含原因/限值/真实 token 与步骤计量/角色计量/停止清单/逐步骤
+   *  状态表（只排除纯墙钟流逝），评估含状态与理由，分段含来源与每段完整区间内容。 */
+  const pumpAuditMemo = new Map<string, { budget: string | null; evaluation: string | null; segment: string | null }>();
+  /** 用途：泵周期审计条件写：签名与已记一致且非强制时跳过（队形无变化的空拍不再逐拍写审计）；
+   *  signature=null 时只清该类签名不写审计；写失败原样上抛且不更新签名（budgetTransaction
+   *  注入时步骤落库与审计同事务回滚，下一拍按同语义重试），写成功才更新缓存。
+   *  参数：formationId 队形号；category 三类签名之一；signature 本次语义签名（null=事件不存在）；
+   *  force 是否强制写；write 实际写审计的回调。
+   *  返回：是否实际写了审计。 */
+  const auditOncePerSemantics = (
+    formationId: string,
+    category: 'budget' | 'evaluation' | 'segment',
+    signature: string | null,
+    force: boolean,
+    write: () => void,
+  ): boolean => {
+    const memo = pumpAuditMemo.get(formationId) ?? { budget: null, evaluation: null, segment: null };
+    if (signature === null) {
+      if (memo[category] !== null) {
+        memo[category] = null;
+        pumpAuditMemo.set(formationId, memo);
+      }
+      return false;
+    }
+    if (!force && memo[category] === signature) return false;
+    write();
+    memo[category] = signature;
+    pumpAuditMemo.set(formationId, memo);
+    return true;
+  };
   /** IDN-03：发起人撤权的停编排例程（对单个队形，一次且幂等）：PENDING 步骤置 CANCELLED；
    *  已认领但 Run 仍未派发（QUEUED）的步骤，取消 Run、清空 active_run_id 并把步骤置 CANCELLED；
    *  已派发（STARTING/RUNNING）与 UNKNOWN 的步骤做完当前步不动。全部步骤处置完把队形头行
@@ -418,7 +495,10 @@ export const createFormationService = (deps: FormationServiceDeps): FormationCon
       });
     }
     // 计划按 (planId, version) 不可变入库：已存在就复用，否则以本次摘要与规范文档落一版。
-    if (deps.orchestrationPlanGet(plan.planId, plan.version) === undefined) {
+    // C-42：命中复用前核对 workId/场景/摘要——跨 Work 撞键或同键改稿一律拒绝（fail-closed），
+    // 绝不把别的 Work 的计划行拿来当本次的执行依据。
+    const existingPlan = deps.orchestrationPlanGet(plan.planId, plan.version);
+    if (existingPlan === undefined) {
       deps.orchestrationPlanInsert({
         workId,
         planId: plan.planId,
@@ -432,6 +512,15 @@ export const createFormationService = (deps: FormationServiceDeps): FormationCon
         document: planCanonicalJson(plan),
         createdAt: deps.now(),
       });
+    } else if (
+      existingPlan.workId !== workId
+      || existingPlan.scenarioId !== scenarioId
+      || existingPlan.digest !== planDigestOf(plan)
+    ) {
+      throw new PlatformError(
+        'ORCHESTRATION_PLAN_INVALID',
+        `计划 ${plan.planId}@${String(plan.version)} 已存在且归属/摘要与本次启动不一致（workId=${workId}, scenarioId=${scenarioId}）`,
+      );
     }
     const ports = createFormationPorts(deps, { plan, initiator: principal });
     startFormation(ports, {
@@ -498,6 +587,12 @@ export const createFormationService = (deps: FormationServiceDeps): FormationCon
   const pump = async (principal: Principal): Promise<FormationPumpResult> => {
     if (!deps.enabled()) return { formations: 0, launched: 0, deferred: 0, dispatched: 0, failed: 0 };
     const snapshots = deps.formationListActive();
+    // A01-W2：按活动清单剪除不在泵范围的签名键，签名内存有界于本实例活动队形数（审计历史不删）。
+    const activeFormationIds = new Set(snapshots.map((snapshot) => snapshot.formation.formationId));
+    // A01-W2：签名随队形离开活动清单一并剪除（审计历史不删，内存有界）。
+    for (const key of [...pumpAuditMemo.keys()]) {
+      if (!activeFormationIds.has(key)) pumpAuditMemo.delete(key);
+    }
     let launched = 0;
     let deferred = 0;
     let dispatched = 0;
@@ -527,6 +622,8 @@ export const createFormationService = (deps: FormationServiceDeps): FormationCon
           ...createFormationPorts(deps, { initiator: initiatorOf(snapshot), principal }),
           // IDN-03：撤权派发失败时归还步骤认领槽（端口可选，未注入则只计失败）。
           ...(deps.formationStepRelease === undefined ? {} : { formationStepRelease: deps.formationStepRelease }),
+          // K13：协作修订计划复核物化门（可选）；无计划时 undefined，保持非计划队形兼容。
+          ...(deps.reviewReadyOf === undefined ? {} : { reviewReadyOf: deps.reviewReadyOf }),
         };
         /** ORC-11：本次泵为待派发步骤算出的强制分段，随步骤 Run 输入冻结。 */
         let contextSegmentsByStep: Record<string, readonly unknown[]> | undefined;
@@ -574,48 +671,186 @@ export const createFormationService = (deps: FormationServiceDeps): FormationCon
             );
             const input = { formation, planBudget, used, baseline, multiplierCap };
             const overStepCap = roleStepFacts.overStepCap;
+            // A01-W2：预算耗尽事件本拍不存在即清预算签名（事件同态重现按首次重记）。
+            if (!(budgetExhausted(input) || overStepCap)) {
+              auditOncePerSemantics(formationId, 'budget', null, false, () => {});
+            }
             if (budgetExhausted(input) || overStepCap) {
               const outcome = planBudgetDegradation(input);
-              // 停止清单里的步骤落 SKIPPED（既有终态）：下游依赖不再满足，本次泵也不会再认领它们；
-              // 只停内核列出的步骤，确定性校验、来源清单与独立复核不在其中。
+              // 停止清单里的步骤按 R12 语义落终态：可降级供稿落 DEGRADED（degradedTo 记补位角色，
+              // 整合门禁据此放行，队形可推进到 integrate/review），其余（会诊、非供稿自修）落
+              // SKIPPED；只停内核列出的步骤，确定性校验、来源清单与独立复核不在其中。
+              // C-38：落终态同时清 activeRunId（释放认领槽，槽位由步骤行表达），并取消该步
+              // 仍处 QUEUED 的步骤 Run（runStateCancel，与 IDN-03 同口径）；已派发的走注入的
+              // runCancel 完整取消流程，未注入时如实审计后保持现状，绝不留下占槽又无主的 Run。
+              // A01-W2 r4（CR05-07/CR08-10）：停止清单落终态 + QUEUED 同步取消及其审计 + 预算审计
+              // 由唯一 persist 回调一次执行（纯同步，绝不跨 await）；事务端口注入时同事务（任一
+              // 失败整体回滚、下一拍按同语义重试），未注入时直写（内存端口/夹具兼容）。
+              // 步骤落库逐条校验返回值，写不进即抛错（不把失败当真实停单）。
               const at = deps.now();
-              for (const stop of outcome.plan.stopOrder) {
-                ports.formationStepUpdate(formationId, stop.stepId, { state: 'SKIPPED', updatedAt: at });
-              }
-              deps.audit(principal.actorId, 'FORMATION_BUDGET_EXHAUSTED', formationId, {
-                formationId,
-                reason: overStepCap && budgetExhaustionReason(input) === 'NONE'
-                  ? 'STEP_ROLE_CAP'
-                  : budgetExhaustionReason(input),
-                usedSteps: used.steps,
-                maxSteps: planBudget.maxSteps,
-                usedTokens: used.tokens,
-                maxTokens: planBudget.maxTokens,
-                usedDurationMs: used.durationMs,
-                maxDurationMs: planBudget.maxDurationMs,
-                baselineTokens: baseline.tokens,
-                baselineDurationMs: baseline.durationMs,
-                // SCN-08：按角色+步骤的计量与场景单步上限一并留证，未知角色不填 0。
-                roleStepTokens: roleStepFacts.byStep,
-                stepTokenLimit: scenario?.budget?.maxTokensPerStep ?? null,
-                overStepCap,
-                releaseAllowed: outcome.releaseAllowed,
-                stopped: outcome.plan.stopOrder.map((stop) => ({ stepId: stop.stepId, tier: stop.tier })),
-                notDone: outcome.plan.notDone.map((item) => item.stepId),
+              const runStopWrites = (): Array<{ runId: string; stepId: string }> => {
+                const externalCancels: Array<{ runId: string; stepId: string }> = [];
+                for (const stop of outcome.plan.stopOrder) {
+                  const step = snapshot.steps.find((row) => row.stepId === stop.stepId);
+                  // DEV-03（对照 C-38/C-39）：快照可能过期，落库前按存储现值复核状态——只有可再尝试
+                  // （PENDING/FAILED）或仍持有认领（RUNNING/UNKNOWN 且带 activeRunId，C-38 清槽）的
+                  // 步骤才落终态；终态与无主在跑步骤跳过不覆写。
+                  const current = deps.formationGet?.(formationId)?.steps.find((row) => row.stepId === stop.stepId);
+                  if (!budgetStopWritable(current?.state, current?.activeRunId)) continue;
+                  const runId = current?.activeRunId ?? step?.activeRunId;
+                  const resolution = budgetStopResolution(stop, formation.degradable);
+                  const updated = ports.formationStepUpdate(
+                    formationId,
+                    stop.stepId,
+                    {
+                      state: resolution.state,
+                      ...(resolution.degradedTo !== undefined ? { degradedTo: resolution.degradedTo } : {}),
+                      ...(runId !== undefined ? { activeRunId: null } : {}),
+                      updatedAt: at,
+                    },
+                  );
+                  if (!updated) throw new PlatformError('FORMATION_BUDGET_STOP_WRITE_FAILED', `${formationId}:${stop.stepId}`);
+                  if (runId === undefined) continue;
+                  const runState = deps.runStateOf?.(runId);
+                  if (runState === 'QUEUED') {
+                    const cancelled = deps.runStateCancel?.(runId, principal.actorId) === true;
+                    deps.audit(principal.actorId, 'FORMATION_STEP_SKIP_RUN_QUEUED_CANCEL', runId, {
+                      formationId, stepId: stop.stepId, cancelled,
+                    });
+                  } else if (runState === undefined || !['SUCCEEDED', 'FAILED', 'CANCELLED', 'UNKNOWN'].includes(runState)) {
+                    // 未注入 runStateOf 时按已派发处理（同 IDN-03 口径）；终态 Run 不再取消。
+                    externalCancels.push({ runId, stepId: stop.stepId });
+                  }
+                }
+                return externalCancels;
+              };
+              // A01-W2：预算停单审计的语义签名——只含原因/限值/停止清单/未完成清单等实质，
+              // 排除纯流逝（usedTokens/usedDurationMs/逐拍用量明细）；planDigestOf 锁计划本体。
+              const exhaustionReason = overStepCap && budgetExhaustionReason(input) === 'NONE'
+                ? 'STEP_ROLE_CAP'
+                : budgetExhaustionReason(input);
+              const stoppedProjection = outcome.plan.stopOrder.map((stop) => {
+                const resolution = budgetStopResolution(stop, formation.degradable);
+                return {
+                  stepId: stop.stepId,
+                  tier: stop.tier,
+                  state: resolution.state,
+                  ...(resolution.degradedTo !== undefined ? { degradedTo: resolution.degradedTo } : {}),
+                };
               });
+              const notDoneSteps = outcome.plan.notDone.map((item) => item.stepId);
+              // A01-W2（r2 复审）：签名含真实计量与步骤实质——usedSteps/usedTokens/角色计量、
+              // 停止清单、notDone 与逐步骤状态表（任何状态迁移都改变签名），只排除纯墙钟流逝
+              // （usedDurationMs 不进签名）；planDigestOf 锁计划本体。
+              const budgetSignature = [
+                exhaustionReason,
+                planBudget.maxSteps,
+                planBudget.maxTokens,
+                planBudget.maxDurationMs,
+                scenario?.budget?.maxTokensPerStep ?? null,
+                overStepCap,
+                outcome.releaseAllowed,
+                used.steps,
+                used.tokens,
+                JSON.stringify(roleStepFacts.byStep),
+                JSON.stringify(stoppedProjection),
+                JSON.stringify(notDoneSteps),
+                JSON.stringify(Object.fromEntries(snapshot.steps.map((row) => [row.stepId, row.state] as const))),
+                planDigestOf(plan),
+              ].join('|');
+              const emitBudgetAudit = (): void => {
+                deps.audit(principal.actorId, 'FORMATION_BUDGET_EXHAUSTED', formationId, {
+                  formationId,
+                  reason: exhaustionReason,
+                  usedSteps: used.steps,
+                  maxSteps: planBudget.maxSteps,
+                  usedTokens: used.tokens,
+                  maxTokens: planBudget.maxTokens,
+                  usedDurationMs: used.durationMs,
+                  maxDurationMs: planBudget.maxDurationMs,
+                  baselineTokens: baseline.tokens,
+                  baselineDurationMs: baseline.durationMs,
+                  // SCN-08：按角色+步骤的计量与场景单步上限一并留证，未知角色不填 0。
+                  roleStepTokens: roleStepFacts.byStep,
+                  stepTokenLimit: scenario?.budget?.maxTokensPerStep ?? null,
+                  overStepCap,
+                  releaseAllowed: outcome.releaseAllowed,
+                  // R12：停止清单逐项带落库终态；供稿降级附 degradedTo（补位角色），供追溯核对。
+                  stopped: stoppedProjection,
+                  notDone: notDoneSteps,
+                });
+              };
+              // A01-W2：存在可写停单步骤（真实停单必记，以落库校验通过的真实成功为准）时强制写；
+              // 否则语义未变的空拍整块跳过（不写步骤、不写审计）。
+              const hasWritableStop = outcome.plan.stopOrder.some((stop) => {
+                const current = deps.formationGet?.(formationId)?.steps.find((row) => row.stepId === stop.stepId);
+                return budgetStopWritable(current?.state, current?.activeRunId);
+              });
+              if (hasWritableStop || pumpAuditMemo.get(formationId)?.budget !== budgetSignature) {
+                // A01-W2 r4（CR08/CR10）：唯一同步 persist 回调，只调用一次——步骤落库、QUEUED
+                // 同步取消及其审计、预算审计一起执行；两路只选其一：注入 budgetTransaction 时
+                // 包进事务（任一失败整体回滚、下一拍按同语义重试），未注入时直写（内存端口兼容），
+                // 同样必发预算审计；签名只排除纯时间流逝。提交成功才更新签名缓存。
+                const persist = (): Array<{ runId: string; stepId: string }> => {
+                  const cancels = runStopWrites();
+                  emitBudgetAudit();
+                  return cancels;
+                };
+                let externalCancels: Array<{ runId: string; stepId: string }> = [];
+                const recorded = auditOncePerSemantics(formationId, 'budget', budgetSignature, hasWritableStop, () => {
+                  externalCancels = deps.budgetTransaction === undefined
+                    ? persist()
+                    : deps.budgetTransaction(persist);
+                });
+                // 外部 runCancel（异步完整取消流程）只在事务提交成功后执行，绝不跨 await 进事务；
+                // 每个 Run 仅尝试一次：失败如实审计（cancelled:false + 错误码），不吞不误报，
+                // 步骤已按提交落终态，下一拍不再重试（收敛）。
+                for (const item of recorded ? externalCancels : []) {
+                  let cancelled = false;
+                  let cancelCode: string | undefined;
+                  try {
+                    cancelled = await deps.runCancel?.(item.runId, principal.actorId) === true;
+                  } catch (error) {
+                    cancelCode = errorCodeOf(error);
+                  }
+                  deps.audit(principal.actorId, 'FORMATION_STEP_SKIP_RUN_CANCEL', item.runId, {
+                    formationId,
+                    stepId: item.stepId,
+                    cancelled,
+                    ...(cancelCode === undefined ? {} : { code: cancelCode }),
+                  });
+                }
+              }
+            } else {
+              // A01-W2：预算耗尽事件消失（恢复未耗尽）即清签名；事件同态重现按首次重记。
+              auditOncePerSemantics(formationId, 'budget', null, false, () => {});
             }
             // ORC-12：计划达成评估——按步骤终态与预算事实判定四态，结论落审计（不改步骤、不派发）。
             const evaluation = evaluatePlan(plan, {
               stepStates: Object.fromEntries(snapshot.steps.map((step) => [step.stepId, step.state])),
               ...(budgetExhausted(input) || overStepCap ? { budgetExhausted: true } : {}),
             });
+            if (evaluation.state === 'PENDING') {
+              // A01-W2：评估事件本拍不存在（PENDING）即清评估签名；同态重现按首次重记。
+              auditOncePerSemantics(formationId, 'evaluation', null, false, () => {});
+            }
             if (evaluation.state !== 'PENDING') {
-              deps.audit(principal.actorId, 'FORMATION_PLAN_EVALUATED', formationId, {
-                formationId,
-                planId: plan.planId,
-                planVersion: plan.version,
-                state: evaluation.state,
-                reasons: evaluation.reasons,
+              // A01-W2：评估审计按（计划×状态×理由）语义签名去重；状态或理由实质变化必记。
+              const evaluationSignature = [
+                plan.planId,
+                plan.version,
+                evaluation.state,
+                JSON.stringify(evaluation.reasons),
+                planDigestOf(plan),
+              ].join('|');
+              auditOncePerSemantics(formationId, 'evaluation', evaluationSignature, false, () => {
+                deps.audit(principal.actorId, 'FORMATION_PLAN_EVALUATED', formationId, {
+                  formationId,
+                  planId: plan.planId,
+                  planVersion: plan.version,
+                  state: evaluation.state,
+                  reasons: evaluation.reasons,
+                });
               });
               // ORC-12：评估结果变化时生成新计划修订（同一 planId 的下一版），旧版 CAS 置 SUPERSEDED；
               // 同一评估结果已记录过就不再重复出修订，避免每拍都写入。
@@ -671,25 +906,39 @@ export const createFormationService = (deps: FormationServiceDeps): FormationCon
               contextSegmentsByStep[step.stepId] = [entry];
             }
             if (contextSegments.length === 0) contextSegmentsByStep = undefined;
+            // A01-W2：分段事件本拍不存在（无可分段步骤）即清分段签名；同态重现按首次重记。
+            if (contextSegments.length === 0) {
+              auditOncePerSemantics(formationId, 'segment', null, false, () => {});
+            }
             if (contextSegments.length > 0) {
-              deps.audit(principal.actorId, 'FORMATION_CONTEXT_SEGMENTED', formationId, {
-                formationId,
-                planId: plan.planId,
-                planVersion: plan.version,
-                source: sourcePin.ok ? sourcePin.source : null,
-                sourceMissing: !sourcePin.ok,
+              // A01-W2（CR01 复审 r2）：来源与分段用真实结构规范化（JSON 深序列化），不用 String()
+              // 折叠对象；SEGMENTED 与 SOURCE_MISSING 同拍成对写、成对去重；每段完整区间入签名，
+              // 同数量不同内容、来源变动均可识别。
+              const segmentSignature = JSON.stringify({
+                plan: planDigestOf(plan),
+                source: sourcePin.ok ? sourcePin.source : { missing: sourcePin.code },
                 steps: contextSegments,
               });
-              // 来源不可固定的分段单独留一条缺口审计：只发信号、不装入全文。
-              if (!sourcePin.ok) {
-                deps.audit(principal.actorId, 'FORMATION_CONTEXT_SOURCE_MISSING', formationId, {
+              auditOncePerSemantics(formationId, 'segment', segmentSignature, false, () => {
+                deps.audit(principal.actorId, 'FORMATION_CONTEXT_SEGMENTED', formationId, {
                   formationId,
-                  workId: snapshot.formation.workId,
-                  code: sourcePin.code,
-                  steps: contextSegments.map((entry) => entry.stepId),
-                  loadFullText: false,
+                  planId: plan.planId,
+                  planVersion: plan.version,
+                  source: sourcePin.ok ? sourcePin.source : null,
+                  sourceMissing: !sourcePin.ok,
+                  steps: contextSegments,
                 });
-              }
+                // 来源不可固定的分段单独留一条缺口审计：只发信号、不装入全文。
+                if (!sourcePin.ok) {
+                  deps.audit(principal.actorId, 'FORMATION_CONTEXT_SOURCE_MISSING', formationId, {
+                    formationId,
+                    workId: snapshot.formation.workId,
+                    code: sourcePin.code,
+                    steps: contextSegments.map((entry) => entry.stepId),
+                    loadFullText: false,
+                  });
+                }
+              });
             }
           }
         }
@@ -725,10 +974,22 @@ export const createFormationService = (deps: FormationServiceDeps): FormationCon
             fallback: item.fallback,
           });
         }
-        const runIds = launchReadySteps(ports, formationId, contextSegmentsByStep);
+        // W1c（QA01）：启动批外层同步事务接点——注入时 launch 在事务内执行，本批端口仅覆盖
+        // createStepRun（保留原 ports 的 initiator/formationStepRelease/reviewReadyOf 定制与
+        // 上下文分段，不改全局）；认领失败抛错整批回滚、下一拍重试，不留孤儿 Run；
+        // 未注入时保持原行为。派发只在事务提交后。
+        const launchWithPorts = (createStepRun: FormationPortsDeps['createStepRun']): string[] =>
+          launchReadySteps(
+            { ...ports, createStepRun: (request: Parameters<FormationPortsDeps['createStepRun']>[0]) => createStepRun(request, initiatorOf(snapshot)) },
+            formationId,
+            contextSegmentsByStep,
+          );
+        const runIds = deps.launchTransaction === undefined
+          ? launchReadySteps(ports, formationId, contextSegmentsByStep)
+          : deps.launchTransaction(formationId, launchWithPorts);
         launched += runIds.length;
         // 绑定未决的步骤 Run 先不派发：run.bind-knowledge 命令写回绑定、补入派发消息后，
-        // 下一次泵按 runBindingPending=false 放行；推迟的只计数，不算失败。
+        // 下一次泵按 runBindingPending=false 放行；推迟的只计数，不算失败。派发只在提交后。
         const ready = runIds.filter((runId) => !deps.runBindingPending(runId));
         deferred += runIds.length - ready.length;
         const result = await dispatchStepRuns(ports, ready);
@@ -744,10 +1005,11 @@ export const createFormationService = (deps: FormationServiceDeps): FormationCon
     return { formations: snapshots.length, launched, deferred, dispatched, failed };
   };
 
-  /** 步骤 Run 终态回写：普通 Run（无队形身份）直接返回；结算失败只审计，绝不向外抛
-   *  （回调跑在 Run 终态落库的同一事务里，不能影响状态迁移）。IDN-03：结算成功后若发起人
-   *  已被撤权，对该队形执行停编排例程（幂等）；例程异常只审计 FORMATION_STOPPED_FAILED，
-   *  绝不影响 Run 终态迁移。 */
+  /** 步骤 Run 终态回写：普通 Run（无队形身份）直接返回。C-37：结算与步骤补丁/交接在同一
+   *  Run 终态事务里是同一原子单元——回写失败即带审计原样外抛，让 Run 终态事务整体回滚
+   *  （Run 保持非终态、终态事件可重试），绝不吞错后照常提交：那会让尝试行已结算而步骤
+   *  永久卡在 RUNNING/旧状态、下游交接缺失。IDN-03：结算成功后若发起人已被撤权，对该队形
+   *  执行停编排例程（幂等）；例程异常只审计 FORMATION_STOPPED_FAILED，绝不影响 Run 终态迁移。 */
   const onRunTerminal = (record: RunRecord): void => {
     if (!deps.enabled()) return;
     const identity = formationIdentityOf(record);
@@ -764,7 +1026,7 @@ export const createFormationService = (deps: FormationServiceDeps): FormationCon
         attempt: identity.attempt,
         code: errorCodeOf(error),
       });
-      return;
+      throw error;
     }
     if (settled !== 'SETTLED') return;
     try {

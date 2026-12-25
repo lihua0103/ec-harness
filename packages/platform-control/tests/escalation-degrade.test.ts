@@ -155,6 +155,26 @@ test('blocking 且 attempts=2：返回 1 条，步骤被置 DEGRADED 并记兜�
   assert.equal(snapshots.get(FORMATION_ID)?.steps[0]?.state, 'DEGRADED');
 });
 
+// C-39：只有可再尝试状态（PENDING/FAILED）的步骤才参与轮次耗尽判定与 DEGRADED 覆写；
+// DONE 等终态步骤与在跑（RUNNING 且认领租约未清）步骤轮次再超限也不得被改写。
+test('C-39：DONE/RUNNING 步骤轮次再超限也不降级，只统计 PENDING/FAILED', () => {
+  const formation = formationOf([
+    stepOf('done', { attempts: 2, escalationLevel: 'blocking', state: 'DONE' }),
+    stepOf('running', { attempts: 2, escalationLevel: 'blocking', state: 'RUNNING', activeRunId: 'run-x' }),
+    stepOf('pending', { attempts: 2, escalationLevel: 'blocking' }),
+  ]);
+  const { ports, updates, snapshots } = seeded(formation);
+
+  const exhausted = degradeExhaustedSteps(ports, FORMATION_ID);
+
+  assert.deepEqual(exhausted.map((item) => item.stepId), ['pending'], '只统计可再尝试状态');
+  assert.equal(updates.length, 1);
+  assert.equal(updates[0]?.stepId, 'pending');
+  assert.equal(snapshots.get(FORMATION_ID)?.steps.find((step) => step.stepId === 'done')?.state, 'DONE', 'DONE 不被覆写');
+  assert.equal(snapshots.get(FORMATION_ID)?.steps.find((step) => step.stepId === 'running')?.state, 'RUNNING', '在跑步骤不被提前降级');
+  assert.equal(snapshots.get(FORMATION_ID)?.steps.find((step) => step.stepId === 'running')?.activeRunId, 'run-x', '认领租约不被清');
+});
+
 test('business-ruling 且 attempts=99：无轮次上限，返回空数组且不写步骤', () => {
   const formation = formationOf([stepOf('draft', { attempts: 99, escalationLevel: 'business-ruling' })]);
   const { ports, updates } = seeded(formation);

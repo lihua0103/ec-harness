@@ -2,6 +2,7 @@
  *  一切畸形声明在登记前以 SCENARIO_INVALID 拒绝，不在使用处兜底。 */
 import { PlatformError } from '../registry.js';
 import type { AutonomyLevel } from '@ec-clinical/platform-runtime';
+import { EDC_BUILDER_ROLE_ALIASES } from './edc-build-roles.js';
 import { isFormationId, type FormationId } from './formations.js';
 
 /** 场景可声明的默认自治档位（SCN-01 / AUT-07）：A0–A3 封闭清单。 */
@@ -85,6 +86,9 @@ export interface Scenario {
   requiredRoles: string[];
   /** 允许角色（上限）；缺省或空数组表示未设上限。 */
   allowedRoles?: string[];
+  /** 供材角色（冻结声明，仅 edc.build 可声明）：只用于冻结计划的供材/执行分列，
+   *  不是执行角色，不进计划步骤、不占 allowedRoles 上限、不新增任何权限。 */
+  supplyRoles?: string[];
   /** 风险等级（D20 准入标签口径）。 */
   riskLevel: string;
   /** 默认自治档位（SCN-01 / AUT-07）：缺省时回退全局保守默认 A1 并带标注。 */
@@ -111,7 +115,7 @@ export interface ScenarioBudget {
 
 const SCENARIO_KEYS = [
   'id', 'apps', 'inputArtifacts', 'deliverables', 'coauthorStructure', 'defaultFormation',
-  'requiredRoles', 'allowedRoles', 'riskLevel', 'defaultAutonomy', 'budget',
+  'requiredRoles', 'allowedRoles', 'supplyRoles', 'riskLevel', 'defaultAutonomy', 'budget',
   'independenceConstraints', 'knowledgePolicy', 'notes', 'verification',
 ] as const;
 const INDEPENDENCE_KEYS = ['reviewerMustDifferFromWritingRoles', 'reviewerMustBePeerRun'] as const;
@@ -257,6 +261,17 @@ export function parseScenario(value: unknown): Scenario {
   };
   if (value.coauthorStructure !== undefined) scenario.coauthorStructure = parseCoauthorStructure(value.coauthorStructure);
   if (value.allowedRoles !== undefined) scenario.allowedRoles = labelList(value.allowedRoles, 'allowedRoles', 0);
+  if (value.supplyRoles !== undefined) {
+    // 供材字段只给 edc.build：其他场景声明一律拒绝，旧场景不声明保持兼容。
+    if (scenario.id !== 'edc.build') fail('supplyRoles');
+    const supplyRoles = labelList(value.supplyRoles, 'supplyRoles', 1);
+    if (new Set(supplyRoles).size !== supplyRoles.length) fail('supplyRoles.duplicate');
+    for (const roleId of supplyRoles) {
+      // 登记即校验别名白名单：执行角色（如 clinical.qa）不得混入供材声明。
+      if (!(EDC_BUILDER_ROLE_ALIASES as readonly string[]).includes(roleId)) fail('supplyRoles.alias');
+    }
+    scenario.supplyRoles = supplyRoles;
+  }
   if (value.defaultAutonomy !== undefined) {
     if (typeof value.defaultAutonomy !== 'string'
       || !SCENARIO_AUTONOMY_LEVELS.includes(value.defaultAutonomy as AutonomyLevel)) {

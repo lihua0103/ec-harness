@@ -5,6 +5,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { Context } from '@deepseek-ai/cordis';
 import { apply } from '../src/index.ts';
+import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 interface Tool {
   execute: (args: unknown, exec: unknown) => Promise<unknown>;
@@ -35,6 +38,49 @@ function pluginTools(knowledgeOverrides: Record<string, (...args: unknown[]) => 
 }
 
 const isAbort = (error: unknown): boolean => error instanceof Error && error.name === 'AbortError';
+
+// P-01：目录读取工具逐次校验部署白名单（DM_WORKSPACE_ROOTS）；白名单命中即放行。
+// CR-02：未配置白名单时安全默认只放行当前工作区根（process.cwd()）——默认根内的目录可用，
+// 默认根之外的既有目录仍拒；用户主目录/系统目录不因默认放宽（默认条目同样过保护目录过滤）。
+test('directory read tools enforce the deployed workspace-root allowlist (default = current workspace root)', async (t) => {
+  const allowed = realpathSync(mkdtempSync(join(tmpdir(), 'dm-listing-allowlist-')));
+  t.after(() => rmSync(allowed, { recursive: true, force: true }));
+  const previous = process.env.DM_WORKSPACE_ROOTS;
+  t.after(() => {
+    if (previous === undefined) delete process.env.DM_WORKSPACE_ROOTS;
+    else process.env.DM_WORKSPACE_ROOTS = previous;
+  });
+  const overview = pluginTools().get('dm_listing_overview');
+  assert.ok(overview, 'dm_listing_overview is registered');
+  const envelopeOf = (outcome: unknown): { ok: boolean; code?: string } =>
+    outcome as { ok: boolean; code?: string };
+  const execute = (directory: string): Promise<unknown> =>
+    overview.execute({ directory }, { signal: new AbortController().signal });
+  // 未配置白名单：默认根（cwd）之外的既有目录仍拒。
+  delete process.env.DM_WORKSPACE_ROOTS;
+  const denied = envelopeOf(await execute(allowed));
+  assert.equal(denied.ok, false);
+  assert.match(denied.code ?? '', /PROJECT_DIRECTORY_NOT_ALLOWED/);
+  // 未配置白名单：cwd 之内新建的目录落在默认根内，目录级放行（成功回执无 ok 字段，以无 code 为准）。
+  const insideCwd = mkdtempSync(join(process.cwd(), 'dm-listing-default-root-'));
+  t.after(() => rmSync(insideCwd, { recursive: true, force: true }));
+  const defaulted = envelopeOf(await execute(realpathSync(insideCwd)));
+  assert.equal(defaulted.code, undefined);
+  // 未配置白名单：用户主目录（默认根之外）仍拒。
+  const homedirDenied = envelopeOf(await execute(realpathSync(homedir())));
+  assert.equal(homedirDenied.ok, false);
+  assert.match(homedirDenied.code ?? '', /PROJECT_DIRECTORY_NOT_ALLOWED/);
+  // 白名单放行该根：同一调用成功。
+  process.env.DM_WORKSPACE_ROOTS = allowed;
+  const ok = envelopeOf(await execute(allowed));
+  assert.equal(ok.code, undefined);
+  // 白名单外目录：拒绝。
+  const outside = mkdtempSync(join(tmpdir(), 'dm-listing-allowlist-out-'));
+  t.after(() => rmSync(outside, { recursive: true, force: true }));
+  const rejected = envelopeOf(await execute(outside));
+  assert.equal(rejected.ok, false);
+  assert.match(rejected.code ?? '', /PROJECT_DIRECTORY_NOT_ALLOWED/);
+});
 
 test('an already-aborted exec signal makes a read tool reject with AbortError at the entry', async () => {
   const overview = pluginTools().get('dm_listing_overview');

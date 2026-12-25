@@ -20,9 +20,16 @@ export function draftNameOf(project: string, draftVersion: string, draftDate: st
   }
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(draftDate.trim());
   if (!match) return '';
-  const day = String(Number(match[3]));
+  // DDMonYYYY 的 DD 是两位（benchmark-dimensions 也按 \d{2} 判定）：保留前导零，不去掉。
+  const day = match[3];
   const month = MONTHS[Number(match[2]) - 1];
-  if (!month || Number(match[3]) < 1 || Number(match[3]) > 31) return '';
+  if (!month) return '';
+  const year = Number(match[1]);
+  const dayNumber = Number(day);
+  if (dayNumber < 1 || dayNumber > 31) return '';
+  // 真实日期校验（按月天数含闰年）：UTC 构造回读一致才算有效，02-30 之类伪日期不造名。
+  const probe = new Date(Date.UTC(year, Number(match[2]) - 1, dayNumber));
+  if (probe.getUTCFullYear() !== year || probe.getUTCMonth() !== Number(match[2]) - 1 || probe.getUTCDate() !== dayNumber) return '';
   return `DEV_${project}_V${draftVersion}_${day}${month}${match[1]}`;
 }
 
@@ -176,18 +183,52 @@ function ruleDraftNaming(spec: BuildSpec): BuildSpec {
   return name ? { ...spec, draftName: name } : spec;
 }
 
-/** K7（通用）：表单 OID 全大写域式缩写（去非字母数字、大写）、文件夹扁平 OID=访视码（≤8）；
+/** 表单 OID 归一：2026-12-19 依据 9 个真实项目人工 ALS 统计，表单 OID 普遍带序号数字（PR4、VS2、LB10），
+ *  规范 ^[A-Z][A-Z0-9]{0,7}$：大写字母开头，其后大写字母或数字，总长 ≤8；去非字母数字与前导数字。 */
+function normalizedFormOid(oid: string): string {
+  return oid.toUpperCase().replace(/[^A-Z0-9]/g, '').replace(/^[0-9]+/, '');
+}
+
+/** K7（通用）：表单 OID 全大写域式缩写（规范 ^[A-Z][A-Z0-9]{0,7}$）、文件夹扁平 OID=访视码（≤8）；
  *  单位走字段不走 UnitDictionary——BuildSpec 不建模单位码表，凡 dictionary 引用
  *  以 UNIT 开头的字段一律摘除引用（unit 值保留在字段上）。
  *  文件夹 OID 已是访视码形状（大写字母数字 ≤8）时保持不变（幂等；真实导出的 OID 如 AE/C1D1 即达标），
- *  仅在形状不达标时按名字重新归一。 */
+ *  仅在形状不达标时按名字重新归一。
+ *  归一化会改 OID，必须同步重写所有引用结构（矩阵 formOids＋网格首列/夹列、folderRows 首列、
+ *  formVisitCounts 键），否则编译产物仍指旧 OID（P-19）；归一化后空 OID 或跨表单撞 OID 直接抛错
+ *  fail-closed，不静默合并/串数据。 */
 function ruleConventionalStructure(spec: BuildSpec): BuildSpec {
   const taken = new Set<string>();
-  return {
-    ...spec,
-    forms: spec.forms.map((form) => ({
+  const folderOidByOld = new Map<string, string>();
+  const folders = spec.folders.map((folder) => {
+    if (/^[A-Z0-9_]{1,8}$/.test(folder.oid)) {
+      taken.add(folder.oid);
+      folderOidByOld.set(folder.oid, folder.oid);
+      return folder;
+    }
+    const others = new Set(spec.folders.filter((entry) => entry !== folder).map((entry) => entry.oid));
+    for (const oid of taken) others.add(oid);
+    const oid = folderOidOf(folder.name || folder.oid, others);
+    taken.add(oid);
+    folderOidByOld.set(folder.oid, oid);
+    return { ...folder, oid };
+  });
+  const formOidByOld = new Map<string, string>();
+  const originalByNew = new Map<string, string>();
+  const forms = spec.forms.map((form) => {
+    const oid = normalizedFormOid(form.oid);
+    if (!oid) {
+      throw new EdcBuildError('OID_EMPTY', `K7 归一化后表单 OID 为空（原 OID「${form.oid}」不含字母或去前导数字后为空）`);
+    }
+    const previous = originalByNew.get(oid);
+    if (previous !== undefined && previous !== form.oid) {
+      throw new EdcBuildError('FORM_OID_NOT_UNIQUE', `K7 归一化后表单 OID 撞名：「${form.oid}」与「${previous}」都归一为「${oid}」，拒绝静默合并`);
+    }
+    originalByNew.set(oid, form.oid);
+    formOidByOld.set(form.oid, oid);
+    return {
       ...form,
-      oid: form.oid.toUpperCase().replace(/[^A-Z0-9_]/g, ''),
+      oid,
       fields: form.fields.map((field) => {
         const next = { ...field };
         if (next.dictionary !== undefined && /^UNIT/i.test(next.dictionary)) {
@@ -196,18 +237,32 @@ function ruleConventionalStructure(spec: BuildSpec): BuildSpec {
         }
         return next;
       }),
-    })),
-    folders: spec.folders.map((folder) => {
-      if (/^[A-Z0-9_]{1,8}$/.test(folder.oid)) {
-        taken.add(folder.oid);
-        return folder;
-      }
-      const others = new Set(spec.folders.filter((entry) => entry !== folder).map((entry) => entry.oid));
-      for (const oid of taken) others.add(oid);
-      const oid = folderOidOf(folder.name || folder.oid, others);
-      taken.add(oid);
-      return { ...folder, oid };
-    }),
+    };
+  });
+  // 引用同步：网格数据行首列是表单 OID、夹列（含表头）是文件夹 OID；稀疏空洞（undefined/''）原样保留。
+  const remapFormCell = (cell: string) => (cell === '' ? cell : formOidByOld.get(cell) ?? cell);
+  const remapFolderCell = (cell: string) => (cell === '' ? cell : folderOidByOld.get(cell) ?? cell);
+  const matrices = spec.matrices.map((matrix) => ({
+    ...matrix,
+    formOids: matrix.formOids.map((oid) => formOidByOld.get(oid) ?? oid),
+    ...(matrix.grid ? {
+      grid: {
+        header: matrix.grid.header.map((cell, index) => (index === 0 ? cell : remapFolderCell(cell))),
+        rows: matrix.grid.rows.map((row) => row.map((cell, index) => (index === 0 ? remapFormCell(cell) : remapFolderCell(cell)))),
+      },
+    } : {}),
+  }));
+  const folderRows = spec.folderRows?.map((row) => row.map((cell, index) => (index === 0 ? remapFolderCell(cell) : cell)));
+  const formVisitCounts = Object.fromEntries(
+    Object.entries(spec.draftMeta.formVisitCounts).map(([oid, count]) => [formOidByOld.get(oid) ?? oid, count]),
+  );
+  return {
+    ...spec,
+    forms,
+    folders,
+    matrices,
+    ...(folderRows ? { folderRows } : {}),
+    draftMeta: { ...spec.draftMeta, formVisitCounts },
   };
 }
 

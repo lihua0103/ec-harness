@@ -1,11 +1,12 @@
 /** Receiver-side acceptance for sealed handoffs (ORC-04 / FAL-06 / X-11): the control plane
  *  rejects a handoff whose schema does not match what the receiver expects, or whose source
- *  revision is older than the current revision. Rejections carry a record (handoffId,
+ *  revision is not equal to the current revision (stale or ahead). Rejections carry a record (handoffId,
  *  sourceRevision, currentRevision) so the refusal itself is auditable. */
 import type { HandoffArtifact } from './handoff-schema.js';
 import { HandoffError } from './handoff-schema.js';
 
-export type HandoffRejectionReason = 'HANDOFF_SCHEMA_MISMATCH' | 'HANDOFF_SOURCE_REVISION_STALE';
+export type HandoffRejectionReason =
+  | 'HANDOFF_SCHEMA_MISMATCH' | 'HANDOFF_SOURCE_REVISION_STALE' | 'HANDOFF_SOURCE_REVISION_AHEAD';
 
 export interface HandoffAcceptanceProbe {
   readonly expectedSchema: string;
@@ -47,9 +48,12 @@ export function inspectHandoff(artifact: HandoffEnvelope, probe: HandoffAcceptan
     throw new HandoffError('HANDOFF_INVALID', 'currentRevision 必须是正整数');
   }
   if (artifact.schema !== probe.expectedSchema) return rejection('HANDOFF_SCHEMA_MISMATCH', artifact, probe.currentRevision);
-  // 来源修订过期的定义：artifact.sourceRevision < currentRevision；等于当前修订才接受。
+  // 来源修订须与当前修订相等：落后为 STALE，超前为 AHEAD（错配交接件一律留痕拒收）。
   if (artifact.sourceRevision < probe.currentRevision) {
     return rejection('HANDOFF_SOURCE_REVISION_STALE', artifact, probe.currentRevision);
+  }
+  if (artifact.sourceRevision > probe.currentRevision) {
+    return rejection('HANDOFF_SOURCE_REVISION_AHEAD', artifact, probe.currentRevision);
   }
   return { accepted: true };
 }

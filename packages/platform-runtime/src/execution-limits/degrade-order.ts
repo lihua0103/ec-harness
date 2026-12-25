@@ -83,6 +83,7 @@ export function planDegradation(formation: Formation, exhausted: boolean, roles?
   const stopOrder: DegradeStop[] = [];
   for (const { tier, steps } of tiers) {
     for (const step of steps) {
+      if (taken.has(step.stepId)) continue;
       taken.add(step.stepId);
       if (protectedIds.has(step.stepId)) {
         throw new DegradeOrderError('DEGRADE_PROTECTED', `步骤 ${step.stepId} 属不可降级集合（确定性校验、来源清单、独立复核），不得进入停止清单`);

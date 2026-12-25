@@ -18,6 +18,8 @@ function validateContext(context) {
   identifier(context.pluginId);
   if (context.projectId !== void 0) identifier(context.projectId);
   if (context.scenario !== void 0) identifier(context.scenario);
+  if (context.roleId !== void 0) identifier(context.roleId);
+  if (context.roleVersion !== void 0) identifier(context.roleVersion);
   if (context.edc !== void 0) identifier(context.edc);
   if (context.orgId !== void 0) identifier(context.orgId);
   if (context.region !== void 0) identifier(context.region);
@@ -33,8 +35,8 @@ function tableExists(conn, name) {
   ).length > 0;
 }
 function visibleRow(row, context) {
-  if (row.org_id !== null && row.org_id !== void 0 && row.org_id !== (context.orgId ?? null)) return false;
-  if (row.region !== null && row.region !== void 0 && row.region !== (context.region ?? null)) return false;
+  if (String(row.org_id ?? "") !== String(context.orgId ?? "")) return false;
+  if (String(row.region ?? "") !== String(context.region ?? "")) return false;
   return row.scope === "shared" || row.plugin_id === context.pluginId && (row.scope === "plugin" || row.project_id === (context.projectId ?? null));
 }
 function snapshotFromRelease(conn, context, tenantKey) {
@@ -68,44 +70,53 @@ function snapshotFromRelease(conn, context, tenantKey) {
     }
     if (seen.has(entry.knowledgeId)) continue;
     seen.add(entry.knowledgeId);
-    if (withdrawnTable && conn.query("SELECT 1 AS present FROM knowledge_release_withdrawals WHERE knowledge_id=? AND revision=?", [
-      entry.knowledgeId,
-      entry.revision
-    ]).length > 0) {
+    if (withdrawnTable && conn.query(
+      "SELECT 1 AS present FROM knowledge_release_withdrawals WHERE knowledge_id=? AND revision=? AND org_id=? AND region=?",
+      [entry.knowledgeId, entry.revision, tenantKey.orgId, tenantKey.region]
+    ).length > 0) {
       continue;
     }
     allWithdrawn = false;
     const row = conn.query(
-      "SELECT id,revision,digest,state,scope,plugin_id,project_id,org_id,region FROM knowledge_revisions WHERE id=? AND revision=?",
-      [entry.knowledgeId, entry.revision]
+      `SELECT id,revision,digest,state,scope,plugin_id,project_id,org_id,region FROM knowledge_revisions
+       WHERE id=? AND revision=? AND COALESCE(org_id,'')=? AND COALESCE(region,'')=?`,
+      [entry.knowledgeId, entry.revision, tenantKey.orgId, tenantKey.region]
     )[0];
     if (!row) continue;
     if (row.state !== "ACTIVE" || row.digest !== entry.contentDigest) continue;
     if (!visibleRow(row, context)) continue;
     if (revalidationTable && conn.query(
-      "SELECT 1 AS present FROM knowledge_revalidation_requests WHERE knowledge_id=? AND revision=? AND state='OPEN'",
-      [entry.knowledgeId, entry.revision]
+      "SELECT 1 AS present FROM knowledge_revalidation_requests WHERE knowledge_id=? AND revision=? AND org_id=? AND region=? AND state='OPEN'",
+      [entry.knowledgeId, entry.revision, tenantKey.orgId, tenantKey.region]
     ).length > 0) {
       continue;
     }
     refs.push({ knowledgeId: row.id, revision: Number(row.revision), contentDigest: row.digest });
   }
   if (context.projectId !== void 0 && tableExists(conn, "knowledge_revisions")) {
+    const withdrawExclude = withdrawnTable ? `AND NOT EXISTS (SELECT 1 FROM knowledge_release_withdrawals w
+           WHERE w.knowledge_id=r.id AND w.revision=r.revision AND w.org_id=? AND w.region=?)` : "";
+    const revalExclude = revalidationTable ? `AND NOT EXISTS (SELECT 1 FROM knowledge_revalidation_requests rr
+           WHERE rr.knowledge_id=r.id AND rr.revision=r.revision AND rr.org_id=? AND rr.region=? AND rr.state='OPEN')` : "";
     const projectRows = conn.query(
       `SELECT id, revision, digest FROM knowledge_revisions r WHERE r.state='ACTIVE'
          AND r.scope='project' AND r.plugin_id=? AND r.project_id=?
-         AND (r.org_id IS NULL OR r.org_id=?) AND (r.region IS NULL OR r.region=?)
+         AND COALESCE(r.org_id,'')=? AND COALESCE(r.region,'')=?
+         ${withdrawExclude}
+         ${revalExclude}
          AND NOT EXISTS (
            SELECT 1 FROM knowledge_revisions newer WHERE newer.id=r.id AND newer.revision>r.revision
              AND newer.state='ACTIVE' AND newer.scope='project' AND newer.plugin_id=r.plugin_id
-             AND newer.project_id=r.project_id AND (newer.org_id IS NULL OR newer.org_id=?)
-             AND (newer.region IS NULL OR newer.region=?))
+             AND newer.project_id=r.project_id AND COALESCE(newer.org_id,'')=?
+             AND COALESCE(newer.region,'')=?)
          ORDER BY r.id`,
       [
         context.pluginId,
         context.projectId,
         tenantKey.orgId,
         tenantKey.region,
+        ...withdrawExclude ? [tenantKey.orgId, tenantKey.region] : [],
+        ...revalExclude ? [tenantKey.orgId, tenantKey.region] : [],
         tenantKey.orgId,
         tenantKey.region
       ]
@@ -138,22 +149,22 @@ function readSnapshot(conn, context) {
     const tenants = [];
     const args = [context.pluginId, context.pluginId, context.projectId ?? ""];
     if (columns.has("org_id") && context.orgId !== void 0) {
-      tenants.push("(r.org_id=? OR r.org_id IS NULL)");
+      tenants.push("COALESCE(r.org_id,'')=?");
       args.push(context.orgId);
     }
     if (columns.has("region") && context.region !== void 0) {
-      tenants.push("(r.region=? OR r.region IS NULL)");
+      tenants.push("COALESCE(r.region,'')=?");
       args.push(context.region);
     }
     const tenantClause = tenants.length ? `AND ${tenants.join(" AND ")}` : "";
     const innerTenants = [];
     const innerArgs = [];
     if (columns.has("org_id") && context.orgId !== void 0) {
-      innerTenants.push("(newer.org_id=? OR newer.org_id IS NULL)");
+      innerTenants.push("COALESCE(newer.org_id,'')=?");
       innerArgs.push(context.orgId);
     }
     if (columns.has("region") && context.region !== void 0) {
-      innerTenants.push("(newer.region=? OR newer.region IS NULL)");
+      innerTenants.push("COALESCE(newer.region,'')=?");
       innerArgs.push(context.region);
     }
     const innerTenantClause = innerTenants.length ? `AND ${innerTenants.join(" AND ")}` : "";

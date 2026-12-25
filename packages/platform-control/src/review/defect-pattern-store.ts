@@ -32,7 +32,8 @@ export interface DefectPatternRow {
   note?: string;
 }
 
-/** 建表：同一责任岗位 + 同发现键只留一行（发生次数累加）。 */
+/** 建表：同一责任岗位 + 同发现键只留一行（发生次数累加）。附带 C-44 部分唯一索引：
+ *  同 (owner_role_id, finding_key) 只允许一行 CANDIDATE，并发提出由 ON CONFLICT 吸收。 */
 export function applyDefectPatternSchema(db: PgConnection): void {
   db.exec(`CREATE TABLE IF NOT EXISTS defect_patterns(
     pattern_id TEXT PRIMARY KEY,
@@ -50,6 +51,8 @@ export function applyDefectPatternSchema(db: PgConnection): void {
     note TEXT,
     CHECK(state IN ('CANDIDATE','VERIFIED','REJECTED'))
   )`);
+  db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS defect_patterns_candidate_natural_key
+    ON defect_patterns(owner_role_id, finding_key) WHERE state='CANDIDATE'`);
 }
 
 const decode = (row: Record<string, unknown>): DefectPatternRow => ({
@@ -97,25 +100,19 @@ export function defectPatternPropose(
   if (typeof input.proposedBy !== 'string' || !input.proposedBy.trim()) {
     throw new PlatformError('DEFECT_PATTERN_INVALID', 'proposedBy');
   }
-  // rowid 在 PG 无对应物：改用 pattern_id 列定序（主键，与插入序等价的确定序列）。
-  const existing = db.prepare(
-    `SELECT * FROM defect_patterns WHERE owner_role_id=? AND finding_key=? AND state='CANDIDATE'
-     ORDER BY proposed_at ASC, pattern_id ASC LIMIT 1`,
-  ).get(candidate.ownerRoleId, candidate.findingKey);
-  if (existing !== undefined) {
-    db.prepare('UPDATE defect_patterns SET occurrences=occurrences+1, source_run_id=? WHERE pattern_id=?')
-      .run(candidate.sourceRunId, String(existing.pattern_id));
-    const updated = db.prepare('SELECT * FROM defect_patterns WHERE pattern_id=?').get(String(existing.pattern_id));
-    return decode(updated as Record<string, unknown>);
-  }
-  db.prepare(
+  // C-44：INSERT ... ON CONFLICT 走 (owner_role_id, finding_key) 部分唯一索引（仅 CANDIDATE），
+  // 并发提出不再各自 INSERT 产生重复候选行：冲突即累加既有候选的 occurrences 并沿用其稳定 ID。
+  const upserted = db.prepare(
     `INSERT INTO defect_patterns(pattern_id,finding_key,kind,summary,owner_role_id,source_run_id,occurrences,
-       state,proposed_by,proposed_at) VALUES(?,?,?,?,?,?,1,'CANDIDATE',?,?)`,
-  ).run(
+       state,proposed_by,proposed_at) VALUES(?,?,?,?,?,?,1,'CANDIDATE',?,?)
+     ON CONFLICT (owner_role_id, finding_key) WHERE state='CANDIDATE'
+     DO UPDATE SET occurrences=defect_patterns.occurrences+1, source_run_id=excluded.source_run_id
+     RETURNING pattern_id`,
+  ).get(
     candidate.id, candidate.findingKey, candidate.kind, candidate.summary, candidate.ownerRoleId,
     candidate.sourceRunId, input.proposedBy.trim(), candidate.proposedAt,
-  );
-  const created = db.prepare('SELECT * FROM defect_patterns WHERE pattern_id=?').get(candidate.id);
+  ) as { pattern_id: string | number } | undefined;
+  const created = db.prepare('SELECT * FROM defect_patterns WHERE pattern_id=?').get(String(upserted?.pattern_id));
   return decode(created as Record<string, unknown>);
 }
 
@@ -126,30 +123,40 @@ export function defectPatternOf(db: PgConnection, patternId: string): DefectPatt
 }
 
 /** 验证/驳回：只允许 CANDIDATE 可决；接受时发生次数必须达到阈值（同类反复出现方得验证），
- *  自证与空备注由内核 verifyCandidate 拒绝。返回更新后的行；不自带事务。 */
+ *  自证与空备注由内核 verifyCandidate 拒绝。返回更新后的行。C-43：读写入同一事务、候选行
+ *  FOR UPDATE 行锁串行化并发可决，UPDATE 另带 `AND state='CANDIDATE'` 护栏——并发已可决时
+ *  零命中显式报 ALREADY_DECIDED，不覆盖先到的决定。 */
 export function defectPatternDecide(
   db: PgConnection,
   input: { patternId: string; verifierRoleId: string; accepted: boolean; note: string; at: string },
 ): DefectPatternRow {
-  const current = defectPatternOf(db, input.patternId);
-  if (current === undefined) throw new PlatformError('DEFECT_PATTERN_NOT_FOUND', input.patternId);
-  if (current.state !== 'CANDIDATE') throw new PlatformError('DEFECT_PATTERN_ALREADY_DECIDED', input.patternId);
-  if (input.accepted && current.occurrences < DEFECT_PATTERN_VERIFY_THRESHOLD) {
-    throw new PlatformError(
-      'DEFECT_PATTERN_NOT_RECURRING',
-      `${current.occurrences}/${DEFECT_PATTERN_VERIFY_THRESHOLD}`,
-    );
-  }
-  const decided = verifyCandidate(candidateOf(current), {
-    verifierRoleId: input.verifierRoleId,
-    accepted: input.accepted,
-    note: input.note,
-    at: input.at,
+  return db.transaction(() => {
+    const row = db.prepare('SELECT * FROM defect_patterns WHERE pattern_id=? FOR UPDATE').get(input.patternId) as
+      | Record<string, unknown>
+      | undefined;
+    if (row === undefined) throw new PlatformError('DEFECT_PATTERN_NOT_FOUND', input.patternId);
+    const current = decode(row);
+    if (current.state !== 'CANDIDATE') throw new PlatformError('DEFECT_PATTERN_ALREADY_DECIDED', input.patternId);
+    if (input.accepted && current.occurrences < DEFECT_PATTERN_VERIFY_THRESHOLD) {
+      throw new PlatformError(
+        'DEFECT_PATTERN_NOT_RECURRING',
+        `${current.occurrences}/${DEFECT_PATTERN_VERIFY_THRESHOLD}`,
+      );
+    }
+    const decided = verifyCandidate(candidateOf(current), {
+      verifierRoleId: input.verifierRoleId,
+      accepted: input.accepted,
+      note: input.note,
+      at: input.at,
+    });
+    const result = db.prepare(
+      "UPDATE defect_patterns SET state=?, verified_by=?, verified_at=?, note=? WHERE pattern_id=? AND state='CANDIDATE'",
+    ).run(decided.status, decided.verifiedBy, decided.verifiedAt, decided.note, input.patternId);
+    if (Number(result.changes) !== 1) {
+      throw new PlatformError('DEFECT_PATTERN_ALREADY_DECIDED', input.patternId);
+    }
+    return defectPatternOf(db, input.patternId) as DefectPatternRow;
   });
-  db.prepare(
-    'UPDATE defect_patterns SET state=?, verified_by=?, verified_at=?, note=? WHERE pattern_id=?',
-  ).run(decided.status, decided.verifiedBy, decided.verifiedAt, decided.note, input.patternId);
-  return defectPatternOf(db, input.patternId) as DefectPatternRow;
 }
 
 /** 某责任岗位的预检清单：只收已验证模式，走内核 precheckListFor（按接受时间升序）。只读。 */

@@ -16,7 +16,10 @@
 import { useEffect, useState } from 'react'
 import { WorkbenchApi, errorText, type ArtifactItem, type RunEventItem, type RunSummary, type WorkbenchItem } from '../api.js'
 import { formatBytes, relativeTime, runTone, type WorkRow } from '../reports.js'
-import { formatDateTime, getPreferences, runStateText, t, usePreferences } from './i18n.js'
+import { formatDateTime, getPreferences, runStateText, t, usePreferences, type CopyKey, type Locale } from './i18n.js'
+import { redactLocalPaths } from './run-conversation.js'
+import { pickMainRunId } from './work-console-auto-link.js'
+import { goalTaskSummary } from '../view-models/run-overview.js'
 import { UnifiedTodoList, type TodoItem } from './todo-rows.js'
 
 /** Durable run-ledger event labels (shared with the console's event log). */
@@ -27,6 +30,28 @@ export const RUN_EVENT_LABELS: Record<string, string> = {
 
 /** Honest format label from the file's own extension — an xlsx is a workbook, never a claim
  *  about its contents (plan §3: the platform exposes no summary, so none is invented). */
+/** 复验修复 2（2026-12-22）：「最新活动」的失败原因不再把内部错误原文（如
+ *  WORKER_LAUNCH_NOT_STARTED:WORKER_ARTIFACT_MISMATCH:…）直接铺在详情页——错误码形态的
+ *  原文折叠进默认关闭的「技术详情」，首屏只给一句人话；普通文本 reason 原样保留；
+ *  技术详情里的本机绝对路径同样脱敏。 */
+const BRIEF_FAILURE_HINTS: readonly [RegExp, CopyKey][] = [
+  [/ARTIFACT_MISMATCH/i, 'brief.failureArtifactMismatch'],
+  [/WORKER_LAUNCH|NOT_STARTED/i, 'brief.failureLaunch'],
+]
+
+export function briefEventReason(reason: unknown, locale: Locale): { text: string; technical?: string } {
+  const raw = typeof reason === 'string' ? reason.trim() : ''
+  if (raw === '') return { text: '' }
+  const errorLike = /^[A-Z][A-Z0-9_]{2,}[:：]/.test(raw) || /^[A-Z][A-Z0-9_]{5,}$/.test(raw)
+  if (!errorLike) return { text: redactLocalPaths(raw, locale) }
+  for (const [pattern, key] of BRIEF_FAILURE_HINTS) {
+    if (pattern.test(raw)) {
+      return { text: t(key, locale), technical: redactLocalPaths(raw, locale) }
+    }
+  }
+  return { text: t('brief.failureGeneric', locale), technical: redactLocalPaths(raw, locale) }
+}
+
 function formatLabel(name: string, locale: 'zh-CN' | 'en-US'): string {
   const extension = (name.split('.').pop() ?? '').toLowerCase()
   const key = ['xlsx', 'xls'].includes(extension) ? 'brief.format.workbook'
@@ -74,22 +99,36 @@ export function WorkBrief({ api, row, work, todos, todosKnown, opening, onEnter,
   const [showAllArtifacts, setShowAllArtifacts] = useState(false)
   const [downloading, setDownloading] = useState('')
   const [downloadError, setDownloadError] = useState('')
+  // 任务书展开态：默认只给 2 行内的摘要（goalTaskSummary），完整内容显式展开。
+  const [goalExpanded, setGoalExpanded] = useState(false)
   // Run locate retry: bumping the token re-runs the locate effect for the same Work.
   const [runRetry, setRunRetry] = useState(0)
 
   const workId = row.workId
   const run = runState.status === 'ready' ? runState.run : null
 
-  // The Work's most recent recorded run. A run that does not name THIS Work is not displayed —
-  // the verification is the point, not a formality (plan §3).
+  // 主运行（2026-12-22 复验修复）：队形 lead 主运行优先，否则最新；失败子步骤（如 integrate）
+  // 不再决定整个工作的状态。读一页候选（≤20）而不是只取第一条。A run that does not name
+  // THIS Work is not displayed — the verification is the point, not a formality (plan §3).
   useEffect(() => {
     let live = true
     setRunState({ status: 'loading' })
     const controller = new AbortController()
-    api.workRuns(workId, { offset: 0, limit: 1 }, controller.signal)
-      .then((page) => {
+    // CR-04：主运行可能排在最近若干次失败子运行之外——取宽一页（≤100），并读工作上下文取得
+    // 绑定会话 id 作为主运行偏好（绑定会话对应的 run 优先于更新的失败子运行）。上下文读取失败
+    // 不阻断主运行定位（偏好缺省回落 lead/最新）。
+    const contextRead = typeof api.workContext === 'function'
+      ? api.workContext(workId).catch(() => null)
+      : Promise.resolve(null)
+    Promise.all([
+      api.workRuns(workId, { offset: 0, limit: 100 }, controller.signal),
+      contextRead,
+    ])
+      .then(([page, context]) => {
         if (!live) return
-        const candidate = page.items[0]
+        const preferred = context?.binding?.sessionId ?? null
+        const mainId = pickMainRunId(page.items, { preferredSessionId: preferred })
+        const candidate = page.items.find((run) => run.runId === mainId)
         if (page.total === 0 || !candidate || candidate.workId !== workId) setRunState({ status: 'none' })
         else setRunState({ status: 'ready', run: candidate })
       })
@@ -168,9 +207,29 @@ export function WorkBrief({ api, row, work, todos, todosKnown, opening, onEnter,
         </div>
         <h1 className="ec-wb-brief-title" id="ec-wb-brief-title">{row.title}</h1>
         {/* 目标句是员工创建工作时的录入（workbench 列表原样携带）；没有录入就显示项目/应用事实，
-            绝不把图上的示例文案当成真实结论。 */}
+            绝不把图上的示例文案当成真实结论。内部长任务书不再整段铺屏：默认只显示人话摘要
+            （剥【项目】（projectId=…）前缀、取【任务】段，见 goalTaskSummary），完整任务书
+            经「查看完整任务书」显式展开。 */}
         {work?.goal
-          ? <p className="ec-wb-brief-goal">{work.goal}</p>
+          ? (
+            goalExpanded
+              ? (
+                <>
+                  <p className="ec-wb-brief-goal">{work.goal}</p>
+                  <button type="button" className="ec-wb-text-link" aria-expanded={true}
+                    onClick={() => setGoalExpanded(false)}>{t('brief.goalCollapse', locale)}</button>
+                </>
+              )
+              : (
+                <>
+                  <p className="ec-wb-brief-goal ec-wb-brief-goal-summary" data-testid="brief-goal-summary">
+                    {goalTaskSummary(work.goal) !== '' ? goalTaskSummary(work.goal) : t('goal.taskMissing', locale)}
+                  </p>
+                  <button type="button" className="ec-wb-text-link" aria-expanded={false}
+                    onClick={() => setGoalExpanded(true)}>{t('brief.goalExpand', locale)}</button>
+                </>
+              )
+          )
           : (
             <p className="ec-wb-brief-facts">
               <span>{t('brief.project', locale)} <b>{row.projectName}</b></span>
@@ -282,13 +341,25 @@ export function WorkBrief({ api, row, work, todos, todosKnown, opening, onEnter,
                     ? <p className="ec-wb-muted">{t('brief.noEvents', locale)}</p>
                     : (
                       <div className="ec-wb-activity-list">
-                        {events.items.map((item) => (
-                          <div className="ec-wb-activity-row" key={item.sequence}>
-                            <strong>{RUN_EVENT_LABELS[item.event?.type] ?? item.event?.type ?? '事件'}</strong>
-                            <span>{typeof item.event?.reason === 'string' && item.event.reason ? item.event.reason : item.actor}</span>
-                            <time>{relativeTime(item.createdAt, Date.now())}</time>
-                          </div>
-                        ))}
+                        {events.items.map((item) => {
+                          // 复验修复 2：错误码形态的 reason 折叠进技术详情，首屏只给人话/原文本。
+                          const reason = briefEventReason(item.event?.reason, locale)
+                          return (
+                            <div className="ec-wb-activity-row" key={item.sequence}>
+                              <strong>{RUN_EVENT_LABELS[item.event?.type] ?? item.event?.type ?? '事件'}</strong>
+                              <span>{reason.text !== '' ? reason.text : item.actor}</span>
+                              {reason.technical
+                                ? (
+                                  <details className="ec-wb-chat-tech">
+                                    <summary>{t('runConversation.technicalDetails', locale)}</summary>
+                                    <pre>{reason.technical}</pre>
+                                  </details>
+                                )
+                                : null}
+                              <time>{relativeTime(item.createdAt, Date.now())}</time>
+                            </div>
+                          )
+                        })}
                       </div>
                     )}
       </section>

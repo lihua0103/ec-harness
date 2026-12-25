@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { PlatformApiError, WorkbenchApi } from '../src/api.js'
-import { writeOriginAllowed } from '../src/index.js'
+import { controlIdentityHeaders, writeOriginAllowed } from '../src/index.js'
 import {
   APP_LINK_UNAVAILABLE_NOTICE,
   RESTORE_UNAVAILABLE_NOTICE,
@@ -60,7 +60,10 @@ test('a control-plane 403 on a Work read surfaces as a terminal refusal with the
   assert.equal(state.kind, 'denied')
   assert.equal(state.retry, false)
   assert.equal(accessRetryable(state), false)
-  assert.match(state.message, /WORK_FORBIDDEN/)
+  // QA-01：401/403/404 句式保留，原始 code 不再内嵌进消息（诊断字段 state.code 仍带原文）。
+  assert.match(state.message, /该请求被服务端拒绝/)
+  assert.equal(state.message.includes('WORK_FORBIDDEN'), false)
+  assert.equal(state.code, 'WORK_FORBIDDEN')
   // A refusal is requested once; nothing retries it behind the employee's back.
   assert.equal(requests.length, 1)
 })
@@ -116,7 +119,10 @@ test('a control-plane 403 on answering is a terminal failure that keeps the draf
   assert.equal(failure.keepDraft, true)
   assert.equal(failure.autoResend, false)
   assert.equal(failure.retry, false)
-  assert.match(failure.message, /INTERACTION_NOT_OWNER/)
+  // QA-01：拒绝句式保留、草稿保留语义不变；原始 code 只在 failure.code 诊断字段。
+  assert.match(failure.message, /答复被服务端拒绝/)
+  assert.equal(failure.message.includes('INTERACTION_NOT_OWNER'), false)
+  assert.equal(failure.code, 'INTERACTION_NOT_OWNER')
   assert.match(failure.message, /已保留/)
 })
 
@@ -363,4 +369,25 @@ test('restore preserves transport failures but invalidates refused and missing c
   for (const status of [408, 429, 500, 502, 503]) assert.equal(restoreFailureTerminal(new PlatformApiError('TRANSIENT', status)), false)
   assert.equal(restoreFailureTerminal(new Error('fetch failed')), false)
   assert.equal(restoreFailureTerminal(new Error('unknown session synthetic')), true)
+})
+
+test('control identity precheck forwards only credentials and drops forgeable x-dsh-* assertions (W-01)', () => {
+  const req = {
+    headers: {
+      authorization: 'Bearer browser-credential',
+      cookie: 'dsh-session=opaque-value',
+      'x-dsh-subject': 'forged-admin',
+      'x-dsh-org': 'forged-org',
+      'x-dsh-region': 'forged-region',
+      'x-dsh-roles': 'administrator',
+      accept: 'application/json',
+    },
+  } as never
+  assert.deepEqual(controlIdentityHeaders(req), {
+    authorization: 'Bearer browser-credential',
+    cookie: 'dsh-session=opaque-value',
+  })
+  // 非字符串值（如重复头）同样不得复制：只有标量凭据原样转发。
+  const arrayReq = { headers: { authorization: ['a', 'b'], cookie: undefined } } as never
+  assert.deepEqual(controlIdentityHeaders(arrayReq), {})
 })

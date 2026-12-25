@@ -12,7 +12,7 @@ import { KnowledgeService } from '@ec-clinical/platform-knowledge';
 import { InProcessKnowledgeAccess } from '@ec-clinical/platform-knowledge/access';
 import { createApprovedAbstractionChecker, type SafeSeed } from '@ec-clinical/platform-knowledge/safety';
 import type { Config } from '../src/config.js';
-import type { Principal } from '../src/policy.js';
+import { AuthorizationError, type Principal } from '../src/policy.js';
 import type { DeliveryPackageRecord } from '../src/store.js';
 import { draft } from './helpers.js';
 import { reviewDirectory, reviewExecutor, reviewedManifest } from './clinical-review-fixture.js';
@@ -203,6 +203,35 @@ test('FAL-10：未撤回的发布影响面为空，交付出口不受撤回水�
     const impact = ctx.service.knowledgeReleaseImpact(operator, 'release:unknown');
     assert.deepEqual(impact, { runs: [], deliveryPackages: [], recipients: [] });
     assert.equal(ctx.service.deliverDeliveryPackage(pkg.packageId, '正常送出', 1, operator).state, 'DELIVERED');
+  } finally {
+    await teardown(ctx);
+  }
+});
+
+// C-26：发布影响面按主体范围过滤，范围外的事实一律不外发。fail-closed 有两道闸，任一生效即满足：
+// ① 部署策略入口拒绝（本夹具的 EnterpriseClinicalPolicy 对 orgId 不同的主体直接
+//    PLATFORM_AUTHORIZATION_DENIED，见 enterprise-clinical-policy.ts 的 operator() 校验）；
+// ② 策略放行但服务层按 visibleProjectIds 过滤后为空（C-26 修复的服务层过滤，覆盖不设范围的
+//    策略如 LocalOperatorPolicy——knowledge.release.read 在 roleReadBase 对多角色开放）。
+test('C-26：发布影响面按主体范围过滤——跨租户被策略拒绝，目录外成员被服务层过滤为空', async () => {
+  const ctx = await setup({ knowledgeScope: { mode: 'enterprise', orgId: 'acme', region: 'eu' } });
+  try {
+    ctx.service.getStorePort().packageInsert(packageRecord('pkg-c26', ctx, ['team-a']));
+    await ctx.service.knowledgeReleaseWithdraw(operator, ctx.releaseId, '关键结论退化');
+    const insider = ctx.service.knowledgeReleaseImpact(operator, ctx.releaseId);
+    assert.deepEqual(insider.runs, [ctx.runId], '同租户在册主体照常看到影响面');
+    // ② 同租户但不在 SYN-001 目录内的成员：策略放行（org/role 合法、authorize 不带资源），
+    //    visibleProjects 为空集，服务层把绑定 Run 与交付包过滤为空影响面。
+    const outsiderMember: Principal = { actorId: 'user:outside-project', kind: 'operator', role: 'admin', orgId: 'acme', region: 'eu' };
+    const impact = ctx.service.knowledgeReleaseImpact(outsiderMember, ctx.releaseId);
+    assert.deepEqual(impact, { runs: [], deliveryPackages: [], recipients: [] }, '目录外成员不得看到绑定 Run 与交付包');
+    // ① 跨租户主体：策略入口先拒绝（同样是 fail-closed，不是弱化）。策略抛的是 AuthorizationError。
+    const outsiderOrg: Principal = { actorId: 'user:other-org', kind: 'operator', role: 'admin', orgId: 'other-org', region: 'eu' };
+    assert.throws(
+      () => ctx.service.knowledgeReleaseImpact(outsiderOrg, ctx.releaseId),
+      (error: unknown) => error instanceof AuthorizationError && error.code === 'PLATFORM_AUTHORIZATION_DENIED',
+      '跨租户主体被部署策略入口拒绝',
+    );
   } finally {
     await teardown(ctx);
   }

@@ -99,7 +99,7 @@ interface CellGrid {
   formulaCells: number;
 }
 
-function gridFromCells(cells: AlsSheetCell[]): CellGrid {
+export function gridFromCells(cells: AlsSheetCell[]): CellGrid {
   const map = new Map<string, string>();
   let firstRow = Number.POSITIVE_INFINITY;
   let lastRow = 0;
@@ -120,6 +120,10 @@ function gridFromCells(cells: AlsSheetCell[]): CellGrid {
     lastColumn = Math.max(lastColumn, column);
   }
   if (!Number.isFinite(firstRow) || lastRow === 0) return { rows: [], firstRow: 1, formulaCells };
+  // R-02：物化前先查跨度，两格相距百万行/列时直接拒绝，不先分配稠密矩形。
+  const spanRows = lastRow - firstRow + 1;
+  if (lastColumn > MAX_COLUMNS) throw new VizError('XLSX_COLUMN_LIMIT', `${lastColumn}>${MAX_COLUMNS}`);
+  if (spanRows > MAX_ROWS + 1) throw new VizError('XLSX_ROW_LIMIT', `${spanRows - 1}>${MAX_ROWS}`);
   const rows: string[][] = [];
   for (let row = firstRow; row <= lastRow; row++) {
     const line: string[] = [];

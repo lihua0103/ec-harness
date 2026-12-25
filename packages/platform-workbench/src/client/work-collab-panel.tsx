@@ -5,7 +5,7 @@
  *  「已被他人修改，已刷新」并重读，绝不把过期修订号的写入画成成功。读取失败保留失败态。
  *  状态归并（修订号、负责人、评论顺序）全在文件顶部的纯函数里，组件只做请求与呈现。
  */
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { errorText, PlatformApiError, type WorkbenchApi, type WorkbenchItem, type WorkCommentView, type WorkShareScope } from '../api.js'
 import { formatDateTime, t, usePreferences, type Locale, type Preferences } from './i18n.js'
 
@@ -219,7 +219,8 @@ function EditBlock({ work, locale, draft, busy, disabled, onDraft, onSave, onCan
       <div className="ec-wb-row" data-testid="ec-wb-collab-summary">
         <span className="ec-wb-row-main">
           <small className="ec-wb-muted">{work.title}</small>
-          <small className="ec-wb-muted">{work.goal ?? t('panel.collab.goalEmpty', locale)}</small>
+          {/* 目标是内部长任务书，可能数千字：限 4 行折叠，完整内容经「编辑标题与目标」可看。 */}
+          <small className="ec-wb-muted ec-wb-collab-goal-text">{work.goal ?? t('panel.collab.goalEmpty', locale)}</small>
         </span>
         <span className="ec-wb-row-actions">
           <button type="button" className="ec-wb-button" disabled={disabled}
@@ -305,54 +306,80 @@ function CommentComposer({ locale, busy, value, onInput, onSubmit }: {
   )
 }
 
-/** 工作对象的读取：token 变化时重读；失败只记录原因，不保留旧对象冒充本次事实。 */
+/** 工作对象的读取：token 变化时重读；失败只记录原因，不保留旧对象冒充本次事实。
+ *  W-04：请求带序号守卫——workId 切换后旧响应一律丢弃并清空状态，不得跨工作覆盖。 */
 function useWorkRead(api: WorkbenchApi, workId: string, token: number) {
   const [work, setWork] = useState<WorkbenchItem | null>(null)
   const [error, setError] = useState('')
+  const seqRef = useRef(0)
   const reload = useCallback(async () => {
+    const seq = ++seqRef.current
     setError('')
     try {
       const loaded = await api.getWork(workId)
+      if (seqRef.current !== seq) return
       setWork((previous) => mergeWork(previous !== null && previous.workId === workId ? previous : null, loaded))
     } catch (reason) {
+      if (seqRef.current !== seq) return
       setError(errorText(reason))
     }
   }, [api, workId])
-  useEffect(() => { void reload() }, [reload, token])
+  useEffect(() => {
+    setWork(null)
+    setError('')
+    void reload()
+  }, [reload, token])
   return { work, error, reload, merge: setWork }
 }
 
-/** 评论的读取：与工作对象分开，评论读不到不遮挡分派与编辑。 */
+/** 评论的读取：与工作对象分开，评论读不到不遮挡分派与编辑；过期响应同样按序号丢弃。 */
 function useCommentsRead(api: WorkbenchApi, workId: string, token: number) {
   const [items, setItems] = useState<WorkCommentView[] | null>(null)
   const [error, setError] = useState('')
+  const seqRef = useRef(0)
   const reload = useCallback(async () => {
+    const seq = ++seqRef.current
     setError('')
     try {
       const page = await api.workComments(workId)
+      if (seqRef.current !== seq) return
       setItems(page.items)
     } catch (reason) {
+      if (seqRef.current !== seq) return
       setError(errorText(reason))
     }
   }, [api, workId])
-  useEffect(() => { void reload() }, [reload, token])
+  useEffect(() => {
+    setItems(null)
+    setError('')
+    void reload()
+  }, [reload, token])
   return { items, error, reload, append: setItems }
 }
 
-/** 共享范围的读取：与工作对象分开；读不到时退回默认 private，不让选择框冒充服务端事实。 */
+/** 共享范围的读取：与工作对象分开；读不到时退回默认 private，不让选择框冒充服务端事实。
+ *  W-04：A 工作的范围晚到不得落到 B 上——否则 submitShare 会把 A 的范围写到 B。 */
 function useShareRead(api: WorkbenchApi, workId: string, token: number) {
   const [scope, setScope] = useState<WorkShareScope | null>(null)
   const [error, setError] = useState('')
+  const seqRef = useRef(0)
   const reload = useCallback(async () => {
+    const seq = ++seqRef.current
     setError('')
     try {
       const view = await api.workShareScope(workId)
+      if (seqRef.current !== seq) return
       setScope(view.scope)
     } catch (reason) {
+      if (seqRef.current !== seq) return
       setError(errorText(reason))
     }
   }, [api, workId])
-  useEffect(() => { void reload() }, [reload, token])
+  useEffect(() => {
+    setScope(null)
+    setError('')
+    void reload()
+  }, [reload, token])
   return { scope, error, reload, setScope }
 }
 

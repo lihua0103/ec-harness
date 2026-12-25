@@ -75,9 +75,12 @@ import {
   type PgKnowledgeStoreOptions,
 } from './pg-store-options.js';
 import type { PgKnowledgeConn, PgRow } from './store/connection.js';
+import { applySchemaIfMissing, assertExistingCoreStructure } from './bootstrap.js';
 import { resolveInstanceOrg } from './store/instance-org.js';
 import { hasPrevHashIndex } from './store/audit-meta.js';
 import * as auditChain from './store/audit-chain.js';
+import { inventoryFacts as inventoryFactsQuery } from './store/inventory.js';
+import type { InventoryFacts } from '../read-facts/inventory-facts.js';
 import * as coreCrud from './store/core-crud.js';
 import * as validation from './store/validation.js';
 import * as release from './store/release.js';
@@ -91,6 +94,7 @@ import * as learning from './store/learning.js';
 import * as misc from './store/misc.js';
 import * as projections from './store/projections.js';
 import * as search from './store/search.js';
+import * as liveSearch from './store/live-search.js';
 import * as seeds from './store/seeds.js';
 import * as snapshots from './store/snapshots.js';
 import * as sources from './store/sources.js';
@@ -98,6 +102,17 @@ import type { SourceChangeImpactSink, SourceRegistration, SourceRegistrationResu
 import * as templates from './store/templates.js';
 import * as usage from './store/usage.js';
 import * as usageFacts from './store/usage-facts.js';
+import * as decisionEvidence from './store/decision-evidence.js';
+import * as correctionFacts from './store/correction-facts.js';
+import * as experiencePattern from './store/experience-pattern.js';
+import { decisionEvidenceV1Enabled, type DecisionEvidence, type DecisionEvidenceFilter, type DecisionEvidenceOptions,
+  type DecisionEffectRow, type NextRoundReceipt, type DecisionKnowledgeResolver,
+  type DecisionEvidenceTrustedContext } from '../feedback/decision-evidence-v1.js';
+import type { InboxApplyResult } from './store/decision-evidence.js';
+import type { NextRoundAuthorityLookup } from '../feedback/next-round-authority.js';
+import type { CorrectionFactRecord } from '../feedback/correction-delivery.js';
+import { experiencePatternV1Enabled, type ConflictCheckResult, type ExperiencePatternV1,
+  type LegacyPatternView } from '../experience/pattern-v1.js';
 import * as backup from './store/backup.js';
 import * as taxonomy from './store/taxonomy.js';
 import * as profileCorrection from './store/profile-correction.js';
@@ -216,6 +231,7 @@ export class PgWorkerBridge {
       eval: true,
       workerData: { port: channel.port2, shared, pgPath, baseFile: import.meta.url },
       transferList: [channel.port2],
+      execArgv: [],
     });
     this.worker.unref();
     this.worker.on('error', () => this.markDead());
@@ -291,6 +307,8 @@ export class PgKnowledgeStore {
   private readonly auditRetryLimit: number;
   private readonly bridgeTimeoutMs: number;
   private readonly conn: PgKnowledgeConn;
+  /** DE-02：下一轮验证回执独立服务端只读查证端口（仅由可信装配注入构造参数；不从请求取认证/事实）。 */
+  private readonly nextRoundAuthority: NextRoundAuthorityLookup | undefined;
   private closed = false;
   private transactionDepth = 0;
   /** 写者租约：本实例的 owner 标识（writer_lease.owner）与是否持有租约（接管/已释放时不持有）。 */
@@ -299,9 +317,10 @@ export class PgKnowledgeStore {
   /** 库外锚点面的进程内状态（sink / 装配期问题码 / 库标识缓存），由 anchors 域读写。 */
   private readonly anchorState: AnchorState = {};
 
-  constructor(options: PgKnowledgeStoreOptions = {}) {
+  constructor(options: PgKnowledgeStoreOptions & { nextRoundAuthority?: NextRoundAuthorityLookup } = {}) {
     const connectionString = resolvePgConnectionString(options);
     this.connectionString = connectionString;
+    this.nextRoundAuthority = options.nextRoundAuthority;
     const pgPath = resolvePgModulePath(options.pgModulePath);
     // 事务咨询锁串行化链头分配，保留唯一约束冲突重试。
     this.auditRetryLimit = options.auditRetryLimit ?? 50;
@@ -316,8 +335,33 @@ export class PgKnowledgeStore {
       anchorState: this.anchorState,
     };
     try {
+      // 直接连接串模式同样补齐 schema（复用同一条连接）：已有 knowledge_revisions 或
+      // knowledge_audit_meta 之一说明是现存知识库，先关键结构体检（缺核心表/审计元表拒绝），
+      // 再幂等重放建表脚本；两表皆无的全新库直接按新建路径建全。生产模式先过权限/身份校验，
+      // 未授权连接不得在拒绝前执行 DDL。
+      const production = process.env.NODE_ENV === 'production';
+      const ensureOpeningSchema = (): void => {
+        const structure = this.query(
+          "SELECT to_regclass('knowledge_revisions') IS NOT NULL AS revisions, to_regclass('knowledge_audit_meta') IS NOT NULL AS audit_meta",
+        )[0];
+        if (structure?.revisions === true || structure?.audit_meta === true) {
+          assertExistingCoreStructure(this.db);
+        }
+        if (production) {
+          // 生产受限角色（无 schema CREATE 或非核心表属主，如 ec_knowledge_writer）不具备 DDL 权限：
+          // 保持原有只校验装配，不执行补齐；有 DDL 权限的连接照常补齐。
+          const privilege = this.query(`SELECT has_schema_privilege(current_schema(), 'CREATE') AS schema_create,
+            coalesce((SELECT bool_and(pg_has_role(current_user, c.relowner, 'MEMBER'))
+                      FROM pg_class c
+                      WHERE c.oid IN (to_regclass('knowledge_revisions'), to_regclass('knowledge_audit_meta'))), true) AS owns_core`)[0];
+          if (privilege?.schema_create !== true || privilege?.owns_core !== true) return;
+        }
+        applySchemaIfMissing(this.db);
+      };
+      if (!production) ensureOpeningSchema();
       const instanceOrgId = resolveInstanceOrg(this.conn, process.env.EC_KNOWLEDGE_INSTANCE_ORG_ID);
       Object.defineProperty(this.conn, 'instanceOrgId', { value: instanceOrgId });
+      if (production) ensureOpeningSchema();
       // 审计链元数据基线：空库水位线 0、高水位 0；prev_hash 唯一索引状态按实际索引记。
       this.execute("INSERT INTO knowledge_audit_meta(key,value) VALUES('audit_legacy_watermark','0') ON CONFLICT(key) DO NOTHING");
       this.execute("INSERT INTO knowledge_audit_meta(key,value) VALUES('audit_max_sequence','0') ON CONFLICT(key) DO NOTHING");
@@ -518,7 +562,7 @@ export class PgKnowledgeStore {
   }
 
   /** 转发到 coreCrud.get；合同说明见该文件同名函数。 */
-  get(id: string, revision?: number, namespace?: { orgId: string; region: string }): KnowledgeRecord | undefined {
+  get(id: string, revision?: number, namespace?: { orgId?: string; region?: string }): KnowledgeRecord | undefined {
     // v21（STG-08）：租户命名空间按 KnowledgeStore 契约（service.ts get 第三参）透传——同 id 同修订跨租户各取各行。
     return coreCrud.get(this.conn, id, revision, namespace);
   }
@@ -591,6 +635,132 @@ export class PgKnowledgeStore {
     return validation.validationTaskRetry(this.conn, taskId, executorId, epoch, nextAttemptAt, reason, dead, updatedAt);
   }
 
+  // ===== EL-09/EL-10（REV-DSH r2-H）：学习证据、收件箱与经验模式。开关 DECISION_EVIDENCE_V1 /
+  // EXPERIENCE_PATTERN_V1 默认关；关闭时写路径抛 <开关>_DISABLED，读路径保留（历史数据只读可查）。=====
+
+  private assertLearningEvidenceGate(envName: string, enabled: boolean): void {
+    if (!enabled) throw new Error(`${envName}_DISABLED`);
+  }
+
+  /** CR02 + DE04/CR01-03：受信知识解析器——本库真实修订查询（coreCrud.get 最新修订），命名空间贯穿服务端
+   *  权威 org+region：org 只取连接实例组织（conn.instanceOrgId，未绑定归 '' 命名空间）；region 只取服务端
+   *  受信 options.trustedRegion（请求体/客户端自报 region 由封闭校验拒绝），缺省为合法 '' 无区域域。
+   *  新写不再按当前知识跨区唯一切换命名空间、不猜历史；同 org 多区域同 ID 各自独立，错区/缺档返回
+   *  undefined 由 verifyKnowledge 以 DECISION_EVIDENCE_INVALID 拒绝。
+   *  scope 只认 shared/plugin/project（与 DECISION_KNOWLEDGE_SCOPES 同表）；查无绝不默认通过。 */
+  private knowledgeResolver(options: DecisionEvidenceOptions): DecisionKnowledgeResolver {
+    return (entryId) => {
+      const orgId = this.conn.instanceOrgId ?? '';
+      const trusted = options as { trustedRegion?: string; trustedProjectId?: string } | null | undefined;
+      const trustedRegion = trusted?.trustedRegion ?? '';
+      const record = coreCrud.get(this.conn, entryId, undefined, { orgId, region: trustedRegion });
+      if (!record) return undefined;
+      // EL-09-A5：project 条目须归属非空受信 projectId 且逐字一致；shared/plugin 保持既有 scope 规则，不新增状态/权限口径。
+      if (!decisionEvidence.knowledgeOwnedByTrustedProject(record, trusted?.trustedProjectId)) return undefined;
+      return { revision: record.revision, contentDigest: record.contentDigest, scope: record.scope };
+    };
+  }
+
+  /** EL-09 提交决策证据：幂等键唯一，同键同内容返回原记录与原编号，同键异内容 IDEMPOTENCY_KEY_REUSED；
+   *  知识条目修订/摘要/范围按本库真实修订精确核验（CR02，服务端权威 org+region）。 */
+  decisionEvidenceSubmit(input: unknown, options: DecisionEvidenceOptions): { record: DecisionEvidence; duplicate: boolean } {
+    this.assertLearningEvidenceGate('DECISION_EVIDENCE_V1', decisionEvidenceV1Enabled());
+    return decisionEvidence.submitEvidence(this.conn, input, options, this.knowledgeResolver(options));
+  }
+
+  /** EL-09 撤回：追加 RETRACTED 新行并引用被撤行（retracts_evidence_id），原行不改不删；效果视图随之重算；
+   *  CR04：撤回按原已验证存档的精确 revision+digest+scope 核实（不取最新修订），知识升级后旧版证据仍可撤回，
+   *  撤回不恢复使用资格；入参未知键一律拒绝（CR03）。 */
+  decisionEvidenceRetract(evidenceId: string, input: decisionEvidence.RetractEvidenceInput,
+    options: DecisionEvidenceOptions): { record: DecisionEvidence; duplicate: boolean; retractsEvidenceId?: string } {
+    this.assertLearningEvidenceGate('DECISION_EVIDENCE_V1', decisionEvidenceV1Enabled());
+    return decisionEvidence.retractEvidence(this.conn, evidenceId, input, options);
+  }
+
+  /** EL-09 下一轮验证回执：同键同内容幂等返回，异内容 IDEMPOTENCY_KEY_REUSED；效果只在决策+回执齐备时可查。
+   *  DE-02：写入核独立查证端口（仅由构造装配注入 nextRoundAuthority）；未接/失效/撤回/冒报拒写。 */
+  decisionEvidenceReceipt(receipt: unknown, trusted?: DecisionEvidenceTrustedContext): NextRoundReceipt {
+    this.assertLearningEvidenceGate('DECISION_EVIDENCE_V1', decisionEvidenceV1Enabled());
+    return decisionEvidence.recordNextRoundReceipt(this.conn, receipt, this.nextRoundAuthority, trusted);
+  }
+
+  decisionEvidenceGet(evidenceId: string, trusted?: DecisionEvidenceTrustedContext): DecisionEvidence | undefined {
+    return decisionEvidence.getEvidence(this.conn, evidenceId, trusted);
+  }
+
+  /** EL-10 候选模式证据绑定（只读）：按 evidenceId 精确判断是否已被撤回行引用。
+   *  撤回以追加 RETRACTED 新行（retracts_evidence_id）表达，原行不改，故不能只看原行 state。
+   *  DE06/CR01-02：撤回查询按可信域限定（转发 isEvidenceRetracted）——撤回行与目标原行均须显式绑定同域
+   *  （实例组织 + 服务端独立 trustedRegion，缺省 '' 无区）；跨域/NULL 未绑定行不命中，缺省不回退到非空区。 */
+  decisionEvidenceRetracted(evidenceId: string, trusted?: DecisionEvidenceTrustedContext): boolean {
+    return decisionEvidence.isEvidenceRetracted(this.conn, evidenceId, trusted);
+  }
+
+  decisionEvidenceQuery(filter: DecisionEvidenceFilter = {}, trusted?: DecisionEvidenceTrustedContext): readonly DecisionEvidence[] {
+    return decisionEvidence.queryEvidence(this.conn, filter, trusted);
+  }
+
+  /** EL-09 效果视图：RETRIEVED/USED 独立留存不推导效果；无回执/撤回一律 NOT_PROVEN。
+   *  DE-02：效果读取同样核独立查证端口（未接/失效/撤回/旧无证回执 NOT_PROVEN）。 */
+  decisionEvidenceEffectView(filter: DecisionEvidenceFilter = {}, trusted?: DecisionEvidenceTrustedContext): readonly DecisionEffectRow[] {
+    return decisionEvidence.effectView(this.conn, filter, this.nextRoundAuthority, trusted);
+  }
+
+  /** AP17P1：宿主绑定受信域次轮回执只读投影——显式受信 project/region 必填非空（不取请求自报），
+   *  org 只取连接实例组织；构造时捕获域标量并返回 (evidenceId) => 至多一个严格六键回执。每次读取现查
+   *  现验撤回与当前 nextRoundAuthority，无证据/多义/失效不返回证明，不缓存、不吞异常、不新增写口或表。 */
+  trustedNextRoundReceiptsReader(scope: decisionEvidence.TrustedNextRoundReceiptsScope):
+    (evidenceId: string) => readonly NextRoundReceipt[] {
+    return decisionEvidence.bindTrustedNextRoundReceiptReader(this.conn, scope, this.nextRoundAuthority);
+  }
+
+  /** EL-09-A5：宿主绑定受信项目知识当前修订只读闭包——显式受信 project/region 必填非空（不取请求自报），
+   *  org 只取连接实例组织；构造时捕获域标量并返回 (entryId) => 当前最新修订（revision/contentDigest/scope）。
+   *  仅 project 条目须归属受信 projectId，shared/plugin 沿用既有范围规则；现查不缓存、不吞异常、不新增写口或表。 */
+  trustedProjectKnowledgeReader(scope: decisionEvidence.TrustedProjectKnowledgeScope):
+    (entryId: string) => decisionEvidence.TrustedProjectKnowledgeRevision | undefined {
+    return decisionEvidence.bindTrustedProjectKnowledgeReader(this.conn, scope);
+  }
+
+  /** EL-09 收件箱（§4.7 outbox）：同一事务收账+应用，重投只确认不重放；同键异载荷拒（INBOX_PAYLOAD_CONFLICT）。 */
+  feedbackInboxApply(delivery: unknown, apply: (payload: unknown) => void): InboxApplyResult {
+    this.assertLearningEvidenceGate('DECISION_EVIDENCE_V1', decisionEvidenceV1Enabled());
+    return decisionEvidence.applyFeedbackInboxDelivery(this.conn, delivery, apply);
+  }
+
+  /** EL-11/L3 纠错事实耐久落账（反馈收件箱 apply 回调内调用，与收账同一事务）：
+   *  同消息/幂等键同内容重放返回原记录 duplicate:true，异内容 CORRECTION_FACT_CONFLICT 不覆盖；
+   *  effect 恒 NOT_PROVEN（纠错只证明操作发生，不意味着已采用、不产生决策回执）。 */
+  recordCorrectionFact(input: unknown): { record: CorrectionFactRecord; duplicate: boolean } {
+    this.assertLearningEvidenceGate('DECISION_EVIDENCE_V1', decisionEvidenceV1Enabled());
+    return correctionFacts.recordCorrectionFact(this.conn, input);
+  }
+
+  /** EL-11/L5 纠错事实只读核实（重投确认用）：仅 SELECT 比对精确作用域/内容指纹，
+   *  缺行或内容不符 verified:false；绝不写入、不自动修补审计。 */
+  verifyCorrectionFact(input: unknown): { verified: boolean; record?: CorrectionFactRecord; reason?: 'MISSING' | 'CONTENT_MISMATCH' } {
+    this.assertLearningEvidenceGate('DECISION_EVIDENCE_V1', decisionEvidenceV1Enabled());
+    return correctionFacts.verifyCorrectionFact(this.conn, input);
+  }
+
+  /** EL-10 插入经验模式：封闭校验（未知键/未知版本拒绝），同 (patternId,revision) 同内容幂等、异内容冲突拒绝。 */
+  experiencePatternInsert(input: unknown): { record: ExperiencePatternV1; duplicate: boolean } {
+    this.assertLearningEvidenceGate('EXPERIENCE_PATTERN_V1', experiencePatternV1Enabled());
+    return experiencePattern.insertPattern(this.conn, input);
+  }
+
+  /** EL-10 冲突检查：与库内 ACTIVE 比对，命中保留 CANDIDATE 并返回 KNOWLEDGE_CONFLICT_SUSPECTED 事件，不覆盖不合并。 */
+  experiencePatternConflictCheck(input: unknown): ConflictCheckResult {
+    this.assertLearningEvidenceGate('EXPERIENCE_PATTERN_V1', experiencePatternV1Enabled());
+    return experiencePattern.conflictCheck(this.conn, input);
+  }
+
+  /** EL-10 经验模式查询（只读；异版本行经 toLegacyView 只读展示，不补默认共享字段、不升级状态）。
+   *  CR-T4-01/T6：必须传入受信域 filter（orgId+regionId+projectId，项目必填），缺域由 listPatterns 拒绝。 */
+  experiencePatternList(filter: experiencePattern.PatternFilter): readonly (ExperiencePatternV1 | LegacyPatternView)[] {
+    return experiencePattern.listPatterns(this.conn, filter);
+  }
+
   /** 转发到 validation.validationTasks；合同说明见该文件同名函数。 */
   validationTasks(limit = 100): ValidationTaskRow[] {
     return validation.validationTasks(this.conn, limit);
@@ -647,8 +817,8 @@ export class PgKnowledgeStore {
   }
 
   /** 转发到 release.releaseWithdrawal；合同说明见该文件同名函数。 */
-  releaseWithdrawal(knowledgeId: string, revision: number): { releaseId: string; reason: string; code: RevocationCode } | undefined {
-    return release.releaseWithdrawal(this.conn, knowledgeId, revision);
+  releaseWithdrawal(knowledgeId: string, revision: number, tenant?: { orgId?: string; region?: string }): { releaseId: string; reason: string; code: RevocationCode } | undefined {
+    return release.releaseWithdrawal(this.conn, knowledgeId, revision, tenant);
   }
 
   /** 转发到 release.releaseTombstones；合同说明见该文件同名函数（KNW-28）。 */
@@ -775,13 +945,13 @@ export class PgKnowledgeStore {
   }
 
   /** 转发到 citations.validationsFor；合同说明见该文件同名函数。 */
-  validationsFor(knowledgeId: string, revision: number): ReturnType<typeof citations.validationsFor> {
-    return citations.validationsFor(this.conn, knowledgeId, revision);
+  validationsFor(knowledgeId: string, revision: number, namespace?: { orgId: string; region: string }): ReturnType<typeof citations.validationsFor> {
+    return citations.validationsFor(this.conn, knowledgeId, revision, namespace);
   }
 
   /** 转发到 citations.receiptsFor；合同说明见该文件同名函数。 */
-  receiptsFor(knowledgeId: string, revision?: number): ReceiptRecord[] {
-    return citations.receiptsFor(this.conn, knowledgeId, revision);
+  receiptsFor(knowledgeId: string, revision?: number, namespace?: { orgId: string; region: string }): ReceiptRecord[] {
+    return citations.receiptsFor(this.conn, knowledgeId, revision, namespace);
   }
 
   /** 转发到 citations.validationRequest；合同说明见该文件同名函数。 */
@@ -823,6 +993,65 @@ export class PgKnowledgeStore {
     return corpus.searchChunksLike(this.conn, terms, offset, limit, docPrefixes);
   }
 
+  /** 转发到 corpus.pgvectorAvailable；合同说明见该文件同名函数。 */
+  pgvectorAvailable(): boolean {
+    return corpus.pgvectorAvailable(this.conn);
+  }
+
+  /** 转发到 corpus.loadChunkEmbeddings（应用层余弦退路候选）；合同说明见该文件同名函数。 */
+  loadChunkEmbeddings(
+    filters: { orgId: string; region: string; modelId: string; modelVersion: string; candidateCap: number },
+  ): corpus.ChunkEmbeddingRow[] {
+    return corpus.loadChunkEmbeddings(this.conn, filters);
+  }
+
+  /** 转发到 corpus.searchChunkEmbeddingsPgvector（pgvector 主路径）；合同说明见该文件同名函数。 */
+  searchChunkEmbeddingsPgvector(
+    queryVector: readonly number[],
+    filters: { orgId: string; region: string; modelId: string; modelVersion: string; topK: number },
+  ): corpus.ChunkEmbeddingRow[] {
+    return corpus.searchChunkEmbeddingsPgvector(this.conn, queryVector, filters);
+  }
+
+  /** 转发到 corpus.upsertChunkEmbeddings（增量双写，D5 幂等 upsert）；合同说明见该文件同名函数。 */
+  upsertChunkEmbeddings(rows: ReadonlyArray<corpus.ChunkEmbeddingUpsertRow>): { written: number } {
+    return corpus.upsertChunkEmbeddings(this.conn, rows);
+  }
+
+  /** 转发到 corpus.docChunksForEmbedding（context_text 优先、body 回退）；合同说明见该文件同名函数。 */
+  docChunksForEmbedding(docPath: string): Array<{ chunkId: number; body: string; contextText: string | null; embeddingText: string }> {
+    return corpus.docChunksForEmbedding(this.conn, docPath);
+  }
+
+  /** 转发到 corpus.upsertKnowledgeRecordEmbeddings（record 级双写，Phase 1b）；合同说明见该文件同名函数。 */
+  upsertRecordEmbeddings(rows: ReadonlyArray<corpus.RecordEmbeddingUpsertRow>): { written: number } {
+    return corpus.upsertKnowledgeRecordEmbeddings(this.conn, rows);
+  }
+
+  /** 转发到 search.recordsForEmbeddingRefs（向量候选可见性过滤）；合同说明见该文件同名函数。 */
+  recordsForEmbeddingRefs(
+    refs: ReadonlyArray<{ knowledgeId: string; revision: number; orgId: string; region: string }>,
+    options: { states: readonly State[]; pluginId: string; projectId?: string; orgId?: string; region?: string },
+  ): KnowledgeRecord[] {
+    return search.recordsForEmbeddingRefs(this.conn, refs, options);
+  }
+
+  /** EL12LIVE2A：转发到 liveSearch.liveFtsPage（§9 实时召回专用 live 分页端口，PG 下推）；合同见 live-search.ts。
+   *  EL12LIVE2B2：可选 probes 探针批查 K 交集绝对名次与邻窗 refs（同单 SQL 快照，非融合旧口不受影响）。 */
+  liveFtsPage(
+    match: string,
+    states: readonly State[],
+    pluginId: string,
+    projectId: string | undefined,
+    facets: Partial<Record<'scenarios' | 'edc' | 'topics', string[]>>,
+    offset: number,
+    limit: number,
+    tenant: { orgId: string; region: string },
+    probes?: ReadonlyArray<{ id: string; revision: number }>,
+  ): liveSearch.LiveFtsPageResult {
+    return liveSearch.liveFtsPage(this.conn, match, states, pluginId, projectId, facets, offset, limit, tenant, probes);
+  }
+
   /** 转发到 events.recentEvents；合同说明见该文件同名函数。 */
   recentEvents(
     id: string,
@@ -834,8 +1063,8 @@ export class PgKnowledgeStore {
   }
 
   /** 转发到 events.feedbackCounts；合同说明见该文件同名函数。 */
-  feedbackCounts(knowledgeId: string, revision: number): Record<FeedbackKind, number> {
-    return events.feedbackCounts(this.conn, knowledgeId, revision);
+  feedbackCounts(knowledgeId: string, revision: number, namespace?: { orgId: string; region: string }): Record<FeedbackKind, number> {
+    return events.feedbackCounts(this.conn, knowledgeId, revision, namespace);
   }
 
   /** 转发到 flags.flags；合同说明见该文件同名函数。 */
@@ -873,6 +1102,16 @@ export class PgKnowledgeStore {
     return learning.learningCaseByEventKey(this.conn, tenant, pluginId, eventId, hypothesisKey);
   }
 
+  /** 转发到 learning.learningCaseByCorrectionEvent；合同说明见该文件同名函数。 */
+  learningCaseByCorrectionEvent(
+    tenant: { orgId?: string; region?: string },
+    pluginId: string,
+    runId: string,
+    correctionId: string,
+  ): LearningCaseRecord | undefined {
+    return learning.learningCaseByCorrectionEvent(this.conn, tenant, pluginId, runId, correctionId);
+  }
+
   /** 转发到 learning.learningCaseUpdateStatus；合同说明见该文件同名函数。 */
   learningCaseUpdateStatus(caseId: string, status: LearningCaseStatus, proposal?: LearningCaseProposal,
       decision?: import('../learning.js').LearningDisposition): LearningCaseRecord {
@@ -898,6 +1137,16 @@ export class PgKnowledgeStore {
     return learning.learningCasesList(this.conn, tenant, pluginId, options);
   }
 
+  /** 转发到 learning.learningCasesByRun；合同说明见该文件同名函数。 */
+  learningCasesByRun(
+    tenant: { orgId?: string; region?: string },
+    pluginId: string,
+    runId: string,
+    options?: { status?: LearningCaseStatus; projectId?: string },
+  ): LearningCaseRecord[] {
+    return learning.learningCasesByRun(this.conn, tenant, pluginId, runId, options);
+  }
+
   /** 转发到 learning.learningProposalGet；合同说明见该文件同名函数。 */
   learningProposalGet(
     tenant: { orgId?: string; region?: string },
@@ -910,6 +1159,7 @@ export class PgKnowledgeStore {
   learningProposalInsert(input: {
     orgId?: string; region?: string; idempotencyKey: string; caseId: string; knowledgeId: string;
     revision: number; contentDigest: string; draftDigest: string;
+    roleId?: string; scenario?: string; roleVersion?: string;
   }): void {
     return learning.learningProposalInsert(this.conn, input);
   }
@@ -977,7 +1227,15 @@ export class PgKnowledgeStore {
     return listStates.listStatesLean(this.conn, states, tenant);
   }
 
-  /** 转发到 search.ftsPage；合同说明见该文件同名函数。 */
+  /** 转发到 store/inventory.inventoryFacts：KG5 r1 AC2 精确租户脱敏清点（只读计数，不回 ID/正文，
+   *  不分页不设上限；历史≠失效、元数据不完整≠无效、非卡≠不可解析）。租户缺失抛
+   *  KNOWLEDGE_INVENTORY_TENANT_REQUIRED，库不可用原样抛错，不静默按 0 计。 */
+  inventoryFacts(tenant: { orgId?: string; region?: string }): InventoryFacts {
+    return inventoryFactsQuery(this.conn, tenant);
+  }
+
+  /** 转发到 search.ftsPage；合同说明见该文件同名函数。
+   *  EL12LIVE2B2：可选 probes 探针批查 rankData（refs 全序名次，不含实时失效闸）；旧口缺省不变。 */
   ftsPage(
     match: string,
     states: readonly State[],
@@ -987,8 +1245,9 @@ export class PgKnowledgeStore {
     offset: number,
     limit: number,
     tenant?: { orgId?: string; region?: string },
-  ): { items: KnowledgeRecord[]; total: number; refs: Array<{ id: string; revision: number; digest: string; state: string }> } {
-    return search.ftsPage(this.conn, match, states, pluginId, projectId, facets, offset, limit, tenant);
+    probes?: ReadonlyArray<{ id: string; revision: number }>,
+  ): { items: KnowledgeRecord[]; total: number; refs: Array<{ id: string; revision: number; digest: string; state: string }>; rankData?: search.FtsRankData } {
+    return search.ftsPage(this.conn, match, states, pluginId, projectId, facets, offset, limit, tenant, probes);
   }
 
   /** 转发到 seeds.seedImport；合同说明见该文件同名函数。 */
@@ -1107,13 +1366,13 @@ export class PgKnowledgeStore {
   }
 
   /** 转发到 retrievalCalls.retrievalCallRecord；合同说明见该文件同名函数（KNW-23）。 */
-  retrievalCallRecord(call: RetrievalCallRow): boolean {
-    return retrievalCalls.retrievalCallRecord(this.conn, call);
+  retrievalCallRecord(call: RetrievalCallRow, tenant?: { orgId?: string; region?: string }): boolean {
+    return retrievalCalls.retrievalCallRecord(this.conn, call, tenant);
   }
 
   /** 转发到 retrievalCalls.retrievalCallsFor；合同说明见该文件同名函数（KNW-23）。 */
-  retrievalCallsFor(runId: string): RetrievalCallRow[] {
-    return retrievalCalls.retrievalCallsFor(this.conn, runId);
+  retrievalCallsFor(runId: string, tenant?: { orgId?: string; region?: string }): RetrievalCallRow[] {
+    return retrievalCalls.retrievalCallsFor(this.conn, runId, tenant);
   }
 
   /** 转发到 triage.triageDecisionUpsert；合同说明见该文件同名函数（KNW-30）。 */
@@ -1201,7 +1460,7 @@ export class PgKnowledgeStore {
   }
 
   /** 转发到 coreCrud.feedbackList；合同说明见该文件同名函数（反馈台账分页）。 */
-  feedbackList(knowledgeId: string, options: { revision?: number; offset?: number; limit?: number } = {}): { items: FeedbackRecord[]; total: number } {
+  feedbackList(knowledgeId: string, options: { revision?: number; offset?: number; limit?: number; namespace?: { orgId: string; region: string } } = {}): { items: FeedbackRecord[]; total: number } {
     return coreCrud.feedbackList(this.conn, knowledgeId, options);
   }
 

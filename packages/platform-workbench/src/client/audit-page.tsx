@@ -17,6 +17,7 @@ import { formatDateTime, t, usePreferences, type CopyKey, type Locale } from './
 /** 已知控制面拒绝码 → 文案键；未收录的码原样显示原始 code。 */
 const CODE_KEYS: Record<string, CopyKey> = {
   PLATFORM_AUTHORIZATION_DENIED: 'panel.audit.code.PLATFORM_AUTHORIZATION_DENIED',
+  PLATFORM_REQUEST_TIMEOUT: 'panel.audit.code.PLATFORM_REQUEST_TIMEOUT',
 }
 
 const failureText = (raw: string, locale: Locale): string => {
@@ -148,6 +149,9 @@ export function AuditPage({ api, token = 0 }: { api: WorkbenchApi; token?: numbe
           ? (
             <p className="ec-wb-error-text" role="alert">
               {t('panel.audit.integrityError', locale).replace('{message}', failureText(integrityError, locale))}
+              {' '}
+              <button type="button" className="ec-wb-button" data-testid="audit-integrity-retry"
+                onClick={() => void loadIntegrity()}>{t('action.retry', locale)}</button>
             </p>
           )
           : integrity === null
@@ -172,6 +176,9 @@ export function AuditPage({ api, token = 0 }: { api: WorkbenchApi; token?: numbe
           ? (
             <p className="ec-wb-error-text" role="alert">
               {t('panel.audit.error', locale).replace('{message}', failureText(error, locale))}
+              {' '}
+              <button type="button" className="ec-wb-button" data-testid="audit-list-retry"
+                onClick={() => void load()}>{t('action.retry', locale)}</button>
             </p>
           )
           : items === null
@@ -179,30 +186,48 @@ export function AuditPage({ api, token = 0 }: { api: WorkbenchApi; token?: numbe
             : items.length === 0
               ? <p className="ec-wb-empty">{t('panel.audit.empty', locale)}</p>
               : (
-                <table className="ec-wb-finding-table" data-testid="audit-table">
-                  <thead>
-                    <tr>
-                      <th scope="col">{t('panel.audit.col.sequence', locale)}</th>
-                      <th scope="col">{t('panel.audit.col.createdAt', locale)}</th>
-                      <th scope="col">{t('panel.audit.col.actor', locale)}</th>
-                      <th scope="col">{t('panel.audit.col.action', locale)}</th>
-                      <th scope="col">{t('panel.audit.col.target', locale)}</th>
-                      <th scope="col">{t('panel.audit.col.details', locale)}</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {items.map((entry) => (
-                      <tr key={`${entry.sequence}:${entry.action}`}>
-                        <td>{entry.sequence}</td>
-                        <td>{formatDateTime(entry.createdAt, { locale, timeZone: '' })}</td>
-                        <td>{entry.actor}</td>
-                        <td>{entry.action}</td>
-                        <td>{entry.target}</td>
-                        <td>{detailsText(entry.details)}</td>
+                <div className="ec-wb-table-scroll" data-testid="audit-table-scroll">
+                  <table className="ec-wb-finding-table ec-wb-audit-table" data-testid="audit-table">
+                    <colgroup>
+                      <col style={{ width: 64 }} />
+                      <col style={{ width: 184 }} />
+                      <col style={{ width: 128 }} />
+                      <col style={{ width: 160 }} />
+                      <col style={{ width: 168 }} />
+                      <col style={{ width: 400 }} />
+                    </colgroup>
+                    <thead>
+                      <tr>
+                        <th scope="col">{t('panel.audit.col.sequence', locale)}</th>
+                        <th scope="col">{t('panel.audit.col.createdAt', locale)}</th>
+                        <th scope="col">{t('panel.audit.col.actor', locale)}</th>
+                        <th scope="col">{t('panel.audit.col.action', locale)}</th>
+                        <th scope="col">{t('panel.audit.col.target', locale)}</th>
+                        <th scope="col">{t('panel.audit.col.details', locale)}</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
+                    </thead>
+                    <tbody>
+                      {items.map((entry) => {
+                        const createdAt = formatDateTime(entry.createdAt, { locale, timeZone: '' })
+                        const details = detailsText(entry.details)
+                        return (
+                          <tr key={`${entry.sequence}:${entry.action}`}>
+                            <td className="ec-wb-audit-clip" title={String(entry.sequence)}>{entry.sequence}</td>
+                            <td className="ec-wb-audit-clip" title={createdAt}>{createdAt}</td>
+                            <td className="ec-wb-audit-clip" title={entry.actor}>{entry.actor}</td>
+                            <td className="ec-wb-audit-clip" title={entry.action}>{entry.action}</td>
+                            <td className="ec-wb-audit-clip" title={entry.target}>{entry.target}</td>
+                            <td className="ec-wb-audit-details-cell">
+                              {details
+                                ? <div className="ec-wb-audit-details" title={details}>{details}</div>
+                                : null}
+                            </td>
+                          </tr>
+                        )
+                      })}
+                    </tbody>
+                  </table>
+                </div>
               )}
         <nav className="ec-wb-pager" aria-label={t('panel.audit.pager', locale)}>
           <button type="button" className="ec-wb-button" disabled={!hasPrevious}
@@ -224,6 +249,9 @@ export function AuditPage({ api, token = 0 }: { api: WorkbenchApi; token?: numbe
           ? (
             <p className="ec-wb-error-text" role="alert">
               {t('panel.audit.completeness.error', locale).replace('{message}', failureText(completenessError, locale))}
+              {' '}
+              <button type="button" className="ec-wb-button" data-testid="audit-completeness-retry"
+                onClick={() => void loadCompleteness()}>{t('action.retry', locale)}</button>
             </p>
           )
           : completeness === null
@@ -260,6 +288,9 @@ export function AuditPage({ api, token = 0 }: { api: WorkbenchApi; token?: numbe
           ? (
             <p className="ec-wb-error-text" role="alert">
               {t('panel.audit.autonomy.error', locale).replace('{message}', failureText(autonomyError, locale))}
+              {' '}
+              <button type="button" className="ec-wb-button" data-testid="audit-autonomy-retry"
+                onClick={() => void loadAutonomy()}>{t('action.retry', locale)}</button>
             </p>
           )
           : autonomyItems === null
@@ -267,36 +298,58 @@ export function AuditPage({ api, token = 0 }: { api: WorkbenchApi; token?: numbe
             : autonomyItems.length === 0
               ? <p className="ec-wb-empty">{t('panel.audit.autonomy.empty', locale)}</p>
               : (
-                <table className="ec-wb-finding-table" data-testid="audit-autonomy-table">
-                  <thead>
-                    <tr>
-                      <th scope="col">{t('panel.audit.autonomy.col.sequence', locale)}</th>
-                      <th scope="col">{t('panel.audit.autonomy.col.at', locale)}</th>
-                      <th scope="col">{t('panel.audit.autonomy.col.actor', locale)}</th>
-                      <th scope="col">{t('panel.audit.autonomy.col.action', locale)}</th>
-                      <th scope="col">{ops02ColumnLabel('basis', locale)}</th>
-                      <th scope="col">{ops02ColumnLabel('level', locale)}</th>
-                      <th scope="col">{t('panel.audit.autonomy.col.autonomyLevel', locale)}</th>
-                      <th scope="col">{t('panel.audit.autonomy.col.outcome', locale)}</th>
-                      <th scope="col">{t('panel.audit.autonomy.col.eventType', locale)}</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {autonomyItems.map((entry) => (
-                      <tr key={`${entry.sequence}:${entry.eventId}`}>
-                        <td>{entry.sequence}</td>
-                        <td>{formatDateTime(entry.at, { locale, timeZone: '' })}</td>
-                        <td>{entry.actor ?? ''}</td>
-                        <td>{entry.action ?? ''}</td>
-                        <td>{entry.basis ?? '—'}</td>
-                        <td>{entry.level ?? '—'}</td>
-                        <td>{entry.autonomyLevel ?? ''}</td>
-                        <td>{entry.outcome ?? ''}</td>
-                        <td>{entry.eventType}</td>
+                <div className="ec-wb-table-scroll" data-testid="audit-autonomy-table-scroll">
+                  <table className="ec-wb-finding-table ec-wb-audit-table ec-wb-audit-autonomy" data-testid="audit-autonomy-table">
+                    <colgroup>
+                      <col style={{ width: 64 }} />
+                      <col style={{ width: 184 }} />
+                      <col style={{ width: 128 }} />
+                      <col style={{ width: 160 }} />
+                      <col style={{ width: 140 }} />
+                      <col style={{ width: 72 }} />
+                      <col style={{ width: 104 }} />
+                      <col style={{ width: 120 }} />
+                      <col style={{ width: 172 }} />
+                    </colgroup>
+                    <thead>
+                      <tr>
+                        <th scope="col">{t('panel.audit.autonomy.col.sequence', locale)}</th>
+                        <th scope="col">{t('panel.audit.autonomy.col.at', locale)}</th>
+                        <th scope="col">{t('panel.audit.autonomy.col.actor', locale)}</th>
+                        <th scope="col">{t('panel.audit.autonomy.col.action', locale)}</th>
+                        <th scope="col">{ops02ColumnLabel('basis', locale)}</th>
+                        <th scope="col">{ops02ColumnLabel('level', locale)}</th>
+                        <th scope="col">{t('panel.audit.autonomy.col.autonomyLevel', locale)}</th>
+                        <th scope="col">{t('panel.audit.autonomy.col.outcome', locale)}</th>
+                        <th scope="col">{t('panel.audit.autonomy.col.eventType', locale)}</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
+                    </thead>
+                    <tbody>
+                      {autonomyItems.map((entry) => {
+                        const at = formatDateTime(entry.at, { locale, timeZone: '' })
+                        const actor = entry.actor ?? ''
+                        const action = entry.action ?? ''
+                        const basis = entry.basis ?? '—'
+                        const level = entry.level ?? '—'
+                        const autonomyLevel = entry.autonomyLevel ?? ''
+                        const outcome = entry.outcome ?? ''
+                        return (
+                          <tr key={`${entry.sequence}:${entry.eventId}`}>
+                            <td className="ec-wb-audit-clip" title={String(entry.sequence)}>{entry.sequence}</td>
+                            <td className="ec-wb-audit-clip" title={at}>{at}</td>
+                            <td className="ec-wb-audit-clip" title={actor}>{actor}</td>
+                            <td className="ec-wb-audit-clip" title={action}>{action}</td>
+                            <td className="ec-wb-audit-clip" title={basis}>{basis}</td>
+                            <td className="ec-wb-audit-clip" title={level}>{level}</td>
+                            <td className="ec-wb-audit-clip" title={autonomyLevel}>{autonomyLevel}</td>
+                            <td className="ec-wb-audit-clip" title={outcome}>{outcome}</td>
+                            <td className="ec-wb-audit-clip" title={entry.eventType}>{entry.eventType}</td>
+                          </tr>
+                        )
+                      })}
+                    </tbody>
+                  </table>
+                </div>
               )}
         <nav className="ec-wb-pager" aria-label={t('panel.audit.autonomy.pager', locale)}>
           <button type="button" className="ec-wb-button" disabled={!autonomyHasPrevious}

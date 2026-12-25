@@ -191,11 +191,13 @@ test('draft-name-template：匹配模板/项目不符/版本与日期段不符/�
   assert.equal(describe(baseSpec({ project: 'DEMO2', draftName: 'DEV_DEMO2_V0.1_15Dec2026' })), 'matches-dev-template');
 });
 
-test('form-oid-format：合规/小写/过短/过长（多违例排序）', () => {
+test('form-oid-format：合规（含序号数字）/小写/数字开头/九位（多违例排序）', () => {
   const describe = describeOf('form-oid-format');
   assert.equal(describe(baseSpec()), 'all-conform');
-  const bad = [form('ae', fields(12)), form('A', fields(12)), form('ABCDEFG', fields(12))];
-  assert.equal(describe(baseSpec({ forms: bad })), 'violations:A,ABCDEFG,ae');
+  const numeric = [form('LB10', fields(12)), form('PR4', fields(12)), form('VS2', fields(12))];
+  assert.equal(describe(baseSpec({ forms: numeric })), 'all-conform');
+  const bad = [form('ae', fields(12)), form('1AB', fields(12)), form('A12345678', fields(12))];
+  assert.equal(describe(baseSpec({ forms: bad })), 'violations:1AB,A12345678,ae');
   assert.equal(describe(baseSpec({ forms: [] })), 'all-conform');
 });
 

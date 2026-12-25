@@ -1,15 +1,20 @@
 # ec-clinical-edc-build
 
-EDC 构建助手插件。三条业务工具（模型调用，无客户端界面）：
+EDC 构建助手插件。八条业务工具（模型调用，无客户端界面）：
 
 - `edc_build_compile`：CRF Matrix 工作簿（xlsx，base64）＋行级裁决＋参考 ALS（Rave SpreadsheetML，base64）→ 编译为 EDC 无关 BuildSpec，经族适配器输出目标 EDC 导入包（base64）与 sha256。
 - `edc_build_reconcile`：Matrix 声明的预期 BuildSpec ↔ 已构建 ALS 的 BuildSpec 逐行（逐表单）对账，返回 same/declared/mismatch 与 rowsDetail。
-- `edc_build_benchmark`：两个已解析 ALS 的 10 维处理方式对比（类别判定，阈值定死），返回 consistencyRate、stageIndependentRate、dimensions、residuals 与 pendingReviewAnnotations。
+- `edc_build_benchmark`：两个已解析 ALS 的 19 维处理方式对比（类别判定，阈值定死），返回 consistencyRate、stageIndependentRate、dimensions、residuals 与 pendingReviewAnnotations。
+- `edc_build_als_diff`：AI 库设计（generated）对照人工 ALS（baseline，两者各可为 base64 或工作目录内真实文件路径）→ 落盘差异集 manifest、逐条差异 NDJSON、归因模板与完整对照 Excel，返回 12 项指标。
+- `edc_build_from_design`：设计 JSON（folders/forms/fields/dictionaries）→ Rave SpreadsheetML 草稿（base64 + sha256 + draftName + 摘要与告警）；给 outDir 时落盘到 outDir/edc-build/。
+- `edc_build_als_normalize`：任意格式 ALS（SpreadsheetML 或 Rave 导出 xlsx，base64 或工作目录内路径）→ 规范化 Rave SpreadsheetML 草稿；给 outDir 时同样落盘。
+- `edc_build_attribute_round`：对 ALS 对照差异逐条按三分账归因（t1/t2/t3/templateDrift/pluginDefect/unclassified）→ 写出 attribution.json；t2 大于 0 时拆出 T2 子差异集（diff.t2.json + items.t2.ndjson）并过沉淀合同自检。
+- `edc_build_knowledge_capture`：把对照差异中逐条确认为可迁移经验（T2）的条目沉淀为 CANDIDATE 知识（不激活）；必带本轮差异集 manifest、已注册模板基线与角色推理校验。
 
 ## 结构
 
 - `src/model/`：EDC 无关模型（BuildSpec、CRF Matrix 解析、行级裁决类型）。
-- `src/kernel/`：编译（含裁决 Op 应用）、对账、七条经验规则引擎、10 维基准（D1–D10 对应 K7/K2/K3/K4/K1/K5/K6）。
+- `src/kernel/`：编译（含裁决 Op 应用）、对账、七条经验规则引擎、19 维基准（`src/kernel/benchmark-dimensions.ts`）、ALS 对照、设计编译与知识沉淀。
 - `src/edc/`：适配器接口、族注册表（未知族 `EDC_FAMILY_UNKNOWN`，未实现族 `EDC_ADAPTER_NOT_IMPLEMENTED`，均 fail-closed）、Rave SpreadsheetML 解析/写出。
 - `src/knowledge-seeds.ts` / `src/knowledge-validators.ts`：知识种子（cardMeta.appliesTo.edcFamilies 随 manifest 族标签）与已安装验证套件（V_CONV_DRAFT / V_CONV_PRETEXT / V_OID_LEN）。
 
@@ -55,7 +60,7 @@ Python 版生成器的 rulings.json 含本插件不支持的 op（rebuild_checkb
 - 逻辑层迁移未实现：编译不把参考库的检查、派导、自定义函数带入产物。draft 模式按规范有意不带并在 `notes` 留计数提示；full 模式遇带逻辑的参考库直接报 `LOGIC_MIGRATION_NOT_IMPLEMENTED`，不产出。
 - 早期 Python 生成器的裁决文件需转换后才能使用，转换器未实现（缺 resequence_form、replace_dict_file、rebuild_checkbox_fields 三个 op）。对现行构建做增量修订时，以现行构建为参考库、只写新增裁决即可，不依赖转换器。
 - 仅实现 Rave 适配器；其余 EDC 族一律 `EDC_ADAPTER_NOT_IMPLEMENTED`。
-- 未登记 `edc.build` 场景：应用描述符不带 `defaultScenario`，工具不创建 Run。
+- 场景已登记为 `edc.build`（evaluation 用途），应用描述符带 `defaultScenario`；工具不创建 Run。
 - 产物是待审核的构建草稿；Fields 中 HelpText 以 `NOTE: to be configured as` 开头的字段，即需在 Rave Studio 人工配置的清单。
 
 ## 受管 Run 的方法复核

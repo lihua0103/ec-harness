@@ -30,6 +30,14 @@
     "./learning": "./lib/learning.js",
     "./preferences": "./lib/preferences.js",
     "./safety": "./lib/safety.js",
+    "./experience-pattern": {
+      "types": "./lib/experience/pattern-public.d.ts",
+      "import": "./lib/experience/pattern-public.js"
+    },
+    "./withdrawal-public": {
+      "types": "./lib/feedback/withdrawal-public.d.ts",
+      "import": "./lib/feedback/withdrawal-public.js"
+    },
     "./retrieval": "./lib/retrieval.js",
     "./binding": "./lib/binding.js",
     "./residency": "./lib/residency/index.js",

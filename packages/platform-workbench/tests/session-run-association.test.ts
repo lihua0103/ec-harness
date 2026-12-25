@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import type { SubmissionItem } from '../src/api.js'
 import {
+  anchorBelongsToHostHome,
   associationFromRunDetail,
   classifyRunSessionFailure,
   RUN_SESSION_UNAVAILABLE_TITLE,
@@ -32,6 +33,37 @@ test('a run with a recorded native session id is bound to that exact session', (
   )
 })
 
+test('an anchored run is projected (never unavailable) and only a current-host-home anchor is retainable', () => {
+  const anchor = {
+    workId: 'w1',
+    bindingId: 'b1',
+    sessionId: 's-home',
+    source: 'page' as const,
+    anchoredAt: '2026-12-21T00:00:00.000Z',
+  }
+  const local = associationFromRunDetail({ result: null, anchor }, { hostHome: { workSessionId: 's-home' } })
+  assert.equal(local.status, 'projected')
+  if (local.status === 'projected') {
+    assert.equal(local.sessionId, 's-home')
+    assert.equal(local.source, 'page')
+    assert.equal(local.retainable, true)
+    assert.equal(local.reasonKey, 'runSession.projected')
+    assert.match(local.reason, /不同执行域/)
+  }
+  const cross = associationFromRunDetail(
+    { result: null, anchor: { ...anchor, sessionId: 's-other', source: 'chat' } },
+    { hostHome: { workSessionId: 's-home', knownSessionIds: ['s-home'] } },
+  )
+  assert.equal(cross.status, 'projected')
+  if (cross.status === 'projected') {
+    assert.equal(cross.retainable, false)
+    assert.equal(cross.source, 'chat')
+  }
+  assert.equal(anchorBelongsToHostHome(anchor, null), false)
+  assert.equal(anchorBelongsToHostHome({ ...anchor, sessionId: 's-cat' }, { knownSessionIds: ['s-cat'] }), true)
+  assert.equal(anchorBelongsToHostHome({ ...anchor, sessionId: 's-p' }, { isHostHome: (id) => id === 's-p' }), true)
+})
+
 test('a run without a native session id is honestly unavailable — never a blank/fabricated chat', () => {
   const inputs: unknown[] = [{ result: null }, {}, null, undefined, { result: { sessionId: '' } }]
   for (const detail of inputs) {
@@ -51,32 +83,43 @@ test('a failed retain is classified into a stable code (unknown/cross-home, rele
   assert.equal(classifyRunSessionFailure('SessionReference is released').code, 'RUN_SESSION_RELEASED')
   const other = classifyRunSessionFailure('ETIMEDOUT')
   assert.equal(other.code, 'RUN_SESSION_UNAVAILABLE')
-  assert.equal(other.reason, 'ETIMEDOUT')
+  // CR-02：兜底 reason 走 describeCode 人话，原文留在 technical（脱敏后）。
+  assert.match(other.reason, /平台操作未完成/)
+  assert.equal(other.reason.includes('ETIMEDOUT'), false)
+  assert.equal(other.technical, 'ETIMEDOUT')
   assert.equal(classifyRunSessionFailure('   ').reason, '运行会话暂时不可载入。')
   assert.equal(RUN_SESSION_UNAVAILABLE_TITLE, 'runSession.unavailableTitle')
 })
 
-test('the run view shows a stable notice, commits nothing on failure and never adopts a substitute', async () => {
+test('the run view projects anchored runs, never retains cross-home and never exposes RUN_SESSION_MISSING', async () => {
   const text = await source('../src/client/WorkbenchPage.tsx')
   const body = sliceBetween(
     text,
     'const openRunView = useCallback',
-    '}, [api, onFocusRun, releaseRunReference, retainSessionById, withdrawRunView])',
+    '}, [api, onFocusRun, releaseRunReference, retainSessionById, withdrawRunView, workSessionId])',
   )
-  // The association is decided from the run detail; the "missing" branch reports and returns
-  // BEFORE any retain — no substitute session, no run view commit.
-  assert.match(body, /const association = associationFromRunDetail\(detail\)/)
-  const missing = sliceBetween(body, "if (association.status === 'unavailable') {", 'const sessionId = association.sessionId')
-  assert.match(missing, /setRunUnavailable\(association\)/)
+  // The association is decided from the run detail with the current host home.
+  assert.match(body, /const association = associationFromRunDetail\(detail, \{/)
+  assert.match(body, /isHostHome: hostHomeRef\.current/)
+  // No associated session: read-only fallback, no retain, no RUN_SESSION_MISSING notice.
+  const missing = sliceBetween(body, "if (association.status === 'unavailable') {", "if (association.status === 'projected') {")
+  assert.match(missing, /setRunMode\(\{ runId: run\.runId, readOnly: true, projected: false, anchor: null \}\)/)
   assert.match(missing, /return/)
-  assert.doesNotMatch(missing, /retainSessionById|setRunView\(|adoptWorkReference/)
-  // Only a successful retain commits the run view.
+  assert.doesNotMatch(missing, /retainSessionById|setRunView\(|adoptWorkReference|setRunUnavailable\(|RUN_SESSION_MISSING|runSession\.missing/)
+  // Anchor runs: projection mode; cross-home anchors are never retained.
+  const projected = sliceBetween(body, "if (association.status === 'projected') {", 'const sessionId = association.sessionId')
+  assert.match(projected, /setRunMode\(\{ runId: run\.runId, readOnly: false, projected: true, anchor: association\.anchor \}\)/)
+  const guard = projected.indexOf('if (!association.retainable)')
+  const retain = projected.indexOf('retainSessionById(association.sessionId)')
+  assert.ok(guard >= 0 && retain > guard, 'the retainable guard precedes any retain of an anchor session')
+  assert.doesNotMatch(projected, /setRunUnavailable|RUN_SESSION_MISSING/)
+  // Only a successful legacy bound retain commits the run view.
   const success = body.slice(body.indexOf('const reference = await retainSessionById(sessionId)'))
   assert.match(success, /if \(swapSeqRef\.current !== seq\) \{ releaseRunReference\(reference\); return \}/)
   assert.match(success, /setRunView\(/)
-  // A failed retain is classified; it sets the honest reason and commits no view.
-  const failure = body.slice(body.indexOf('} catch (reason) {'))
-  assert.match(failure, /classifyRunSessionFailure\(errorText\(reason\)\)/)
+  // A failed legacy retain is classified; it sets the honest reason and commits no view.
+  const failure = body.slice(body.lastIndexOf('} catch (reason) {'))
+  assert.match(failure, /classifyRunSessionFailure\(errorDetail\(reason\)\)/, 'QA-01：分类吃原文（errorDetail），展示层另走人话')
   assert.match(failure, /setRunUnavailable\(failure\)/)
   assert.doesNotMatch(failure, /setRunView\(|adoptWorkReference|retainSessionById/)
   // The center carries the explicit, role=alert notice, gated off the live run view (Work chat stays).
@@ -115,7 +158,7 @@ test('the Work session slot has one page-level writer; the run view never writes
   const open = sliceBetween(
     text,
     'const openRunView = useCallback',
-    '}, [api, onFocusRun, releaseRunReference, retainSessionById, withdrawRunView])',
+    '}, [api, onFocusRun, releaseRunReference, retainSessionById, withdrawRunView, workSessionId])',
   )
   assert.doesNotMatch(open, /setSessionWork\(|setWorkEpoch\(/, 'opening a run never writes the Work session slot')
   const close = sliceBetween(
@@ -218,7 +261,7 @@ test('runs and artifacts come only from the server; a withheld (cross-project) r
     '}, [api, selectedRunId, token])',
   )
   assert.match(artifacts, /setArtifacts\(result\.items\)/)
-  assert.match(artifacts, /setArtifactsError\(errorText\(reason\)\)/)
+  assert.match(artifacts, /setArtifactsError\(errorDetail\(reason\)\)/, 'CR-01：座位持原文，ErrorBox 出人话+折叠详情')
   assert.match(artifacts, /setArtifacts\(\[\]\)/)
   // Empty / unreadable states are explicit and honest (the server withheld the rows; the UI says so).
   assert.match(text, /runs\.length === 0[\s\S]{0,80}t\('runHistory\.empty'\)/)

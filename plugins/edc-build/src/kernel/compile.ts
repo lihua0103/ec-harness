@@ -231,6 +231,16 @@ export function compile(rows: readonly MatrixRow[], rulingsInput: unknown, refer
         }
         allEntry.grid!.rows.push(row);
         allEntry.formOids.push(form.oid);
+        // P-25：新表单同步落进所有已带网格的 U（Unique）视图——K5 对合规 U 网格 no-op，
+        // 只写 ALL 会让新表单漏出 U_CRF；U 语义是每表单恰一个 X、落首夹列。
+        for (const unique of grids) {
+          if (unique === allEntry || !unique.grid) continue;
+          if (unique.oid.toUpperCase().replace(/[^A-Z0-9]/g, '') !== 'UCRF') continue;
+          const uniqueRow: string[] = [form.oid];
+          if (unique.grid.header[1]?.trim()) uniqueRow[1] = 'X';
+          unique.grid.rows.push(uniqueRow);
+          unique.formOids.push(form.oid);
+        }
       }
     }
     if (missingMappings.size > 0) {

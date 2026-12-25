@@ -45,13 +45,14 @@ const singleEntry = () => ({
   topics: ['synth', 'demo'],
 });
 
-test('repo deployment catalogue parses to 23 entries with fields preserved verbatim', () => {
+test('repo deployment catalogue parses to 29 entries with fields preserved verbatim', () => {
   const file = JSON.parse(readFileSync(repoCataloguePath, 'utf8'));
   const entries = parseApprovedCatalogue(file);
-  assert.equal(entries.length, 23);
+  assert.equal(entries.length, 29);
   assert.deepEqual(entries, file.entries);
-  assert.equal(new Set(entries.map((entry) => entry.knowledgeId)).size, 23);
-  assert.ok(entries.every((entry) => entry.pluginId === 'dm-dvp' && typeof entry.reviewedAt === 'string' && typeof entry.reviewRef === 'string'));
+  assert.equal(new Set(entries.map((entry) => entry.knowledgeId)).size, 29);
+  assert.deepEqual([...new Set(entries.map((entry) => entry.pluginId))].sort(), ['dm-dvp', 'edc-build']);
+  assert.ok(entries.every((entry) => typeof entry.reviewedAt === 'string' && typeof entry.reviewRef === 'string'));
 });
 
 test('createCatalogueChecker(loadApprovedCatalogue(tmp)) allows exact synthetic abstraction and rejects changes', () => {

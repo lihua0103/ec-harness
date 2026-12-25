@@ -81,11 +81,13 @@ export function reviewEvidence(store: KnowledgeStore, record: KnowledgeRecord, r
   receipts: ReceiptRecord[];
 } {
   const now = Date.now();
-  const rows = store.validationsFor(record.knowledgeId, record.revision).filter(row => belongsToRevision(row, record));
-  const receipts = store.receiptsFor(record.knowledgeId, record.revision)
+  // K-08：验证证据与回执按修订行租户命名空间校验（记录自身 orgId/region，'' 为无租户口径）。
+  const namespace = { orgId: record.orgId ?? '', region: record.region ?? '' };
+  const rows = store.validationsFor(record.knowledgeId, record.revision, namespace).filter(row => belongsToRevision(row, record));
+  const receipts = store.receiptsFor(record.knowledgeId, record.revision, namespace)
     .filter(receipt => rows.some(row => receiptMatches(receipt, row, record)));
   const outcome = (value: ReviewEvidence['outcome']) => ({ validation: { outcome: value }, receipts });
-  if (openRevalidation(store, record) !== revalidationRequestId || pending(store, record) || store.releaseWithdrawal(record.knowledgeId, record.revision))
+  if (openRevalidation(store, record) !== revalidationRequestId || pending(store, record) || store.releaseWithdrawal(record.knowledgeId, record.revision, { orgId: record.orgId ?? '', region: record.region ?? '' }))
     return outcome('STALE');
   if (!rows.length) return outcome('UNKNOWN');
   const time = (row: ValidationEvidence) => row.recordedAt === undefined ? -Infinity : Date.parse(row.recordedAt);

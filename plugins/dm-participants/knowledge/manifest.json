@@ -2,9 +2,9 @@
   "schemaVersion": 2,
   "pluginId": "ec-clinical-dm-participants",
   "clinicalRoleRequirements": [
-    {"id": "clinical.pm", "version": "1.0.0"},
-    {"id": "clinical.dm", "version": "1.0.0"},
-    {"id": "clinical.stats", "version": "1.0.0"}
+    {"id": "clinical.pm", "version": "2.0.0"},
+    {"id": "clinical.dm", "version": "2.0.0"},
+    {"id": "clinical.stats", "version": "2.0.0"}
   ],
 
   "owner": "dm-participants 维护者",
@@ -96,6 +96,13 @@
     {
       "tool": "pt_viz_build",
       "topics": [
+        "page"
+      ]
+    },
+    {
+      "tool": "pt_viz_source_case_check",
+      "topics": [
+        "channel",
         "page"
       ]
     },

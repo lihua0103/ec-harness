@@ -11,6 +11,14 @@ import { openRevalidation } from './review-evidence.js';
 import { CLINICAL_REVIEW_REQUIRED, deferClinicalActivation } from './learning/clinical-review.js';
 import { activationEvidence } from './claims/activation-evidence.js';
 import {
+  verifyCandidateEvidenceSync,
+  type CandidateEvidenceStore,
+  type CandidateKnowledgeRecord,
+  type PcTrustedPorts,
+  type TrustedExportScope,
+} from './learning/candidate-evidence-export.js';
+import type { ExperiencePatternV1 } from './experience/pattern-v1.js';
+import {
   bindRequestCandidate,
   caseSetDigest,
   createValidationRequest,
@@ -47,6 +55,32 @@ export function suiteFor(
   record: KnowledgeRecord,
 ): ValidationSuite | undefined {
   return deps.suites.get(`${pluginId}:${validatorId}`) ?? deps.resolveSuite?.(pluginId, validatorId, record);
+}
+
+/** 受信宿主读取器：按 store 实例首绑（WeakMap），拒重绑；输入仅持久 knowledgeId+revision 与服务端上下文，
+ *  不接受请求回调、布尔或自报 scope/round。解析器由宿主独立给出四域项目、真当前轮次与真 PC 双口。
+ *  生产宿主未在本包装配（未安装即缺绑定 → 仅拒 pattern，非模式记录语义不变）。 */
+export interface ValidationPatternHostInput {
+  context: KnowledgeContext;
+  knowledgeId: string;
+  revision: number;
+}
+export interface ValidationPatternHostResolution {
+  runId: string;
+  trustedScope: TrustedExportScope;
+  pc: PcTrustedPorts;
+}
+export interface ValidationPatternHost {
+  resolve(input: ValidationPatternHostInput): ValidationPatternHostResolution | undefined;
+}
+const patternHosts = new WeakMap<object, ValidationPatternHost>();
+
+/** 首绑唯一入口：同 store 实例再次绑定一律拒绝（防测试/调用方替换受信宿主）。 */
+export function bindValidationPatternHost(store: KnowledgeStore, host: ValidationPatternHost): void {
+  if (!store || typeof store !== 'object') throw new Error('KNOWLEDGE_PATTERN_HOST_INVALID');
+  if (patternHosts.has(store as object)) throw new Error('KNOWLEDGE_PATTERN_HOST_REBIND');
+  if (!host || typeof host.resolve !== 'function') throw new Error('KNOWLEDGE_PATTERN_HOST_INVALID');
+  patternHosts.set(store as object, host);
 }
 
 /** H03-02：claim→结构化断言校验。声明 claimChecks 后必须满足：
@@ -117,6 +151,38 @@ function exitProvesCompletion(receipt: { exit?: unknown }): boolean {
   );
 }
 
+/** KG5 r1 AC3 隔离读：精确租户 + 修订的 hold 行（held=true 即被隔离）。
+ *  无 PG 连接（内存版没有 hold 机制，hold 行不存在）恒 false；查询失败原样抛错，不静默当未隔离。
+ *  租户缺省按 '' 归一（与 supersedeActive/inventory 同口径：NULL 旧行用 '' 键隔离）。 */
+export function revisionHeldOf(
+  store: KnowledgeStore,
+  id: string,
+  revision: number,
+  namespace?: { orgId?: string; region?: string },
+): boolean {
+  const conn = store.getConnection?.();
+  if (conn === undefined) return false;
+  const rows = conn.query(
+    'SELECT held FROM knowledge_revision_holds WHERE org_id=? AND region=? AND knowledge_id=? AND revision=?',
+    [namespace?.orgId ?? '', namespace?.region ?? '', id, revision],
+  );
+  return rows.length > 0 && rows[0].held === true;
+}
+
+/** KG5-CONS r3：回执漂移错误。KNOWLEDGE_RECEIPT_REVISION_DRIFT 的消息码与 409 合同不变，
+ *  事务内判定的精确原因（'REVISION_HELD' | 'REVISION_DRIFT' | 'WITHDRAWN'）经附加属性随错误带出。 */
+export interface ReceiptDriftError extends Error {
+  driftKind: string;
+}
+
+/** 读取回执漂移错误的事务内精确原因；非漂移错误或属性缺失返回 undefined（不吞其它错误）。
+ *  调度侧据此分类「暂挂延后 / 真实失败」，不做事务后 hold 状态复查（复查时状态可能已变，会误判）。 */
+export function receiptDriftKindOf(error: unknown): string | undefined {
+  if (!(error instanceof Error)) return undefined;
+  const kind = (error as Partial<ReceiptDriftError>).driftKind;
+  return typeof kind === 'string' && kind.length > 0 ? kind : undefined;
+}
+
 export async function validate(
   store: KnowledgeStore,
   deps: ValidationDeps,
@@ -137,6 +203,9 @@ export async function validate(
       throw new Error('KNOWLEDGE_ACTIVATION_NOT_ALLOWED');
     if ((record.state !== 'CANDIDATE' && !(revalidationRequestId && record.state === 'ACTIVE')) || record.kind === 'project_decision')
       throw new Error('KNOWLEDGE_NOT_TECHNICAL_CANDIDATE');
+    // KG5 r1 AC3：隔离中的候选不得进入验证/升级（hold 解除后恢复）；ACTIVE 复验不受 hold 影响。
+    if (record.state === 'CANDIDATE' && revisionHeldOf(store, id, revision, { orgId: record.orgId, region: record.region }))
+      throw new Error('KNOWLEDGE_REVISION_HELD');
     if (!record.preconditions.length || !record.counterexamples.length || !record.sources.length)
       throw new Error('KNOWLEDGE_EVIDENCE_INCOMPLETE');
     const suite = suiteFor(deps, context.pluginId, validatorId, record);
@@ -220,6 +289,57 @@ export async function validate(
         store.event(id, revision, 'VALIDATOR_CHANGED_NOT_ACTIVATED', { receiptId: receipt.id });
         return;
       }
+      // AXFINAL2 本地事务闸：成功回执与激活前，仅对持久原件 pattern 复用共享同步五口核验（与外部导出同一
+      // verifyCandidateEvidenceSync，不复制验证逻辑）。直接读持久字段不经投影；同版漂移锁定 revision/digest/
+      // state/pattern 与实际 scope 一致；受信宿主按 store 实例首绑（WeakMap），仅按持久 ID+revision 解析四域
+      // 项目、真当前轮次与真 PC 双口；PK 端口仍真实动态读取。缺失/错域/撤回/同轮/thenable/不可用一律固定失败
+      // 回执与事件（不激活）；非模式旧记录不经过此闸，语义不变；合法 ACTIVE 重验沿用既有 REVALIDATION_VERIFIED。
+      const persistedPattern = record.pattern as ExperiencePatternV1 | undefined;
+      if (persistedPattern !== undefined) {
+        const rejectPattern = (reason: string): void => {
+          store.validation(receipt.id, record, { ...receipt, passed: false });
+          store.event(id, revision, 'VALIDATION_PATTERN_EVIDENCE_INVALID', { receiptId: receipt.id, reason });
+        };
+        const latestPattern = latest.pattern as ExperiencePatternV1 | undefined;
+        let patternDrifted = latestPattern === undefined;
+        if (!patternDrifted) {
+          try {
+            patternDrifted = canonical(latestPattern) !== canonical(persistedPattern);
+          } catch {
+            patternDrifted = true;
+          }
+        }
+        if (patternDrifted) {
+          rejectPattern('CANDIDATE_PATTERN_EVIDENCE_UNVERIFIED');
+          return;
+        }
+        const host = patternHosts.get(store as object);
+        let resolved: ValidationPatternHostResolution | undefined;
+        try {
+          resolved = host?.resolve({ context, knowledgeId: id, revision });
+        } catch {
+          resolved = undefined;
+        }
+        if (!resolved) {
+          rejectPattern('TRUSTED_PORT_ERROR');
+          return;
+        }
+        const outcome = verifyCandidateEvidenceSync({
+          store: store as unknown as CandidateEvidenceStore,
+          pc: resolved.pc,
+          trustedScope: resolved.trustedScope,
+          runId: resolved.runId,
+          knowledgeId: id,
+          revision,
+          candidate: latest as unknown as CandidateKnowledgeRecord,
+          ...(context.pluginId !== undefined ? { pluginId: context.pluginId } : {}),
+        });
+        if (!outcome.ok || outcome.candidate.knowledgeId !== id || outcome.candidate.revision !== revision
+          || outcome.candidate.contentDigest !== record.contentDigest.toLowerCase()) {
+          rejectPattern(outcome.ok ? 'CANDIDATE_PATTERN_EVIDENCE_UNVERIFIED' : outcome.code);
+          return;
+        }
+      }
       store.validation(receipt.id, record, receipt);
       if (!testsPassed) {
         store.event(id, revision, 'VALIDATION_FAILED', { receiptId: receipt.id });
@@ -281,6 +401,10 @@ export function createValidationRequestFor(
     const record = deps.get(context, id, revision);
     if (record.state !== 'CANDIDATE' || record.kind === 'project_decision') {
       throw new Error('KNOWLEDGE_NOT_TECHNICAL_CANDIDATE');
+    }
+    // KG5 r1 AC3：隔离中的候选不签发验证请求（hold 解除后恢复）。
+    if (revisionHeldOf(store, id, revision, { orgId: record.orgId, region: record.region })) {
+      throw new Error('KNOWLEDGE_REVISION_HELD');
     }
     if (!record.preconditions.length || !record.counterexamples.length || !record.sources.length) {
       throw new Error('KNOWLEDGE_EVIDENCE_INCOMPLETE');
@@ -363,9 +487,16 @@ export function validateWithReceipt(
     const evidenceValid = evidenceEntries.length === 0 || evidenceEntries.every((entry) =>
       entry.suiteId === suite.id && entry.suiteVersion === suite.version &&
       entry.caseIds.length > 0 && entry.caseIds.every((caseId) => passedCaseIds.has(caseId)));
+    // AXREC1：与 V01 同口径，结构化声明检查必须全覆盖且每条 check 的用例实际通过。
+    const claimCheck = claimChecksValid(
+      binding,
+      declaredClaims,
+      new Set(suite.cases.map((testCase) => testCase.id)),
+      passedCaseIds,
+    );
     const exitProven = exitProvesCompletion(receipt);
     const contentActivation = testsPassed && contentBindingMatches === true && declaredClaims.length > 0 &&
-      uncoveredClaims.length === 0 && evidenceValid && exitProven;
+      uncoveredClaims.length === 0 && evidenceValid && claimCheck.valid && exitProven;
     const validationScope = contentActivation ? ('CONTENT_CLAIMS' as const) : ('TOOL_REGRESSION_ONLY' as const);
     const receiptId = receiptDigest(receipt);
     // 一次性回执（M2-03）：同一回执重复投递幂等返回原结局；同一请求的第二份不同回执拒绝。
@@ -396,7 +527,10 @@ export function validateWithReceipt(
         ...(receipt.exit !== undefined ? { exit: receipt.exit } : {}),
       });
       const latest = deps.get(context, id);
-      if (latest.revision !== revision || latest.contentDigest !== record.contentDigest || latest.state !== 'CANDIDATE' || openRevalidation(store, latest)) {
+      // KG5 r1 AC3：候选在验证期间被隔离（hold）视同 drift——不激活、留 VALIDATION_RECEIPT_STALE 审计。
+      if (latest.revision !== revision || latest.contentDigest !== record.contentDigest || latest.state !== 'CANDIDATE'
+        || openRevalidation(store, latest)
+        || (latest.state === 'CANDIDATE' && revisionHeldOf(store, id, revision, { orgId: latest.orgId, region: latest.region }))) {
         store.event(id, revision, 'VALIDATION_RECEIPT_STALE', { receiptId });
         state = latest.state;
         reason = 'VALIDATION_STALE_NOT_ACTIVATED';
@@ -482,6 +616,7 @@ const RECEIPT_PERMISSION_TTL_MS = 900_000;
 
   /** 候选与已安装套件都从 store/注册表读取：不接受模型自报摘要、验证器或执行器目录。 */
 function technicalValidationTarget(
+  store: KnowledgeStore,
   deps: ValidationDeps,
   context: KnowledgeContext,
     id: string,
@@ -491,6 +626,10 @@ function technicalValidationTarget(
     const record = deps.get(context, id, revision);
     if (record.state !== 'CANDIDATE' || record.kind === 'project_decision') {
       throw new Error('KNOWLEDGE_NOT_TECHNICAL_CANDIDATE');
+    }
+    // KG5 r1 AC3：隔离中的候选不签发验证请求（hold 解除后恢复）。
+    if (revisionHeldOf(store, id, revision, { orgId: record.orgId, region: record.region })) {
+      throw new Error('KNOWLEDGE_REVISION_HELD');
     }
     if (!record.preconditions.length || !record.counterexamples.length || !record.sources.length) {
       throw new Error('KNOWLEDGE_EVIDENCE_INCOMPLETE');
@@ -539,7 +678,7 @@ export function issueValidationRequest(
       ...(principal.orgId !== undefined ? { orgId: principal.orgId } : {}),
       ...(principal.region !== undefined ? { region: principal.region } : {}),
     };
-    const { record, suite } = technicalValidationTarget(deps, context, input.knowledgeId, input.revision, input.validatorId);
+    const { record, suite } = technicalValidationTarget(store, deps, context, input.knowledgeId, input.revision, input.validatorId);
     const suiteDigest = validatorDigest(suite);
     const caseDigest = caseSetDigest(suite);
     // 幂等键包含租户与执行实例：一次性权限按执行实例签发，换实例必须是新请求（不得复用他人权限）。
@@ -747,14 +886,17 @@ export function applyValidationReceipt(
       if (!store.consumeReceiptPermission(permission.permissionId, receiptId, appliedAt)) {
         throw new Error('KNOWLEDGE_RECEIPT_ALREADY_APPLIED');
       }
-      const withdrawal = store.releaseWithdrawal(stored.knowledgeId, stored.revision);
+      const withdrawal = store.releaseWithdrawal(stored.knowledgeId, stored.revision, { orgId: stored.orgId, region: stored.region });
+      // KG5 r1 AC3：候选在验证期间被隔离（hold）视同 drift——不激活、留审计（保留审核/追溯口径）。
+      const held = validated.state === 'CANDIDATE' && revisionHeldOf(store, stored.knowledgeId, stored.revision, namespace);
       const drift =
         current.revision !== stored.revision ||
         validated.contentDigest !== request.candidateDigest ||
         validated.state !== 'CANDIDATE' || openRevalidation(store, validated) !== undefined ||
         current.kind === 'project_decision' ||
         validated.kind === 'project_decision' ||
-        withdrawal !== undefined;
+        withdrawal !== undefined ||
+        held;
       const writeEvidence = (scope: 'CONTENT_CLAIMS' | 'TOOL_REGRESSION_ONLY', passed: boolean) =>
         store.validation(receiptId, validated, {
           source: 'cross-process',
@@ -806,7 +948,7 @@ export function applyValidationReceipt(
         validationScope = scope;
       };
       if (drift) {
-        driftReason = withdrawal !== undefined ? 'WITHDRAWN' : 'REVISION_DRIFT';
+        driftReason = withdrawal !== undefined ? 'WITHDRAWN' : held ? 'REVISION_HELD' : 'REVISION_DRIFT';
         writeEvidence('TOOL_REGRESSION_ONLY', false);
         store.event(stored.knowledgeId, stored.revision, 'VALIDATION_RECEIPT_STALE', {
           receiptId,
@@ -909,7 +1051,11 @@ export function applyValidationReceipt(
       finish('ACTIVATED', 'CONTENT_CLAIMS', 'ANALYSED');
     });
     // 留痕已完成：被撤回/漂移或空覆盖的回执记账后拒绝，不静默转通过。
-    if (driftReason !== undefined) throw new Error('KNOWLEDGE_RECEIPT_REVISION_DRIFT');
+    // KG5-CONS r3：driftReason 是事务内判定值，随错误属性带出供调度侧精确分类，保持原码与 409。
+    if (driftReason !== undefined) {
+      const driftError: ReceiptDriftError = Object.assign(new Error('KNOWLEDGE_RECEIPT_REVISION_DRIFT'), { driftKind: driftReason });
+      throw driftError;
+    }
     if (coverageEmpty) throw new Error('KNOWLEDGE_RECEIPT_COVERAGE_EMPTY');
     return {
       receiptDigest: receiptId,

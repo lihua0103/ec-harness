@@ -20,6 +20,25 @@ export interface RbqmConfig {
 
 type Json = Record<string, unknown>;
 
+/** 单请求超时：服务端挂起时中止 fetch，工具线程不无限阻塞（R-15）。 */
+const RBQM_TIMEOUT_MS = 30000;
+
+/** 图表 SQL 系统表防护改白名单（R-15）：FROM/JOIN/INTO 后必须紧跟 # 临时表（源表契约），
+ *  系统物理表（DIAGRAMS_*、DYNAMIC_DATA_STORAGE_TABLE 及任何真实表名）不以 # 开头即拒绝；
+ *  关键词级 fail-closed：每个关键词出现处必须捕获到 # 标识符——紧跟 `(`（FROM(sys.columns)
+ *  这类函数/子查询）、方括号标识符、缺空格或关键词收尾无标识符一律拒绝，不靠计数放行。 */
+function assertDiagramsSqlSourcesAllowed(sql: string): void {
+  if (/DIAGRAMS_|DYNAMIC_DATA_STORAGE_TABLE/i.test(sql)) throw new Error('RBQM_DIAGRAMS_SQL_FORBIDDEN');
+  const keywords = sql.match(/\b(?:from|join|into)\b/gi) ?? [];
+  const sources = [...sql.matchAll(/\b(?:from|join|into)\b\s*(?:(#?\w+)|(.))/gi)];
+  if (
+    keywords.length !== sources.length
+    || sources.some((match) => match[1] === undefined || !match[1].startsWith('#'))
+  ) {
+    throw new Error('RBQM_DIAGRAMS_SQL_FORBIDDEN');
+  }
+}
+
 export interface RbqmDataset {
   tableId: string;
   tableName: string;
@@ -96,6 +115,7 @@ export class RbqmClient {
     for (let attempt = 0; attempt < 3; attempt++) {
       const response = await this.call_(this.config.apiBase + path, {
         method: options.method ?? 'GET',
+        signal: AbortSignal.timeout(RBQM_TIMEOUT_MS),
         headers: this.headers(),
         body: options.body === undefined ? undefined : JSON.stringify(options.body),
       });
@@ -120,6 +140,7 @@ export class RbqmClient {
   async login(): Promise<void> {
     const keyResponse = (await this.call_(this.config.apiBase + '/user/loginAccessKey', {
       headers: { 'RBQM-language': 'en' },
+      signal: AbortSignal.timeout(RBQM_TIMEOUT_MS),
     })) as Response;
     const keyBody = (await keyResponse.json()) as Json;
     const bag = (keyBody.data as Json | undefined)?.data as Json | undefined;
@@ -128,6 +149,7 @@ export class RbqmClient {
     const iv = nonEmpty(bag.iv, 'RBQM_LOGIN_IV_INVALID');
     const response = await this.call_(this.config.apiBase + '/user/login', {
       method: 'POST',
+      signal: AbortSignal.timeout(RBQM_TIMEOUT_MS),
       headers: { 'content-type': 'application/json', 'RBQM-language': 'en', 'RBQM-keyId': String(bag.keyId) },
       body: JSON.stringify({ userName: this.config.userName, password: encryptPassword(this.config.password, key, iv) }),
     });
@@ -149,6 +171,7 @@ export class RbqmClient {
     if (!this.envId) return;
     const response = await this.call_(this.config.apiBase + '/study/saveStudyEnvironment?id=' + encodeURIComponent(this.envId), {
       method: 'POST',
+      signal: AbortSignal.timeout(RBQM_TIMEOUT_MS),
       headers: this.headers(),
     });
     const body = (await response.json()) as Json;
@@ -202,6 +225,7 @@ export class RbqmClient {
       form.append('file', new Blob([new Uint8Array(data)], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), name + '.xlsx');
       const response = await this.call_(this.config.uploadBase + '/api/file/uplaod?uploadType=1&id=0', {
         method: 'POST',
+        signal: AbortSignal.timeout(RBQM_TIMEOUT_MS),
         headers: { 'X-Requested-With': 'XMLHttpRequest', 'RBQM.language': 'en', Authorization: 'Bearer ' + this.token },
         body: form,
       });
@@ -473,7 +497,7 @@ export class RbqmClient {
    *  空串进 numeric 列会报 `Error converting nvarchar to numeric`，用 NULLIF 转 NULL。
    *  响应判据：仅 OperationSuccessful 算落库；后端失败时 syscode=10014 + message=ExecuteError+异常文本。 */
   async saveDiagramsData(diagramsKey: string, sql: string): Promise<Json> {
-    if (/DIAGRAMS_|DYNAMIC_DATA_STORAGE_TABLE/i.test(sql)) throw new Error('RBQM_DIAGRAMS_SQL_FORBIDDEN');
+    assertDiagramsSqlSourcesAllowed(sql);
     const body = await this.json('/sqlScript/saveDiagramsData', {
       method: 'POST',
       body: { diagramsKey, sql, tableIds: [], pageNo: 1, pageSize: 20 },
@@ -490,7 +514,7 @@ export class RbqmClient {
    *  用途是核对 SQL 与源表契约是否正确；写登记请用 saveDiagramsData。 */
   async executeDiagramsSql(diagramsKey: string, sql: string): Promise<Json> {
     // 后端硬禁：SQL 不得引用系统物理表（SqlScriptService 前置校验）。
-    if (/DIAGRAMS_|DYNAMIC_DATA_STORAGE_TABLE/i.test(sql)) throw new Error('RBQM_DIAGRAMS_SQL_FORBIDDEN');
+    assertDiagramsSqlSourcesAllowed(sql);
     const body = await this.json('/sqlScript/executeDiagramsSql', {
       method: 'POST',
       body: { diagramsKey, sql, tableIds: [], pageNo: 1, pageSize: 20 },

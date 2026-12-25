@@ -30,7 +30,8 @@ function resolveTarget() {
       host: url.hostname || 'localhost',
       port: Number(url.port || 5432),
       user: decodeURIComponent(url.username || 'postgres'),
-      password: decodeURIComponent(url.password || process.env.PGPASSWORD || ''),
+      // S-11：只有连接串里的口令是百分号编码；PGPASSWORD 是环境变量原文，误解码会把含 % 的口令弄坏。
+      password: url.password !== '' ? decodeURIComponent(url.password) : (process.env.PGPASSWORD ?? ''),
       database: decodeURIComponent(url.pathname.replace(/^\//, '') || 'postgres'),
     };
   }
@@ -115,15 +116,18 @@ ${counts}`;
     console.error(`psql 输出行数不符：策略 ${policyRows.length}、计数 ${countRows.length}`);
     return 1;
   }
+  let mismatches = 0;
   countRows.forEach(([objectClass, expiredCount], index) => {
     const [rowClass, retentionDays, restorePath] = policyRows[index];
     if (objectClass !== rowClass) {
       console.error(`类别顺序不一致：${rowClass} vs ${objectClass}`);
+      mismatches += 1;
       return;
     }
     console.log(`${rowClass}\tretention_days=${retentionDays}\texpired=${expiredCount}\t${restorePath}`);
   });
-  return 0;
+  // S-10：类别顺序不一致说明 psql 输出不可信，按失败退出，不能继续 return 0。
+  return mismatches > 0 ? 1 : 0;
 }
 
 main().then((code) => process.exit(code), (error) => {

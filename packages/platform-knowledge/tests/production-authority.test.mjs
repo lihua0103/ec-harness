@@ -347,7 +347,9 @@ test('signed clinical detail and acceptance require the independent delegated op
       if (!rosterActive) throw new Error('private-roster-detail');
       assert.deepEqual(request, {
         ...context, actorId: reviewer.actorId, runId: event.runId, correctionId: event.semantics.evidence.correctionId,
-        roleId: event.semantics.clinical.roleId, artifactRef: event.semantics.evidence.artifactRef,
+        roleId: event.semantics.clinical.roleId, scenario: event.semantics.clinical.scenario,
+        ...(event.semantics.clinical.roleVersion !== undefined ? { roleVersion: event.semantics.clinical.roleVersion } : {}),
+        artifactRef: event.semantics.evidence.artifactRef,
         artifactDigest: event.artifactDigest, clinical: event.semantics.clinical,
       });
       return { source: 'test-directory', capturedAt: '2020-01-01T00:00:00Z', expiresAt: '2099-01-01T00:00:00Z' };

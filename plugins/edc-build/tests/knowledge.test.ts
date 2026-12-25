@@ -1,4 +1,4 @@
-/** 知识合同：8 条种子全部通过平台 SafeSeed 封闭解析；knowledgeId/topics 与 knowledge/manifest.json
+/** 知识合同：11 条种子全部通过平台 SafeSeed 封闭解析；knowledgeId/topics 与 knowledge/manifest.json
  *  逐条一致；族标签 cardMeta.appliesTo.edcFamilies 与 src 的 EDC_BUILD_SEED_FAMILIES 逐条一致；
  *  三个验证套件的固定用例全部按期望值通过。 */
 import { test } from 'node:test';
@@ -11,7 +11,7 @@ import { edcBuildValidatorSuites } from '../src/knowledge-validators.ts';
 interface ManifestSeed { knowledgeId: string; topics: string[] }
 
 test('every seed parses as a platform SafeSeed (closed keys, card meta valid)', () => {
-  assert.equal(edcBuildSeeds.length, 8);
+  assert.equal(edcBuildSeeds.length, 11);
   for (const seed of edcBuildSeeds) {
     const parsed = parseSafeSeed(JSON.parse(JSON.stringify(seed)));
     assert.ok(parsed, `seed ${seed.knowledgeId} must parse`);

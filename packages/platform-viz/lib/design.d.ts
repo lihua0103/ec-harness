@@ -33,7 +33,8 @@ export interface ExtractOptions {
         width: number;
         height: number;
     };
-    /** 需要在目标 origin 预先写入的 sessionStorage（例如已登录系统的令牌）。 */
+    /** 需要在目标 origin 预先写入的 sessionStorage（例如已登录系统的令牌）。
+     *  P-23：仅限部署代码使用；工具层不再接受调用方传入（模型可控的 storageJson 已移除）。 */
     storage?: Record<string, string>;
     /** 合作取消：调用前/执行中取消都生效（2026-11-30 收口 §6.2）。 */
     signal?: AbortSignal;

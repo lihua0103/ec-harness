@@ -211,6 +211,7 @@ function validateEntry(value: unknown, seen: Set<string>): ModelCatalogEntry {
       'model',
       'displayName',
       'description',
+      'region',
       'adapter',
       'adapterVersion',
       'enabled',
@@ -235,6 +236,12 @@ function validateEntry(value: unknown, seen: Set<string>): ModelCatalogEntry {
   if (typeof entry.displayName !== 'string' || !entry.displayName.trim() || entry.displayName.length > 200) {
     invalid('displayName');
   }
+  // I18-02/C-28：目录条目可声明模型处理区域（region）——封闭键放行并在此校验回填，
+  // 消费端（decideModelRouteResidency 的 entryRegion）才拿得到部署声明的值。
+  if (entry.region !== undefined
+    && (typeof entry.region !== 'string' || !entry.region.trim() || entry.region.trim().length > 100)) {
+    invalid('region');
+  }
   const result: ModelCatalogEntry = {
     selectionId,
     provider: identifier(entry.provider, 'provider', ROUTE),
@@ -243,6 +250,7 @@ function validateEntry(value: unknown, seen: Set<string>): ModelCatalogEntry {
     ...(entry.description !== undefined
       ? { description: optionalText(entry.description, 2000, 'description') as string }
       : {}),
+    ...(entry.region !== undefined ? { region: String(entry.region).trim() } : {}),
     adapter: identifier(entry.adapter, 'adapter', ROUTE),
     ...(entry.adapterVersion !== undefined
       ? { adapterVersion: optionalText(entry.adapterVersion, 100, 'adapterVersion') as string }

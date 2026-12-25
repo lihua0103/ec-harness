@@ -5,10 +5,12 @@
 // Release drafts come from the shared manifest conversion in platform-control
 // (release-manifest.ts): this script does not pick descriptor fields itself. Bundle facts are
 // deployment inputs (worker profile + locked DSH base) and stay computed here.
-const { createHash } = require('node:crypto');
-const { mkdirSync, readFileSync, writeFileSync, existsSync, readdirSync } = require('node:fs');
+const { createHash, randomUUID } = require('node:crypto');
+const { mkdirSync, readFileSync, writeFileSync, existsSync, readdirSync, unlinkSync, renameSync } = require('node:fs');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
+// DEV-03：非 --managed 产物的开发形态随产 NOTICE（控制面 config schema 白名单不允许自定义键）。
+const { DEVELOPMENT_FORM_NOTICE_FILENAME, developmentFormNoticeText } = require('./lib/model-route-sync/notice.cjs');
 
 // 控制库名。须与 packages/platform-control/src/config.ts:838 的 CONTROL_STORE_FILENAME 保持一致：
 // 该常量在 TS 里，平台包只用动态 import() 读取编译产物，无法在本文件顶层同步取值，故此处复写。
@@ -18,8 +20,7 @@ const CONTROL_STORE_FILENAME = 'control.sqlite';
 /** 引擎身份：只认锁定上游 DSH 自己的 checkout。`upstream/` 本身不是 git 仓库，对它执行
  *  `git rev-parse` 会静默上溯到外层公司仓库（D08 实测：返回 5e69596 而非引擎 9c2670d），
  *  因此路径必须显式指到 `upstream/deepseek-harness-git`，并要求 git HEAD 与 package.json
- *  同时可读。查询失败时拒绝生成受管部署；只有显式 `--development-double` 才允许记录
- *  `unknown` 身份，且该封套不得进入受管派发。 */
+ *  同时可读。查询失败时拒绝生成部署；开发替身（--development-double）已在入口被明确拒绝。 */
 function upstreamEngineIdentity() {
   const { spawnSync } = require('node:child_process');
   const engineCheckout = path.join(root, 'upstream', 'deepseek-harness-git');
@@ -39,7 +40,7 @@ function upstreamEngineIdentity() {
     if (!developmentDouble) {
       throw new Error(
         `upstream engine identity unavailable at ${engineCheckout} (git HEAD or package.json): ` +
-        'refusing to generate a managed deployment. --development-double records an explicitly untrusted identity.',
+        'refusing to generate a deployment. Development-double generation is not supported; repair the locked engine checkout.',
       );
     }
     return {
@@ -59,8 +60,18 @@ function upstreamEngineIdentity() {
 
 const root = path.resolve(__dirname, '..');
 const args = process.argv.slice(2);
-// 显式开发替身：允许引擎身份为 unknown，仅供本地复现；受管封套核验会拒绝这种封套。
-const developmentDouble = args.includes('--development-double');
+// EL-07/J7（CR03）：开发替身入口明确拒绝，且在任何目录/文件写入之前退出（绝不写半成）。
+if (args.includes('--development-double')) {
+  console.error(
+    '--development-double is not supported: development-double envelopes are rejected by managed deployment '
+    + 'verification (requireManaged: true) and must not publish an undispatchable release pointer. Generate a real '
+    + 'deployment from a locked engine checkout, or use the platform-control executor developmentDouble test option. '
+    + 'No files were written.',
+  );
+  process.exit(2);
+}
+// 入口已拒绝 --development-double；下游保持受管语义（不再生成替身封套或替身身份）。
+const developmentDouble = false;
 const option = (name, fallback) => {
   const index = args.indexOf(name);
   return index >= 0 && args[index + 1] ? args[index + 1] : fallback;
@@ -68,8 +79,6 @@ const option = (name, fallback) => {
 const outDir = path.resolve(option('--out', path.join(root, '.runtime', 'workbench')));
 const workerHome = path.resolve(option('--worker-home', path.join(root, '.runtime', 'worker-home')));
 const runRoot = path.resolve(option('--runs', path.join(outDir, 'runs')));
-mkdirSync(outDir, { recursive: true });
-mkdirSync(runRoot, { recursive: true });
 
 // ================= 签署 releasePolicy 装配与知识权威工件（完整生成与 --knowledge-only 迁移共用） =================
 // 受管部署的 signed releasePolicy（2026-12-07 缺陷修复）：此前受管分支写 enforceReleasePolicy:false
@@ -134,14 +143,16 @@ const resolveKnowledgeTokenEnv = () => {
 /** 写出 knowledge-service.json（与可选的 release-policy.json + 摘要封印）。
  *  - enforceWithPolicy=true：生成签署策略文件并写 enforceReleasePolicy:true + 封印摘要；
  *  - tokenEnvRef：受管通道 token（`env:VAR` secretRef）；回环迁移不带 token（不引入启动期 env 依赖）。 */
-const writeKnowledgeServiceArtifacts = ({ storePath, port, tokenEnvRef, enforceWithPolicy }) => {
+// EL-07/J6（CR01）：关联工件写入本代不可变目录（artifactDir），不再提前写共享 outDir 路径；
+// `wx` 保证不覆盖既有字节，失败时旧代工件与旧指针保持原样。
+const writeKnowledgeServiceArtifacts = ({ artifactDir, storePath, port, tokenEnvRef, enforceWithPolicy }) => {
   const knowledgePort = resolveKnowledgePort();
   let releasePolicyFile;
   let releasePolicyDigest;
   if (enforceWithPolicy) {
-    releasePolicyFile = path.join(outDir, 'release-policy.json');
+    releasePolicyFile = path.join(artifactDir, 'release-policy.json');
     const policyBytes = Buffer.from(`${JSON.stringify(buildReleasePolicy(), null, 2)}\n`, 'utf8');
-    writeFileSync(releasePolicyFile, policyBytes);
+    writeFileSync(releasePolicyFile, policyBytes, { flag: 'wx' });
     releasePolicyDigest = createHash('sha256').update(policyBytes).digest('hex');
   }
   const knowledgeServiceConfig = {
@@ -157,8 +168,22 @@ const writeKnowledgeServiceArtifacts = ({ storePath, port, tokenEnvRef, enforceW
       releasePolicyDigest,
     } : {}),
   };
-  writeFileSync(path.join(outDir, 'knowledge-service.json'), `${JSON.stringify(knowledgeServiceConfig, null, 2)}\n`);
+  writeFileSync(path.join(artifactDir, 'knowledge-service.json'), `${JSON.stringify(knowledgeServiceConfig, null, 2)}\n`, { flag: 'wx' });
   return { knowledgePort, releasePolicyFile, releasePolicyDigest };
+};
+
+/** EL-07/J6（CR01）：切指针前复核本代 knowledge 权威工件的同代包含关系与摘要封印；不符即拒绝切指针。 */
+const verifyGenerationKnowledgeArtifacts = (generationDir, knowledgeServiceConfigPath, releasePolicyFile, releasePolicyDigest) => {
+  const config = JSON.parse(readFileSync(knowledgeServiceConfigPath, 'utf8'));
+  if (config.enforceReleasePolicy !== true) return;
+  if (typeof config.releasePolicyFile !== 'string' || typeof config.releasePolicyDigest !== 'string'
+      || releasePolicyFile === undefined || releasePolicyDigest === undefined
+      || path.resolve(config.releasePolicyFile) !== path.resolve(releasePolicyFile)
+      || path.dirname(path.resolve(config.releasePolicyFile)) !== path.resolve(generationDir)
+      || config.releasePolicyDigest !== releasePolicyDigest
+      || createHash('sha256').update(readFileSync(config.releasePolicyFile)).digest('hex') !== config.releasePolicyDigest) {
+    throw new Error('Generation knowledge artifacts failed verification (release policy seal/containment)');
+  }
 };
 
 // --knowledge-only：就地迁移既有部署的知识面（signed releasePolicy 供给，2026-12-07 缺陷修复收口）。
@@ -175,6 +200,54 @@ async function migrateKnowledgeArtifacts() {
   if (!deployment.config || typeof deployment.config !== 'object' || Array.isArray(deployment.config)) {
     throw new Error('deployment.json 缺少 config 对象，无法就地迁移');
   }
+  // EL-07/J7（CR01）：受管同代部署（deployment.json 携带 knowledgeService 代指针）拒绝 --knowledge-only
+  // 根路径迁移：该迁移会回写 outDir 根工件、破坏代不可变；先判再写，旧非代部署保持兼容。
+  if (deployment.knowledgeService !== undefined) {
+    throw new Error('--knowledge-only 拒绝受管同代部署（deployment.json 含 knowledgeService 代指针）：不得回写 outDir 根路径；请完整重新生成部署');
+  }
+  // EL-07/J8b/J9（CR01）：无指针但部署引用的既有代目录已携带受管 knowledge 工件（knowledge-service.json 且
+  // enforceReleasePolicy === true）时同样拒绝根路径迁移，防破坏代不可变；仅工件缺失（ENOENT）保持
+  // 旧非代部署兼容，其他读取错误（权限/目录等 IO）、解析失败与非法形状一律显拒，不得伪装成未受管。
+  const referencedGenerationDirs = () => {
+    const candidates = [];
+    const envelopePath = deployment.config.worker?.releaseEnvelope?.path;
+    if (typeof envelopePath === 'string') candidates.push(path.dirname(path.resolve(outDir, envelopePath)));
+    if (typeof deployment.clinicalRoleSnapshot === 'string') {
+      candidates.push(path.dirname(path.resolve(outDir, deployment.clinicalRoleSnapshot)));
+    }
+    if (Array.isArray(deployment.applications)) {
+      for (const entry of deployment.applications) {
+        if (typeof entry === 'string') candidates.push(path.dirname(path.resolve(outDir, entry)));
+      }
+    }
+    return [...new Set(candidates)];
+  };
+  const referencesManagedGeneration = referencedGenerationDirs().some((dir) => {
+    const rel = path.relative(outDir, dir);
+    if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) return false;
+    const knowledgePath = path.join(dir, 'knowledge-service.json');
+    let bytes;
+    try {
+      bytes = readFileSync(knowledgePath, 'utf8');
+    } catch (error) {
+      if (error && error.code === 'ENOENT') return false;
+      // 错误只给字段标签，不回显文件内容或底层错误详情。
+      throw new Error('--knowledge-only 无法读取引用代目录的 knowledge 工件（仅文件缺失可兼容，其他读取错误拒绝迁移）');
+    }
+    let artifact;
+    try {
+      artifact = JSON.parse(bytes);
+    } catch {
+      throw new Error('--knowledge-only 引用代目录的 knowledge 工件损坏（JSON 无法解析），拒绝迁移');
+    }
+    if (!artifact || typeof artifact !== 'object' || Array.isArray(artifact)) {
+      throw new Error('--knowledge-only 引用代目录的 knowledge 工件形状非法，拒绝迁移');
+    }
+    return artifact.enforceReleasePolicy === true;
+  });
+  if (referencesManagedGeneration) {
+    throw new Error('--knowledge-only 拒绝指向既有受管代目录的部署（引用的代目录含受管 knowledge 工件）：不得回写 outDir 根路径；请完整重新生成部署');
+  }
   const { trustedDigestRef, validateReleasePolicyShape } = await import(
     pathToFileURL(path.join(root, 'packages/platform-knowledge/lib/release.js')).href);
   const configPath = path.join(outDir, 'knowledge-service.json');
@@ -188,9 +261,13 @@ async function migrateKnowledgeArtifacts() {
   if (!Number.isSafeInteger(knowledgePort) || knowledgePort < 1 || knowledgePort > 65535 ||
       (args.includes('--knowledge-http-port') && knowledgePort !== resolveKnowledgePort()))
     throw new Error('Invalid or changed knowledge port');
-  if (url && (!existsSync(configPath) && !['127.0.0.1', 'localhost', '[::1]'].includes(new URL(url).hostname)
+  // S-05：host 白名单无条件校验（旧 config 已存在时同样约束 deployment URL）；旧 service
+  // 文件里的非回环 host 一并拒绝；127.0.0.1 固定放在 ...old 之后，防旧值覆盖回环 host。
+  if (url && (!['127.0.0.1', 'localhost', '[::1]'].includes(new URL(url).hostname)
       || Number(new URL(url).port) !== knowledgePort)) throw new Error('Knowledge endpoint mismatch');
-  const next = {host: '127.0.0.1', ...old, port: knowledgePort, storePath, enforceReleasePolicy: true};
+  if (old.host !== undefined && !['127.0.0.1', 'localhost', '[::1]'].includes(String(old.host)))
+    throw new Error('Knowledge host must be loopback');
+  const next = {...old, host: '127.0.0.1', port: knowledgePort, storePath, enforceReleasePolicy: true};
   let policy = old.releasePolicy;
   let bootstrap;
   if (old.releasePolicyFile !== undefined) {
@@ -240,6 +317,9 @@ if (args.includes('--knowledge-only')) {
   migrateKnowledgeArtifacts().catch(error => { console.error(error.message); process.exitCode = 1; });
   return;
 }
+// EL-07/J7（CR01）：完整生成才创建 outDir/runRoot（--knowledge-only 分支已提前返回，拒绝路径不落任何写入）。
+mkdirSync(outDir, { recursive: true });
+mkdirSync(runRoot, { recursive: true });
 
 // 装配所有声明了 application.json 的插件（与 verify-applications 同一扫描口径）：
 // 平台面向几十到上百插件，部署面不硬编码任何具体应用。
@@ -254,14 +334,15 @@ if (plugins.length === 0) {
 }
 
 async function main() {
-  if (['knowledge-service.json', 'release-policy.json'].some(name => existsSync(path.join(outDir, name))))
-    throw new Error('Existing knowledge authority detected. Use --knowledge-only or a fresh deployment directory.');
+  // EL-07/J6（CR01）：knowledge 权威工件随代写入 releases/<gen>/，同一 outDir 可生成新代并原子切指针；
+  // 历史遗留的 outDir 根级工件不再被新代触碰（不删除旧文件，迁移走 --knowledge-only）。
   const control = await import(
     pathToFileURL(path.join(root, 'packages', 'platform-control', 'lib', 'index.js')).href
   );
   const {
     buildAppReleaseDraft, pluginIdFrom, directoryDigest, buildReleaseEnvelope,
     readClinicalRoleManifests, assertClinicalRolesAssembled,
+    buildClinicalRoleSnapshotDeclaration, verifyClinicalGuidanceProduction, requireProductionGuidance,
   } = control;
 
   const profileManifest = JSON.parse(
@@ -391,10 +472,11 @@ async function main() {
   // 临床角色清单：与 verify-applications 门禁完全同一来源（平台知识包 + 全部插件目录）。
   // 部署与门禁必须看到相同字节；缺失角色快照会使 plan.clinicalRoles 不存在、worker 选角
   // 整条链路静默失效（2026-12-07 缺陷），由 assertClinicalRolesAssembled 在装配期拒绝。
-  const clinicalRoleManifests = readClinicalRoleManifests([
+  const rolePackageRoots = [
     path.join(root, 'packages', 'platform-knowledge'),
     ...plugins.map(({ dir }) => dir),
-  ]);
+  ];
+  const clinicalRoleManifests = readClinicalRoleManifests(rolePackageRoots);
   const applications = pluginData.map(({ pkg, app, digest, pluginId }) =>
     buildAppReleaseDraft({
       application: app,
@@ -407,10 +489,56 @@ async function main() {
   );
   assertClinicalRolesAssembled(applications, clinicalRoleManifests);
 
+  // EL-07/J4（CR03）：每次发布写新一代不可变目录（相对 outDir 路径登记进 deployment.json），
+  // 全部 release 文件从磁盘重读核验通过后才原子切换 deployment.json；失败时上一版引用全部保留可用。
+  const generationId = `${new Date().toISOString().replace(/[:.]/g, '-')}-${randomUUID().slice(0, 8)}`;
+  const generationDir = path.join(outDir, 'releases', generationId);
+  mkdirSync(generationDir, { recursive: true });
+  const generationRelative = path.relative(outDir, generationDir).split(path.sep).join('/');
+  const genEnvelopePath = path.join(generationDir, 'release-envelope.json');
+  const dependencyLockPath = path.join(workerHome, 'profiles', 'worker', 'pnpm-lock.yaml');
   for (const [index, application] of applications.entries()) {
-    writeFileSync(path.join(outDir, `release-${pluginData[index].appDir}.json`), `${JSON.stringify(application, null, 2)}\n`);
+    writeFileSync(
+      path.join(generationDir, `release-${pluginData[index].appDir}.json`),
+      `${JSON.stringify(application, null, 2)}\n`,
+      { flag: 'wx' },
+    );
   }
-  writeFileSync(path.join(outDir, 'model-route.patch.yml'), [
+  // 部署期从受信包根独立读盘重算快照并记录声明；随后重读本代实际写出的 release 文件逐跳核对。
+  const declaration = buildClinicalRoleSnapshotDeclaration(rolePackageRoots);
+  const guidanceVerificationRecords = applications.map((_, index) => {
+    const releaseFile = path.join(generationDir, `release-${pluginData[index].appDir}.json`);
+    const actualRelease = JSON.parse(readFileSync(releaseFile, 'utf8'));
+    const verification = verifyClinicalGuidanceProduction({
+      declaration,
+      release: actualRelease,
+      hops: ['manifest', 'deploymentRoles', 'releaseRoles'],
+      env: process.env,
+    });
+    requireProductionGuidance(verification);
+    return {
+      app: pluginData[index].appDir,
+      file: `${generationRelative}/release-${pluginData[index].appDir}.json`,
+      verified: verification.verified,
+      strict: verification.strict,
+      differences: verification.differences,
+    };
+  });
+  const snapshotDeclarationFile = 'clinical-role-snapshot.json';
+  writeFileSync(path.join(generationDir, snapshotDeclarationFile), `${JSON.stringify({
+    ...declaration,
+    verification: {
+      strict: guidanceVerificationRecords.some((record) => record.strict),
+      verified: guidanceVerificationRecords.every((record) => record.verified),
+      differences: guidanceVerificationRecords.flatMap((record) => record.differences),
+    },
+  }, null, 2)}\n`, { flag: 'wx' });
+  console.log(
+    `Clinical role snapshot declaration written to ${path.join(generationDir, snapshotDeclarationFile)} ` +
+    `(guidanceDigest=${declaration.guidanceDigest}, verified=${guidanceVerificationRecords.every((record) => record.verified)})`,
+  );
+  const modelRoutePath = path.join(generationDir, 'model-route.patch.yml');
+  writeFileSync(modelRoutePath, [
     '- id: llm-pi-ai',
     '  config:',
     '    providers:',
@@ -433,19 +561,31 @@ async function main() {
     `    provider: ${provider}`,
     `    model: ${model}`,
     '',
-  ].join('\n'));
+  ].join('\n'), { flag: 'wx' });
   // 常驻知识权威服务（D05 §3）：部署级单一权威实例，控制面经认证 HTTP 访问；Run 绑定保持
   // 同一权威库的本地只读文件口（bootstrap 混合装配：knowledgeServiceUrl + knowledgeStorePath）。
   // 凭据只以 `env:VAR` secretRef 声明，值永不落盘；开发回环（127.0.0.1）无 token = 受控开发模式。
   // 首次生成禁用自动晋级。既有部署只允许原位保留策略或走单独审批。
   const knowledgeStorePath = path.join(outDir, 'knowledge', 'knowledge.sqlite');
+  const knowledgeServiceConfigPath = path.join(generationDir, 'knowledge-service.json');
   const { knowledgePort, releasePolicyFile, releasePolicyDigest } = writeKnowledgeServiceArtifacts({
+    artifactDir: generationDir,
     storePath: knowledgeStorePath,
     port: resolveKnowledgePort(),
     ...(managed ? { tokenEnvRef: `env:${resolveKnowledgeTokenEnv()}` } : {}),
     enforceWithPolicy: managed,
   });
-  writeFileSync(path.join(outDir, 'deployment.json'), `${JSON.stringify({
+  const deploymentTemp = path.join(outDir, `.deployment.${generationId}.tmp`);
+  writeFileSync(deploymentTemp, `${JSON.stringify({
+    clinicalRoleSnapshot: `${generationRelative}/${snapshotDeclarationFile}`,
+    // EL-07/J6（CR01）：唯一指针文件携带指向本代不可变 knowledge 工件的同代引用。
+    knowledgeService: {
+      config: `${generationRelative}/knowledge-service.json`,
+      ...(releasePolicyFile !== undefined ? {
+        releasePolicy: `${generationRelative}/release-policy.json`,
+        releasePolicyDigest,
+      } : {}),
+    },
     config: {
       // 控制库用架构规定的规范名 control.sqlite（01-系统架构设计.md:106）。
       // 旧 workbench.sqlite 不会被自动迁移：已有部署重新生成 deployment.json 后会指向
@@ -460,8 +600,16 @@ async function main() {
         profile: 'worker',
         dshHome: workerHome,
         workspace: runRoot,
-        patches: [path.join(outDir, 'model-route.patch.yml')],
+        patches: [modelRoutePath],
         runtimeBundleDigest,
+        // EL-07/J5：部署显式声明同代封套与既有 verifyReleaseEnvelope 消费契约（受信路径来自部署，非自授）。
+        releaseEnvelope: {
+          path: genEnvelopePath,
+          engineCheckout: path.join(root, 'upstream', 'deepseek-harness-git'),
+          patches: { 'profile-cordis': profilePatchPath, 'model-route': modelRoutePath },
+          overlays: {},
+          ...(existsSync(dependencyLockPath) ? { dependenciesLock: dependencyLockPath } : {}),
+        },
         // WP1: consumption-time artifact verification — the worker re-verifies these installed
         // bytes against each plan's approved digests before consuming any business input.
         pluginArtifactPaths: Object.fromEntries(pluginData.map(({ pluginId, dir }) => [pluginId, path.join(dir, 'lib')])),
@@ -480,7 +628,7 @@ async function main() {
         }),
       },
     },
-    applications: applications.map((_, index) => `release-${pluginData[index].appDir}.json`),
+    applications: applications.map((_, index) => `${generationRelative}/release-${pluginData[index].appDir}.json`),
     catalog: {
       catalogId: `local.${provider}`,
       runtimeBundleDigest,
@@ -515,9 +663,7 @@ async function main() {
     },
   }, null, 2)}\n`);
   // D08：发布封套——来源身份与有效字节锁分成两段摘要，凭据只以环境变量名出现。
-  const dependencyLockPath = path.join(workerHome, 'profiles', 'worker', 'pnpm-lock.yaml');
   const fileDigest = (file) => createHash('sha256').update(readFileSync(file)).digest('hex');
-  const modelRoutePath = path.join(outDir, 'model-route.patch.yml');
   const envelope = control.buildReleaseEnvelope({
     source: {
       engine,
@@ -574,13 +720,44 @@ async function main() {
       },
     },
   });
-  writeFileSync(path.join(outDir, 'release-envelope.json'), `${JSON.stringify(envelope, null, 2)}\n`);
-  console.log(`Release envelope written to ${path.join(outDir, 'release-envelope.json')}`);
+  writeFileSync(genEnvelopePath, `${JSON.stringify(envelope, null, 2)}\n`, { flag: 'wx' });
+  // EL-07/J5（CR04）：同代封套写盘后按既有 verifyReleaseEnvelope 契约核验成功，才原子切换唯一指针；
+  // 任一步失败时 deployment.json 仍指向旧代与旧封套，旧版全部引用保持可用。
+  control.verifyReleaseEnvelope(JSON.parse(readFileSync(genEnvelopePath, 'utf8')), {
+    runtimeBundleDigest,
+    // EL-07/J6（CR03）：部署端与受管 worker（worker.ts assertWorkerReleaseEnvelope）同样从严：
+    // 开发替身封套不得切出 worker 会拒收的不可派发指针；核验失败时 deployment.json 不切换。
+    requireManaged: true,
+    engineCheckout: path.join(root, 'upstream', 'deepseek-harness-git'),
+    patches: { 'profile-cordis': profilePatchPath, 'model-route': modelRoutePath },
+    overlays: {},
+    ...(existsSync(dependencyLockPath) ? { dependenciesLock: dependencyLockPath } : {}),
+  });
+  verifyGenerationKnowledgeArtifacts(generationDir, knowledgeServiceConfigPath, releasePolicyFile, releasePolicyDigest);
+  renameSync(deploymentTemp, path.join(outDir, 'deployment.json'));
+  console.log(`Release envelope written to ${genEnvelopePath}`);
   console.log(`Envelope source=${envelope.source.digest} effective=${envelope.effective.digest}`);
   console.log(`Deployment written to ${path.join(outDir, 'deployment.json')}`);
   console.log(`Provider ${provider}/${model}; credential env ${credentialEnv} (not written).`);
+  if (!managed) {
+    // S-06：默认（非 --managed）产物是有意为本机回环开发设计的开发工作台形态
+    // （发布策略门关闭、无知识 token、Worker in-process、development-double OS 域）。
+    // 必须在输出里强制标注不可用于受管派发，防止误当正式部署使用。
+    // DEV-03：控制面 config schema 白名单（platform-control config.ts:840-887）不允许在
+    // config 加自定义键，开发形态标记以随产 NOTICE 文件持久化，产物消费方据此识别形态。
+    const noticePath = path.join(outDir, DEVELOPMENT_FORM_NOTICE_FILENAME);
+    writeFileSync(noticePath, developmentFormNoticeText());
+    console.log(`Development-form NOTICE written to ${noticePath}`);
+    console.log(
+      'WARNING: development workbench form (release policy gate OFF, no knowledge token, worker in-process, '
+      + 'osDomainPolicy=development-double). NOT valid for managed dispatch or production — regenerate with --managed.',
+    );
+  } else if (existsSync(path.join(outDir, DEVELOPMENT_FORM_NOTICE_FILENAME))) {
+    // 同一 outDir 重生成为受管形态时清掉历史开发 NOTICE，避免误导。
+    unlinkSync(path.join(outDir, DEVELOPMENT_FORM_NOTICE_FILENAME));
+  }
   console.log(
-    `Knowledge authority: start node packages/platform-knowledge/lib/authority-cli.js --config ${path.join(outDir, 'knowledge-service.json')} ` +
+    `Knowledge authority: start node packages/platform-knowledge/lib/authority-cli.js --config ${knowledgeServiceConfigPath} ` +
     `(port ${knowledgePort}, store ${knowledgeStorePath}${managed ? `; token env ${resolveKnowledgeTokenEnv()} must be set; signed release policy ${releasePolicyFile} (digest ${releasePolicyDigest})` : ' (controlled loopback development mode)'})`,
   );
 }

@@ -1,5 +1,5 @@
 // src/service.ts
-import { randomUUID as randomUUID14, createHash as createHash11 } from "node:crypto";
+import { randomUUID as randomUUID15, createHash as createHash12 } from "node:crypto";
 import { types as utilTypes } from "node:util";
 
 // src/safety.ts
@@ -25,9 +25,9 @@ function cardTokens(value, max) {
   if (!Array.isArray(value) || !value.length || value.length > max) return void 0;
   const out = [];
   for (const item of value) {
-    const token = cardToken(item);
-    if (!token || out.includes(token)) return void 0;
-    out.push(token);
+    const token4 = cardToken(item);
+    if (!token4 || out.includes(token4)) return void 0;
+    out.push(token4);
   }
   return out;
 }
@@ -43,29 +43,29 @@ function cardPages(value) {
 }
 function parseCardMeta(value) {
   if (value === null) return null;
-  const invalid2 = () => {
+  const invalid6 = () => {
     throw new Error(KNOWLEDGE_CARD_META_INVALID);
   };
-  if (!exact(value, CARD_META_KEYS)) return invalid2();
+  if (!exact(value, CARD_META_KEYS)) return invalid6();
   const meta = value;
-  if (!CARD_SCENARIO_FAMILIES.includes(meta.scenarioFamily)) invalid2();
+  if (!CARD_SCENARIO_FAMILIES.includes(meta.scenarioFamily)) invalid6();
   const appliesTo = meta.appliesTo;
-  if (!exact(appliesTo, ["pageSet", "edcFamilies"])) invalid2();
+  if (!exact(appliesTo, ["pageSet", "edcFamilies"])) invalid6();
   const applies = appliesTo;
   const pageSet = cardPages(applies.pageSet);
   const edcFamilies = cardTokens(applies.edcFamilies, 16);
-  if (!pageSet || !edcFamilies) invalid2();
+  if (!pageSet || !edcFamilies) invalid6();
   const rawSlots = meta.evidenceSlots;
-  if (!Array.isArray(rawSlots) || !rawSlots.length || rawSlots.length > 16) invalid2();
+  if (!Array.isArray(rawSlots) || !rawSlots.length || rawSlots.length > 16) invalid6();
   const slots = [];
   for (const raw of rawSlots) {
-    if (!exactWithOptional(raw, ["slot", "sourcePriority", "requiredWhen"], ["onMissing"])) invalid2();
+    if (!exactWithOptional(raw, ["slot", "sourcePriority", "requiredWhen"], ["onMissing"])) invalid6();
     const entry = raw;
     const slot = cardToken(entry.slot);
     const sourcePriority = cardTokens(entry.sourcePriority, 16);
     const requiredWhen = cardToken(entry.requiredWhen);
-    if (!slot || !sourcePriority || !requiredWhen || slots.some((held) => held.slot === slot)) invalid2();
-    if (entry.onMissing !== void 0 && !CARD_SLOT_MISSING_BEHAVIORS.includes(entry.onMissing)) invalid2();
+    if (!slot || !sourcePriority || !requiredWhen || slots.some((held) => held.slot === slot)) invalid6();
+    if (entry.onMissing !== void 0 && !CARD_SLOT_MISSING_BEHAVIORS.includes(entry.onMissing)) invalid6();
     slots.push(Object.freeze({
       slot,
       sourcePriority: Object.freeze(sourcePriority),
@@ -74,26 +74,26 @@ function parseCardMeta(value) {
     }));
   }
   const rawTriage = meta.triage;
-  if (!Array.isArray(rawTriage) || !rawTriage.length || rawTriage.length > 16) invalid2();
+  if (!Array.isArray(rawTriage) || !rawTriage.length || rawTriage.length > 16) invalid6();
   const triage = [];
   for (const raw of rawTriage) {
-    if (!exactWithOptional(raw, ["page", "rule"], ["when"])) invalid2();
+    if (!exactWithOptional(raw, ["page", "rule"], ["when"])) invalid6();
     const entry = raw;
     const page = typeof entry.page === "string" && CARD_PAGES.includes(entry.page) ? entry.page : void 0;
     const rule = cardToken(entry.rule);
     const when = entry.when === void 0 ? void 0 : cardToken(entry.when);
-    if (!page || !rule || entry.when !== void 0 && !when || triage.some((held) => held.page === page && held.rule === rule)) invalid2();
+    if (!page || !rule || entry.when !== void 0 && !when || triage.some((held) => held.page === page && held.rule === rule)) invalid6();
     triage.push(Object.freeze({ page, rule, ...when !== void 0 ? { when } : {} }));
   }
   const rawConflicts = meta.conflictsWith;
-  if (!Array.isArray(rawConflicts) || rawConflicts.length > 16) invalid2();
+  if (!Array.isArray(rawConflicts) || rawConflicts.length > 16) invalid6();
   const conflictsWith = [];
   for (const raw of rawConflicts) {
-    if (!exact(raw, ["knowledgeId", "relation"])) invalid2();
+    if (!exact(raw, ["knowledgeId", "relation"])) invalid6();
     const entry = raw;
     const knowledgeId = typeof entry.knowledgeId === "string" && CARD_ID.test(entry.knowledgeId) ? entry.knowledgeId : void 0;
-    if (!knowledgeId || !CARD_CONFLICT_RELATIONS.includes(entry.relation)) invalid2();
-    if (conflictsWith.some((held) => held.knowledgeId === knowledgeId)) invalid2();
+    if (!knowledgeId || !CARD_CONFLICT_RELATIONS.includes(entry.relation)) invalid6();
+    if (conflictsWith.some((held) => held.knowledgeId === knowledgeId)) invalid6();
     conflictsWith.push(Object.freeze({ knowledgeId, relation: entry.relation }));
   }
   return Object.freeze({
@@ -205,21 +205,68 @@ var PATTERNS = {
   // 项目代号形态：大写字母 + 连字符 + 数字。两位数字须再接分段（排除 ICD-10 这类标准词），三位以上直接命中。
   PROJECT_CODE: /(?<![A-Za-z0-9_-])[A-Z]{2,8}-\d{3,}(?:-[A-Z0-9]{1,8})*|(?<![A-Za-z0-9_-])[A-Z]{2,8}-\d{2}(?:-[A-Z0-9]{1,8})+(?![A-Za-z0-9_-])/g
 };
+var REAL_DATA_PATTERNS = {
+  SUBJECT_ID: /\b(?:SUBJ|SUBJECT|PATIENT|PAT|SCR|SCREEN|SUB)[-_]?\d{2,}(?:[-_]\d{1,4})?\b/i,
+  SUBJECT_ID_ZH: /(?:受试者|患者|病人|筛选号|入组号)\s*(?:编号|号|ID|id)?\s*[:：=#-]?\s*(?=[A-Za-z0-9._-]*\d)[A-Za-z0-9][A-Za-z0-9._-]{2,}/,
+  PATIENT_INFO_ZH: /(?:受试者|患者|病人)\s*(?:姓名|名字|性别|年龄|出生日期|出生|电话|手机|住址|地址|身份|证件|信息|资料)\s*[:：=#-]\s*\S+/,
+  STUDY_CODE: /\b(?:study|protocol|scheme|trial)\s*(?:id|no\.?|number|code)?\s*[:：=#-]?\s*(?=[A-Za-z0-9._-]*\d)[A-Za-z0-9][A-Za-z0-9._-]{2,}/i,
+  STUDY_CODE_ZH: /(?:项目|方案|研究)\s*(?:编号|号)\s*[:：=#-]?\s*(?=[A-Za-z0-9._-]*\d)[A-Za-z0-9][A-Za-z0-9._-]{2,}/,
+  LABELED_ID_ZH: /(?:项目名称|项目代号|项目编号|项目编码|方案名称|方案编号|方案号|研究名称|研究编号|中心名称|中心编号|中心名|站点名称|医院名称|受试者编号|受试者姓名|患者编号|患者姓名)\s*[:：=#-]\s*\S+/,
+  SITE_ID: /\b(?:site|center|centre)\s*(?:no\.?|number|id)?\s*[:：=#-]?\s*\d{2,}\b/i,
+  // 中文中心：中心编号/号/ID、中心：名称、或紧跟数字的“中心07”（排除“中心3期”这类分期表述）。
+  SITE_ZH: /(?:研究中心|中心|站点|医院)\s*(?:编号|号|ID|id)\s*[:：=#-]?\s*[A-Za-z0-9][A-Za-z0-9._-]*|(?:研究中心|中心|站点|医院)\s*[:：=#-]\s*\S+|(?:研究中心|中心|站点|医院)\d{1,4}(?!\s*期)/,
+  DATE: /\b(?:19|20)\d{2}[-/.]\d{1,2}[-/.]\d{1,2}\b|(?:19|20)\d{2}\s*年\s*\d{1,2}\s*月\s*\d{1,2}\s*日/,
+  CREDENTIAL: /(?:password|passwd|pwd|secret|api[\s_-]?key|token|bearer|authorization)\s*[:：=＝]\s*\S{4,}|(?:密码|口令|令牌|密钥|秘钥|凭证)\s*[:：=＝]\s*\S{3,}|-----BEGIN [A-Z ]*PRIVATE KEY-----/i,
+  REAL_COUNT: /\b\d+\s*(?:patients?|subjects?|participants?|sites?|centers?|centres?)\b/i,
+  REAL_COUNT_ZH: /(?:患者|受试者|病例|中心)\s*\d+\s*(?:例|名|个|人|家)?(?!\s*期)|\d+\s*(?:例|名|位|个)\s*(?:患者|受试者|病人|病例|中心|研究中心)|(?:入组|筛选|随机)\s*(?:人数|例数)?\s*[:：=]?\s*\d+\s*(?:例|名|人|位)/
+};
+var REAL_DATA_CATEGORIES = Object.keys(REAL_DATA_PATTERNS);
 var ID_CODE_SEGMENT = /(^|\.)[a-z]{2,6}\d{2,4}(?=\.|$)/gi;
-var FATAL_ANY_SCOPE = /* @__PURE__ */ new Set(["LOCAL_PATH", "UNC_PATH", "EMAIL", "PHONE", "ID_NUMBER"]);
+var FATAL_ANY_SCOPE = /* @__PURE__ */ new Set([
+  "LOCAL_PATH",
+  "UNC_PATH",
+  "EMAIL",
+  "PHONE",
+  "ID_NUMBER",
+  ...REAL_DATA_CATEGORIES
+]);
+var countMatches = (text2, pattern) => {
+  const global = new RegExp(pattern.source, pattern.flags.includes("g") ? pattern.flags : `${pattern.flags}g`);
+  return (text2.match(global) ?? []).length;
+};
+function scanRealDataHits(text2) {
+  const hits = {};
+  for (const category of REAL_DATA_CATEGORIES) {
+    const count = countMatches(text2, REAL_DATA_PATTERNS[category]);
+    if (count > 0) hits[category] = count;
+  }
+  return hits;
+}
+function mergeHygieneHits(...parts) {
+  const merged = {};
+  for (const part of parts) {
+    if (!part) continue;
+    for (const category of Object.keys(part)) {
+      const count = part[category] ?? 0;
+      if (count > (merged[category] ?? 0)) merged[category] = count;
+    }
+  }
+  return merged;
+}
 function scanSensitive(text2, knowledgeId) {
   const hits = {};
   const add = (category, count) => {
     if (count > 0) hits[category] = (hits[category] ?? 0) + count;
   };
-  for (const category of Object.keys(PATTERNS)) add(category, (text2.match(PATTERNS[category]) ?? []).length);
+  for (const category of Object.keys(PATTERNS)) add(category, countMatches(text2, PATTERNS[category]));
+  for (const category of REAL_DATA_CATEGORIES) add(category, countMatches(text2, REAL_DATA_PATTERNS[category]));
   add("PROJECT_CODE", (knowledgeId.match(ID_CODE_SEGMENT) ?? []).length);
   return hits;
 }
 function createSensitiveContentHygieneChecker() {
   return (input) => {
     const hits = scanSensitive(input.text, input.knowledgeId);
-    const fatal = Object.keys(PATTERNS).some(
+    const fatal = Object.keys(hits).some(
       (category) => (hits[category] ?? 0) > 0 && (FATAL_ANY_SCOPE.has(category) || input.scope === "plugin" && category === "PROJECT_CODE")
     );
     return { decision: fatal ? "REJECT" : "ALLOW", hits };
@@ -408,6 +455,8 @@ function validateContext(context) {
   identifier(context.pluginId);
   if (context.projectId !== void 0) identifier(context.projectId);
   if (context.scenario !== void 0) identifier(context.scenario);
+  if (context.roleId !== void 0) identifier(context.roleId);
+  if (context.roleVersion !== void 0) identifier(context.roleVersion);
   if (context.edc !== void 0) identifier(context.edc);
   if (context.orgId !== void 0) identifier(context.orgId);
   if (context.region !== void 0) identifier(context.region);
@@ -509,6 +558,13 @@ function normalizeDraft(value) {
       throw new Error("KNOWLEDGE_LIST_INVALID");
     result[key] = [...new Set(list2)];
   }
+  if (value.roles !== void 0) {
+    const roles = value.roles;
+    if (!Array.isArray(roles) || roles.length > 32 || roles.some((r) => typeof r !== "string" || !r || r.length > 160 || !/^[a-zA-Z0-9][a-zA-Z0-9._:/-]*$/.test(r)))
+      throw new Error("KNOWLEDGE_ROLES_INVALID");
+    const unique = [...new Set(roles)].sort();
+    if (unique.length) result.roles = unique;
+  }
   if (value.claims !== void 0) {
     const claims = value.claims;
     if (!Array.isArray(claims) || claims.length > 64 || claims.some((c) => typeof c !== "string" || !c.trim() || c.length > 512))
@@ -539,7 +595,7 @@ function normalizeDraft(value) {
 }
 
 // src/pg/pg-knowledge-store.ts
-import { randomUUID as randomUUID5 } from "node:crypto";
+import { randomUUID as randomUUID7 } from "node:crypto";
 import { MessageChannel, Worker, receiveMessageOnPort } from "node:worker_threads";
 
 // src/profile/project-profile.ts
@@ -600,6 +656,14 @@ function parseProjectProfile(document) {
     protocolVersion: parseField("protocolVersion", document.protocolVersion),
     alsVersion: parseField("alsVersion", document.alsVersion)
   };
+}
+function confirmedFacts(profile) {
+  const facts = {};
+  for (const key of PROFILE_FIELD_KEYS) {
+    const field = profile[key];
+    if (field.confidence === "high" && field.value !== null) facts[key] = field.value;
+  }
+  return facts;
 }
 function toEdcProjectContext(profile) {
   const field = profile.edcFamily;
@@ -826,10 +890,353 @@ function toPgPlaceholders(sql) {
   return out;
 }
 
+// src/pg/bootstrap.ts
+import { createHash as createHash3 } from "node:crypto";
+import { existsSync as existsSync2, readFileSync } from "node:fs";
+import { dirname as dirname2, join as join2 } from "node:path";
+import { fileURLToPath as fileURLToPath2 } from "node:url";
+
+// src/pg/ensure-learning-role-columns.ts
+var ROLE_COLUMNS = [
+  {
+    table: "learning_cases",
+    columns: [
+      { name: "role_id", ddl: "ALTER TABLE learning_cases ADD COLUMN IF NOT EXISTS role_id TEXT;" },
+      { name: "scenario", ddl: "ALTER TABLE learning_cases ADD COLUMN IF NOT EXISTS scenario TEXT;" },
+      { name: "role_version", ddl: "ALTER TABLE learning_cases ADD COLUMN IF NOT EXISTS role_version TEXT;" }
+    ]
+  },
+  {
+    table: "learning_proposals",
+    columns: [
+      { name: "role_id", ddl: "ALTER TABLE learning_proposals ADD COLUMN IF NOT EXISTS role_id TEXT;" },
+      { name: "scenario", ddl: "ALTER TABLE learning_proposals ADD COLUMN IF NOT EXISTS scenario TEXT;" },
+      { name: "role_version", ddl: "ALTER TABLE learning_proposals ADD COLUMN IF NOT EXISTS role_version TEXT;" }
+    ]
+  }
+];
+var ROLE_INDEXES = [
+  { table: "learning_cases", index: "lc_role", ddl: "CREATE INDEX IF NOT EXISTS lc_role ON learning_cases(org_id,region,role_id);" },
+  { table: "learning_proposals", index: "lp_role", ddl: "CREATE INDEX IF NOT EXISTS lp_role ON learning_proposals(org_id,region,role_id);" }
+];
+var LEARNING_ROLE_COLUMN_STATEMENTS = ROLE_COLUMNS.flatMap(({ columns }) => columns.map((c) => c.ddl));
+var LEARNING_ROLE_INDEX_STATEMENTS = ROLE_INDEXES.map((item) => item.ddl);
+function queryRows(bridge, sql, params = []) {
+  return bridge.call("query", { sql, params }).rows;
+}
+function fail2(table, target, error) {
+  const detail = error instanceof Error ? error.message : String(error);
+  const wrapped = new Error(`KNOWLEDGE_PG_ENSURE_FAILED:${table}:${target}: ${detail}`);
+  wrapped.code = "KNOWLEDGE_PG_ENSURE_FAILED";
+  wrapped.cause = error;
+  throw wrapped;
+}
+function ensureLearningRoleColumns(bridge) {
+  for (const { table, columns } of ROLE_COLUMNS) {
+    let existing;
+    try {
+      existing = queryRows(
+        bridge,
+        "SELECT column_name FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = $1",
+        [table]
+      ).map((row) => String(row.column_name));
+    } catch (error) {
+      fail2(table, "inspect-columns", error);
+    }
+    if (existing.length === 0) continue;
+    for (const column of columns) {
+      if (existing.includes(column.name)) continue;
+      try {
+        bridge.call("sql", { sql: column.ddl });
+      } catch (error) {
+        fail2(table, column.name, error);
+      }
+    }
+  }
+  for (const { table, index, ddl } of ROLE_INDEXES) {
+    try {
+      const tables = queryRows(
+        bridge,
+        "SELECT 1 AS present FROM information_schema.tables WHERE table_schema = current_schema() AND table_name = $1",
+        [table]
+      );
+      if (tables.length === 0) continue;
+      const found = queryRows(
+        bridge,
+        "SELECT 1 AS present FROM pg_indexes WHERE schemaname = current_schema() AND indexname = $1",
+        [index]
+      );
+      if (found.length > 0) continue;
+      bridge.call("sql", { sql: ddl });
+    } catch (error) {
+      fail2(table, index, error);
+    }
+  }
+}
+
+// src/pg/store-target.ts
+import { createHash as createHash2, randomUUID } from "node:crypto";
+import { isAbsolute, resolve } from "node:path";
+var DB_MAP_ENV = "KNOWLEDGE_PG_DB_MAP";
+var KNOWLEDGE_PG_DATABASE_PREFIX = "ecpknw_";
+var STABLE_DATABASE_PATTERN = /^ecpknw_[0-9a-f]{24}$/;
+var DATABASE_NAME_PATTERN = /^[a-z][a-z0-9_]{0,62}$/;
+function resolveKnowledgePgBase(env = process.env) {
+  const base = env.KNOWLEDGE_PG_URL ?? env.EC_CLINICAL_PG_URL ?? env.DATABASE_URL;
+  if (!base) throw new Error("KNOWLEDGE_PG_URL_REQUIRED");
+  return base;
+}
+function readKnowledgePgDbMap(env = process.env) {
+  let parsed;
+  try {
+    parsed = JSON.parse(env[DB_MAP_ENV] ?? "{}");
+  } catch {
+    throw new Error("KNOWLEDGE_PG_DB_MAP_INVALID_JSON");
+  }
+  const map = {};
+  for (const [key, value] of Object.entries(parsed)) if (typeof value === "string") map[key] = value;
+  return map;
+}
+function isValidKnowledgePgDatabaseName(database) {
+  return DATABASE_NAME_PATTERN.test(database);
+}
+function isStableKnowledgePgDatabase(database) {
+  return STABLE_DATABASE_PATTERN.test(database);
+}
+function stableKnowledgePgDatabase(absolutePath) {
+  const hash = createHash2("sha256").update(absolutePath).digest("hex");
+  return `${KNOWLEDGE_PG_DATABASE_PREFIX}${hash.slice(0, 24)}`;
+}
+function legacyKnowledgePgCandidatePrefix(stableDatabase) {
+  const sha8 = stableDatabase.slice(KNOWLEDGE_PG_DATABASE_PREFIX.length, KNOWLEDGE_PG_DATABASE_PREFIX.length + 8);
+  return `${KNOWLEDGE_PG_DATABASE_PREFIX}${sha8}_`;
+}
+function isLegacyKnowledgePgCandidate(stableDatabase, name) {
+  return new RegExp(`^${legacyKnowledgePgCandidatePrefix(stableDatabase)}\\d+$`).test(name);
+}
+function resolveKnowledgePgDatabaseName(path2, env = process.env) {
+  if (path2 === ":memory:" || path2.endsWith(":memory:")) {
+    return `${KNOWLEDGE_PG_DATABASE_PREFIX}mem_${randomUUID().slice(0, 8)}`;
+  }
+  const absolute = isAbsolute(path2) ? path2 : resolve(path2);
+  const mapped = readKnowledgePgDbMap(env)[absolute];
+  if (mapped !== void 0) {
+    if (!isValidKnowledgePgDatabaseName(mapped)) throw new Error("KNOWLEDGE_PG_DB_MAP_INVALID_NAME");
+    return mapped;
+  }
+  return stableKnowledgePgDatabase(absolute);
+}
+function withKnowledgePgDatabase(connectionString, database) {
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(connectionString)) {
+    const url = new URL(connectionString);
+    url.pathname = `/${database}`;
+    return url.toString();
+  }
+  if (/\bdbname\s*=/i.test(connectionString)) {
+    return connectionString.replace(/(\bdbname\s*=)\s*(?:'[^']*'|\S+)/i, (_match, lead) => `${lead}${database}`);
+  }
+  return `${connectionString.trim()} dbname=${database}`;
+}
+
+// src/pg/bootstrap.ts
+var TEMPLATE_PREFIX = "ecknw_tmpl_";
+var TEMPLATE_LOCK_KEY = 735710001;
+var SCHEMA_APPLY_LOCK_SQL = "SELECT pg_advisory_lock(hashtextextended(current_schema() || ':knowledge-schema-apply', 0))";
+var SCHEMA_APPLY_UNLOCK_SQL = "SELECT pg_advisory_unlock(hashtextextended(current_schema() || ':knowledge-schema-apply', 0))";
+var CLONE_RETRIES = 6;
+var CLONE_BACKOFF_CAP_MS = 3200;
+function syncSleep(ms) {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+function deriveKnowledgePgDatabase(path2) {
+  return resolveKnowledgePgDatabaseName(path2);
+}
+function pgPackageRoot() {
+  let dir = dirname2(fileURLToPath2(import.meta.url));
+  for (; ; ) {
+    if (existsSync2(join2(dir, "package.json"))) return dir;
+    const parent = dirname2(dir);
+    if (parent === dir) throw new Error("KNOWLEDGE_PG_SCHEMA_NOT_FOUND");
+    dir = parent;
+  }
+}
+function pgSchemaPath() {
+  return join2(pgPackageRoot(), "pg", "knowledge-schema.sql");
+}
+function pgSearchIndexPath() {
+  return join2(pgPackageRoot(), "pg", "search-indexes.sql");
+}
+function pgAssetBytesPath() {
+  return join2(pgPackageRoot(), "pg", "asset-bytes.sql");
+}
+function pgEl09DecisionEvidencePath() {
+  return join2(pgPackageRoot(), "pg", "migrations", "el-09-decision-evidence.sql");
+}
+function pgEl10ExperiencePatternPath() {
+  return join2(pgPackageRoot(), "pg", "migrations", "el-10-experience-pattern.sql");
+}
+function pgSchemaDigest() {
+  const hash = createHash3("sha256").update(readFileSync(pgSchemaPath()));
+  hash.update("\n--search-indexes\n").update(readFileSync(pgSearchIndexPath()));
+  hash.update("\n--asset-bytes\n").update(readFileSync(pgAssetBytesPath()));
+  hash.update("\n--el-09-decision-evidence\n").update(readFileSync(pgEl09DecisionEvidencePath()));
+  hash.update("\n--el-10-experience-pattern\n").update(readFileSync(pgEl10ExperiencePatternPath()));
+  return hash.digest("hex").slice(0, 8);
+}
+function databaseExists(admin, database) {
+  return admin.call("query", {
+    // 直连 worker 桥不经主类的 toPgPlaceholders：占位符按 PG 原生 $1 写。
+    sql: "SELECT 1 AS present FROM pg_database WHERE datname=$1",
+    params: [database]
+  }).rows.length > 0;
+}
+var REQUIRED_EXISTING_TABLES = ["knowledge_audit_meta", "knowledge_revisions", "knowledge_events"];
+var IDENTITY_COMPAT_MAX_VERSION = 24;
+function validateExistingSchema(pgPath, target) {
+  const bridge = new PgWorkerBridge(pgPath, target);
+  try {
+    const probe = bridge.call("query", {
+      sql: `SELECT ${REQUIRED_EXISTING_TABLES.map((name) => `to_regclass('${name}') AS ${name}`).join(", ")}, to_regclass('store_identity') AS store_identity`
+    }).rows;
+    const present = probe[0];
+    if (!present || REQUIRED_EXISTING_TABLES.some((name) => present[name] === null || present[name] === void 0)) {
+      throw new Error("KNOWLEDGE_PG_SCHEMA_MISSING");
+    }
+    const index = bridge.call("query", {
+      sql: "SELECT 1 AS present FROM pg_indexes WHERE schemaname=current_schema() AND indexname='knowledge_events_prev_hash'"
+    }).rows;
+    if (index.length === 0) throw new Error("KNOWLEDGE_PG_SCHEMA_MISSING");
+    if (present.store_identity === null || present.store_identity === void 0) return;
+    const identity = bridge.call("query", {
+      sql: "SELECT schema_version FROM store_identity WHERE store_kind='platform-knowledge'"
+    }).rows;
+    const version = identity[0]?.schema_version;
+    if (typeof version !== "number" || !Number.isInteger(version) || version > IDENTITY_COMPAT_MAX_VERSION) {
+      throw new Error("KNOWLEDGE_PG_IDENTITY_INCOMPATIBLE");
+    }
+  } finally {
+    bridge.close();
+  }
+}
+function assertExistingCoreStructure(bridge) {
+  const probe = bridge.call("query", {
+    sql: "SELECT to_regclass('knowledge_revisions') AS knowledge_revisions, to_regclass('knowledge_audit_meta') AS knowledge_audit_meta"
+  }).rows[0];
+  if (!probe || probe.knowledge_revisions === null || probe.knowledge_revisions === void 0 || probe.knowledge_audit_meta === null || probe.knowledge_audit_meta === void 0) {
+    throw new Error("KNOWLEDGE_PG_SCHEMA_MISSING");
+  }
+}
+function applySchemaIfMissing(bridge) {
+  bridge.call("sql", { sql: SCHEMA_APPLY_LOCK_SQL });
+  try {
+    ensureLearningRoleColumns(bridge);
+    bridge.call("sql", { sql: stripPsqlMeta(readFileSync(pgSchemaPath(), "utf8")) });
+    bridge.call("sql", { sql: stripPsqlMeta(readFileSync(pgSearchIndexPath(), "utf8")) });
+    bridge.call("sql", { sql: stripPsqlMeta(readFileSync(pgAssetBytesPath(), "utf8")) });
+    bridge.call("sql", { sql: stripPsqlMeta(readFileSync(pgEl09DecisionEvidencePath(), "utf8")) });
+    bridge.call("sql", { sql: stripPsqlMeta(readFileSync(pgEl10ExperiencePatternPath(), "utf8")) });
+  } finally {
+    try {
+      bridge.call("sql", { sql: "ROLLBACK" });
+    } catch {
+    }
+    try {
+      bridge.call("sql", { sql: SCHEMA_APPLY_UNLOCK_SQL });
+    } catch {
+    }
+  }
+}
+function stripPsqlMeta(sql) {
+  return sql.split("\n").filter((line) => !line.trimStart().startsWith("\\")).join("\n");
+}
+function ensureTemplateDatabase(admin, pgPath, base) {
+  const template = `${TEMPLATE_PREFIX}${pgSchemaDigest()}`;
+  admin.call("sql", { sql: `SELECT pg_advisory_lock(${TEMPLATE_LOCK_KEY})` });
+  try {
+    if (!databaseExists(admin, template)) {
+      admin.call("sql", { sql: `CREATE DATABASE "${template}"` });
+    }
+    const loader = new PgWorkerBridge(pgPath, withKnowledgePgDatabase(base, template));
+    try {
+      applySchemaIfMissing(loader);
+    } finally {
+      loader.close();
+    }
+  } finally {
+    admin.call("sql", { sql: `SELECT pg_advisory_unlock(${TEMPLATE_LOCK_KEY})` });
+  }
+  return template;
+}
+function cloneFromTemplate(admin, database, template) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      admin.call("sql", { sql: `CREATE DATABASE "${database}" TEMPLATE "${template}"` });
+      return;
+    } catch (error) {
+      const code = error.code;
+      const retriable = code === "55006" || code === "55004";
+      if (attempt >= CLONE_RETRIES || !retriable) throw error;
+      syncSleep(Math.min(200 * 2 ** attempt, CLONE_BACKOFF_CAP_MS));
+    }
+  }
+}
+var ensuredDatabases = /* @__PURE__ */ new Set();
+function ensureCacheKey(base, database) {
+  return createHash3("sha256").update(`${base}
+${database}`).digest("hex");
+}
+function ensurePgKnowledgeDatabase(database) {
+  const pgPath = resolvePgModulePath();
+  const base = resolveKnowledgePgBase();
+  const target = withKnowledgePgDatabase(base, database);
+  const cacheKey = ensureCacheKey(base, database);
+  if (ensuredDatabases.has(cacheKey)) return target;
+  const mappedNames = new Set(Object.values(readKnowledgePgDbMap()));
+  const admin = new PgWorkerBridge(pgPath, withKnowledgePgDatabase(base, "postgres"));
+  try {
+    if (databaseExists(admin, database)) {
+      const bootstrapping = new PgWorkerBridge(pgPath, target);
+      try {
+        assertExistingCoreStructure(bootstrapping);
+        applySchemaIfMissing(bootstrapping);
+      } finally {
+        bootstrapping.close();
+      }
+      validateExistingSchema(pgPath, target);
+      ensuredDatabases.add(cacheKey);
+      return target;
+    }
+    if (process.env.NODE_ENV === "production") throw new Error("KNOWLEDGE_CONFIG_INVALID:instanceOrg");
+    if (mappedNames.has(database)) {
+      throw new Error("KNOWLEDGE_PG_MAP_TARGET_MISSING");
+    }
+    if (isStableKnowledgePgDatabase(database)) {
+      const rows = admin.call("query", {
+        sql: "SELECT datname FROM pg_database WHERE datname LIKE $1",
+        params: [`${legacyKnowledgePgCandidatePrefix(database)}%`]
+      }).rows;
+      const legacy = rows.map((row) => String(row.datname)).find((name) => isLegacyKnowledgePgCandidate(database, name));
+      if (legacy !== void 0) throw new Error("KNOWLEDGE_PG_LEGACY_DATABASE_PRESENT");
+    }
+    const template = ensureTemplateDatabase(admin, pgPath, base);
+    cloneFromTemplate(admin, database, template);
+  } finally {
+    admin.close();
+  }
+  const bridge = new PgWorkerBridge(pgPath, target);
+  try {
+    applySchemaIfMissing(bridge);
+  } finally {
+    bridge.close();
+  }
+  ensuredDatabases.add(cacheKey);
+  return target;
+}
+
 // src/pg/store/instance-org.ts
 var AUTHORITY_STORE_SCHEMA_VERSION = "1";
 function resolveInstanceOrg(conn, configured) {
-  const invalid2 = () => new Error("KNOWLEDGE_CONFIG_INVALID:instanceOrg");
+  const invalid6 = () => new Error("KNOWLEDGE_CONFIG_INVALID:instanceOrg");
   const production = process.env.NODE_ENV === "production";
   if (production) {
     const [access] = conn.query(`SELECT current_schema()='public'
@@ -841,21 +1248,21 @@ function resolveInstanceOrg(conn, configured) {
                       AND (rolsuper OR rolbypassrls))
       AND pg_catalog.pg_has_role(current_user, 'ec_knowledge_writer', 'USAGE')
       AND current_setting('row_security')='on' AS eligible`);
-    if (!access?.eligible || !configured) throw invalid2();
+    if (!access?.eligible || !configured) throw invalid6();
     const rows = conn.query("SELECT store_kind,schema_version FROM public.store_identity");
-    if (rows.length !== 1 || rows[0].store_kind !== "platform-knowledge" || Number(rows[0].schema_version) !== 21)
-      throw invalid2();
+    if (rows.length !== 1 || rows[0].store_kind !== "platform-knowledge" || Number(rows[0].schema_version) !== 24)
+      throw invalid6();
   }
   const [state] = conn.query(`SELECT c.relrowsecurity AS secured,
       (SELECT value FROM knowledge_audit_meta WHERE key='audit_instance_org_id') AS pinned,
       nullif(current_setting('app.org_id', true),'') AS current_org
     FROM pg_catalog.pg_class c WHERE c.oid=to_regclass('knowledge_events')`);
   if (!production && state?.secured === false && state.pinned === null && configured === void 0) return void 0;
-  if (state?.secured !== true || !configured || configured !== state.pinned || state.current_org !== null && state.current_org !== configured) throw invalid2();
+  if (state?.secured !== true || !configured || configured !== state.pinned || state.current_org !== null && state.current_org !== configured) throw invalid6();
   try {
     identifier(configured);
   } catch {
-    throw invalid2();
+    throw invalid6();
   }
   const [evidence] = conn.query(`SELECT count(*) AS total,
       bool_or(l.table_name='knowledge_events' AND c.oid=to_regclass('knowledge_events')) AS events,
@@ -867,7 +1274,7 @@ function resolveInstanceOrg(conn, configured) {
     LEFT JOIN pg_catalog.pg_class c ON c.oid=to_regclass(pg_catalog.format('public.%I',l.table_name))
     LEFT JOIN pg_catalog.pg_constraint k ON k.conrelid=c.oid AND k.conname='knowledge_instance_org_check' AND k.contype='c'
     WHERE l.store_kind='knowledge' AND l.rls_enabled`, [configured]);
-  if (Number(evidence?.total) !== 28 || Number(evidence.checked) !== 28 || evidence.events !== true || evidence.decisions !== true) throw invalid2();
+  if (Number(evidence?.total) !== 29 || Number(evidence.checked) !== 29 || evidence.events !== true || evidence.decisions !== true) throw invalid6();
   const [identity] = conn.query(`SELECT
       (SELECT value FROM knowledge_audit_meta WHERE key='authority_schema_version') AS version,
       (SELECT value FROM knowledge_audit_meta WHERE key='authority_id') AS id`);
@@ -929,15 +1336,30 @@ function hasPrevHashIndex(conn) {
   ).length > 0;
 }
 
+// src/pg/store/tenant.ts
+var LEGACY_TENANT_KEY = "default";
+function normalizeTenantKey(value) {
+  return value === null || value === void 0 || value === "" ? LEGACY_TENANT_KEY : String(value);
+}
+function normalizeNamespace(namespace) {
+  return { orgId: normalizeTenantKey(namespace?.orgId), region: normalizeTenantKey(namespace?.region) };
+}
+function feedbackTenantKey(namespace) {
+  return {
+    orgId: namespace.orgId === LEGACY_TENANT_KEY ? "" : String(namespace.orgId),
+    region: namespace.region === LEGACY_TENANT_KEY ? "" : String(namespace.region)
+  };
+}
+
 // src/pg/audit-hash.ts
-import { createHash as createHash2 } from "node:crypto";
-var AUDIT_GENESIS = createHash2("sha256").update("knowledge-audit-genesis-v12").digest("hex");
+import { createHash as createHash4 } from "node:crypto";
+var AUDIT_GENESIS = createHash4("sha256").update("knowledge-audit-genesis-v12").digest("hex");
 function auditEventHash(prevHash, id, revision, operation, details, createdAt) {
-  return createHash2("sha256").update(`${prevHash}|${id}|${revision}|${operation}|${details}|${createdAt}`).digest("hex");
+  return createHash4("sha256").update(`${prevHash}|${id}|${revision}|${operation}|${details}|${createdAt}`).digest("hex");
 }
 
 // src/pg/store/anchors.ts
-import { randomUUID } from "node:crypto";
+import { randomUUID as randomUUID2 } from "node:crypto";
 var ANCHOR_FAULT_CODES = /* @__PURE__ */ new Set([
   "KNOWLEDGE_AUDIT_ANCHOR_FILE_UNREADABLE",
   "KNOWLEDGE_AUDIT_ANCHOR_FILE_BROKEN",
@@ -980,7 +1402,7 @@ function peekAuditStoreId(conn, state) {
 function auditStoreId(conn, state) {
   let id = peekAuditStoreId(conn, state);
   if (id === null) {
-    conn.execute("INSERT INTO knowledge_audit_meta(key,value) VALUES('audit_store_id',?) ON CONFLICT(key) DO NOTHING", [randomUUID()]);
+    conn.execute("INSERT INTO knowledge_audit_meta(key,value) VALUES('audit_store_id',?) ON CONFLICT(key) DO NOTHING", [randomUUID2()]);
     id = peekAuditStoreId(conn, state);
   }
   if (!id) throw new Error("KNOWLEDGE_AUDIT_META_INVALID");
@@ -1203,9 +1625,9 @@ function event(conn, anchorState, id, revision, operation, details, namespace) {
         const tenants = namespace ? conn.query("SELECT org_id,region FROM knowledge_revisions WHERE id=? AND revision=? AND COALESCE(org_id,'')=? AND COALESCE(region,'')=?", [id, revision, namespace.orgId, namespace.region]) : conn.query("SELECT org_id,region FROM knowledge_revisions WHERE id=? AND revision=? LIMIT 2", [id, revision]);
         if (tenants.length > 1 || namespace && !tenants.length) throw new Error("KNOWLEDGE_NOT_FOUND");
         const tenantRow = tenants[0];
-        const orgId = tenantRow?.org_id === null || tenantRow?.org_id === void 0 ? "default" : String(tenantRow.org_id);
+        const orgId = normalizeTenantKey(tenantRow?.org_id);
         if (conn.instanceOrgId !== void 0 && conn.instanceOrgId !== orgId) throw new Error("KNOWLEDGE_SCOPE_ESCALATION");
-        const region = tenantRow?.region === null || tenantRow?.region === void 0 ? "default" : String(tenantRow.region);
+        const region = normalizeTenantKey(tenantRow?.region);
         const duplicate = conn.query("SELECT 1 AS d FROM knowledge_events WHERE org_id=? AND region=? AND id=? AND revision=? AND operation=? AND details=? LIMIT 1", [
           orgId,
           region,
@@ -1466,11 +1888,11 @@ function listByStates(conn, states, tenant, limit = 500, page) {
     }
   } else {
     if (tenant?.orgId !== void 0) {
-      clauses.push("AND (r.org_id=? OR r.org_id IS NULL OR r.org_id='')");
+      clauses.push("AND COALESCE(r.org_id,'')=?");
       args.push(tenant.orgId);
     }
     if (tenant?.region !== void 0) {
-      clauses.push("AND (r.region=? OR r.region IS NULL OR r.region='')");
+      clauses.push("AND COALESCE(r.region,'')=?");
       args.push(tenant.region);
     }
   }
@@ -1482,11 +1904,14 @@ function listByStates(conn, states, tenant, limit = 500, page) {
   ).map(decode);
 }
 function feedbackList(conn, knowledgeId, options = {}) {
-  const { revision, offset = 0, limit = 50 } = options;
+  const { revision, offset = 0, limit = 50, namespace } = options;
+  const tenant = namespace ? feedbackTenantKey(namespace) : void 0;
+  const tenantClause = tenant ? " AND org_id=? AND region=?" : "";
+  const tenantArgs = tenant ? [tenant.orgId, tenant.region] : [];
   const total = Number(
-    revision === void 0 ? conn.query("SELECT COUNT(*) AS total FROM knowledge_feedback WHERE knowledge_id=?", [knowledgeId])[0]?.total ?? 0 : conn.query("SELECT COUNT(*) AS total FROM knowledge_feedback WHERE knowledge_id=? AND revision=?", [knowledgeId, revision])[0]?.total ?? 0
+    revision === void 0 ? conn.query(`SELECT COUNT(*) AS total FROM knowledge_feedback WHERE knowledge_id=?${tenantClause}`, [knowledgeId, ...tenantArgs])[0]?.total ?? 0 : conn.query(`SELECT COUNT(*) AS total FROM knowledge_feedback WHERE knowledge_id=? AND revision=?${tenantClause}`, [knowledgeId, revision, ...tenantArgs])[0]?.total ?? 0
   );
-  const rows = revision === void 0 ? conn.query("SELECT * FROM knowledge_feedback WHERE knowledge_id=? ORDER BY recorded_at DESC, feedback_id DESC LIMIT ? OFFSET ?", [knowledgeId, limit, offset]) : conn.query("SELECT * FROM knowledge_feedback WHERE knowledge_id=? AND revision=? ORDER BY recorded_at DESC, feedback_id DESC LIMIT ? OFFSET ?", [knowledgeId, revision, limit, offset]);
+  const rows = revision === void 0 ? conn.query(`SELECT * FROM knowledge_feedback WHERE knowledge_id=?${tenantClause} ORDER BY recorded_at DESC, feedback_id DESC LIMIT ? OFFSET ?`, [knowledgeId, ...tenantArgs, limit, offset]) : conn.query(`SELECT * FROM knowledge_feedback WHERE knowledge_id=? AND revision=?${tenantClause} ORDER BY recorded_at DESC, feedback_id DESC LIMIT ? OFFSET ?`, [knowledgeId, revision, ...tenantArgs, limit, offset]);
   return { items: rows.map((row) => decodeFeedback(row)), total };
 }
 function insert(conn, value, expectedRevision) {
@@ -1694,8 +2119,8 @@ function validationTasks(conn, limit = 100) {
 function validationOutcomeAppend(conn, value) {
   const changes = conn.execute(
     `INSERT INTO knowledge_validation_outcomes
-     (sequence,idempotency_key,plugin_id,knowledge_id,revision,candidate_digest,kind,receipt_digest,reason,detail,recorded_at)
-     VALUES((SELECT COALESCE(MAX(sequence),0)+1 FROM knowledge_validation_outcomes),?,?,?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING`,
+     (idempotency_key,plugin_id,knowledge_id,revision,candidate_digest,kind,receipt_digest,reason,detail,recorded_at)
+     VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT (idempotency_key) DO NOTHING`,
     [
       value.idempotencyKey,
       value.pluginId,
@@ -1729,7 +2154,7 @@ function validationOutcomes(conn, knowledgeId, revision) {
 }
 
 // src/pg/store/release.ts
-import { randomUUID as randomUUID2 } from "node:crypto";
+import { randomUUID as randomUUID3 } from "node:crypto";
 function decodeRelease(row) {
   return {
     releaseId: String(row.release_id),
@@ -1773,6 +2198,7 @@ function releaseGet(conn, releaseId, includeWithdrawals = false) {
        WHERE EXISTS (
          SELECT 1 FROM knowledge_release_withdrawals w
           WHERE w.knowledge_id = e.item->>'knowledgeId' AND w.revision = (e.item->>'revision')::bigint
+            AND w.org_id = r.org_id AND w.region = r.region
        )
     ), '[]'::jsonb)::text AS withdrawn_entries
     FROM knowledge_releases r WHERE r.release_id=?` : "SELECT * FROM knowledge_releases WHERE release_id=?";
@@ -1848,15 +2274,18 @@ function releaseWithdraw(conn, releaseId, entries, reason, code = "OTHER") {
     });
     for (const entry of entries) {
       conn.execute(
-        "INSERT INTO knowledge_release_withdrawals(release_id,knowledge_id,revision,reason,code,withdrawn_at) VALUES(?,?,?,?,?,?) ON CONFLICT DO NOTHING",
-        [releaseId, entry.knowledgeId, entry.revision, reason, code, withdrawnAt]
+        "INSERT INTO knowledge_release_withdrawals(release_id,org_id,region,knowledge_id,revision,reason,code,withdrawn_at) VALUES(?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING",
+        [releaseId, orgId, region, entry.knowledgeId, entry.revision, reason, code, withdrawnAt]
       );
-      const maxRev = conn.query("SELECT MAX(revision) AS rev FROM knowledge_revisions WHERE id=?", [entry.knowledgeId])[0];
+      const maxRev = conn.query(
+        "SELECT MAX(revision) AS rev FROM knowledge_revisions WHERE id=? AND COALESCE(org_id,'')=? AND COALESCE(region,'')=?",
+        [entry.knowledgeId, orgId, region]
+      )[0];
       const watermark = maxRev?.rev === null || maxRev?.rev === void 0 ? entry.revision : Number(maxRev.rev);
       conn.execute(
         "INSERT INTO knowledge_release_tombstones(tombstone_id,release_id,org_id,region,audience,knowledge_id,revision,watermark,recipients,in_flight_blocks,cache_invalidated,reason,code,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING",
         [
-          randomUUID2(),
+          randomUUID3(),
           releaseId,
           orgId,
           region,
@@ -1896,11 +2325,10 @@ function decodeReleaseTombstone(row) {
 function releaseTombstones(conn, releaseId) {
   return (releaseId === void 0 ? conn.query("SELECT * FROM knowledge_release_tombstones ORDER BY created_at DESC,tombstone_id", []) : conn.query("SELECT * FROM knowledge_release_tombstones WHERE release_id=? ORDER BY tombstone_id", [releaseId])).map(decodeReleaseTombstone);
 }
-function releaseWithdrawal(conn, knowledgeId, revision) {
-  const row = conn.query("SELECT release_id,reason,code FROM knowledge_release_withdrawals WHERE knowledge_id=? AND revision=? LIMIT 1", [
-    knowledgeId,
-    revision
-  ])[0];
+function releaseWithdrawal(conn, knowledgeId, revision, tenant) {
+  const sql = tenant === void 0 ? "SELECT release_id,reason,code FROM knowledge_release_withdrawals WHERE knowledge_id=? AND revision=? LIMIT 1" : "SELECT release_id,reason,code FROM knowledge_release_withdrawals WHERE knowledge_id=? AND revision=? AND org_id=? AND region=? LIMIT 1";
+  const args = tenant === void 0 ? [knowledgeId, revision] : [knowledgeId, revision, tenant.orgId ?? "", tenant.region ?? ""];
+  const row = conn.query(sql, args)[0];
   return row ? { releaseId: String(row.release_id), reason: String(row.reason), code: row.code === null ? "OTHER" : String(row.code) } : void 0;
 }
 function decodeImpactIndex(row) {
@@ -2031,6 +2459,9 @@ function validationFacts(rows, contentDigest2, now) {
 }
 
 // src/pg/store/citations.ts
+function revisionTenantClause(alias, tenant) {
+  return `AND EXISTS (SELECT 1 FROM knowledge_revisions kr WHERE kr.id=${alias}.knowledge_id AND kr.revision=${alias}.revision AND COALESCE(kr.org_id,'')=? AND COALESCE(kr.region,'')=?)`;
+}
 function decodeReceipt(row) {
   return {
     receiptDigest: String(row.receipt_digest),
@@ -2069,8 +2500,8 @@ function recordCitation(conn, value, tenant = {}) {
   const changes = conn.execute(
     "INSERT INTO knowledge_citations(org_id,region,run_id,snapshot_digest,knowledge_id,revision,digest,cited_by,cited_at) VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING",
     [
-      tenant.orgId ?? "default",
-      tenant.region ?? "default",
+      normalizeTenantKey(tenant.orgId),
+      normalizeTenantKey(tenant.region),
       value.runId,
       value.snapshotDigest,
       value.knowledgeId,
@@ -2087,11 +2518,11 @@ function citationsForRun(conn, runId, tenant = {}) {
   const args = [runId];
   if (tenant.orgId !== void 0) {
     clauses.push("org_id=?");
-    args.push(tenant.orgId);
+    args.push(normalizeTenantKey(tenant.orgId));
   }
   if (tenant.region !== void 0) {
     clauses.push("region=?");
-    args.push(tenant.region);
+    args.push(normalizeTenantKey(tenant.region));
   }
   return conn.query(`SELECT * FROM knowledge_citations WHERE ${clauses.join(" AND ")} ORDER BY knowledge_id,revision`, args).map((row) => ({
     runId: String(row.run_id),
@@ -2111,13 +2542,16 @@ function validation(conn, id, record, body) {
     [id, record.knowledgeId, record.revision, record.contentDigest, canonical(evidence)]
   );
 }
-function validationsFor(conn, knowledgeId, revision) {
+function validationsFor(conn, knowledgeId, revision, namespace) {
+  const tenantClause = namespace ? revisionTenantClause("v", namespace) : "";
+  const tenantArgs = namespace ? [namespace.orgId, namespace.region] : [];
   return conn.query(`SELECT v.id, v.body, v.candidate_digest, r.applied_at
     FROM knowledge_validations v LEFT JOIN knowledge_receipts r ON r.receipt_digest=v.id
     AND r.knowledge_id=v.knowledge_id AND r.revision=v.revision
-    WHERE v.knowledge_id=? AND v.revision=? ORDER BY v.id`, [
+    WHERE v.knowledge_id=? AND v.revision=? ${tenantClause} ORDER BY v.id`, [
     knowledgeId,
-    revision
+    revision,
+    ...tenantArgs
   ]).map((row) => {
     let body = {};
     try {
@@ -2151,8 +2585,10 @@ function validationsFor(conn, knowledgeId, revision) {
     };
   });
 }
-function receiptsFor(conn, knowledgeId, revision) {
-  const rows = revision === void 0 ? conn.query("SELECT * FROM knowledge_receipts WHERE knowledge_id=? ORDER BY applied_at", [knowledgeId]) : conn.query("SELECT * FROM knowledge_receipts WHERE knowledge_id=? AND revision=? ORDER BY applied_at", [knowledgeId, revision]);
+function receiptsFor(conn, knowledgeId, revision, namespace) {
+  const tenantClause = namespace ? revisionTenantClause("k", namespace) : "";
+  const tenantArgs = namespace ? [namespace.orgId, namespace.region] : [];
+  const rows = revision === void 0 ? conn.query(`SELECT * FROM knowledge_receipts k WHERE k.knowledge_id=? ${tenantClause} ORDER BY k.applied_at`, [knowledgeId, ...tenantArgs]) : conn.query(`SELECT * FROM knowledge_receipts k WHERE k.knowledge_id=? AND k.revision=? ${tenantClause} ORDER BY k.applied_at`, [knowledgeId, revision, ...tenantArgs]);
   return rows.map(decodeReceipt);
 }
 function validationRequest(conn, requestId) {
@@ -2343,10 +2779,151 @@ function searchChunksLike(conn, terms, offset, limit, docPrefixes) {
   const total = rows.length > 0 ? Number(rows[0].total_count) : Number(conn.query(`SELECT COUNT(*) AS total FROM knowledge_chunks c ${where}`, all)[0]?.total ?? 0);
   return { items: rows.map(stripCount), total };
 }
+function pgvectorAvailable(conn) {
+  return conn.query("SELECT 1 AS ok FROM pg_extension WHERE extname='vector'").length > 0;
+}
+function parseVector(json, dim, chunkId) {
+  let parsed;
+  try {
+    parsed = JSON.parse(json);
+  } catch {
+    throw new Error(`KNOWLEDGE_EMBEDDING_VECTOR_CORRUPT:chunk=${chunkId}`);
+  }
+  if (!Array.isArray(parsed) || parsed.length !== dim || parsed.some((v) => typeof v !== "number" || !Number.isFinite(v)))
+    throw new Error(`KNOWLEDGE_EMBEDDING_VECTOR_CORRUPT:chunk=${chunkId}`);
+  return parsed;
+}
+function mapEmbeddingRow(row) {
+  const dim = Number(row.dim);
+  return {
+    chunkId: Number(row.chunk_id),
+    orgId: String(row.org_id ?? ""),
+    region: String(row.region ?? ""),
+    knowledgeId: String(row.knowledge_id ?? ""),
+    revision: Number(row.revision ?? 0),
+    modelId: String(row.model_id),
+    dim,
+    modelVersion: String(row.model_version),
+    contentSha256: String(row.content_sha256),
+    contextText: String(row.context_text ?? ""),
+    vector: parseVector(String(row.vector_json), dim, Number(row.chunk_id))
+  };
+}
+function loadChunkEmbeddings(conn, filters) {
+  return conn.query(
+    `SELECT chunk_id, org_id, region, knowledge_id, revision, model_id, dim, model_version,
+              content_sha256, context_text, vector_json
+       FROM knowledge_chunk_embeddings
+       WHERE org_id=? AND region=? AND model_id=? AND model_version=? AND knowledge_id<>''
+       ORDER BY chunk_id LIMIT ?`,
+    [filters.orgId, filters.region, filters.modelId, filters.modelVersion, filters.candidateCap]
+  ).map(mapEmbeddingRow);
+}
+function searchChunkEmbeddingsPgvector(conn, queryVector, filters) {
+  return conn.query(
+    `SELECT chunk_id, org_id, region, knowledge_id, revision, model_id, dim, model_version,
+              content_sha256, context_text, vector_json
+       FROM knowledge_chunk_embeddings
+       WHERE org_id=? AND region=? AND model_id=? AND model_version=? AND knowledge_id<>'' AND vector IS NOT NULL
+       ORDER BY vector <=> ?::vector LIMIT ?`,
+    [filters.orgId, filters.region, filters.modelId, filters.modelVersion, `[${queryVector.join(",")}]`, filters.topK]
+  ).map(mapEmbeddingRow);
+}
+function upsertChunkEmbeddings(conn, rows) {
+  if (rows.length === 0) return { written: 0 };
+  return conn.transaction(() => {
+    let written = 0;
+    for (const row of rows) {
+      conn.execute(
+        `INSERT INTO knowledge_chunk_embeddings
+           (chunk_id, org_id, region, knowledge_id, revision, model_id, dim, model_version,
+            content_sha256, context_text, vector_json, vector_real, embedded_at)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)
+         ON CONFLICT (org_id, region, chunk_id, model_id, model_version) DO UPDATE SET
+           knowledge_id=excluded.knowledge_id, revision=excluded.revision, dim=excluded.dim,
+           content_sha256=excluded.content_sha256, context_text=excluded.context_text,
+           vector_json=excluded.vector_json, vector_real=excluded.vector_real, embedded_at=excluded.embedded_at`,
+        [
+          row.chunkId,
+          row.orgId,
+          row.region,
+          row.knowledgeId,
+          row.revision,
+          row.modelId,
+          row.dim,
+          row.modelVersion,
+          row.contentSha256,
+          row.contextText,
+          JSON.stringify(row.vector),
+          [...row.vector],
+          (/* @__PURE__ */ new Date()).toISOString()
+        ]
+      );
+      written += 1;
+    }
+    return { written };
+  });
+}
+function upsertKnowledgeRecordEmbeddings(conn, rows) {
+  if (rows.length === 0) return { written: 0 };
+  return conn.transaction(() => {
+    let written = 0;
+    for (const row of rows) {
+      const existing = conn.query(
+        `SELECT chunk_id FROM knowledge_chunk_embeddings
+         WHERE org_id=? AND region=? AND knowledge_id=? AND revision=? AND model_id=? AND model_version=?
+         LIMIT 1`,
+        [row.orgId, row.region, row.knowledgeId, row.revision, row.modelId, row.modelVersion]
+      )[0];
+      let chunkId;
+      if (existing !== void 0) {
+        chunkId = Number(existing.chunk_id);
+      } else {
+        const maxRow = conn.query("SELECT COALESCE(MAX(chunk_id),0) AS max FROM knowledge_chunk_embeddings")[0];
+        chunkId = 1 + Number(maxRow ? maxRow.max : 0);
+      }
+      conn.execute(
+        `INSERT INTO knowledge_chunk_embeddings
+           (chunk_id, org_id, region, knowledge_id, revision, model_id, dim, model_version,
+            content_sha256, context_text, vector_json, vector_real, embedded_at)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)
+         ON CONFLICT (org_id, region, chunk_id, model_id, model_version) DO UPDATE SET
+           knowledge_id=excluded.knowledge_id, revision=excluded.revision, dim=excluded.dim,
+           content_sha256=excluded.content_sha256, context_text=excluded.context_text,
+           vector_json=excluded.vector_json, vector_real=excluded.vector_real, embedded_at=excluded.embedded_at`,
+        [
+          chunkId,
+          row.orgId,
+          row.region,
+          row.knowledgeId,
+          row.revision,
+          row.modelId,
+          row.dim,
+          row.modelVersion,
+          row.contentSha256,
+          row.text,
+          JSON.stringify(row.vector),
+          [...row.vector],
+          (/* @__PURE__ */ new Date()).toISOString()
+        ]
+      );
+      written += 1;
+    }
+    return { written };
+  });
+}
+function docChunksForEmbedding(conn, docPath) {
+  return conn.query("SELECT chunk_id, body, context_text FROM knowledge_chunks WHERE doc_path=? ORDER BY chunk_id", [docPath]).map((row) => {
+    const body = String(row.body ?? "");
+    const contextText = row.context_text === null || row.context_text === void 0 ? null : String(row.context_text);
+    return { chunkId: Number(row.chunk_id), body, contextText, embeddingText: contextText !== null && contextText !== "" ? contextText : body };
+  });
+}
 
 // src/pg/store/events.ts
 function recentEvents(conn, id, offset, limit, namespace) {
-  const rows = namespace ? conn.query("SELECT * FROM knowledge_events WHERE id=? AND org_id=? AND region=? ORDER BY sequence DESC LIMIT ? OFFSET ?", [id, namespace.orgId, namespace.region, limit, offset]) : conn.query("SELECT * FROM knowledge_events WHERE id=? ORDER BY sequence DESC LIMIT ? OFFSET ?", [id, limit, offset]);
+  const tenant = namespace ? normalizeNamespace(namespace) : void 0;
+  const rows = tenant ? conn.query("SELECT * FROM knowledge_events WHERE id=? AND org_id=? AND region=? ORDER BY sequence DESC LIMIT ? OFFSET ?", [id, tenant.orgId, tenant.region, limit, offset]) : conn.query("SELECT * FROM knowledge_events WHERE id=? ORDER BY sequence DESC LIMIT ? OFFSET ?", [id, limit, offset]);
   return rows.map((row) => ({
     sequence: Number(row.sequence),
     id: String(row.id),
@@ -2356,12 +2933,12 @@ function recentEvents(conn, id, offset, limit, namespace) {
     createdAt: String(row.created_at)
   }));
 }
-function feedbackCounts(conn, knowledgeId, revision) {
+function feedbackCounts(conn, knowledgeId, revision, namespace) {
   const counts2 = { RETRIEVED: 0, USED: 0, VALIDATED: 0, CORRECTED: 0 };
-  for (const row of conn.query("SELECT kind, COUNT(*) AS total FROM knowledge_feedback WHERE knowledge_id=? AND revision=? GROUP BY kind", [
-    knowledgeId,
-    revision
-  ])) {
+  const tenant = namespace ? feedbackTenantKey(namespace) : void 0;
+  const tenantClause = tenant ? " AND org_id=? AND region=?" : "";
+  const args = tenant ? [knowledgeId, revision, tenant.orgId, tenant.region] : [knowledgeId, revision];
+  for (const row of conn.query(`SELECT kind, COUNT(*) AS total FROM knowledge_feedback WHERE knowledge_id=? AND revision=?${tenantClause} GROUP BY kind`, args)) {
     const kind = String(row.kind);
     if (kind in counts2) counts2[kind] = Number(row.total);
   }
@@ -2419,8 +2996,9 @@ function learningCaseGet(conn, caseId) {
   return row ? decodeCase(row) : void 0;
 }
 function learningCaseInsert(conn, record) {
+  const clinical = record.sourceEvent.semantics?.clinical;
   conn.execute(
-    "INSERT INTO learning_cases(case_id,org_id,region,plugin_id,project_id,event_id,source_event,hypothesis_key,category,status,proposal,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+    "INSERT INTO learning_cases(case_id,org_id,region,plugin_id,project_id,event_id,source_event,hypothesis_key,category,status,proposal,created_at,updated_at,role_id,scenario,role_version) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
     [
       record.caseId,
       record.orgId,
@@ -2434,7 +3012,10 @@ function learningCaseInsert(conn, record) {
       record.status,
       record.proposal ? canonical(record.proposal) : null,
       record.createdAt,
-      record.updatedAt
+      record.updatedAt,
+      clinical?.roleId ?? null,
+      clinical?.scenario ?? null,
+      clinical?.roleVersion ?? null
     ]
   );
 }
@@ -2534,6 +3115,24 @@ function learningCasesList(conn, tenant, pluginId, options = {}) {
   );
   return rows.map(decodeCase);
 }
+function learningCasesByRun(conn, tenant, pluginId, runId, options = {}) {
+  if (typeof runId !== "string" || !runId.trim()) throw new Error("LEARNING_RUN_ID_INVALID");
+  const clauses = ["org_id=?", "region=?", "plugin_id=?", "starts_with(event_id, ?)"];
+  const args = [tenant.orgId ?? "", tenant.region ?? "", pluginId, `learning-fresh:${runId}:`];
+  if (options.projectId !== void 0) {
+    clauses.push("project_id=?");
+    args.push(options.projectId);
+  }
+  if (options.status !== void 0) {
+    clauses.push("status=?");
+    args.push(options.status);
+  }
+  const rows = conn.query(
+    `SELECT * FROM learning_cases WHERE ${clauses.join(" AND ")} ORDER BY created_at DESC, case_id LIMIT 200`,
+    args
+  );
+  return rows.map(decodeCase);
+}
 function learningProposalGet(conn, tenant, idempotencyKey) {
   const row = conn.query(
     "SELECT * FROM learning_proposals WHERE org_id=? AND region=? AND idempotency_key=?",
@@ -2550,7 +3149,7 @@ function learningProposalGet(conn, tenant, idempotencyKey) {
 }
 function learningProposalInsert(conn, input) {
   conn.execute(
-    "INSERT INTO learning_proposals(org_id,region,idempotency_key,case_id,knowledge_id,revision,content_digest,draft_digest,created_at) VALUES(?,?,?,?,?,?,?,?,?)",
+    "INSERT INTO learning_proposals(org_id,region,idempotency_key,case_id,knowledge_id,revision,content_digest,draft_digest,created_at,role_id,scenario,role_version) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
     [
       input.orgId ?? "",
       input.region ?? "",
@@ -2560,19 +3159,29 @@ function learningProposalInsert(conn, input) {
       input.revision,
       input.contentDigest,
       input.draftDigest,
-      (/* @__PURE__ */ new Date()).toISOString()
+      (/* @__PURE__ */ new Date()).toISOString(),
+      input.roleId ?? null,
+      input.scenario ?? null,
+      input.roleVersion ?? null
     ]
   );
 }
 
 // src/pg/store/misc.ts
-import { createHash as createHash3 } from "node:crypto";
+import { createHash as createHash5 } from "node:crypto";
 function nextBindingEpoch(conn, releaseVersion) {
   let max = 0;
   for (const row of conn.query("SELECT body FROM knowledge_snapshots WHERE id LIKE 'binding:%'")) {
-    const parsed = JSON.parse(String(row.body));
-    if (parsed.bindingEpoch === void 0 || parsed.bindingEpoch === null) continue;
-    max = Math.max(max, Number(parsed.bindingEpoch));
+    let parsed;
+    try {
+      parsed = JSON.parse(String(row.body));
+    } catch {
+      continue;
+    }
+    if (parsed?.bindingEpoch === void 0 || parsed?.bindingEpoch === null) continue;
+    const epochValue = Number(parsed.bindingEpoch);
+    if (!Number.isSafeInteger(epochValue)) continue;
+    max = Math.max(max, epochValue);
   }
   const epoch = Math.max(max + 1, releaseVersion * 1e5 + 1);
   if (!Number.isSafeInteger(epoch)) throw new Error("KNOWLEDGE_BIND_REQUEST_INVALID");
@@ -2681,7 +3290,7 @@ function toLicenseRecord(row) {
   };
 }
 function licenseIdOf(document) {
-  return createHash3("sha256").update(document).digest("hex");
+  return createHash5("sha256").update(document).digest("hex");
 }
 function consumption(conn) {
   return {
@@ -2902,8 +3511,8 @@ function profileForRetrieval(conn, projectId, asOf) {
   };
 }
 function scoped(conn, pluginId, projectId, tenant) {
-  const orgClause = tenant?.orgId !== void 0 ? "AND (r.org_id=? OR r.org_id IS NULL)" : "";
-  const regionClause = tenant?.region !== void 0 ? "AND (r.region=? OR r.region IS NULL)" : "";
+  const orgClause = tenant?.orgId !== void 0 ? "AND COALESCE(r.org_id,'')=?" : "";
+  const regionClause = tenant?.region !== void 0 ? "AND COALESCE(r.region,'')=?" : "";
   const args = [pluginId, pluginId, projectId ?? ""];
   if (tenant?.orgId !== void 0) args.push(tenant.orgId);
   if (tenant?.region !== void 0) args.push(tenant.region);
@@ -2925,7 +3534,7 @@ function ftsPage(conn, match, states, pluginId, projectId, facets, offset, limit
     return `(${predicate.sql})`;
   });
   args.push(...stateList, pluginId, pluginId, projectId ?? "");
-  const tenantClause = (tenant?.orgId !== void 0 ? " AND (r.org_id=? OR r.org_id IS NULL)" : "") + (tenant?.region !== void 0 ? " AND (r.region=? OR r.region IS NULL)" : "");
+  const tenantClause = (tenant?.orgId !== void 0 ? " AND COALESCE(r.org_id,'')=?" : "") + (tenant?.region !== void 0 ? " AND COALESCE(r.region,'')=?" : "");
   if (tenant?.orgId !== void 0) args.push(tenant.orgId);
   if (tenant?.region !== void 0) args.push(tenant.region);
   const statePlaceholders = stateList.map(() => "?").join(",");
@@ -2935,14 +3544,14 @@ function ftsPage(conn, match, states, pluginId, projectId, facets, offset, limit
     if (!values?.length) continue;
     const inList = values.map(() => "?").join(",");
     facetClauses.push(
-      `AND (NOT EXISTS(SELECT 1 FROM knowledge_tags t WHERE t.id=r.id AND t.revision=r.revision AND t.facet='${facet}')
-        OR EXISTS(SELECT 1 FROM knowledge_tags t WHERE t.id=r.id AND t.revision=r.revision AND t.facet='${facet}' AND t.value IN (${inList})))`
+      `AND (NOT EXISTS(SELECT 1 FROM knowledge_tags t WHERE t.id=r.id AND t.revision=r.revision AND t.facet='${facet}' AND t.org_id=COALESCE(r.org_id,'default') AND t.region=COALESCE(r.region,'default'))
+        OR EXISTS(SELECT 1 FROM knowledge_tags t WHERE t.id=r.id AND t.revision=r.revision AND t.facet='${facet}' AND t.org_id=COALESCE(r.org_id,'default') AND t.region=COALESCE(r.region,'default') AND t.value IN (${inList})))`
     );
     args.push(...values);
   }
   const refRows = conn.query(
     `WITH matched AS (
-      SELECT r.id AS id, r.revision AS revision
+      SELECT r.id AS id, r.revision AS revision, r.org_id AS org_id, r.region AS region
       FROM knowledge_revisions r
       WHERE ${predicates.join(" AND ")} AND r.state IN (${statePlaceholders}) AND (
         r.scope='shared' OR (r.plugin_id=? AND r.scope='plugin')
@@ -2950,9 +3559,10 @@ function ftsPage(conn, match, states, pluginId, projectId, facets, offset, limit
       ${facetClauses.join("\n")}
     ),
     newest AS (SELECT id, MAX(revision) AS revision FROM matched GROUP BY id)
-    SELECT r.id AS id, r.revision AS revision, r.digest AS digest, r.state AS state
+    SELECT r.id AS id, r.revision AS revision, r.digest AS digest, r.state AS state, r.org_id AS org_id, r.region AS region
     FROM matched x JOIN newest n ON x.id=n.id AND x.revision=n.revision
     JOIN knowledge_revisions r ON r.id=x.id AND r.revision=n.revision
+      AND r.org_id IS NOT DISTINCT FROM x.org_id AND r.region IS NOT DISTINCT FROM x.region
     ORDER BY CASE r.scope WHEN 'project' THEN 0 WHEN 'plugin' THEN 1 ELSE 2 END, char_length(r.body), r.id`,
     args
   );
@@ -2960,18 +3570,57 @@ function ftsPage(conn, match, states, pluginId, projectId, facets, offset, limit
     id: String(row.id),
     revision: Number(row.revision),
     digest: String(row.digest),
-    state: String(row.state)
+    state: String(row.state),
+    tenant: `${row.org_id ?? ""}\0${row.region ?? ""}\0`
   }));
   const page = refs.slice(offset, offset + limit);
   let items = [];
   if (page.length > 0) {
     const placeholders = page.map(() => "(?,?)").join(",");
     const bodyArgs = page.flatMap((ref) => [ref.id, ref.revision]);
-    const bodyRows = conn.query(`SELECT * FROM knowledge_revisions WHERE (id, revision) IN (${placeholders})`, bodyArgs);
-    const byRef = new Map(bodyRows.map((row) => [`${String(row.id)}:${Number(row.revision)}`, decode2(row)]));
-    items = page.map((ref) => byRef.get(`${ref.id}:${ref.revision}`)).filter((record) => record !== void 0);
+    const bodyTenantClause = (tenant?.orgId !== void 0 ? " AND COALESCE(org_id,'')=?" : "") + (tenant?.region !== void 0 ? " AND COALESCE(region,'')=?" : "");
+    if (tenant?.orgId !== void 0) bodyArgs.push(tenant.orgId);
+    if (tenant?.region !== void 0) bodyArgs.push(tenant.region);
+    const bodyRows = conn.query(
+      `SELECT * FROM knowledge_revisions WHERE (id, revision) IN (${placeholders})${bodyTenantClause}`,
+      bodyArgs
+    );
+    const byRef = new Map(
+      bodyRows.map((row) => [`${row.org_id ?? ""}\0${row.region ?? ""}\0${String(row.id)}:${Number(row.revision)}`, decode2(row)])
+    );
+    items = page.map((ref) => byRef.get(`${ref.tenant}${ref.id}:${ref.revision}`)).filter((record) => record !== void 0);
   }
-  return { items, total: refs.length, refs };
+  return {
+    items,
+    total: refs.length,
+    refs: refs.map(({ id, revision, digest: digest3, state }) => ({ id, revision, digest: digest3, state }))
+  };
+}
+function recordsForEmbeddingRefs(conn, refs, options) {
+  const stateList = [...new Set(options.states)];
+  if (refs.length === 0 || stateList.length === 0) return [];
+  const args = [];
+  const tupleClauses = refs.map((ref) => {
+    args.push(ref.knowledgeId, ref.revision, ref.orgId, ref.region);
+    return "(r.id=? AND r.revision=? AND r.org_id IS NOT DISTINCT FROM ? AND r.region IS NOT DISTINCT FROM ?)";
+  });
+  args.push(...stateList, options.pluginId, options.pluginId, options.projectId ?? "");
+  if (options.orgId !== void 0) args.push(options.orgId);
+  if (options.region !== void 0) args.push(options.region);
+  const tenantClause = (options.orgId !== void 0 ? " AND COALESCE(r.org_id,'')=?" : "") + (options.region !== void 0 ? " AND COALESCE(r.region,'')=?" : "");
+  const statePlaceholders = stateList.map(() => "?").join(",");
+  const rows = conn.query(
+    `SELECT r.* FROM knowledge_revisions r WHERE (${tupleClauses.join(" OR ")})
+     AND r.state IN (${statePlaceholders}) AND (r.scope='shared' OR (r.plugin_id=? AND r.scope='plugin')
+     OR (r.plugin_id=? AND r.project_id=? AND r.scope='project'))${tenantClause}`,
+    args
+  );
+  const byKey = /* @__PURE__ */ new Map();
+  for (const row of rows) {
+    const record = decode2(row);
+    byKey.set(`${record.knowledgeId}@${record.revision}`, record);
+  }
+  return refs.map((ref) => byKey.get(`${ref.knowledgeId}@${ref.revision}`)).filter((record) => record !== void 0);
 }
 
 // src/pg/store/seeds.ts
@@ -3207,8 +3856,8 @@ function assetVersionRow(conn, tenant, pluginId, predicate, value) {
     pinned: Number(row.pinned) === 1
   };
 }
-function templateByDigest(conn, tenant, pluginId, sha2562) {
-  return assetVersionRow(conn, tenant, pluginId, "v.asset_id=?", sha2562);
+function templateByDigest(conn, tenant, pluginId, sha2563) {
+  return assetVersionRow(conn, tenant, pluginId, "v.asset_id=?", sha2563);
 }
 function templateGetVersion(conn, tenant, pluginId, version) {
   return assetVersionRow(conn, tenant, pluginId, "v.version=?", version);
@@ -3406,7 +4055,7 @@ function buildUsageFact(input) {
 
 // src/learning/learning-budget-schema.ts
 var LEARNING_BUDGET_DEFAULT_CAP_PCT = 20;
-var LEARNING_BUDGET_MAX_CAP_PCT = 100;
+var LEARNING_BUDGET_MAX_CAP_PCT = 20;
 
 // src/pg/store/usage-facts.ts
 var USAGE_FACT_KINDS2 = /* @__PURE__ */ new Set([
@@ -3515,14 +4164,11 @@ function learningBudgetGate(conn, options) {
       return changes === 1;
     },
     releaseSucceeded() {
-      const row = current();
-      if (row.succeededCases <= 0) return;
-      conn.execute("UPDATE learning_budget SET succeeded_cases=?, updated_at=? WHERE scope_id=? AND succeeded_cases=?", [
-        row.succeededCases - 1,
-        now(),
-        scopeId,
-        row.succeededCases
-      ]);
+      const changes = conn.execute(
+        "UPDATE learning_budget SET succeeded_cases=succeeded_cases-1, updated_at=? WHERE scope_id=? AND succeeded_cases>0",
+        [now(), scopeId]
+      );
+      if (changes !== 1) throw new Error("LEARNING_BUDGET_RELEASE_FAILED");
     },
     snapshot() {
       return current();
@@ -3530,17 +4176,1519 @@ function learningBudgetGate(conn, options) {
   };
 }
 
+// src/pg/store/decision-evidence.ts
+import { randomUUID as randomUUID4 } from "node:crypto";
+
+// src/feedback/decision-evidence-v1.ts
+var DECISION_EVIDENCE_SCHEMA_VERSION = "decision-evidence/v1";
+var DECISION_EVIDENCE_INVALID = "DECISION_EVIDENCE_INVALID";
+var IDEMPOTENCY_KEY_REUSED = "IDEMPOTENCY_KEY_REUSED";
+var DECISION_RATIONALE_MAX = 2e3;
+var DECISION_OBJECT_TYPES = ["artifact", "field", "rule", "case"];
+var DECISION_VALUES = ["ADOPTED", "REJECTED", "DEFERRED", "NOT_USED"];
+var DECISION_REASON_CODES = [
+  "APPLICABLE",
+  "CONDITION_MISMATCH",
+  "PROJECT_SPECIFIC",
+  "OUT_OF_SCOPE",
+  "WRONG_VERSION",
+  "CONFLICT",
+  "INSUFFICIENT_EVIDENCE",
+  "OTHER"
+];
+var DECISION_USAGE_KINDS = ["RETRIEVED", "USED"];
+var DECISION_KNOWLEDGE_SCOPES = ["shared", "plugin", "project"];
+var DECISION_NEXT_ROUND_STATUSES = ["PENDING", "PASSED", "FAILED", "NOT_RUN"];
+var DECISION_STATES = ["ACTIVE", "RETRACTED"];
+var NEXT_ROUND_OUTCOMES = ["IMPROVED", "NOT_IMPROVED", "INCONCLUSIVE"];
+var TOKEN = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,159}$/;
+var VERSION_TOKEN = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,79}$/;
+var SHA256 = /^[a-f0-9]{64}$/i;
+var ISO_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})$/;
+var ABSOLUTE_PATH = /(?:^|[\s"'`(])(?:[A-Za-z]:\\|\/(?:home|users|var|tmp|etc|opt|mnt|root)\/)/i;
+var CONTROL_CHARS = /[\u0000-\u0008\u000b\u000c\u000e-\u001f]/;
+function invalid() {
+  throw new Error(DECISION_EVIDENCE_INVALID);
+}
+function isPlain(value) {
+  return !!value && typeof value === "object" && !Array.isArray(value) && Object.getPrototypeOf(value) === Object.prototype;
+}
+function exactKeys(value, required2, optional2 = []) {
+  const own = Reflect.ownKeys(value);
+  const allowed = /* @__PURE__ */ new Set([...required2, ...optional2]);
+  const descriptors = Object.getOwnPropertyDescriptors(value);
+  for (const key of own) {
+    if (typeof key !== "string" || !allowed.has(key)) return false;
+    const descriptor = descriptors[key];
+    if (!descriptor || !("value" in descriptor) || descriptor.value === void 0) return false;
+  }
+  return required2.every((key) => descriptors[key] !== void 0);
+}
+function token(value, max) {
+  if (typeof value !== "string") return false;
+  if (max !== void 0 && value.length > max) return false;
+  return TOKEN.test(value);
+}
+function versionToken(value) {
+  return typeof value === "string" && VERSION_TOKEN.test(value);
+}
+function sha256(value) {
+  return typeof value === "string" && SHA256.test(value);
+}
+function positiveInteger(value) {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 1;
+}
+function timestamp(value) {
+  return typeof value === "string" && value.length <= 40 && ISO_TIME.test(value) && !Number.isNaN(Date.parse(value));
+}
+function nowMs(value) {
+  if (value === void 0) return Date.now();
+  const parsed = value instanceof Date ? value.getTime() : typeof value === "string" ? Date.parse(value) : NaN;
+  if (!Number.isFinite(parsed)) invalid();
+  return parsed;
+}
+function safeFreeText(value, max) {
+  if (typeof value !== "string") invalid();
+  const trimmed = value.trim();
+  if (!trimmed || trimmed.length > max) invalid();
+  if (CONTROL_CHARS.test(trimmed) || /\d{12,}/.test(trimmed) || ABSOLUTE_PATH.test(trimmed)) invalid();
+  return trimmed;
+}
+function parseTarget(value) {
+  if (!isPlain(value)) invalid();
+  if (!exactKeys(
+    value,
+    ["objectType", "businessObjectId", "version", "revision", "sha256"],
+    ["visitId", "formId", "fieldName"]
+  )) invalid();
+  if (!DECISION_OBJECT_TYPES.includes(value.objectType)) invalid();
+  if (!token(value.businessObjectId) || !versionToken(value.version) || !positiveInteger(value.revision) || !sha256(value.sha256))
+    invalid();
+  for (const key of ["visitId", "formId", "fieldName"]) {
+    if (value[key] !== void 0 && !token(value[key])) invalid();
+  }
+  return freeze2({
+    objectType: value.objectType,
+    businessObjectId: value.businessObjectId,
+    version: value.version,
+    revision: value.revision,
+    sha256: value.sha256.toLowerCase(),
+    ...value.visitId !== void 0 ? { visitId: value.visitId } : {},
+    ...value.formId !== void 0 ? { formId: value.formId } : {},
+    ...value.fieldName !== void 0 ? { fieldName: value.fieldName } : {}
+  });
+}
+function parseKnowledgeRef(value) {
+  if (!isPlain(value) || !exactKeys(value, ["entryId", "revision", "contentDigest", "scope"])) invalid();
+  if (!token(value.entryId) || !positiveInteger(value.revision) || !sha256(value.contentDigest)) invalid();
+  if (!DECISION_KNOWLEDGE_SCOPES.includes(value.scope)) invalid();
+  return freeze2({
+    entryId: value.entryId,
+    revision: value.revision,
+    contentDigest: value.contentDigest.toLowerCase(),
+    scope: value.scope
+  });
+}
+function parseNextRoundCheck(value) {
+  if (!isPlain(value) || !exactKeys(value, ["plannedRoundId", "criterionId", "status"])) invalid();
+  if (!token(value.plannedRoundId) || !token(value.criterionId)) invalid();
+  if (!DECISION_NEXT_ROUND_STATUSES.includes(value.status)) invalid();
+  return freeze2({
+    plannedRoundId: value.plannedRoundId,
+    criterionId: value.criterionId,
+    status: value.status
+  });
+}
+function parseUsageEvents(value) {
+  if (!Array.isArray(value) || value.length > 64) invalid();
+  const out = [];
+  for (const raw of value) {
+    if (!isPlain(raw) || !exactKeys(raw, ["kind", "eventId", "runId"])) invalid();
+    if (!DECISION_USAGE_KINDS.includes(raw.kind)) invalid();
+    if (!token(raw.eventId) || !token(raw.runId)) invalid();
+    out.push(freeze2({ kind: raw.kind, eventId: raw.eventId, runId: raw.runId }));
+  }
+  return Object.freeze(out);
+}
+function resolveRationaleLimit(options) {
+  const limit = options.maxRationaleLength ?? DECISION_RATIONALE_MAX;
+  if (!Number.isSafeInteger(limit) || limit < 1 || limit > DECISION_RATIONALE_MAX) invalid();
+  return limit;
+}
+function resolveTrustedRole(options) {
+  if (!isPlain(options)) invalid();
+  if (!token(options.trustedRole)) invalid();
+  if (options.trustedProjectId !== void 0 && !token(options.trustedProjectId)) invalid();
+  if (options.trustedRegion !== void 0 && !token(options.trustedRegion)) invalid();
+  return {
+    trustedRole: options.trustedRole,
+    ...options.trustedProjectId !== void 0 ? { trustedProjectId: options.trustedProjectId } : {},
+    ...options.trustedRegion !== void 0 ? { trustedRegion: options.trustedRegion } : {}
+  };
+}
+var REQUIRED_KEYS = [
+  "schemaVersion",
+  "evidenceId",
+  "idempotencyKey",
+  "runId",
+  "projectId",
+  "scenarioId",
+  "target",
+  "knowledgeRef",
+  "decision",
+  "reasonCode",
+  "rationale",
+  "nextRoundCheck",
+  "usageEvents",
+  "observedAt",
+  "sourceEventId",
+  "state"
+];
+function validateDecisionEvidence(input, options) {
+  if (!isPlain(options)) invalid();
+  const trusted = resolveTrustedRole(options);
+  const limit = resolveRationaleLimit(options);
+  const clock = nowMs(options.now);
+  if (!isPlain(input) || !exactKeys(input, REQUIRED_KEYS, ["correctionId"])) invalid();
+  const raw = input;
+  if (raw.schemaVersion !== DECISION_EVIDENCE_SCHEMA_VERSION) invalid();
+  if (!token(raw.evidenceId) || !token(raw.idempotencyKey)) invalid();
+  if (!token(raw.runId) || !token(raw.projectId) || !token(raw.scenarioId)) invalid();
+  if (trusted.trustedProjectId !== void 0 && trusted.trustedProjectId !== raw.projectId) invalid();
+  const target = parseTarget(raw.target);
+  const knowledgeRef = parseKnowledgeRef(raw.knowledgeRef);
+  if (!DECISION_VALUES.includes(raw.decision)) invalid();
+  if (!DECISION_REASON_CODES.includes(raw.reasonCode)) invalid();
+  const rationale = safeFreeText(raw.rationale, limit);
+  const nextRoundCheck = parseNextRoundCheck(raw.nextRoundCheck);
+  const usageEvents = parseUsageEvents(raw.usageEvents);
+  if (raw.correctionId !== void 0 && !token(raw.correctionId)) invalid();
+  if (!timestamp(raw.observedAt)) invalid();
+  if (Date.parse(raw.observedAt) > clock) invalid();
+  if (!token(raw.sourceEventId)) invalid();
+  if (!DECISION_STATES.includes(raw.state)) invalid();
+  return freeze2({
+    schemaVersion: DECISION_EVIDENCE_SCHEMA_VERSION,
+    evidenceId: raw.evidenceId,
+    idempotencyKey: raw.idempotencyKey,
+    runId: raw.runId,
+    projectId: raw.projectId,
+    scenarioId: raw.scenarioId,
+    roleId: trusted.trustedRole,
+    target,
+    knowledgeRef,
+    decision: raw.decision,
+    reasonCode: raw.reasonCode,
+    rationale,
+    nextRoundCheck,
+    usageEvents,
+    ...raw.correctionId !== void 0 ? { correctionId: raw.correctionId } : {},
+    observedAt: raw.observedAt,
+    sourceEventId: raw.sourceEventId,
+    state: raw.state
+  });
+}
+function freeze2(value) {
+  if (value && typeof value === "object") {
+    Object.values(value).forEach(freeze2);
+    Object.freeze(value);
+  }
+  return value;
+}
+function contentFingerprint(record) {
+  const { evidenceId: _evidenceId, ...rest } = record;
+  return JSON.stringify(rest);
+}
+function parseReceipt(value) {
+  if (!isPlain(value) || !exactKeys(value, ["evidenceId", "plannedRoundId", "criterionId", "outcome", "receiptId", "observedAt"]))
+    invalid();
+  if (!token(value.evidenceId) || !token(value.plannedRoundId) || !token(value.criterionId) || !token(value.receiptId))
+    invalid();
+  if (!NEXT_ROUND_OUTCOMES.includes(value.outcome)) invalid();
+  if (!timestamp(value.observedAt)) invalid();
+  return freeze2({
+    evidenceId: value.evidenceId,
+    plannedRoundId: value.plannedRoundId,
+    criterionId: value.criterionId,
+    outcome: value.outcome,
+    receiptId: value.receiptId,
+    observedAt: value.observedAt
+  });
+}
+function decisionEvidenceV1Enabled(env = process.env) {
+  const value = env.DECISION_EVIDENCE_V1;
+  return value === "1" || value === "true";
+}
+
+// src/feedback/feedback-inbox.ts
+import { createHash as createHash6 } from "node:crypto";
+var FEEDBACK_INBOX_INVALID = "FEEDBACK_INBOX_INVALID";
+var INBOX_PAYLOAD_CONFLICT = "INBOX_PAYLOAD_CONFLICT";
+var TOKEN2 = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,159}$/;
+var CANONICAL_MAX = 65536;
+function invalid2() {
+  throw new Error(FEEDBACK_INBOX_INVALID);
+}
+function isPlain2(value) {
+  return !!value && typeof value === "object" && !Array.isArray(value) && Object.getPrototypeOf(value) === Object.prototype;
+}
+function token2(value) {
+  return typeof value === "string" && TOKEN2.test(value);
+}
+function canonical2(value) {
+  if (value === void 0 || typeof value === "function" || typeof value === "symbol" || typeof value === "bigint")
+    invalid2();
+  if (value === null || typeof value !== "object") return JSON.stringify(value) ?? invalid2();
+  if (Array.isArray(value)) return `[${value.map(canonical2).join(",")}]`;
+  if (!isPlain2(value)) invalid2();
+  const keys2 = Object.keys(value).sort();
+  return `{${keys2.map((key) => `${JSON.stringify(key)}:${canonical2(value[key])}`).join(",")}}`;
+}
+function inboxPayloadDigest(payload) {
+  const text2 = canonical2(payload);
+  if (text2.length > CANONICAL_MAX) invalid2();
+  return createHash6("sha256").update(text2).digest("hex");
+}
+function parseFeedbackInboxDelivery(value) {
+  if (!isPlain2(value)) invalid2();
+  const own = Reflect.ownKeys(value);
+  const allowed = /* @__PURE__ */ new Set(["eventId", "idempotencyKey", "sourceService", "projectId", "payload"]);
+  if (own.some((key) => typeof key !== "string" || !allowed.has(key))) invalid2();
+  if (!token2(value.eventId) || !token2(value.idempotencyKey) || !token2(value.sourceService)) invalid2();
+  if (value.projectId !== void 0 && !token2(value.projectId)) invalid2();
+  const payload = value.payload;
+  if (payload === void 0) invalid2();
+  return {
+    eventId: value.eventId,
+    idempotencyKey: value.idempotencyKey,
+    sourceService: value.sourceService,
+    ...value.projectId !== void 0 ? { projectId: value.projectId } : {},
+    payloadDigest: inboxPayloadDigest(payload),
+    payload
+  };
+}
+function decideInboxDelivery(parsed, existing) {
+  if (existing === void 0) {
+    return { action: "APPLY", duplicate: false, reason: "NEW", payloadDigest: parsed.payloadDigest };
+  }
+  if (existing.payloadDigest !== parsed.payloadDigest) {
+    return {
+      action: "REJECT",
+      duplicate: false,
+      reason: "PAYLOAD_CONFLICT",
+      payloadDigest: parsed.payloadDigest,
+      errorCode: INBOX_PAYLOAD_CONFLICT
+    };
+  }
+  if (existing.state === "APPLIED") {
+    return { action: "CONFIRM", duplicate: true, reason: "REDELIVERY", payloadDigest: parsed.payloadDigest };
+  }
+  if (existing.state === "REJECTED") {
+    return {
+      action: "REJECT",
+      duplicate: false,
+      reason: "REDELIVERY",
+      payloadDigest: parsed.payloadDigest,
+      ...existing.errorCode ? { errorCode: existing.errorCode } : {}
+    };
+  }
+  return { action: "APPLY", duplicate: true, reason: "REDELIVERY", payloadDigest: parsed.payloadDigest };
+}
+
+// src/retrieval/learning-role-resolver.ts
+var tenantValueOf = (value) => typeof value === "string" && value.trim() !== "" ? value : "default";
+function bindingTenantMatches(binding2, request) {
+  if (!binding2 || typeof binding2 !== "object") return false;
+  return tenantValueOf(binding2.orgId) === tenantValueOf(request.orgId) && tenantValueOf(binding2.region) === tenantValueOf(request.region);
+}
+
+// src/feedback/correction-delivery.ts
+var CORRECTION_DELIVERY_UNWIRED = "CORRECTION_DELIVERY_UNWIRED";
+var CORRECTION_DELIVERY_FORBIDDEN = "CORRECTION_DELIVERY_FORBIDDEN";
+var CORRECTION_FACT_INVALID = "CORRECTION_FACT_INVALID";
+var CORRECTION_FACT_NOT_PERSISTED = "CORRECTION_FACT_NOT_PERSISTED";
+var DECISION_EVIDENCE_FORBIDDEN = "DECISION_EVIDENCE_FORBIDDEN";
+var CorrectionDeterministicRejection = class extends Error {
+  deterministicRejection = true;
+  code;
+  constructor(code) {
+    super(code);
+    this.name = "CorrectionDeterministicRejection";
+    this.code = code;
+  }
+};
+function isCorrectionDeterministicRejection(value) {
+  return value instanceof CorrectionDeterministicRejection && value.deterministicRejection === true && typeof value.code === "string";
+}
+var isNonEmptyString = (value) => typeof value === "string" && value.trim() !== "";
+var isPlain3 = (value) => !!value && typeof value === "object" && !Array.isArray(value);
+var FACT_KEYS = [
+  "schemaVersion",
+  "outboxMessageId",
+  "state",
+  "note",
+  "idempotencyKey",
+  "runId",
+  "projectId",
+  "target",
+  "scope",
+  "reasonCode",
+  "evidenceDigest",
+  "operatorRef",
+  "confirmedAt",
+  "effect"
+];
+function parseCorrectionFact(payload) {
+  const invalid6 = () => {
+    throw new CorrectionDeterministicRejection(CORRECTION_FACT_INVALID);
+  };
+  if (!isPlain3(payload)) throw new CorrectionDeterministicRejection(CORRECTION_FACT_INVALID);
+  const keys2 = Object.keys(payload);
+  if (keys2.some((key) => !FACT_KEYS.includes(key))) invalid6();
+  const text2 = (key) => {
+    const value = payload[key];
+    if (!isNonEmptyString(value)) throw new CorrectionDeterministicRejection(CORRECTION_FACT_INVALID);
+    return value;
+  };
+  if (text2("schemaVersion") !== "decision-evidence/v1") invalid6();
+  if (text2("state") !== "PENDING_DELIVERY") invalid6();
+  if (payload.effect !== void 0 && payload.effect !== "NOT_PROVEN") invalid6();
+  const targetRaw = payload.target;
+  if (!isPlain3(targetRaw)) throw new CorrectionDeterministicRejection(CORRECTION_FACT_INVALID);
+  if (!isPlain3(payload.scope)) throw new CorrectionDeterministicRejection(CORRECTION_FACT_INVALID);
+  if (Object.keys(targetRaw).some((key) => !["objectType", "businessObjectId", "version", "revision", "sha256"].includes(key)))
+    invalid6();
+  const targetText = (key) => {
+    const value = targetRaw[key];
+    if (!isNonEmptyString(value)) throw new CorrectionDeterministicRejection(CORRECTION_FACT_INVALID);
+    return value;
+  };
+  if (targetText("objectType") !== "artifact") invalid6();
+  const revision = targetRaw.revision;
+  if (typeof revision !== "number" || !Number.isSafeInteger(revision) || revision < 1)
+    throw new CorrectionDeterministicRejection(CORRECTION_FACT_INVALID);
+  return {
+    correctionMessageId: text2("outboxMessageId"),
+    idempotencyKey: text2("idempotencyKey"),
+    runId: text2("runId"),
+    projectId: text2("projectId"),
+    target: {
+      objectType: targetText("objectType"),
+      businessObjectId: targetText("businessObjectId"),
+      version: targetText("version"),
+      revision,
+      sha256: targetText("sha256")
+    },
+    scope: payload.scope,
+    reasonCode: text2("reasonCode"),
+    evidenceDigest: text2("evidenceDigest"),
+    operatorRef: text2("operatorRef"),
+    confirmedAt: text2("confirmedAt"),
+    effect: "NOT_PROVEN"
+  };
+}
+var RECORD_KEYS = [
+  "correctionMessageId",
+  "idempotencyKey",
+  "runId",
+  "projectId",
+  "target",
+  "scope",
+  "reasonCode",
+  "evidenceDigest",
+  "operatorRef",
+  "confirmedAt",
+  "effect"
+];
+function normalizeCorrectionFact(input) {
+  if (isPlain3(input) && "correctionMessageId" in input) {
+    const keys2 = Object.keys(input);
+    if (keys2.some((key) => !RECORD_KEYS.includes(key)))
+      throw new CorrectionDeterministicRejection(CORRECTION_FACT_INVALID);
+    if (input.effect !== void 0 && input.effect !== "NOT_PROVEN")
+      throw new CorrectionDeterministicRejection(CORRECTION_FACT_INVALID);
+    return parseCorrectionFact({
+      schemaVersion: "decision-evidence/v1",
+      outboxMessageId: input.correctionMessageId,
+      state: "PENDING_DELIVERY",
+      idempotencyKey: input.idempotencyKey,
+      runId: input.runId,
+      projectId: input.projectId,
+      target: input.target,
+      scope: input.scope,
+      reasonCode: input.reasonCode,
+      evidenceDigest: input.evidenceDigest,
+      operatorRef: input.operatorRef,
+      confirmedAt: input.confirmedAt
+    });
+  }
+  return parseCorrectionFact(input);
+}
+function verifyCorrectionDeliveryAssociation(principal, envelopeProjectId, fact, trusted) {
+  if (principal.kind !== "service" || !isNonEmptyString(principal.actorId))
+    throw new Error(CORRECTION_DELIVERY_FORBIDDEN);
+  if (envelopeProjectId !== void 0 && envelopeProjectId !== fact.projectId)
+    throw new Error(CORRECTION_DELIVERY_FORBIDDEN);
+  if (trusted.resolveRun === void 0) throw new Error(CORRECTION_DELIVERY_UNWIRED);
+  const resolved = trusted.resolveRun(fact.runId);
+  if (!resolved || typeof resolved !== "object") throw new Error(CORRECTION_DELIVERY_FORBIDDEN);
+  const context = resolved.context && typeof resolved.context === "object" ? resolved.context : void 0;
+  const tenantView = context ?? { orgId: resolved.orgId, region: resolved.region };
+  if (!bindingTenantMatches(tenantView, { orgId: principal.orgId ?? "", region: principal.region ?? "" }))
+    throw new Error(CORRECTION_DELIVERY_FORBIDDEN);
+  const registeredProject = context !== void 0 ? context.projectId : resolved.projectId;
+  if (registeredProject !== void 0 && registeredProject !== fact.projectId)
+    throw new Error(CORRECTION_DELIVERY_FORBIDDEN);
+}
+function verifyCorrectionDeliveryScope(principal, envelopeProjectId, runId, trusted) {
+  if (principal.kind !== "service" || !isNonEmptyString(principal.actorId))
+    throw new Error(CORRECTION_DELIVERY_FORBIDDEN);
+  if (!isNonEmptyString(envelopeProjectId)) throw new Error(CORRECTION_DELIVERY_FORBIDDEN);
+  if (trusted.resolveRun === void 0) throw new Error(CORRECTION_DELIVERY_UNWIRED);
+  if (!isNonEmptyString(runId)) throw new Error(CORRECTION_DELIVERY_FORBIDDEN);
+  const resolved = trusted.resolveRun(runId);
+  if (!resolved || typeof resolved !== "object") throw new Error(CORRECTION_DELIVERY_FORBIDDEN);
+  const context = resolved.context && typeof resolved.context === "object" ? resolved.context : void 0;
+  const tenantView = context ?? { orgId: resolved.orgId, region: resolved.region };
+  if (!bindingTenantMatches(tenantView, { orgId: principal.orgId ?? "", region: principal.region ?? "" }))
+    throw new Error(CORRECTION_DELIVERY_FORBIDDEN);
+  const registeredProject = context !== void 0 ? context.projectId : resolved.projectId;
+  if (registeredProject !== envelopeProjectId) throw new Error(CORRECTION_DELIVERY_FORBIDDEN);
+}
+function rawPayloadRunId(payload) {
+  return payload !== null && typeof payload === "object" && !Array.isArray(payload) ? payload.runId : void 0;
+}
+function deliverCorrectionInbox(port, principal, delivery, trusted = {}) {
+  if (port === void 0 || typeof port.feedbackInboxApply !== "function" || typeof port.recordCorrectionFact !== "function")
+    throw new Error(CORRECTION_DELIVERY_UNWIRED);
+  const parsed = parseFeedbackInboxDelivery(delivery);
+  if (parsed.sourceService !== "platform-control") throw new Error(CORRECTION_DELIVERY_FORBIDDEN);
+  if (!isNonEmptyString(parsed.projectId)) throw new Error(CORRECTION_DELIVERY_FORBIDDEN);
+  verifyCorrectionDeliveryScope(principal, parsed.projectId, rawPayloadRunId(parsed.payload), trusted);
+  const envelopeProjectId = parsed.projectId;
+  const declaredEffect = (value) => value && typeof value === "object" && "effect" in value ? value.effect : void 0;
+  const requireNotProven = (stored) => {
+    if (declaredEffect(stored) !== void 0 && declaredEffect(stored) !== "NOT_PROVEN")
+      throw new Error(CORRECTION_FACT_INVALID);
+    const nested = stored && typeof stored === "object" ? stored.record : void 0;
+    if (declaredEffect(nested) !== void 0 && declaredEffect(nested) !== "NOT_PROVEN")
+      throw new Error(CORRECTION_FACT_INVALID);
+  };
+  let factRecorded = false;
+  let parsedFact;
+  const result = port.feedbackInboxApply(delivery, (payload) => {
+    const fact = parseCorrectionFact(payload);
+    verifyCorrectionDeliveryAssociation(principal, envelopeProjectId, fact, trusted);
+    parsedFact = fact;
+    const stored = port.recordCorrectionFact(fact);
+    if (stored === void 0 || stored === null) throw new Error(CORRECTION_FACT_NOT_PERSISTED);
+    requireNotProven(stored);
+    factRecorded = true;
+  });
+  const applied2 = result.state === "APPLIED";
+  if (applied2 && result.duplicate !== true && !factRecorded) throw new Error(CORRECTION_FACT_NOT_PERSISTED);
+  if (applied2 && result.duplicate === true && !factRecorded) {
+    if (typeof port.verifyCorrectionFact !== "function") throw new Error(CORRECTION_DELIVERY_UNWIRED);
+    const fact = parsedFact ?? parseCorrectionFact(parsed.payload);
+    verifyCorrectionDeliveryAssociation(principal, envelopeProjectId, fact, trusted);
+    const verified = port.verifyCorrectionFact(fact);
+    if (!verified || typeof verified !== "object" || verified.verified !== true)
+      throw new Error(CORRECTION_FACT_NOT_PERSISTED);
+    requireNotProven(verified.record ?? verified);
+  }
+  const ack = {
+    eventId: result.eventId,
+    idempotencyKey: result.idempotencyKey,
+    accepted: applied2,
+    effect: "NOT_PROVEN",
+    ...result.duplicate === true ? { duplicate: true } : {}
+  };
+  if (!applied2) ack.errorCode = result.errorCode ?? INBOX_PAYLOAD_CONFLICT;
+  return ack;
+}
+function submitExplicitDecisionEvidence(port, principal, input, trusted = {}) {
+  if (port === void 0 || typeof port.decisionEvidenceSubmit !== "function")
+    throw new Error(CORRECTION_DELIVERY_UNWIRED);
+  if (!["operator", "service"].includes(principal.kind ?? "") || !isNonEmptyString(principal.actorId))
+    throw new Error(DECISION_EVIDENCE_FORBIDDEN);
+  if (!isNonEmptyString(trusted.trustedRole)) throw new Error(DECISION_EVIDENCE_FORBIDDEN);
+  if (!isPlain3(input) || !isNonEmptyString(input.projectId) || !isNonEmptyString(input.runId))
+    throw new Error(DECISION_EVIDENCE_FORBIDDEN);
+  if (trusted.resolveRun === void 0) throw new Error(CORRECTION_DELIVERY_UNWIRED);
+  const resolved = trusted.resolveRun(input.runId);
+  if (!resolved || typeof resolved !== "object") throw new Error(DECISION_EVIDENCE_FORBIDDEN);
+  const context = resolved.context && typeof resolved.context === "object" ? resolved.context : void 0;
+  if (context === void 0) throw new Error(DECISION_EVIDENCE_FORBIDDEN);
+  if (!bindingTenantMatches(context, { orgId: principal.orgId ?? "", region: principal.region ?? "" }) || context.projectId !== input.projectId)
+    throw new Error(DECISION_EVIDENCE_FORBIDDEN);
+  return port.decisionEvidenceSubmit(input, {
+    trustedRole: trusted.trustedRole,
+    trustedProjectId: context.projectId,
+    ...isNonEmptyString(principal.region) ? { trustedRegion: principal.region } : {}
+  });
+}
+
+// src/pg/store/correction-facts.ts
+var CORRECTION_FACT_CONFLICT = "CORRECTION_FACT_CONFLICT";
+var COLUMNS = `correction_message_id, idempotency_key, run_id, project_id, target_object_type,
+  target_business_object_id, target_version, target_revision, target_sha256, scope, reason_code,
+  evidence_digest, operator_ref, confirmed_at, effect`;
+function stableJson(value) {
+  if (value === null || typeof value !== "object") return JSON.stringify(value) ?? "null";
+  if (Array.isArray(value)) {
+    return `[${value.map((item) => item === void 0 || typeof item === "function" || typeof item === "symbol" ? "null" : stableJson(item)).join(",")}]`;
+  }
+  const record = value;
+  const keys2 = Object.keys(record).filter((key) => record[key] !== void 0).sort();
+  return `{${keys2.map((key) => `${JSON.stringify(key)}:${stableJson(record[key])}`).join(",")}}`;
+}
+function factParams(fact) {
+  return [
+    fact.correctionMessageId,
+    fact.idempotencyKey,
+    fact.runId,
+    fact.projectId,
+    fact.target.objectType,
+    fact.target.businessObjectId,
+    fact.target.version,
+    fact.target.revision,
+    fact.target.sha256,
+    stableJson(fact.scope),
+    fact.reasonCode,
+    fact.evidenceDigest,
+    fact.operatorRef,
+    fact.confirmedAt,
+    fact.effect
+  ];
+}
+function contentFingerprint2(fact) {
+  return stableJson({
+    correctionMessageId: fact.correctionMessageId,
+    idempotencyKey: fact.idempotencyKey,
+    runId: fact.runId,
+    projectId: fact.projectId,
+    target: {
+      objectType: fact.target.objectType,
+      businessObjectId: fact.target.businessObjectId,
+      version: fact.target.version,
+      revision: fact.target.revision,
+      sha256: fact.target.sha256
+    },
+    scope: fact.scope,
+    reasonCode: fact.reasonCode,
+    evidenceDigest: fact.evidenceDigest,
+    operatorRef: fact.operatorRef,
+    confirmedAt: fact.confirmedAt,
+    effect: fact.effect
+  });
+}
+function rowToFact(row) {
+  const scope = typeof row.scope === "string" ? JSON.parse(row.scope) : row.scope && typeof row.scope === "object" ? row.scope : {};
+  return {
+    correctionMessageId: String(row.correction_message_id),
+    idempotencyKey: String(row.idempotency_key),
+    runId: String(row.run_id),
+    projectId: String(row.project_id),
+    target: {
+      objectType: String(row.target_object_type),
+      businessObjectId: String(row.target_business_object_id),
+      version: String(row.target_version),
+      revision: Number(row.target_revision),
+      sha256: String(row.target_sha256)
+    },
+    scope,
+    reasonCode: String(row.reason_code),
+    evidenceDigest: String(row.evidence_digest),
+    operatorRef: String(row.operator_ref),
+    confirmedAt: String(row.confirmed_at),
+    effect: "NOT_PROVEN"
+  };
+}
+function recordCorrectionFact(conn, input) {
+  const fact = normalizeCorrectionFact(input);
+  const existing = conn.query(
+    "SELECT * FROM knowledge_correction_facts WHERE correction_message_id = ? OR idempotency_key = ? FOR UPDATE",
+    [fact.correctionMessageId, fact.idempotencyKey]
+  );
+  for (const row of existing) {
+    const held = rowToFact(row);
+    if (contentFingerprint2(held) !== contentFingerprint2(fact))
+      throw new CorrectionDeterministicRejection(CORRECTION_FACT_CONFLICT);
+  }
+  if (existing.length > 0) {
+    const held = rowToFact(existing[0]);
+    return { record: held, duplicate: true };
+  }
+  conn.execute(
+    `INSERT INTO knowledge_correction_facts(${COLUMNS}) VALUES(${COLUMNS.split(",").map(() => "?").join(",")})`,
+    factParams(fact)
+  );
+  return { record: fact, duplicate: false };
+}
+function verifyCorrectionFact(conn, input) {
+  const fact = normalizeCorrectionFact(input);
+  const rows = conn.query(
+    "SELECT * FROM knowledge_correction_facts WHERE correction_message_id = ? OR idempotency_key = ?",
+    [fact.correctionMessageId, fact.idempotencyKey]
+  );
+  if (rows.length === 0) return { verified: false, reason: "MISSING" };
+  const expected = contentFingerprint2(fact);
+  for (const row of rows) {
+    const held = rowToFact(row);
+    if (contentFingerprint2(held) === expected) return { verified: true, record: held };
+  }
+  return { verified: false, reason: "CONTENT_MISMATCH" };
+}
+
+// src/pg/store/decision-evidence.ts
+function invalid3() {
+  throw new Error(DECISION_EVIDENCE_INVALID);
+}
+function isPlain4(value) {
+  return !!value && typeof value === "object" && !Array.isArray(value) && Object.getPrototypeOf(value) === Object.prototype;
+}
+function asString(value) {
+  return typeof value === "string" ? value : String(value);
+}
+function asNumber(value) {
+  const parsed = typeof value === "number" ? value : Number(value);
+  if (!Number.isSafeInteger(parsed)) invalid3();
+  return parsed;
+}
+function asList(value) {
+  if (typeof value === "string") {
+    try {
+      return JSON.parse(value);
+    } catch {
+      return invalid3();
+    }
+  }
+  return Array.isArray(value) ? value : invalid3();
+}
+function rowToRecord2(row) {
+  const target = {
+    objectType: asString(row.target_object_type),
+    businessObjectId: asString(row.target_business_object_id),
+    version: asString(row.target_version),
+    revision: asNumber(row.target_revision),
+    sha256: asString(row.target_sha256),
+    ...row.target_visit_id !== null && row.target_visit_id !== void 0 ? { visitId: asString(row.target_visit_id) } : {},
+    ...row.target_form_id !== null && row.target_form_id !== void 0 ? { formId: asString(row.target_form_id) } : {},
+    ...row.target_field_name !== null && row.target_field_name !== void 0 ? { fieldName: asString(row.target_field_name) } : {}
+  };
+  const knowledgeRef = {
+    entryId: asString(row.knowledge_entry_id),
+    revision: asNumber(row.knowledge_revision),
+    contentDigest: asString(row.knowledge_content_digest),
+    scope: asString(row.knowledge_scope)
+  };
+  const usageEvents = asList(row.usage_events).map((raw) => {
+    const item = isPlain4(raw) ? raw : invalid3();
+    return { kind: asString(item.kind), eventId: asString(item.eventId), runId: asString(item.runId) };
+  });
+  return {
+    schemaVersion: asString(row.schema_version),
+    evidenceId: asString(row.evidence_id),
+    idempotencyKey: asString(row.idempotency_key),
+    runId: asString(row.run_id),
+    projectId: asString(row.project_id),
+    scenarioId: asString(row.scenario_id),
+    roleId: asString(row.role_id),
+    target,
+    knowledgeRef,
+    decision: asString(row.decision),
+    reasonCode: asString(row.reason_code),
+    rationale: asString(row.rationale),
+    nextRoundCheck: {
+      plannedRoundId: asString(row.next_round_planned_round_id),
+      criterionId: asString(row.next_round_criterion_id),
+      status: asString(row.next_round_status)
+    },
+    usageEvents,
+    ...row.correction_id !== null && row.correction_id !== void 0 ? { correctionId: asString(row.correction_id) } : {},
+    observedAt: asString(row.observed_at),
+    sourceEventId: asString(row.source_event_id),
+    state: asString(row.state)
+  };
+}
+var FILTER_COLUMNS = {
+  projectId: "project_id",
+  runId: "run_id",
+  roleId: "role_id",
+  objectType: "target_object_type",
+  businessObjectId: "target_business_object_id",
+  version: "target_version",
+  revision: "target_revision",
+  sha256: "target_sha256",
+  visitId: "target_visit_id",
+  formId: "target_form_id",
+  fieldName: "target_field_name",
+  decision: "decision",
+  state: "state",
+  knowledgeEntryId: "knowledge_entry_id"
+};
+function filterWhere(filter) {
+  const clauses = [];
+  const params = [];
+  for (const [key, column] of Object.entries(FILTER_COLUMNS)) {
+    const value = filter[key];
+    if (value === void 0) continue;
+    clauses.push(`${column} = ?`);
+    params.push(key === "sha256" ? asString(value).toLowerCase() : value);
+  }
+  return { clause: clauses.length ? ` WHERE ${clauses.join(" AND ")}` : "", params };
+}
+var EVIDENCE_COLUMNS = `schema_version, evidence_id, idempotency_key, run_id, project_id, scenario_id, role_id,
+  target_object_type, target_business_object_id, target_version, target_revision, target_sha256,
+  target_visit_id, target_form_id, target_field_name, knowledge_entry_id, knowledge_revision,
+  knowledge_content_digest, knowledge_scope, decision, reason_code, rationale,
+  next_round_planned_round_id, next_round_criterion_id, next_round_status, usage_events,
+  correction_id, retracts_evidence_id, observed_at, source_event_id, state`;
+function evidenceParams(record, retractsEvidenceId) {
+  return [
+    record.schemaVersion,
+    record.evidenceId,
+    record.idempotencyKey,
+    record.runId,
+    record.projectId,
+    record.scenarioId,
+    record.roleId,
+    record.target.objectType,
+    record.target.businessObjectId,
+    record.target.version,
+    record.target.revision,
+    record.target.sha256,
+    record.target.visitId ?? null,
+    record.target.formId ?? null,
+    record.target.fieldName ?? null,
+    record.knowledgeRef.entryId,
+    record.knowledgeRef.revision,
+    record.knowledgeRef.contentDigest,
+    record.knowledgeRef.scope,
+    record.decision,
+    record.reasonCode,
+    record.rationale,
+    record.nextRoundCheck.plannedRoundId,
+    record.nextRoundCheck.criterionId,
+    record.nextRoundCheck.status,
+    JSON.stringify(record.usageEvents),
+    record.correctionId ?? null,
+    retractsEvidenceId ?? null,
+    record.observedAt,
+    record.sourceEventId,
+    record.state
+  ];
+}
+function storeRecord(conn, record, retractsEvidenceId) {
+  const existing = conn.query(
+    "SELECT * FROM knowledge_decision_evidence WHERE idempotency_key = ? FOR UPDATE",
+    [record.idempotencyKey]
+  )[0];
+  if (existing !== void 0 && existing !== null) {
+    const held = rowToRecord2(existing);
+    if (held.projectId !== record.projectId || held.roleId !== record.roleId) invalid3();
+    if (contentFingerprint(held) !== contentFingerprint(record))
+      throw new CorrectionDeterministicRejection(IDEMPOTENCY_KEY_REUSED);
+    return { record: held, duplicate: true };
+  }
+  if (conn.query("SELECT 1 AS present FROM knowledge_decision_evidence WHERE evidence_id = ?", [record.evidenceId]).length > 0)
+    invalid3();
+  conn.execute(
+    `INSERT INTO knowledge_decision_evidence(${EVIDENCE_COLUMNS}) VALUES(${EVIDENCE_COLUMNS.split(",").map(() => "?").join(",")})`,
+    evidenceParams(record, retractsEvidenceId)
+  );
+  return { record, duplicate: false };
+}
+function verifyKnowledge(resolver, record) {
+  if (!resolver) return;
+  const authoritative = resolver(record.knowledgeRef.entryId);
+  if (!authoritative) invalid3();
+  if (authoritative.revision !== record.knowledgeRef.revision || authoritative.contentDigest.toLowerCase() !== record.knowledgeRef.contentDigest || authoritative.scope !== record.knowledgeRef.scope) invalid3();
+}
+function verifyArchivedKnowledge(conn, ref, trustedRegion) {
+  const orgId = conn.instanceOrgId ?? "";
+  if (trustedRegion !== void 0) {
+    const rows = conn.query(
+      "SELECT digest, scope FROM knowledge_revisions WHERE id=? AND revision=? AND COALESCE(org_id,'')=? AND COALESCE(region,'')=?",
+      [ref.entryId, ref.revision, orgId, trustedRegion]
+    );
+    if (rows.length > 0) {
+      for (const row of rows) {
+        if (String(row.digest).toLowerCase() !== ref.contentDigest) invalid3();
+        if (String(row.scope) !== ref.scope) invalid3();
+      }
+      return;
+    }
+    const legacyRows = conn.query(
+      "SELECT digest, scope FROM knowledge_revisions WHERE id=? AND revision=? AND COALESCE(org_id,'')=? AND COALESCE(region,'')=''",
+      [ref.entryId, ref.revision, orgId]
+    );
+    if (legacyRows.length !== 1) invalid3();
+    if (String(legacyRows[0].digest).toLowerCase() !== ref.contentDigest) invalid3();
+    if (String(legacyRows[0].scope) !== ref.scope) invalid3();
+    return;
+  }
+  const candidates = conn.query(
+    "SELECT digest, scope FROM knowledge_revisions WHERE id=? AND revision=? AND COALESCE(org_id,'')=?",
+    [ref.entryId, ref.revision, orgId]
+  );
+  if (candidates.length !== 1) invalid3();
+  if (String(candidates[0].digest).toLowerCase() !== ref.contentDigest) invalid3();
+  if (String(candidates[0].scope) !== ref.scope) invalid3();
+}
+function submitEvidence(conn, input, options, resolver) {
+  return conn.transaction(() => {
+    if (!isPlain4(input)) invalid3();
+    const withId = input.evidenceId === void 0 ? { ...input, evidenceId: randomUUID4() } : input;
+    const record = validateDecisionEvidence(withId, options);
+    if (record.state !== "ACTIVE") invalid3();
+    const existing = conn.query(
+      "SELECT * FROM knowledge_decision_evidence WHERE idempotency_key = ? FOR UPDATE",
+      [record.idempotencyKey]
+    )[0];
+    if (existing !== void 0 && existing !== null) {
+      const held = rowToRecord2(existing);
+      if (held.projectId !== record.projectId || held.roleId !== record.roleId) invalid3();
+      if (contentFingerprint(held) !== contentFingerprint(record))
+        throw new CorrectionDeterministicRejection(IDEMPOTENCY_KEY_REUSED);
+      verifyArchivedKnowledge(conn, held.knowledgeRef, options.trustedRegion);
+      return { record: held, duplicate: true };
+    }
+    verifyKnowledge(resolver, record);
+    return storeRecord(conn, record);
+  });
+}
+function retractEvidence(conn, evidenceId, input, options) {
+  return conn.transaction(() => {
+    const originalRow = conn.query("SELECT * FROM knowledge_decision_evidence WHERE evidence_id = ? FOR UPDATE", [evidenceId])[0];
+    if (originalRow === void 0 || originalRow === null) invalid3();
+    const original = rowToRecord2(originalRow);
+    const trustedRole = options.trustedRole;
+    if (typeof trustedRole !== "string" || trustedRole !== original.roleId) invalid3();
+    const trustedProjectId = options.trustedProjectId;
+    if (trustedProjectId !== void 0 && trustedProjectId !== original.projectId) invalid3();
+    if (!isPlain4(input)) invalid3();
+    if (!exactKeys(input, ["idempotencyKey", "sourceEventId", "observedAt"], ["rationale", "correctionId"])) invalid3();
+    const copy = {
+      schemaVersion: original.schemaVersion,
+      evidenceId: randomUUID4(),
+      idempotencyKey: input.idempotencyKey,
+      runId: original.runId,
+      projectId: original.projectId,
+      scenarioId: original.scenarioId,
+      target: original.target,
+      knowledgeRef: original.knowledgeRef,
+      decision: original.decision,
+      reasonCode: original.reasonCode,
+      rationale: input.rationale ?? original.rationale,
+      nextRoundCheck: original.nextRoundCheck,
+      usageEvents: original.usageEvents,
+      ...input.correctionId !== void 0 ? { correctionId: input.correctionId } : original.correctionId !== void 0 ? { correctionId: original.correctionId } : {},
+      observedAt: input.observedAt,
+      sourceEventId: input.sourceEventId,
+      state: "RETRACTED"
+    };
+    const record = validateDecisionEvidence(copy, options);
+    verifyArchivedKnowledge(conn, record.knowledgeRef, options.trustedRegion);
+    return storeRecord(conn, record, evidenceId);
+  });
+}
+function recordNextRoundReceipt(conn, receiptValue) {
+  return conn.transaction(() => {
+    const receipt = parseReceipt(receiptValue);
+    const row = conn.query("SELECT * FROM knowledge_decision_evidence WHERE evidence_id = ? FOR UPDATE", [receipt.evidenceId])[0];
+    if (row === void 0 || row === null) invalid3();
+    const record = rowToRecord2(row);
+    if (record.nextRoundCheck.plannedRoundId !== receipt.plannedRoundId || record.nextRoundCheck.criterionId !== receipt.criterionId) invalid3();
+    if (Date.parse(receipt.observedAt) < Date.parse(record.observedAt)) invalid3();
+    const existing = conn.query(
+      "SELECT outcome, receipt_id, observed_at FROM knowledge_decision_receipt WHERE evidence_id = ? AND planned_round_id = ? AND criterion_id = ? FOR UPDATE",
+      [receipt.evidenceId, receipt.plannedRoundId, receipt.criterionId]
+    )[0];
+    if (existing !== void 0 && existing !== null) {
+      if (asString(existing.outcome) !== receipt.outcome || asString(existing.receipt_id) !== receipt.receiptId || asString(existing.observed_at) !== receipt.observedAt)
+        throw new CorrectionDeterministicRejection(IDEMPOTENCY_KEY_REUSED);
+      return receipt;
+    }
+    conn.execute(
+      "INSERT INTO knowledge_decision_receipt(evidence_id, planned_round_id, criterion_id, outcome, receipt_id, observed_at) VALUES(?,?,?,?,?,?)",
+      [receipt.evidenceId, receipt.plannedRoundId, receipt.criterionId, receipt.outcome, receipt.receiptId, receipt.observedAt]
+    );
+    return receipt;
+  });
+}
+function fetchRecords(conn, filter) {
+  const { clause, params } = filterWhere(filter);
+  return conn.query(`SELECT ${EVIDENCE_COLUMNS} FROM knowledge_decision_evidence${clause} ORDER BY created_at, evidence_id`, params).map(rowToRecord2);
+}
+function effectView(conn, filter = {}) {
+  const retractedIds = new Set(
+    conn.query("SELECT DISTINCT retracts_evidence_id AS id FROM knowledge_decision_evidence WHERE retracts_evidence_id IS NOT NULL").map((row) => asString(row.id))
+  );
+  return fetchRecords(conn, filter).map((record) => {
+    const receiptRow = conn.query(
+      "SELECT outcome, receipt_id, observed_at FROM knowledge_decision_receipt WHERE evidence_id = ? AND planned_round_id = ? AND criterion_id = ?",
+      [record.evidenceId, record.nextRoundCheck.plannedRoundId, record.nextRoundCheck.criterionId]
+    )[0];
+    const receipt = receiptRow === void 0 || receiptRow === null ? null : {
+      evidenceId: record.evidenceId,
+      plannedRoundId: record.nextRoundCheck.plannedRoundId,
+      criterionId: record.nextRoundCheck.criterionId,
+      outcome: asString(receiptRow.outcome),
+      receiptId: asString(receiptRow.receipt_id),
+      observedAt: asString(receiptRow.observed_at)
+    };
+    const isRetracted = retractedIds.has(record.evidenceId) || record.state === "RETRACTED";
+    const improved = !isRetracted && record.decision === "ADOPTED" && receipt !== null && receipt.outcome === "IMPROVED";
+    const notImproved = !isRetracted && record.decision === "ADOPTED" && receipt !== null && receipt.outcome === "NOT_IMPROVED";
+    const effect = improved ? "IMPROVED" : notImproved ? "NOT_IMPROVED" : "NOT_PROVEN";
+    return {
+      evidenceId: record.evidenceId,
+      projectId: record.projectId,
+      runId: record.runId,
+      roleId: record.roleId,
+      decision: record.decision,
+      reasonCode: record.reasonCode,
+      knowledgeRef: record.knowledgeRef,
+      target: record.target,
+      usageEventKinds: Object.freeze(record.usageEvents.map((event2) => event2.kind)),
+      nextRoundCheck: record.nextRoundCheck,
+      receipt,
+      retracted: isRetracted,
+      effect,
+      effectNotProven: !improved && !notImproved,
+      ...record.correctionId !== void 0 ? { correctionId: record.correctionId } : {}
+    };
+  });
+}
+function getEvidence(conn, evidenceId) {
+  const row = conn.query(`SELECT ${EVIDENCE_COLUMNS} FROM knowledge_decision_evidence WHERE evidence_id = ?`, [evidenceId])[0];
+  return row === void 0 || row === null ? void 0 : rowToRecord2(row);
+}
+function queryEvidence(conn, filter = {}) {
+  return fetchRecords(conn, filter);
+}
+var INBOX_PERSISTENT_REJECT_CODES = /* @__PURE__ */ new Set([
+  CORRECTION_FACT_CONFLICT,
+  CORRECTION_FACT_INVALID,
+  IDEMPOTENCY_KEY_REUSED
+]);
+function applyFeedbackInboxDelivery(conn, delivery, apply) {
+  return conn.transaction(() => {
+    const parsed = parseFeedbackInboxDelivery(delivery);
+    const keyRow = conn.query("SELECT event_id FROM feedback_inbox WHERE idempotency_key = ? FOR UPDATE", [parsed.idempotencyKey])[0];
+    if (keyRow !== void 0 && keyRow !== null && asString(keyRow.event_id) !== parsed.eventId) {
+      return {
+        eventId: parsed.eventId,
+        idempotencyKey: parsed.idempotencyKey,
+        payloadDigest: parsed.payloadDigest,
+        duplicate: false,
+        applied: false,
+        state: "REJECTED",
+        errorCode: INBOX_PAYLOAD_CONFLICT
+      };
+    }
+    const existing = conn.query("SELECT payload_digest, state, error_code FROM feedback_inbox WHERE event_id = ? FOR UPDATE", [parsed.eventId])[0];
+    const decision = decideInboxDelivery(
+      parsed,
+      existing === void 0 || existing === null ? void 0 : {
+        eventId: parsed.eventId,
+        payloadDigest: asString(existing.payload_digest),
+        state: asString(existing.state),
+        ...existing.error_code !== null && existing.error_code !== void 0 ? { errorCode: asString(existing.error_code) } : {}
+      }
+    );
+    if (decision.action === "REJECT") {
+      return {
+        eventId: parsed.eventId,
+        idempotencyKey: parsed.idempotencyKey,
+        payloadDigest: parsed.payloadDigest,
+        duplicate: decision.duplicate,
+        applied: false,
+        state: "REJECTED",
+        ...decision.errorCode ? { errorCode: decision.errorCode } : {}
+      };
+    }
+    if (decision.action === "CONFIRM") {
+      return {
+        eventId: parsed.eventId,
+        idempotencyKey: parsed.idempotencyKey,
+        payloadDigest: parsed.payloadDigest,
+        duplicate: true,
+        applied: true,
+        state: "APPLIED"
+      };
+    }
+    if (existing === void 0 || existing === null) {
+      conn.execute(
+        "INSERT INTO feedback_inbox(event_id, idempotency_key, source_service, project_id, payload_digest, state) VALUES(?,?,?,?,?,?)",
+        [parsed.eventId, parsed.idempotencyKey, parsed.sourceService, parsed.projectId ?? null, parsed.payloadDigest, "RECEIVED"]
+      );
+    }
+    try {
+      apply(parsed.payload);
+      conn.execute("UPDATE feedback_inbox SET state = 'APPLIED', applied_at = now(), error_code = NULL WHERE event_id = ?", [parsed.eventId]);
+      return {
+        eventId: parsed.eventId,
+        idempotencyKey: parsed.idempotencyKey,
+        payloadDigest: parsed.payloadDigest,
+        duplicate: decision.duplicate,
+        applied: true,
+        state: "APPLIED"
+      };
+    } catch (error) {
+      if (!isCorrectionDeterministicRejection(error) || !INBOX_PERSISTENT_REJECT_CODES.has(error.code)) throw error;
+      const errorCode = error.code.slice(0, 120);
+      conn.execute("UPDATE feedback_inbox SET state = 'REJECTED', error_code = ? WHERE event_id = ?", [errorCode, parsed.eventId]);
+      return {
+        eventId: parsed.eventId,
+        idempotencyKey: parsed.idempotencyKey,
+        payloadDigest: parsed.payloadDigest,
+        duplicate: decision.duplicate,
+        applied: false,
+        state: "REJECTED",
+        errorCode
+      };
+    }
+  });
+}
+
+// src/experience/pattern-v1.ts
+var EXPERIENCE_PATTERN_SCHEMA_VERSION = "experience-pattern/v1";
+var PATTERN_SCHEMA_UNSUPPORTED = "PATTERN_SCHEMA_UNSUPPORTED";
+var PATTERN_SCHEMA_INVALID = "PATTERN_SCHEMA_INVALID";
+var KNOWLEDGE_CONFLICT_SUSPECTED = "KNOWLEDGE_CONFLICT_SUSPECTED";
+var PATTERN_TEXT_MAX = 2e3;
+var PATTERN_ITEM_TEXT_MAX = 1e3;
+var PATTERN_LIST_MAX = 16;
+var PATTERN_EVIDENCE_MAX = 32;
+var PATTERN_RISK_LEVELS = ["LOW", "MEDIUM", "HIGH"];
+var PATTERN_STATUSES = ["CANDIDATE", "ACTIVE", "REVOKED", "SUPERSEDED", "CONFLICT"];
+var PATTERN_CONDITION_KEYS = ["edc", "version", "visit", "form", "field", "rule"];
+var TOKEN3 = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,159}$/;
+var SHA2562 = /^[a-f0-9]{64}$/i;
+var ISO_TIME2 = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})$/;
+var ABSOLUTE_PATH2 = /(?:^|[\s"'`(])(?:[A-Za-z]:\\|\/(?:home|users|var|tmp|etc|opt|mnt|root)\/)/i;
+var CONTROL_CHARS2 = /[\u0000-\u0008\u000b\u000c\u000e-\u001f]/;
+function schemaInvalid() {
+  throw new Error(PATTERN_SCHEMA_INVALID);
+}
+function isPlain5(value) {
+  return !!value && typeof value === "object" && !Array.isArray(value) && Object.getPrototypeOf(value) === Object.prototype;
+}
+function exactKeys2(value, required2, optional2 = []) {
+  const own = Reflect.ownKeys(value);
+  const allowed = /* @__PURE__ */ new Set([...required2, ...optional2]);
+  const descriptors = Object.getOwnPropertyDescriptors(value);
+  for (const key of own) {
+    if (typeof key !== "string" || !allowed.has(key)) return false;
+    const descriptor = descriptors[key];
+    if (!descriptor || !("value" in descriptor) || descriptor.value === void 0) return false;
+  }
+  return required2.every((key) => descriptors[key] !== void 0);
+}
+function token3(value) {
+  return typeof value === "string" && TOKEN3.test(value);
+}
+function positiveInteger2(value) {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 1;
+}
+function timestamp2(value) {
+  return typeof value === "string" && value.length <= 40 && ISO_TIME2.test(value) && !Number.isNaN(Date.parse(value));
+}
+function boundedText(value, max = PATTERN_ITEM_TEXT_MAX) {
+  if (typeof value !== "string") schemaInvalid();
+  const trimmed = value.trim();
+  if (!trimmed || trimmed.length > max) schemaInvalid();
+  if (CONTROL_CHARS2.test(trimmed) || /\d{12,}/.test(trimmed) || ABSOLUTE_PATH2.test(trimmed)) schemaInvalid();
+  return trimmed;
+}
+function stringList(value, max, required2) {
+  if (!Array.isArray(value) || value.length > max || required2 && value.length === 0) schemaInvalid();
+  return Object.freeze(value.map((item) => boundedText(item)));
+}
+function parseScope(value) {
+  if (!isPlain5(value) || !exactKeys2(value, ["orgId", "regionId", "projectId", "shared", "sceneId", "roleScope"]))
+    schemaInvalid();
+  if (!token3(value.orgId) || !token3(value.regionId) || !token3(value.projectId) || !token3(value.sceneId)) schemaInvalid();
+  if (typeof value.shared !== "boolean") schemaInvalid();
+  const roles = stringList(value.roleScope, PATTERN_LIST_MAX, true);
+  if (roles.some((role) => !token3(role))) schemaInvalid();
+  return Object.freeze({
+    orgId: value.orgId,
+    regionId: value.regionId,
+    projectId: value.projectId,
+    shared: value.shared,
+    sceneId: value.sceneId,
+    roleScope: Object.freeze([...new Set(roles)])
+  });
+}
+function parseCondition(value) {
+  if (!isPlain5(value)) schemaInvalid();
+  const keys2 = Object.keys(value);
+  if (keys2.length === 0 || keys2.length > PATTERN_CONDITION_KEYS.length) schemaInvalid();
+  const out = {};
+  for (const key of keys2) {
+    if (!PATTERN_CONDITION_KEYS.includes(key)) schemaInvalid();
+    if (!token3(value[key])) schemaInvalid();
+    out[key] = value[key];
+  }
+  return Object.freeze(out);
+}
+function parseEvidenceRefs(value) {
+  if (!Array.isArray(value) || value.length === 0 || value.length > PATTERN_EVIDENCE_MAX) schemaInvalid();
+  const out = [];
+  const seen = /* @__PURE__ */ new Set();
+  for (const raw of value) {
+    if (!isPlain5(raw) || !exactKeys2(raw, ["evidenceId", "digest"])) schemaInvalid();
+    if (!token3(raw.evidenceId) || typeof raw.digest !== "string" || !SHA2562.test(raw.digest)) schemaInvalid();
+    if (seen.has(raw.evidenceId)) schemaInvalid();
+    seen.add(raw.evidenceId);
+    out.push(Object.freeze({ evidenceId: raw.evidenceId, digest: raw.digest.toLowerCase() }));
+  }
+  return Object.freeze(out);
+}
+function parseConflictsWith(value) {
+  if (!Array.isArray(value) || value.length > PATTERN_LIST_MAX) schemaInvalid();
+  const out = [];
+  for (const raw of value) {
+    if (!isPlain5(raw) || !exactKeys2(raw, ["patternId", "revision"])) schemaInvalid();
+    if (!token3(raw.patternId) || !positiveInteger2(raw.revision)) schemaInvalid();
+    if (out.some((held) => held.patternId === raw.patternId && held.revision === raw.revision)) schemaInvalid();
+    out.push(Object.freeze({ patternId: raw.patternId, revision: raw.revision }));
+  }
+  return Object.freeze(out);
+}
+function parseCorrectionMapping(value, evidenceIds) {
+  if (!isPlain5(value) || !exactKeys2(value, ["field", "from", "to", "reasonCode", "evidenceRef"])) schemaInvalid();
+  if (!token3(value.field)) schemaInvalid();
+  const from = boundedText(value.from);
+  const to = boundedText(value.to);
+  if (!DECISION_REASON_CODES.includes(value.reasonCode)) schemaInvalid();
+  if (!token3(value.evidenceRef) || !evidenceIds.has(value.evidenceRef)) schemaInvalid();
+  return Object.freeze({
+    field: value.field,
+    from,
+    to,
+    reasonCode: value.reasonCode,
+    evidenceRef: value.evidenceRef
+  });
+}
+function parseSyntheticCases(value) {
+  if (!Array.isArray(value) || value.length === 0 || value.length > PATTERN_LIST_MAX) schemaInvalid();
+  const out = [];
+  for (const raw of value) {
+    if (!isPlain5(raw) || !exactKeys2(raw, ["input", "expected"])) schemaInvalid();
+    const input = boundedText(raw.input, 1024);
+    const expected = boundedText(raw.expected, 1024);
+    out.push(Object.freeze({ input, expected }));
+  }
+  return Object.freeze(out);
+}
+var REQUIRED_KEYS2 = [
+  "schemaVersion",
+  "patternId",
+  "revision",
+  "sourceCaseIds",
+  "scope",
+  "riskLevel",
+  "condition",
+  "why",
+  "how",
+  "counterexamples",
+  "invalidWhen",
+  "validFrom",
+  "expiresAt",
+  "evidenceRefs",
+  "conflictsWith",
+  "correctionMapping",
+  "validationStrategy",
+  "limitations",
+  "syntheticCases",
+  "status"
+];
+function parseExperiencePatternV1(value) {
+  if (!isPlain5(value)) schemaInvalid();
+  if (value.schemaVersion === void 0) schemaInvalid();
+  if (value.schemaVersion !== EXPERIENCE_PATTERN_SCHEMA_VERSION) throw new Error(PATTERN_SCHEMA_UNSUPPORTED);
+  if (!exactKeys2(value, REQUIRED_KEYS2)) schemaInvalid();
+  if (!token3(value.patternId) || !positiveInteger2(value.revision)) schemaInvalid();
+  const sourceCaseIds = stringList(value.sourceCaseIds, PATTERN_LIST_MAX, true);
+  if (sourceCaseIds.some((id) => !token3(id))) schemaInvalid();
+  const scope = parseScope(value.scope);
+  if (!PATTERN_RISK_LEVELS.includes(value.riskLevel)) schemaInvalid();
+  const condition = parseCondition(value.condition);
+  const why = boundedText(value.why, PATTERN_TEXT_MAX);
+  const how = boundedText(value.how, PATTERN_TEXT_MAX);
+  const counterexamples = stringList(value.counterexamples, PATTERN_LIST_MAX, true);
+  const invalidWhen = stringList(value.invalidWhen, PATTERN_LIST_MAX, true);
+  if (!timestamp2(value.validFrom) || !timestamp2(value.expiresAt)) schemaInvalid();
+  if (Date.parse(value.expiresAt) <= Date.parse(value.validFrom)) schemaInvalid();
+  const evidenceRefs = parseEvidenceRefs(value.evidenceRefs);
+  const conflictsWith = parseConflictsWith(value.conflictsWith);
+  const correctionMapping = parseCorrectionMapping(
+    value.correctionMapping,
+    new Set(evidenceRefs.map((ref) => ref.evidenceId))
+  );
+  const validationStrategy = boundedText(value.validationStrategy);
+  const limitations = stringList(value.limitations, PATTERN_LIST_MAX, true);
+  const syntheticCases = parseSyntheticCases(value.syntheticCases);
+  if (!PATTERN_STATUSES.includes(value.status)) schemaInvalid();
+  return freeze3({
+    schemaVersion: EXPERIENCE_PATTERN_SCHEMA_VERSION,
+    patternId: value.patternId,
+    revision: value.revision,
+    sourceCaseIds: Object.freeze([...new Set(sourceCaseIds)]),
+    scope,
+    riskLevel: value.riskLevel,
+    condition,
+    why,
+    how,
+    counterexamples,
+    invalidWhen,
+    validFrom: value.validFrom,
+    expiresAt: value.expiresAt,
+    evidenceRefs,
+    conflictsWith,
+    correctionMapping,
+    validationStrategy,
+    limitations,
+    syntheticCases,
+    status: value.status
+  });
+}
+function freeze3(value) {
+  if (value && typeof value === "object") {
+    Object.values(value).forEach(freeze3);
+    Object.freeze(value);
+  }
+  return value;
+}
+function conditionOverlap(a, b) {
+  return PATTERN_CONDITION_KEYS.some((key) => a[key] !== void 0 && b[key] !== void 0 && a[key] === b[key]);
+}
+function sameTopic(pattern, active) {
+  if (pattern.scope.sceneId !== active.scope.sceneId) return false;
+  const leftRoles = new Set(pattern.scope.roleScope);
+  if (!active.scope.roleScope.some((role) => leftRoles.has(role))) return false;
+  return conditionOverlap(pattern.condition, active.condition);
+}
+function explicitConflict(pattern, active) {
+  return pattern.conflictsWith.some((ref) => ref.patternId === active.patternId && ref.revision === active.revision) || Array.isArray(active.conflictsWith) && active.conflictsWith.some((ref) => ref && ref.patternId === pattern.patternId && ref.revision === pattern.revision);
+}
+function applyConflictCheck(pattern, activePatterns) {
+  if (!isPlain5(pattern)) schemaInvalid();
+  const against = [];
+  let explicit = false;
+  for (const active of activePatterns) {
+    if (!isPlain5(active) || active.status !== "ACTIVE") continue;
+    if (active.patternId === pattern.patternId && active.revision === pattern.revision) continue;
+    const candidate = active;
+    if (explicitConflict(pattern, candidate)) {
+      explicit = true;
+      against.push(Object.freeze({ patternId: candidate.patternId, revision: candidate.revision }));
+    } else if (isPlain5(candidate.scope) && isPlain5(candidate.condition) && sameTopic(pattern, candidate)) {
+      against.push(Object.freeze({ patternId: candidate.patternId, revision: candidate.revision }));
+    }
+  }
+  if (!against.length) return Object.freeze({ pattern, conflict: false, event: null });
+  const event2 = freeze3({
+    code: KNOWLEDGE_CONFLICT_SUSPECTED,
+    patternId: pattern.patternId,
+    revision: pattern.revision,
+    reason: explicit ? "EXPLICIT" : "SAME_TOPIC",
+    against: Object.freeze(against)
+  });
+  return Object.freeze({
+    pattern: Object.freeze({ ...pattern, status: "CANDIDATE" }),
+    conflict: true,
+    event: event2
+  });
+}
+function clonePlain(value) {
+  if (value === null || typeof value !== "object") {
+    if (typeof value === "function" || typeof value === "symbol" || typeof value === "bigint") schemaInvalid();
+    return value;
+  }
+  if (Array.isArray(value)) return Object.freeze(value.map(clonePlain));
+  if (!isPlain5(value)) schemaInvalid();
+  const out = {};
+  for (const [key, item] of Object.entries(value)) out[key] = clonePlain(item);
+  return Object.freeze(out);
+}
+function toLegacyView(record) {
+  if (!isPlain5(record)) schemaInvalid();
+  return freeze3({
+    legacy: true,
+    readOnly: true,
+    status: "LEGACY",
+    schemaVersion: null,
+    activatable: false,
+    eligibleForValidation: false,
+    record: clonePlain(record)
+  });
+}
+function experiencePatternV1Enabled(env = process.env) {
+  const value = env.EXPERIENCE_PATTERN_V1;
+  return value === "1" || value === "true";
+}
+
+// src/pg/store/experience-pattern.ts
+var PATTERN_REVISION_CONFLICT = "PATTERN_REVISION_CONFLICT";
+var EXPERIENCE_PATTERN_VERSION = "experience-pattern/v1";
+function patternInvalid() {
+  throw new Error(PATTERN_SCHEMA_INVALID);
+}
+function asString2(value) {
+  return typeof value === "string" ? value : String(value);
+}
+function asNumber2(value) {
+  const parsed = typeof value === "number" ? value : Number(value);
+  if (!Number.isSafeInteger(parsed)) patternInvalid();
+  return parsed;
+}
+function jsonValue(value) {
+  if (typeof value !== "string") return value;
+  try {
+    return JSON.parse(value);
+  } catch {
+    return patternInvalid();
+  }
+}
+function rowToPattern(row) {
+  const scope = {
+    orgId: asString2(row.scope_org_id),
+    regionId: asString2(row.scope_region_id),
+    projectId: asString2(row.scope_project_id),
+    shared: row.scope_shared === true,
+    sceneId: asString2(row.scope_scene_id),
+    roleScope: jsonValue(row.role_scope)
+  };
+  const correctionMapping = jsonValue(row.correction_mapping);
+  return {
+    schemaVersion: asString2(row.schema_version),
+    patternId: asString2(row.pattern_id),
+    revision: asNumber2(row.revision),
+    sourceCaseIds: jsonValue(row.source_case_ids),
+    scope,
+    riskLevel: asString2(row.risk_level),
+    condition: jsonValue(row.condition),
+    why: asString2(row.why),
+    how: asString2(row.how),
+    counterexamples: jsonValue(row.counterexamples),
+    invalidWhen: jsonValue(row.invalid_when),
+    validFrom: asString2(row.valid_from),
+    expiresAt: asString2(row.expires_at),
+    evidenceRefs: jsonValue(row.evidence_refs),
+    conflictsWith: jsonValue(row.conflicts_with),
+    correctionMapping,
+    validationStrategy: asString2(row.validation_strategy),
+    limitations: jsonValue(row.limitations),
+    syntheticCases: jsonValue(row.synthetic_cases),
+    status: asString2(row.status)
+  };
+}
+var PATTERN_COLUMNS = `schema_version, pattern_id, revision, source_case_ids, scope_org_id, scope_region_id,
+  scope_project_id, scope_shared, scope_scene_id, role_scope, risk_level, condition, why, how,
+  counterexamples, invalid_when, valid_from, expires_at, evidence_refs, conflicts_with,
+  correction_mapping, validation_strategy, limitations, synthetic_cases, status, legacy`;
+function patternParams(pattern, legacy) {
+  return [
+    pattern.schemaVersion,
+    pattern.patternId,
+    pattern.revision,
+    JSON.stringify(pattern.sourceCaseIds),
+    pattern.scope.orgId,
+    pattern.scope.regionId,
+    pattern.scope.projectId,
+    pattern.scope.shared,
+    pattern.scope.sceneId,
+    JSON.stringify(pattern.scope.roleScope),
+    pattern.riskLevel,
+    JSON.stringify(pattern.condition),
+    pattern.why,
+    pattern.how,
+    JSON.stringify(pattern.counterexamples),
+    JSON.stringify(pattern.invalidWhen),
+    pattern.validFrom,
+    pattern.expiresAt,
+    JSON.stringify(pattern.evidenceRefs),
+    JSON.stringify(pattern.conflictsWith),
+    JSON.stringify(pattern.correctionMapping),
+    pattern.validationStrategy,
+    JSON.stringify(pattern.limitations),
+    JSON.stringify(pattern.syntheticCases),
+    pattern.status,
+    legacy
+  ];
+}
+function canonicalJson(value) {
+  if (value === null || typeof value !== "object") return JSON.stringify(value) ?? "null";
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
+  const keys2 = Object.keys(value).sort();
+  return `{${keys2.map((key) => `${JSON.stringify(key)}:${canonicalJson(value[key])}`).join(",")}}`;
+}
+function insertPattern(conn, input) {
+  return conn.transaction(() => {
+    const pattern = parseExperiencePatternV1(input);
+    const existing = conn.query(
+      "SELECT * FROM knowledge_experience_patterns WHERE pattern_id = ? AND revision = ? FOR UPDATE",
+      [pattern.patternId, pattern.revision]
+    )[0];
+    if (existing !== void 0 && existing !== null) {
+      const held = rowToPattern(existing);
+      if (canonicalJson(held) !== canonicalJson(pattern)) throw new Error(PATTERN_REVISION_CONFLICT);
+      return { record: held, duplicate: true };
+    }
+    conn.execute(
+      `INSERT INTO knowledge_experience_patterns(${PATTERN_COLUMNS}) VALUES(${PATTERN_COLUMNS.split(",").map(() => "?").join(",")})`,
+      patternParams(pattern, false)
+    );
+    return { record: pattern, duplicate: false };
+  });
+}
+function listPatterns(conn, filter = {}) {
+  const clauses = [];
+  const params = [];
+  const columns = {
+    patternId: "pattern_id",
+    sceneId: "scope_scene_id",
+    projectId: "scope_project_id",
+    orgId: "scope_org_id",
+    regionId: "scope_region_id",
+    status: "status"
+  };
+  for (const [key, column] of Object.entries(columns)) {
+    const value = filter[key];
+    if (value === void 0) continue;
+    clauses.push(`${column} = ?`);
+    params.push(value);
+  }
+  const clause = clauses.length ? ` WHERE ${clauses.join(" AND ")}` : "";
+  return conn.query(
+    `SELECT ${PATTERN_COLUMNS} FROM knowledge_experience_patterns${clause} ORDER BY pattern_id, revision`,
+    params
+  ).map((row) => row.schema_version === EXPERIENCE_PATTERN_VERSION ? rowToPattern(row) : toLegacyView({ ...row, source_case_ids: jsonValue(row.source_case_ids) }));
+}
+function conflictCheck(conn, input) {
+  const pattern = parseExperiencePatternV1(input);
+  const active = conn.query(
+    `SELECT ${PATTERN_COLUMNS} FROM knowledge_experience_patterns WHERE status = 'ACTIVE' ORDER BY pattern_id, revision`
+  ).map(rowToPattern);
+  return applyConflictCheck(pattern, active);
+}
+
 // src/pg/store/backup.ts
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync as existsSync2, readdirSync, statSync as statSync2 } from "node:fs";
-import { join as join2 } from "node:path";
+import { existsSync as existsSync3, readdirSync, statSync as statSync2 } from "node:fs";
+import { join as join3 } from "node:path";
 var pgBinEnv = "EC_CLINICAL_PG_BIN";
 var cachedBinDir;
 function pgBinDir() {
   if (cachedBinDir !== void 0) return cachedBinDir;
   const configured = process.env[pgBinEnv] ?? process.env.PG_BIN;
   const exe = process.platform === "win32" ? "pg_dump.exe" : "pg_dump";
-  if (configured && existsSync2(join2(configured, exe))) {
+  if (configured && existsSync3(join3(configured, exe))) {
     cachedBinDir = configured;
     return configured;
   }
@@ -3552,10 +5700,10 @@ function pgBinDir() {
   }
   if (process.platform === "win32") {
     const root = "C:/Program Files/PostgreSQL";
-    const versions = existsSync2(root) ? readdirSync(root, { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => entry.name).sort((left, right) => right.localeCompare(left, void 0, { numeric: true })) : [];
+    const versions = existsSync3(root) ? readdirSync(root, { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => entry.name).sort((left, right) => right.localeCompare(left, void 0, { numeric: true })) : [];
     for (const version of versions) {
-      const candidate = join2(root, version, "bin");
-      if (existsSync2(join2(candidate, exe))) {
+      const candidate = join3(root, version, "bin");
+      if (existsSync3(join3(candidate, exe))) {
         cachedBinDir = candidate;
         return candidate;
       }
@@ -3566,7 +5714,7 @@ function pgBinDir() {
 var pgTool = (name) => {
   const dir = pgBinDir();
   const exe = process.platform === "win32" ? `${name}.exe` : name;
-  return dir === "" ? exe : join2(dir, exe);
+  return dir === "" ? exe : join3(dir, exe);
 };
 function isDirectoryTarget(targetPath) {
   try {
@@ -3721,27 +5869,30 @@ function assertAliasesFree(conn, term) {
 }
 function registerTaxonomyTerm(conn, term, actor) {
   validateTermInput(term, actor);
-  assertTermAbsent(conn, term);
-  assertAliasesFree(conn, term);
-  conn.execute(
-    `INSERT INTO taxonomy_terms(
-      taxonomy_version, namespace, term_id, dimension, parent_term_id, primary_language, names, aliases, status, replaced_by, owner, issued_by
-    ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`,
-    [
-      term.taxonomyVersion,
-      term.namespace,
-      term.termId,
-      term.dimension,
-      term.parentTermId === void 0 ? null : term.parentTermId,
-      term.primaryLanguage,
-      JSON.stringify(term.names),
-      JSON.stringify([...term.aliases]),
-      "active",
-      null,
-      term.owner,
-      actor
-    ]
-  );
+  conn.transaction(() => {
+    conn.query("SELECT pg_advisory_xact_lock(hashtext(?), hashtext(?))", [term.taxonomyVersion, term.namespace]);
+    assertTermAbsent(conn, term);
+    assertAliasesFree(conn, term);
+    conn.execute(
+      `INSERT INTO taxonomy_terms(
+        taxonomy_version, namespace, term_id, dimension, parent_term_id, primary_language, names, aliases, status, replaced_by, owner, issued_by
+      ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`,
+      [
+        term.taxonomyVersion,
+        term.namespace,
+        term.termId,
+        term.dimension,
+        term.parentTermId === void 0 ? null : term.parentTermId,
+        term.primaryLanguage,
+        JSON.stringify(term.names),
+        JSON.stringify([...term.aliases]),
+        "active",
+        null,
+        term.owner,
+        actor
+      ]
+    );
+  });
 }
 function listTaxonomyTerms(conn, query) {
   assertClosedKeys3(query, LIST_FIELDS, "TAXONOMY_LIST_FIELD_UNKNOWN");
@@ -3790,7 +5941,7 @@ function resolveTaxonomyTerm(conn, query) {
 }
 
 // src/pg/store/profile-correction.ts
-import { randomUUID as randomUUID3 } from "node:crypto";
+import { randomUUID as randomUUID5 } from "node:crypto";
 function profileError3(code, message) {
   return Object.assign(new Error(message), { code });
 }
@@ -3822,9 +5973,9 @@ function insertLearningCase(conn, input, eventId, inputDigest, now) {
     inputDigest
   };
   conn.execute(
-    "INSERT INTO learning_cases(case_id,org_id,region,plugin_id,project_id,event_id,source_event,hypothesis_key,category,status,proposal,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+    "INSERT INTO learning_cases(case_id,org_id,region,plugin_id,project_id,event_id,source_event,hypothesis_key,category,status,proposal,created_at,updated_at,role_id,scenario,role_version) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,NULL,NULL,NULL)",
     [
-      randomUUID3(),
+      randomUUID5(),
       "",
       "",
       CORRECTION_PLUGIN_ID,
@@ -3943,14 +6094,16 @@ var RETRIEVAL_CALL_INVALID = "RETRIEVAL_CALL_INVALID";
 function isBlank3(value) {
   return value.trim() === "";
 }
-function retrievalCallRecord(conn, call) {
+function retrievalCallRecord(conn, call, tenant) {
   if (!call || isBlank3(call.callId) || isBlank3(call.runId) || isBlank3(call.roleId)) {
     throw new Error(RETRIEVAL_CALL_INVALID);
   }
   const changes = conn.execute(
-    "INSERT INTO knowledge_retrieval_calls(call_id,run_id,role_id,bind_id,snapshot_digest,query,filters,dictionary_version,retrieval_version,result_digest,hits,loaded,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(call_id) DO NOTHING",
+    "INSERT INTO knowledge_retrieval_calls(call_id,org_id,region,run_id,role_id,bind_id,snapshot_digest,query,filters,dictionary_version,retrieval_version,result_digest,hits,loaded,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(call_id) DO NOTHING",
     [
       call.callId,
+      tenant?.orgId ?? "",
+      tenant?.region ?? "",
       call.runId,
       call.roleId,
       call.bindId ?? "",
@@ -3967,9 +6120,10 @@ function retrievalCallRecord(conn, call) {
   );
   return changes === 1;
 }
-function retrievalCallsFor(conn, runId) {
+function retrievalCallsFor(conn, runId, tenant) {
   if (isBlank3(runId)) throw new Error(RETRIEVAL_CALL_INVALID);
-  return conn.query("SELECT * FROM knowledge_retrieval_calls WHERE run_id=? ORDER BY created_at,call_id", [runId]).map((row) => ({
+  const sql = tenant === void 0 ? "SELECT * FROM knowledge_retrieval_calls WHERE run_id=? ORDER BY created_at,call_id" : "SELECT * FROM knowledge_retrieval_calls WHERE run_id=? AND org_id=? AND region=? ORDER BY created_at,call_id";
+  return conn.query(sql, tenant === void 0 ? [runId] : [runId, tenant.orgId ?? "", tenant.region ?? ""]).map((row) => ({
     callId: String(row.call_id),
     runId: String(row.run_id),
     roleId: String(row.role_id),
@@ -4039,10 +6193,11 @@ function triageDecisionGet(conn, caseId) {
 }
 
 // src/pg/store/change-impact.ts
-import { randomUUID as randomUUID4 } from "node:crypto";
+import { randomUUID as randomUUID6 } from "node:crypto";
 function recordChangeImpact(conn, input) {
   const record = get(conn, input.knowledgeId, input.revision);
   if (!record) return false;
+  const namespace = { orgId: record.orgId ?? "", region: record.region ?? "" };
   const affectedReleaseIds = record.pluginId === void 0 ? [] : conn.query(
     "SELECT release_id, entries FROM knowledge_releases WHERE org_id=? AND region=? AND plugin_id=? AND state='CURRENT' ORDER BY created_at DESC,release_id LIMIT 50",
     [record.orgId ?? "", record.region ?? "", record.pluginId]
@@ -4050,69 +6205,71 @@ function recordChangeImpact(conn, input) {
     const entries = JSON.parse(String(row.entries));
     return entries.some((entry) => entry.knowledgeId === input.knowledgeId && entry.revision === (input.affectedRevision ?? input.revision));
   }).map((row) => String(row.release_id));
-  const written = impactIndexInsert(conn, {
-    orgId: record.orgId ?? "default",
-    region: record.region ?? "default",
-    impactId: randomUUID4(),
-    knowledgeId: input.knowledgeId,
-    revision: input.revision,
-    changeKind: input.changeKind,
-    scope: {
-      audiences: [],
-      regions: record.region !== void 0 ? [record.region] : [],
-      projects: record.projectId !== void 0 && record.projectId !== "" ? [record.projectId] : []
-    },
-    affectedReleaseIds,
-    status: "PENDING_VALIDATION",
-    createdAt: (/* @__PURE__ */ new Date()).toISOString()
-  });
-  if (record.pluginId !== void 0) {
-    const request = {
-      requestId: randomUUID4(),
-      orgId: record.orgId ?? "",
-      region: record.region ?? "",
-      pluginId: record.pluginId,
+  return conn.transaction(() => {
+    const written = impactIndexInsert(conn, {
+      orgId: record.orgId ?? "default",
+      region: record.region ?? "default",
+      impactId: randomUUID6(),
       knowledgeId: input.knowledgeId,
       revision: input.revision,
-      reasonCode: "OUTDATED",
-      note: input.changeKind,
-      requestedBy: input.actor,
-      state: "OPEN",
+      changeKind: input.changeKind,
+      scope: {
+        audiences: [],
+        regions: record.region !== void 0 ? [record.region] : [],
+        projects: record.projectId !== void 0 && record.projectId !== "" ? [record.projectId] : []
+      },
+      affectedReleaseIds,
+      status: "PENDING_VALIDATION",
       createdAt: (/* @__PURE__ */ new Date()).toISOString()
-    };
-    const existing = conn.query(
-      "SELECT request_id FROM knowledge_revalidation_requests WHERE knowledge_id=? AND revision=? AND state='OPEN'",
-      [input.knowledgeId, input.revision]
-    )[0];
-    if (existing === void 0) {
-      conn.execute(
-        "INSERT INTO knowledge_revalidation_requests(request_id,org_id,region,plugin_id,knowledge_id,revision,reason_code,note,requested_by,state,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
-        [
-          request.requestId,
-          request.orgId,
-          request.region,
-          request.pluginId,
-          request.knowledgeId,
-          request.revision,
-          request.reasonCode,
-          request.note ?? null,
-          request.requestedBy,
-          request.state,
-          request.createdAt
-        ]
-      );
-      event(conn, conn.anchorState, input.knowledgeId, input.revision, "REVALIDATION_REQUESTED", {
-        requestId: request.requestId,
+    });
+    if (record.pluginId !== void 0) {
+      const request = {
+        requestId: randomUUID6(),
+        orgId: record.orgId ?? "",
+        region: record.region ?? "",
+        pluginId: record.pluginId,
+        knowledgeId: input.knowledgeId,
+        revision: input.revision,
         reasonCode: "OUTDATED",
-        requestedBy: input.actor
-      });
+        note: input.changeKind,
+        requestedBy: input.actor,
+        state: "OPEN",
+        createdAt: (/* @__PURE__ */ new Date()).toISOString()
+      };
+      const existing = conn.query(
+        "SELECT request_id FROM knowledge_revalidation_requests WHERE knowledge_id=? AND revision=? AND org_id=? AND region=? AND state='OPEN'",
+        [input.knowledgeId, input.revision, namespace.orgId, namespace.region]
+      )[0];
+      if (existing === void 0) {
+        conn.execute(
+          "INSERT INTO knowledge_revalidation_requests(request_id,org_id,region,plugin_id,knowledge_id,revision,reason_code,note,requested_by,state,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+          [
+            request.requestId,
+            request.orgId,
+            request.region,
+            request.pluginId,
+            request.knowledgeId,
+            request.revision,
+            request.reasonCode,
+            request.note ?? null,
+            request.requestedBy,
+            request.state,
+            request.createdAt
+          ]
+        );
+        event(conn, conn.anchorState, input.knowledgeId, input.revision, "REVALIDATION_REQUESTED", {
+          requestId: request.requestId,
+          reasonCode: "OUTDATED",
+          requestedBy: input.actor
+        }, namespace);
+      }
     }
-  }
-  return !written.duplicate;
+    return !written.duplicate;
+  });
 }
 
 // src/pg/store/business-owners.ts
-import { createHash as createHash4 } from "node:crypto";
+import { createHash as createHash7 } from "node:crypto";
 
 // src/claims/claim-digest.ts
 var ClaimDigestError = class extends Error {
@@ -4160,7 +6317,7 @@ function coverageDigest(input) {
 
 // src/pg/store/business-owners.ts
 function bindingIdOf(input, purpose, orgId, region) {
-  return createHash4("sha256").update(canonical({ projectId: input.projectId, owner: input.owner, purpose, orgId, region })).digest("hex");
+  return createHash7("sha256").update(canonical({ projectId: input.projectId, owner: input.owner, purpose, orgId, region })).digest("hex");
 }
 function bindingError(code) {
   return Object.assign(new Error(code), { code });
@@ -4259,8 +6416,8 @@ function createBusinessOwnerBindingStore(conn) {
 function listStatesLean(conn, states, tenant) {
   const stateList = [...new Set(states)];
   if (stateList.length === 0) return [];
-  const orgClause = tenant?.orgId !== void 0 ? "AND (r.org_id=? OR r.org_id IS NULL OR r.org_id='')" : "";
-  const regionClause = tenant?.region !== void 0 ? "AND (r.region=? OR r.region IS NULL OR r.region='')" : "";
+  const orgClause = tenant?.orgId !== void 0 ? "AND COALESCE(r.org_id,'')=?" : "";
+  const regionClause = tenant?.region !== void 0 ? "AND COALESCE(r.region,'')=?" : "";
   const args = [...stateList];
   if (tenant?.orgId !== void 0) args.push(tenant.orgId);
   if (tenant?.region !== void 0) args.push(tenant.region);
@@ -4451,7 +6608,7 @@ function personalDraftDelete(conn, tenant, draftId, owner) {
 function profileConfirmError(code, message) {
   return Object.assign(new Error(message), { code });
 }
-function rowToRecord2(projectId, revision, row) {
+function rowToRecord3(projectId, revision, row) {
   let document;
   try {
     document = JSON.parse(String(row.document));
@@ -4475,7 +6632,7 @@ function readRevision(conn, projectId, revision) {
     "SELECT document,input_digest,protocol_version,als_version,status,actor,created_at FROM project_profiles WHERE project_id=? AND revision=?",
     [projectId, revision]
   )[0];
-  return row ? rowToRecord2(projectId, revision, row) : void 0;
+  return row ? rowToRecord3(projectId, revision, row) : void 0;
 }
 function confirmProjectProfile(conn, input) {
   identifier(input.projectId);
@@ -4484,21 +6641,29 @@ function confirmProjectProfile(conn, input) {
     throw profileConfirmError("PROFILE_REVISION_INVALID", "revision \u5FC5\u987B\u4E3A\u6B63\u6574\u6570");
   if (typeof input.reason !== "string" || !input.reason.trim() || input.reason.length > 512)
     throw profileConfirmError("PROFILE_INVALID", "\u786E\u8BA4\u539F\u56E0\u5FC5\u987B\u4E3A\u975E\u7A7A\u4E14\u4E0D\u8D85\u8FC7 512 \u5B57\u7B26\u7684\u5B57\u7B26\u4E32");
-  const existing = readRevision(conn, input.projectId, input.revision);
-  if (!existing) throw profileConfirmError("PROFILE_REVISION_NOT_FOUND", `\u6863\u6848\u4FEE\u8BA2\u4E0D\u5B58\u5728: ${input.projectId}@${input.revision}`);
-  const maxRevision2 = Number(conn.query("SELECT COALESCE(MAX(revision),0) AS max_revision FROM project_profiles WHERE project_id=?", [input.projectId])[0]?.max_revision ?? 0);
-  if (input.revision !== maxRevision2)
-    throw profileConfirmError("PROFILE_REVISION_NOT_LATEST", `\u53EA\u6709\u6700\u65B0\u4FEE\u8BA2\u53EF\u786E\u8BA4: ${input.projectId}@${input.revision}`);
-  if (existing.actor === input.actor) throw profileConfirmError("PROFILE_CONFIRM_SELF_APPROVAL", "\u672C\u4EBA\u4E0D\u80FD\u786E\u8BA4\u81EA\u5DF1\u4EA7\u51FA\u7684\u6863\u6848\u4FEE\u8BA2");
-  if (existing.status === "confirmed") return existing;
+  let confirmedInTx;
   conn.transaction(() => {
-    conn.execute("UPDATE project_profiles SET status='confirmed' WHERE project_id=? AND revision=?", [input.projectId, input.revision]);
+    const existing = readRevision(conn, input.projectId, input.revision);
+    if (!existing) throw profileConfirmError("PROFILE_REVISION_NOT_FOUND", `\u6863\u6848\u4FEE\u8BA2\u4E0D\u5B58\u5728: ${input.projectId}@${input.revision}`);
+    const maxRevision2 = Number(conn.query("SELECT COALESCE(MAX(revision),0) AS max_revision FROM project_profiles WHERE project_id=?", [input.projectId])[0]?.max_revision ?? 0);
+    if (input.revision !== maxRevision2)
+      throw profileConfirmError("PROFILE_REVISION_NOT_LATEST", `\u53EA\u6709\u6700\u65B0\u4FEE\u8BA2\u53EF\u786E\u8BA4: ${input.projectId}@${input.revision}`);
+    if (existing.actor === input.actor) throw profileConfirmError("PROFILE_CONFIRM_SELF_APPROVAL", "\u672C\u4EBA\u4E0D\u80FD\u786E\u8BA4\u81EA\u5DF1\u4EA7\u51FA\u7684\u6863\u6848\u4FEE\u8BA2");
+    if (existing.status === "confirmed") {
+      confirmedInTx = existing;
+      return;
+    }
+    const updated = conn.execute(
+      "UPDATE project_profiles SET status='confirmed' WHERE project_id=? AND revision=? AND status='draft'",
+      [input.projectId, input.revision]
+    );
+    if (updated !== 1) throw profileConfirmError("PROFILE_CONFIRM_CONFLICT", `\u6863\u6848\u4FEE\u8BA2\u72B6\u6001\u5DF2\u53D8\u5316\uFF0C\u786E\u8BA4\u88AB\u62D2\u7EDD: ${input.projectId}@${input.revision}`);
     conn.execute(
       "INSERT INTO profile_audit(project_id,revision,action,field,actor,reason,created_at) VALUES(?,?,?,?,?,?,?)",
       [input.projectId, input.revision, "confirm", "", input.actor, input.reason, (/* @__PURE__ */ new Date()).toISOString()]
     );
   });
-  const confirmed = readRevision(conn, input.projectId, input.revision);
+  const confirmed = confirmedInTx ?? readRevision(conn, input.projectId, input.revision);
   if (!confirmed) throw profileConfirmError("PROFILE_REVISION_NOT_FOUND", `\u6863\u6848\u4FEE\u8BA2\u4E0D\u5B58\u5728: ${input.projectId}@${input.revision}`);
   return confirmed;
 }
@@ -4592,7 +6757,8 @@ var PgWorkerBridge = class {
     this.worker = new Worker(WORKER_SOURCE, {
       eval: true,
       workerData: { port: channel.port2, shared, pgPath, baseFile: import.meta.url },
-      transferList: [channel.port2]
+      transferList: [channel.port2],
+      execArgv: []
     });
     this.worker.unref();
     this.worker.on("error", () => this.markDead());
@@ -4663,7 +6829,7 @@ var PgKnowledgeStore = class {
   closed = false;
   transactionDepth = 0;
   /** 写者租约：本实例的 owner 标识（writer_lease.owner）与是否持有租约（接管/已释放时不持有）。 */
-  leaseOwner = randomUUID5();
+  leaseOwner = randomUUID7();
   leaseHeld = false;
   /** 库外锚点面的进程内状态（sink / 装配期问题码 / 库标识缓存），由 anchors 域读写。 */
   anchorState = {};
@@ -4682,8 +6848,27 @@ var PgKnowledgeStore = class {
       anchorState: this.anchorState
     };
     try {
+      const production = process.env.NODE_ENV === "production";
+      const ensureOpeningSchema = () => {
+        const structure = this.query(
+          "SELECT to_regclass('knowledge_revisions') IS NOT NULL AS revisions, to_regclass('knowledge_audit_meta') IS NOT NULL AS audit_meta"
+        )[0];
+        if (structure?.revisions === true || structure?.audit_meta === true) {
+          assertExistingCoreStructure(this.db);
+        }
+        if (production) {
+          const privilege = this.query(`SELECT has_schema_privilege(current_schema(), 'CREATE') AS schema_create,
+            coalesce((SELECT bool_and(pg_has_role(current_user, c.relowner, 'MEMBER'))
+                      FROM pg_class c
+                      WHERE c.oid IN (to_regclass('knowledge_revisions'), to_regclass('knowledge_audit_meta'))), true) AS owns_core`)[0];
+          if (privilege?.schema_create !== true || privilege?.owns_core !== true) return;
+        }
+        applySchemaIfMissing(this.db);
+      };
+      if (!production) ensureOpeningSchema();
       const instanceOrgId = resolveInstanceOrg(this.conn, process.env.EC_KNOWLEDGE_INSTANCE_ORG_ID);
       Object.defineProperty(this.conn, "instanceOrgId", { value: instanceOrgId });
+      if (production) ensureOpeningSchema();
       this.execute("INSERT INTO knowledge_audit_meta(key,value) VALUES('audit_legacy_watermark','0') ON CONFLICT(key) DO NOTHING");
       this.execute("INSERT INTO knowledge_audit_meta(key,value) VALUES('audit_max_sequence','0') ON CONFLICT(key) DO NOTHING");
       this.execute(
@@ -4898,6 +7083,96 @@ var PgKnowledgeStore = class {
   validationTaskRetry(taskId, executorId, epoch, nextAttemptAt, reason, dead, updatedAt) {
     return validationTaskRetry(this.conn, taskId, executorId, epoch, nextAttemptAt, reason, dead, updatedAt);
   }
+  // ===== EL-09/EL-10（REV-DSH r2-H）：学习证据、收件箱与经验模式。开关 DECISION_EVIDENCE_V1 /
+  // EXPERIENCE_PATTERN_V1 默认关；关闭时写路径抛 <开关>_DISABLED，读路径保留（历史数据只读可查）。=====
+  assertLearningEvidenceGate(envName, enabled) {
+    if (!enabled) throw new Error(`${envName}_DISABLED`);
+  }
+  /** CR02：受信知识解析器——本库真实修订查询（coreCrud.get 最新修订），命名空间贯穿服务端权威 org+region：
+   *  org 只取连接实例组织（conn.instanceOrgId，未绑定/旧行归 '' 命名空间）；region 只取服务端受信
+   *  options.trustedRegion（请求体/客户端自报 region 由封闭校验拒绝）。同 org 多区域同 ID 各自独立，
+   *  绝不跨区取最高版；无受信 region 的旧调用仅在同组织内该条目区域唯一（唯一可证明）时兼容，
+   *  多区域并存=歧义，返回 undefined 由 verifyKnowledge 以 DECISION_EVIDENCE_INVALID 拒绝。
+   *  scope 只认 shared/plugin/project（与 DECISION_KNOWLEDGE_SCOPES 同表）；查无绝不默认通过。 */
+  knowledgeResolver(options) {
+    return (entryId) => {
+      const orgId = this.conn.instanceOrgId ?? "";
+      const trustedRegion = options?.trustedRegion;
+      if (trustedRegion !== void 0) {
+        const record2 = get(this.conn, entryId, void 0, { orgId, region: trustedRegion });
+        return record2 ? { revision: record2.revision, contentDigest: record2.contentDigest, scope: record2.scope } : void 0;
+      }
+      const regions = this.conn.query(
+        "SELECT DISTINCT COALESCE(region,'') AS region FROM knowledge_revisions WHERE id=? AND COALESCE(org_id,'')=?",
+        [entryId, orgId]
+      );
+      if (regions.length !== 1) return void 0;
+      const onlyRegion = regions[0];
+      if (onlyRegion === void 0 || onlyRegion === null) return void 0;
+      const record = get(this.conn, entryId, void 0, { orgId, region: String(onlyRegion.region) });
+      return record ? { revision: record.revision, contentDigest: record.contentDigest, scope: record.scope } : void 0;
+    };
+  }
+  /** EL-09 提交决策证据：幂等键唯一，同键同内容返回原记录与原编号，同键异内容 IDEMPOTENCY_KEY_REUSED；
+   *  知识条目修订/摘要/范围按本库真实修订精确核验（CR02，服务端权威 org+region）。 */
+  decisionEvidenceSubmit(input, options) {
+    this.assertLearningEvidenceGate("DECISION_EVIDENCE_V1", decisionEvidenceV1Enabled());
+    return submitEvidence(this.conn, input, options, this.knowledgeResolver(options));
+  }
+  /** EL-09 撤回：追加 RETRACTED 新行并引用被撤行（retracts_evidence_id），原行不改不删；效果视图随之重算；
+   *  CR04：撤回按原已验证存档的精确 revision+digest+scope 核实（不取最新修订），知识升级后旧版证据仍可撤回，
+   *  撤回不恢复使用资格；入参未知键一律拒绝（CR03）。 */
+  decisionEvidenceRetract(evidenceId, input, options) {
+    this.assertLearningEvidenceGate("DECISION_EVIDENCE_V1", decisionEvidenceV1Enabled());
+    return retractEvidence(this.conn, evidenceId, input, options);
+  }
+  /** EL-09 下一轮验证回执：同键同内容幂等返回，异内容 IDEMPOTENCY_KEY_REUSED；效果只在决策+回执齐备时可查。 */
+  decisionEvidenceReceipt(receipt) {
+    this.assertLearningEvidenceGate("DECISION_EVIDENCE_V1", decisionEvidenceV1Enabled());
+    return recordNextRoundReceipt(this.conn, receipt);
+  }
+  decisionEvidenceGet(evidenceId) {
+    return getEvidence(this.conn, evidenceId);
+  }
+  decisionEvidenceQuery(filter = {}) {
+    return queryEvidence(this.conn, filter);
+  }
+  /** EL-09 效果视图：RETRIEVED/USED 独立留存不推导效果；无回执/撤回一律 NOT_PROVEN。 */
+  decisionEvidenceEffectView(filter = {}) {
+    return effectView(this.conn, filter);
+  }
+  /** EL-09 收件箱（§4.7 outbox）：同一事务收账+应用，重投只确认不重放；同键异载荷拒（INBOX_PAYLOAD_CONFLICT）。 */
+  feedbackInboxApply(delivery, apply) {
+    this.assertLearningEvidenceGate("DECISION_EVIDENCE_V1", decisionEvidenceV1Enabled());
+    return applyFeedbackInboxDelivery(this.conn, delivery, apply);
+  }
+  /** EL-11/L3 纠错事实耐久落账（反馈收件箱 apply 回调内调用，与收账同一事务）：
+   *  同消息/幂等键同内容重放返回原记录 duplicate:true，异内容 CORRECTION_FACT_CONFLICT 不覆盖；
+   *  effect 恒 NOT_PROVEN（纠错只证明操作发生，不意味着已采用、不产生决策回执）。 */
+  recordCorrectionFact(input) {
+    this.assertLearningEvidenceGate("DECISION_EVIDENCE_V1", decisionEvidenceV1Enabled());
+    return recordCorrectionFact(this.conn, input);
+  }
+  /** EL-11/L5 纠错事实只读核实（重投确认用）：仅 SELECT 比对精确作用域/内容指纹，
+   *  缺行或内容不符 verified:false；绝不写入、不自动修补审计。 */
+  verifyCorrectionFact(input) {
+    this.assertLearningEvidenceGate("DECISION_EVIDENCE_V1", decisionEvidenceV1Enabled());
+    return verifyCorrectionFact(this.conn, input);
+  }
+  /** EL-10 插入经验模式：封闭校验（未知键/未知版本拒绝），同 (patternId,revision) 同内容幂等、异内容冲突拒绝。 */
+  experiencePatternInsert(input) {
+    this.assertLearningEvidenceGate("EXPERIENCE_PATTERN_V1", experiencePatternV1Enabled());
+    return insertPattern(this.conn, input);
+  }
+  /** EL-10 冲突检查：与库内 ACTIVE 比对，命中保留 CANDIDATE 并返回 KNOWLEDGE_CONFLICT_SUSPECTED 事件，不覆盖不合并。 */
+  experiencePatternConflictCheck(input) {
+    this.assertLearningEvidenceGate("EXPERIENCE_PATTERN_V1", experiencePatternV1Enabled());
+    return conflictCheck(this.conn, input);
+  }
+  /** EL-10 经验模式查询（只读；异版本行经 toLegacyView 只读展示，不补默认共享字段、不升级状态）。 */
+  experiencePatternList(filter = {}) {
+    return listPatterns(this.conn, filter);
+  }
   /** 转发到 validation.validationTasks；合同说明见该文件同名函数。 */
   validationTasks(limit = 100) {
     return validationTasks(this.conn, limit);
@@ -4935,8 +7210,8 @@ var PgKnowledgeStore = class {
     return releaseWithdraw(this.conn, releaseId, entries, reason, code);
   }
   /** 转发到 release.releaseWithdrawal；合同说明见该文件同名函数。 */
-  releaseWithdrawal(knowledgeId, revision) {
-    return releaseWithdrawal(this.conn, knowledgeId, revision);
+  releaseWithdrawal(knowledgeId, revision, tenant) {
+    return releaseWithdrawal(this.conn, knowledgeId, revision, tenant);
   }
   /** 转发到 release.releaseTombstones；合同说明见该文件同名函数（KNW-28）。 */
   releaseTombstones(releaseId) {
@@ -5027,12 +7302,12 @@ var PgKnowledgeStore = class {
     return recordReceipt(this.conn, value);
   }
   /** 转发到 citations.validationsFor；合同说明见该文件同名函数。 */
-  validationsFor(knowledgeId, revision) {
-    return validationsFor(this.conn, knowledgeId, revision);
+  validationsFor(knowledgeId, revision, namespace) {
+    return validationsFor(this.conn, knowledgeId, revision, namespace);
   }
   /** 转发到 citations.receiptsFor；合同说明见该文件同名函数。 */
-  receiptsFor(knowledgeId, revision) {
-    return receiptsFor(this.conn, knowledgeId, revision);
+  receiptsFor(knowledgeId, revision, namespace) {
+    return receiptsFor(this.conn, knowledgeId, revision, namespace);
   }
   /** 转发到 citations.validationRequest；合同说明见该文件同名函数。 */
   validationRequest(requestId) {
@@ -5054,13 +7329,41 @@ var PgKnowledgeStore = class {
   searchChunksLike(terms, offset, limit, docPrefixes) {
     return searchChunksLike(this.conn, terms, offset, limit, docPrefixes);
   }
+  /** 转发到 corpus.pgvectorAvailable；合同说明见该文件同名函数。 */
+  pgvectorAvailable() {
+    return pgvectorAvailable(this.conn);
+  }
+  /** 转发到 corpus.loadChunkEmbeddings（应用层余弦退路候选）；合同说明见该文件同名函数。 */
+  loadChunkEmbeddings(filters) {
+    return loadChunkEmbeddings(this.conn, filters);
+  }
+  /** 转发到 corpus.searchChunkEmbeddingsPgvector（pgvector 主路径）；合同说明见该文件同名函数。 */
+  searchChunkEmbeddingsPgvector(queryVector, filters) {
+    return searchChunkEmbeddingsPgvector(this.conn, queryVector, filters);
+  }
+  /** 转发到 corpus.upsertChunkEmbeddings（增量双写，D5 幂等 upsert）；合同说明见该文件同名函数。 */
+  upsertChunkEmbeddings(rows) {
+    return upsertChunkEmbeddings(this.conn, rows);
+  }
+  /** 转发到 corpus.docChunksForEmbedding（context_text 优先、body 回退）；合同说明见该文件同名函数。 */
+  docChunksForEmbedding(docPath) {
+    return docChunksForEmbedding(this.conn, docPath);
+  }
+  /** 转发到 corpus.upsertKnowledgeRecordEmbeddings（record 级双写，Phase 1b）；合同说明见该文件同名函数。 */
+  upsertRecordEmbeddings(rows) {
+    return upsertKnowledgeRecordEmbeddings(this.conn, rows);
+  }
+  /** 转发到 search.recordsForEmbeddingRefs（向量候选可见性过滤）；合同说明见该文件同名函数。 */
+  recordsForEmbeddingRefs(refs, options) {
+    return recordsForEmbeddingRefs(this.conn, refs, options);
+  }
   /** 转发到 events.recentEvents；合同说明见该文件同名函数。 */
   recentEvents(id, offset, limit, namespace) {
     return recentEvents(this.conn, id, offset, limit, namespace);
   }
   /** 转发到 events.feedbackCounts；合同说明见该文件同名函数。 */
-  feedbackCounts(knowledgeId, revision) {
-    return feedbackCounts(this.conn, knowledgeId, revision);
+  feedbackCounts(knowledgeId, revision, namespace) {
+    return feedbackCounts(this.conn, knowledgeId, revision, namespace);
   }
   /** 转发到 flags.flags；合同说明见该文件同名函数。 */
   flags(key) {
@@ -5097,6 +7400,10 @@ var PgKnowledgeStore = class {
   /** 转发到 learning.learningCasesList；合同说明见该文件同名函数。 */
   learningCasesList(tenant, pluginId, options = {}) {
     return learningCasesList(this.conn, tenant, pluginId, options);
+  }
+  /** 转发到 learning.learningCasesByRun；合同说明见该文件同名函数。 */
+  learningCasesByRun(tenant, pluginId, runId, options) {
+    return learningCasesByRun(this.conn, tenant, pluginId, runId, options);
   }
   /** 转发到 learning.learningProposalGet；合同说明见该文件同名函数。 */
   learningProposalGet(tenant, idempotencyKey) {
@@ -5244,12 +7551,12 @@ var PgKnowledgeStore = class {
     return learningBudgetGate(this.conn, { scopeId, totalCases, capPct });
   }
   /** 转发到 retrievalCalls.retrievalCallRecord；合同说明见该文件同名函数（KNW-23）。 */
-  retrievalCallRecord(call) {
-    return retrievalCallRecord(this.conn, call);
+  retrievalCallRecord(call, tenant) {
+    return retrievalCallRecord(this.conn, call, tenant);
   }
   /** 转发到 retrievalCalls.retrievalCallsFor；合同说明见该文件同名函数（KNW-23）。 */
-  retrievalCallsFor(runId) {
-    return retrievalCallsFor(this.conn, runId);
+  retrievalCallsFor(runId, tenant) {
+    return retrievalCallsFor(this.conn, runId, tenant);
   }
   /** 转发到 triage.triageDecisionUpsert；合同说明见该文件同名函数（KNW-30）。 */
   triageDecisionUpsert(record) {
@@ -5334,8 +7641,8 @@ var PgKnowledgeStore = class {
     return validationTaskByKey(this.conn, idempotencyKey);
   }
   /** 转发到 templates.templateByDigest / templateGetVersion；合同说明见各同名函数。 */
-  templateByDigest(tenant, pluginId, sha2562) {
-    return templateByDigest(this.conn, tenant, pluginId, sha2562);
+  templateByDigest(tenant, pluginId, sha2563) {
+    return templateByDigest(this.conn, tenant, pluginId, sha2563);
   }
   templateGetVersion(tenant, pluginId, version) {
     return templateGetVersion(this.conn, tenant, pluginId, version);
@@ -5381,234 +7688,6 @@ var PgKnowledgeStore = class {
   }
 };
 
-// src/pg/bootstrap.ts
-import { createHash as createHash6 } from "node:crypto";
-import { existsSync as existsSync3, readFileSync } from "node:fs";
-import { dirname as dirname2, join as join3 } from "node:path";
-import { fileURLToPath as fileURLToPath2 } from "node:url";
-
-// src/pg/store-target.ts
-import { createHash as createHash5, randomUUID as randomUUID6 } from "node:crypto";
-import { isAbsolute, resolve } from "node:path";
-var DB_MAP_ENV = "KNOWLEDGE_PG_DB_MAP";
-var KNOWLEDGE_PG_DATABASE_PREFIX = "ecpknw_";
-var STABLE_DATABASE_PATTERN = /^ecpknw_[0-9a-f]{24}$/;
-var DATABASE_NAME_PATTERN = /^[a-z][a-z0-9_]{0,62}$/;
-function resolveKnowledgePgBase(env = process.env) {
-  const base = env.KNOWLEDGE_PG_URL ?? env.EC_CLINICAL_PG_URL ?? env.DATABASE_URL;
-  if (!base) throw new Error("KNOWLEDGE_PG_URL_REQUIRED");
-  return base;
-}
-function readKnowledgePgDbMap(env = process.env) {
-  let parsed;
-  try {
-    parsed = JSON.parse(env[DB_MAP_ENV] ?? "{}");
-  } catch {
-    throw new Error("KNOWLEDGE_PG_DB_MAP_INVALID_JSON");
-  }
-  const map = {};
-  for (const [key, value] of Object.entries(parsed)) if (typeof value === "string") map[key] = value;
-  return map;
-}
-function isValidKnowledgePgDatabaseName(database) {
-  return DATABASE_NAME_PATTERN.test(database);
-}
-function isStableKnowledgePgDatabase(database) {
-  return STABLE_DATABASE_PATTERN.test(database);
-}
-function stableKnowledgePgDatabase(absolutePath) {
-  const hash = createHash5("sha256").update(absolutePath).digest("hex");
-  return `${KNOWLEDGE_PG_DATABASE_PREFIX}${hash.slice(0, 24)}`;
-}
-function legacyKnowledgePgCandidatePrefix(stableDatabase) {
-  const sha8 = stableDatabase.slice(KNOWLEDGE_PG_DATABASE_PREFIX.length, KNOWLEDGE_PG_DATABASE_PREFIX.length + 8);
-  return `${KNOWLEDGE_PG_DATABASE_PREFIX}${sha8}_`;
-}
-function isLegacyKnowledgePgCandidate(stableDatabase, name) {
-  return new RegExp(`^${legacyKnowledgePgCandidatePrefix(stableDatabase)}\\d+$`).test(name);
-}
-function resolveKnowledgePgDatabaseName(path2, env = process.env) {
-  if (path2 === ":memory:" || path2.endsWith(":memory:")) {
-    return `${KNOWLEDGE_PG_DATABASE_PREFIX}mem_${randomUUID6().slice(0, 8)}`;
-  }
-  const absolute = isAbsolute(path2) ? path2 : resolve(path2);
-  const mapped = readKnowledgePgDbMap(env)[absolute];
-  if (mapped !== void 0) {
-    if (!isValidKnowledgePgDatabaseName(mapped)) throw new Error("KNOWLEDGE_PG_DB_MAP_INVALID_NAME");
-    return mapped;
-  }
-  return stableKnowledgePgDatabase(absolute);
-}
-function withKnowledgePgDatabase(connectionString, database) {
-  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(connectionString)) {
-    const url = new URL(connectionString);
-    url.pathname = `/${database}`;
-    return url.toString();
-  }
-  if (/\bdbname\s*=/i.test(connectionString)) {
-    return connectionString.replace(/(\bdbname\s*=)\s*(?:'[^']*'|\S+)/i, (_match, lead) => `${lead}${database}`);
-  }
-  return `${connectionString.trim()} dbname=${database}`;
-}
-
-// src/pg/bootstrap.ts
-var TEMPLATE_PREFIX = "ecknw_tmpl_";
-var TEMPLATE_LOCK_KEY = 735710001;
-var CLONE_RETRIES = 6;
-var CLONE_BACKOFF_CAP_MS = 3200;
-function syncSleep(ms) {
-  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
-}
-function deriveKnowledgePgDatabase(path2) {
-  return resolveKnowledgePgDatabaseName(path2);
-}
-function pgPackageRoot() {
-  let dir = dirname2(fileURLToPath2(import.meta.url));
-  for (; ; ) {
-    if (existsSync3(join3(dir, "package.json"))) return dir;
-    const parent = dirname2(dir);
-    if (parent === dir) throw new Error("KNOWLEDGE_PG_SCHEMA_NOT_FOUND");
-    dir = parent;
-  }
-}
-function pgSchemaPath() {
-  return join3(pgPackageRoot(), "pg", "knowledge-schema.sql");
-}
-function pgSearchIndexPath() {
-  return join3(pgPackageRoot(), "pg", "search-indexes.sql");
-}
-function pgAssetBytesPath() {
-  return join3(pgPackageRoot(), "pg", "asset-bytes.sql");
-}
-function pgSchemaDigest() {
-  const hash = createHash6("sha256").update(readFileSync(pgSchemaPath()));
-  hash.update("\n--search-indexes\n").update(readFileSync(pgSearchIndexPath()));
-  hash.update("\n--asset-bytes\n").update(readFileSync(pgAssetBytesPath()));
-  return hash.digest("hex").slice(0, 8);
-}
-function databaseExists(admin, database) {
-  return admin.call("query", {
-    // 直连 worker 桥不经主类的 toPgPlaceholders：占位符按 PG 原生 $1 写。
-    sql: "SELECT 1 AS present FROM pg_database WHERE datname=$1",
-    params: [database]
-  }).rows.length > 0;
-}
-var REQUIRED_EXISTING_TABLES = ["knowledge_audit_meta", "knowledge_revisions", "knowledge_events"];
-var IDENTITY_COMPAT_MAX_VERSION = 21;
-function validateExistingSchema(pgPath, target) {
-  const bridge = new PgWorkerBridge(pgPath, target);
-  try {
-    const probe = bridge.call("query", {
-      sql: `SELECT ${REQUIRED_EXISTING_TABLES.map((name) => `to_regclass('${name}') AS ${name}`).join(", ")}, to_regclass('store_identity') AS store_identity`
-    }).rows;
-    const present = probe[0];
-    if (!present || REQUIRED_EXISTING_TABLES.some((name) => present[name] === null || present[name] === void 0)) {
-      throw new Error("KNOWLEDGE_PG_SCHEMA_MISSING");
-    }
-    const index = bridge.call("query", {
-      sql: "SELECT 1 AS present FROM pg_indexes WHERE schemaname=current_schema() AND indexname='knowledge_events_prev_hash'"
-    }).rows;
-    if (index.length === 0) throw new Error("KNOWLEDGE_PG_SCHEMA_MISSING");
-    if (present.store_identity === null || present.store_identity === void 0) return;
-    const identity = bridge.call("query", {
-      sql: "SELECT schema_version FROM store_identity WHERE store_kind='platform-knowledge'"
-    }).rows;
-    const version = identity[0]?.schema_version;
-    if (typeof version !== "number" || !Number.isInteger(version) || version > IDENTITY_COMPAT_MAX_VERSION) {
-      throw new Error("KNOWLEDGE_PG_IDENTITY_INCOMPATIBLE");
-    }
-  } finally {
-    bridge.close();
-  }
-}
-function applySchemaIfMissing(bridge) {
-  const head = bridge.call("query", { sql: "SELECT to_regclass('knowledge_revisions') AS present" }).rows;
-  if (!head[0] || head[0].present === null || head[0].present === void 0) {
-    bridge.call("sql", { sql: stripPsqlMeta(readFileSync(pgSchemaPath(), "utf8")) });
-  }
-  bridge.call("sql", { sql: stripPsqlMeta(readFileSync(pgSearchIndexPath(), "utf8")) });
-  bridge.call("sql", { sql: stripPsqlMeta(readFileSync(pgAssetBytesPath(), "utf8")) });
-}
-function stripPsqlMeta(sql) {
-  return sql.split("\n").filter((line) => !line.trimStart().startsWith("\\")).join("\n");
-}
-function ensureTemplateDatabase(admin, pgPath, base) {
-  const template = `${TEMPLATE_PREFIX}${pgSchemaDigest()}`;
-  admin.call("sql", { sql: `SELECT pg_advisory_lock(${TEMPLATE_LOCK_KEY})` });
-  try {
-    if (!databaseExists(admin, template)) {
-      admin.call("sql", { sql: `CREATE DATABASE "${template}"` });
-    }
-    const loader = new PgWorkerBridge(pgPath, withKnowledgePgDatabase(base, template));
-    try {
-      applySchemaIfMissing(loader);
-    } finally {
-      loader.close();
-    }
-  } finally {
-    admin.call("sql", { sql: `SELECT pg_advisory_unlock(${TEMPLATE_LOCK_KEY})` });
-  }
-  return template;
-}
-function cloneFromTemplate(admin, database, template) {
-  for (let attempt = 0; ; attempt++) {
-    try {
-      admin.call("sql", { sql: `CREATE DATABASE "${database}" TEMPLATE "${template}"` });
-      return;
-    } catch (error) {
-      const code = error.code;
-      const retriable = code === "55006" || code === "55004";
-      if (attempt >= CLONE_RETRIES || !retriable) throw error;
-      syncSleep(Math.min(200 * 2 ** attempt, CLONE_BACKOFF_CAP_MS));
-    }
-  }
-}
-var ensuredDatabases = /* @__PURE__ */ new Set();
-function ensureCacheKey(base, database) {
-  return createHash6("sha256").update(`${base}
-${database}`).digest("hex");
-}
-function ensurePgKnowledgeDatabase(database) {
-  const pgPath = resolvePgModulePath();
-  const base = resolveKnowledgePgBase();
-  const target = withKnowledgePgDatabase(base, database);
-  const cacheKey = ensureCacheKey(base, database);
-  if (ensuredDatabases.has(cacheKey)) return target;
-  const mappedNames = new Set(Object.values(readKnowledgePgDbMap()));
-  const admin = new PgWorkerBridge(pgPath, withKnowledgePgDatabase(base, "postgres"));
-  try {
-    if (databaseExists(admin, database)) {
-      validateExistingSchema(pgPath, target);
-      ensuredDatabases.add(cacheKey);
-      return target;
-    }
-    if (process.env.NODE_ENV === "production") throw new Error("KNOWLEDGE_CONFIG_INVALID:instanceOrg");
-    if (mappedNames.has(database)) {
-      throw new Error("KNOWLEDGE_PG_MAP_TARGET_MISSING");
-    }
-    if (isStableKnowledgePgDatabase(database)) {
-      const rows = admin.call("query", {
-        sql: "SELECT datname FROM pg_database WHERE datname LIKE $1",
-        params: [`${legacyKnowledgePgCandidatePrefix(database)}%`]
-      }).rows;
-      const legacy = rows.map((row) => String(row.datname)).find((name) => isLegacyKnowledgePgCandidate(database, name));
-      if (legacy !== void 0) throw new Error("KNOWLEDGE_PG_LEGACY_DATABASE_PRESENT");
-    }
-    const template = ensureTemplateDatabase(admin, pgPath, base);
-    cloneFromTemplate(admin, database, template);
-  } finally {
-    admin.close();
-  }
-  const bridge = new PgWorkerBridge(pgPath, target);
-  try {
-    applySchemaIfMissing(bridge);
-  } finally {
-    bridge.close();
-  }
-  ensuredDatabases.add(cacheKey);
-  return target;
-}
-
 // src/store.ts
 var KnowledgeStore = class extends PgKnowledgeStore {
   /** 构造时收到的原始路径（store.path 合同不变：原样读回）。 */
@@ -5623,8 +7702,235 @@ var KnowledgeStore = class extends PgKnowledgeStore {
   }
 };
 
+// src/feedback/withdrawal-audit.ts
+var ACTIVATION_CONTEXT_UNAVAILABLE = "ACTIVATION_CONTEXT_UNAVAILABLE";
+var WITHDRAWAL_STATES = Object.freeze(["REVOKED", "SUPERSEDED", "CONFLICT"]);
+var WITHDRAWAL_AUDIT_PAGE_LIMIT = 100;
+var REVOCATION_BLOCKERS = Object.freeze({
+  inputInvalid: "REEVALUATION_INPUT_INVALID",
+  knowledgeMismatch: "ACCEPTANCE_KNOWLEDGE_MISMATCH",
+  recordRevoked: "ACCEPTANCE_RECORD_REVOKED",
+  recordInvalid: "ACCEPTANCE_REVOCATION_RECORD_INVALID",
+  withdrawalFactMissing: "REEVALUATION_WITHDRAWAL_FACT_MISSING",
+  formalInputMissing: "REEVALUATION_FORMAL_INPUT_MISSING",
+  receiptSourceMissing: "REEVALUATION_RECEIPT_SOURCE_MISSING",
+  receiptMismatch: "REEVALUATION_RECEIPT_MISMATCH",
+  receiptNotActive: "REEVALUATION_RECEIPT_NOT_ACTIVE",
+  sameVersion: "REEVALUATION_SAME_VERSION",
+  versionMismatch: "REEVALUATION_VERSION_MISMATCH",
+  scopeMissing: "REEVALUATION_SCOPE_MISSING",
+  scopeMismatch: "REEVALUATION_SCOPE_MISMATCH",
+  digestMissing: "REEVALUATION_DIGEST_MISSING",
+  digestMismatch: "REEVALUATION_DIGEST_MISMATCH",
+  orderInvalid: "REEVALUATION_ORDER_INVALID"
+});
+var isPlainRecord = (value) => Boolean(value) && typeof value === "object" && !Array.isArray(value);
+var isNonEmptyString2 = (value) => typeof value === "string" && value.trim() !== "";
+var isWithdrawalState = (value) => typeof value === "string" && WITHDRAWAL_STATES.includes(value);
+var textOf = (record, key) => {
+  const value = record?.[key];
+  return typeof value === "string" && value !== "" ? value : void 0;
+};
+var integerOf = (record, key) => {
+  const value = record?.[key];
+  return Number.isSafeInteger(value) && value >= 1 ? value : void 0;
+};
+function auditEventRowOf(value) {
+  if (!isPlainRecord(value)) return void 0;
+  const id = value.id;
+  if (!Number.isSafeInteger(value.sequence) || value.sequence < 1) return void 0;
+  if (!isNonEmptyString2(id)) return void 0;
+  if (!Number.isSafeInteger(value.revision) || value.revision < 1) return void 0;
+  const operation = value.operation;
+  if (!isNonEmptyString2(operation)) return void 0;
+  const createdAt = value.createdAt;
+  if (typeof createdAt !== "string") return void 0;
+  return {
+    sequence: value.sequence,
+    id,
+    revision: value.revision,
+    operation,
+    details: value.details,
+    createdAt
+  };
+}
+function readTenantAuditEvents(source, id, tenant) {
+  const events = [];
+  let offset = 0;
+  let previousSequence;
+  for (; ; ) {
+    const page = source.recentEvents(id, offset, WITHDRAWAL_AUDIT_PAGE_LIMIT, { orgId: tenant.orgId, region: tenant.region });
+    if (!Array.isArray(page) || page.length > WITHDRAWAL_AUDIT_PAGE_LIMIT) {
+      throw new Error(ACTIVATION_CONTEXT_UNAVAILABLE);
+    }
+    for (const raw of page) {
+      const row = auditEventRowOf(raw);
+      if (row === void 0 || row.id !== id) throw new Error(ACTIVATION_CONTEXT_UNAVAILABLE);
+      if (previousSequence !== void 0 && row.sequence >= previousSequence) {
+        throw new Error(ACTIVATION_CONTEXT_UNAVAILABLE);
+      }
+      previousSequence = row.sequence;
+      events.push(row);
+    }
+    if (page.length < WITHDRAWAL_AUDIT_PAGE_LIMIT) break;
+    offset += page.length;
+  }
+  return events;
+}
+function createWithdrawalAuditEventsFor(source) {
+  if (!source || typeof source.recentEvents !== "function") throw new Error(ACTIVATION_CONTEXT_UNAVAILABLE);
+  const snapshots = /* @__PURE__ */ new Map();
+  return (id, revision, tenant) => {
+    if (!isNonEmptyString2(id) || !Number.isSafeInteger(revision) || revision < 1 || !tenant || !isNonEmptyString2(tenant.orgId) || typeof tenant.region !== "string") {
+      throw new Error(ACTIVATION_CONTEXT_UNAVAILABLE);
+    }
+    const key = `${id}\0${tenant.orgId}\0${tenant.region}`;
+    let events = snapshots.get(key);
+    if (events === void 0) {
+      events = readTenantAuditEvents(source, id, { orgId: tenant.orgId, region: tenant.region });
+      snapshots.set(key, events);
+    }
+    return Object.freeze(events.filter((event2) => event2.revision === revision));
+  };
+}
+function withdrawalAuditFactsOf(events, claim) {
+  if (!Array.isArray(events) || !claim || !isNonEmptyString2(claim.knowledgeId) || !Number.isSafeInteger(claim.revision) || claim.revision < 1) {
+    throw new Error(ACTIVATION_CONTEXT_UNAVAILABLE);
+  }
+  const facts = [];
+  for (const raw of events) {
+    const row = auditEventRowOf(raw);
+    if (row === void 0) continue;
+    if (row.id !== claim.knowledgeId || row.revision !== claim.revision || !isWithdrawalState(row.operation)) continue;
+    const details = isPlainRecord(row.details) ? row.details : void 0;
+    const reason = textOf(details, "reason");
+    const code = textOf(details, "code");
+    const actorId = textOf(details, "actorId");
+    const replacement = integerOf(details, "replacement");
+    const replacementKnowledgeId = textOf(details, "replacementKnowledgeId");
+    const replacementRevision = integerOf(details, "replacementRevision");
+    facts.push({
+      knowledgeId: row.id,
+      revision: row.revision,
+      state: row.operation,
+      auditSequence: row.sequence,
+      recordedAt: row.createdAt,
+      ...reason !== void 0 ? { reason } : {},
+      ...code !== void 0 ? { code } : {},
+      ...actorId !== void 0 ? { actorId } : {},
+      ...replacement !== void 0 ? { replacement } : {},
+      ...replacementKnowledgeId !== void 0 ? { replacementKnowledgeId } : {},
+      ...replacementRevision !== void 0 ? { replacementRevision } : {}
+    });
+  }
+  return facts;
+}
+
+// src/feedback/activation-context.ts
+var ACTIVATION_CONTEXT_INPUT_INVALID = "ACTIVATION_CONTEXT_INPUT_INVALID";
+var ACTIVATION_CONTEXT_UNAVAILABLE2 = "ACTIVATION_CONTEXT_UNAVAILABLE";
+var ACTIVATION_CONTEXT_RUN_UNAUTHORIZED = "ACTIVATION_CONTEXT_RUN_UNAUTHORIZED";
+var REVOKED_STATES = Object.freeze(["REVOKED", "SUPERSEDED", "CONFLICT"]);
+var isNonEmptyString3 = (value) => typeof value === "string" && value.trim() !== "";
+var pickText = (record, key) => {
+  const value = record[key];
+  return typeof value === "string" && value !== "" ? value : void 0;
+};
+function validateActivationContextInput(input) {
+  if (!input || typeof input !== "object") throw new Error(ACTIVATION_CONTEXT_INPUT_INVALID);
+  if (!isNonEmptyString3(input.knowledgeId)) throw new Error(ACTIVATION_CONTEXT_INPUT_INVALID);
+  if (!isNonEmptyString3(input.runId) || input.runId === "scoring") throw new Error(ACTIVATION_CONTEXT_INPUT_INVALID);
+  if (!isNonEmptyString3(input.orgId)) throw new Error(ACTIVATION_CONTEXT_INPUT_INVALID);
+}
+function assertAuthorizedActivationRun(resolveRun, input) {
+  if (typeof resolveRun !== "function") throw new Error(ACTIVATION_CONTEXT_UNAVAILABLE2);
+  const resolved = resolveRun(input.runId);
+  if (!resolved || typeof resolved !== "object") throw new Error(ACTIVATION_CONTEXT_RUN_UNAUTHORIZED);
+  const context = resolved.context && typeof resolved.context === "object" ? resolved.context : void 0;
+  const tenantView = context ?? { orgId: resolved.orgId, region: resolved.region };
+  const tenantValue = (value) => typeof value === "string" && value.trim() !== "" ? value : "default";
+  if (tenantValue(tenantView.orgId) !== tenantValue(input.orgId) || tenantValue(tenantView.region) !== tenantValue(input.region)) {
+    throw new Error(ACTIVATION_CONTEXT_RUN_UNAUTHORIZED);
+  }
+}
+function buildActivationContext(port, input) {
+  validateActivationContextInput(input);
+  const tenant = { orgId: input.orgId, region: isNonEmptyString3(input.region) ? input.region : "" };
+  const latest2 = port.get(input.knowledgeId, void 0, tenant);
+  if (!latest2 || typeof latest2 !== "object") throw new Error(ACTIVATION_CONTEXT_UNAVAILABLE2);
+  const latestRevision = latest2.revision;
+  if (typeof latestRevision !== "number" || !Number.isSafeInteger(latestRevision) || latestRevision < 1) {
+    throw new Error(ACTIVATION_CONTEXT_UNAVAILABLE2);
+  }
+  if (latest2.knowledgeId !== void 0 && latest2.knowledgeId !== input.knowledgeId) {
+    throw new Error(ACTIVATION_CONTEXT_UNAVAILABLE2);
+  }
+  const revokedHistory = [];
+  for (let revision = 1; revision <= latestRevision; revision += 1) {
+    const record = port.get(input.knowledgeId, revision, tenant);
+    if (!record || typeof record !== "object") throw new Error(ACTIVATION_CONTEXT_UNAVAILABLE2);
+    if (record.knowledgeId !== void 0 && record.knowledgeId !== input.knowledgeId) {
+      throw new Error(ACTIVATION_CONTEXT_UNAVAILABLE2);
+    }
+    if (record.revision !== void 0 && record.revision !== revision) {
+      throw new Error(ACTIVATION_CONTEXT_UNAVAILABLE2);
+    }
+    const state = record.state;
+    if (!isNonEmptyString3(state)) throw new Error(ACTIVATION_CONTEXT_UNAVAILABLE2);
+    if (!REVOKED_STATES.includes(state)) continue;
+    let withdrawalFact = {};
+    if (typeof port.auditEventsFor === "function") {
+      const events = port.auditEventsFor(input.knowledgeId, revision, tenant);
+      if (!Array.isArray(events)) throw new Error(ACTIVATION_CONTEXT_UNAVAILABLE2);
+      const facts = withdrawalAuditFactsOf(events, { knowledgeId: input.knowledgeId, revision });
+      let latestFact;
+      for (const fact of facts) {
+        if (fact.state !== state) continue;
+        if (latestFact === void 0 || fact.auditSequence > latestFact.auditSequence) latestFact = fact;
+      }
+      if (latestFact !== void 0) {
+        withdrawalFact = { auditSequence: latestFact.auditSequence, withdrawnAt: latestFact.recordedAt };
+      }
+    }
+    revokedHistory.push({
+      knowledgeId: input.knowledgeId,
+      revision,
+      state,
+      ...withdrawalFact
+    });
+  }
+  if (typeof port.experiencePatternList !== "function") throw new Error(ACTIVATION_CONTEXT_UNAVAILABLE2);
+  const activePatterns = [];
+  for (const row of port.experiencePatternList()) {
+    const record = row;
+    if (!record || typeof record !== "object") throw new Error(ACTIVATION_CONTEXT_UNAVAILABLE2);
+    const scope = record.scope && typeof record.scope === "object" ? record.scope : void 0;
+    const orgId = pickText(record, "orgId") ?? (scope !== void 0 ? pickText(scope, "orgId") : void 0);
+    if (orgId === void 0) throw new Error(ACTIVATION_CONTEXT_UNAVAILABLE2);
+    if (orgId !== input.orgId) continue;
+    const regionId = pickText(record, "regionId") ?? pickText(record, "region") ?? (scope !== void 0 ? pickText(scope, "regionId") ?? pickText(scope, "region") : void 0);
+    if (regionId !== void 0 && isNonEmptyString3(input.region) && regionId !== input.region) continue;
+    const patternId = pickText(record, "patternId");
+    if (patternId === void 0) throw new Error(ACTIVATION_CONTEXT_UNAVAILABLE2);
+    const state = record.state ?? record.status;
+    if (state !== void 0 && state !== "ACTIVE") continue;
+    const topic = pickText(record, "topic");
+    activePatterns.push({
+      patternId,
+      ...topic !== void 0 ? { topic } : {},
+      ...typeof state === "string" ? { state } : {}
+    });
+  }
+  return {
+    knowledgeId: input.knowledgeId,
+    runId: input.runId,
+    revokedHistory: Object.freeze(revokedHistory),
+    activePatterns: Object.freeze(activePatterns)
+  };
+}
+
 // src/corpus.ts
-import { createHash as createHash7 } from "node:crypto";
+import { createHash as createHash8 } from "node:crypto";
 var HEADING = /^(#{1,6})\s+(.*)$/;
 function detectLocale(text2) {
   const cjk = text2.match(/[　-鿿豈-﫿＀-￯]/g)?.length ?? 0;
@@ -5674,7 +7980,7 @@ function chunkMarkdown(text2) {
 function documentEntry(docPath, text2) {
   return {
     docPath,
-    docDigest: createHash7("sha256").update(text2, "utf8").digest("hex"),
+    docDigest: createHash8("sha256").update(text2, "utf8").digest("hex"),
     chunks: chunkMarkdown(text2).map((chunk) => ({ ...chunk, locale: detectLocale(chunk.body) }))
   };
 }
@@ -5687,8 +7993,8 @@ function tableExists(conn, name) {
   ).length > 0;
 }
 function visibleRow(row, context) {
-  if (row.org_id !== null && row.org_id !== void 0 && row.org_id !== (context.orgId ?? null)) return false;
-  if (row.region !== null && row.region !== void 0 && row.region !== (context.region ?? null)) return false;
+  if (String(row.org_id ?? "") !== String(context.orgId ?? "")) return false;
+  if (String(row.region ?? "") !== String(context.region ?? "")) return false;
   return row.scope === "shared" || row.plugin_id === context.pluginId && (row.scope === "plugin" || row.project_id === (context.projectId ?? null));
 }
 function snapshotFromRelease(conn, context, tenantKey) {
@@ -5722,44 +8028,53 @@ function snapshotFromRelease(conn, context, tenantKey) {
     }
     if (seen.has(entry.knowledgeId)) continue;
     seen.add(entry.knowledgeId);
-    if (withdrawnTable && conn.query("SELECT 1 AS present FROM knowledge_release_withdrawals WHERE knowledge_id=? AND revision=?", [
-      entry.knowledgeId,
-      entry.revision
-    ]).length > 0) {
+    if (withdrawnTable && conn.query(
+      "SELECT 1 AS present FROM knowledge_release_withdrawals WHERE knowledge_id=? AND revision=? AND org_id=? AND region=?",
+      [entry.knowledgeId, entry.revision, tenantKey.orgId, tenantKey.region]
+    ).length > 0) {
       continue;
     }
     allWithdrawn = false;
     const row = conn.query(
-      "SELECT id,revision,digest,state,scope,plugin_id,project_id,org_id,region FROM knowledge_revisions WHERE id=? AND revision=?",
-      [entry.knowledgeId, entry.revision]
+      `SELECT id,revision,digest,state,scope,plugin_id,project_id,org_id,region FROM knowledge_revisions
+       WHERE id=? AND revision=? AND COALESCE(org_id,'')=? AND COALESCE(region,'')=?`,
+      [entry.knowledgeId, entry.revision, tenantKey.orgId, tenantKey.region]
     )[0];
     if (!row) continue;
     if (row.state !== "ACTIVE" || row.digest !== entry.contentDigest) continue;
     if (!visibleRow(row, context)) continue;
     if (revalidationTable && conn.query(
-      "SELECT 1 AS present FROM knowledge_revalidation_requests WHERE knowledge_id=? AND revision=? AND state='OPEN'",
-      [entry.knowledgeId, entry.revision]
+      "SELECT 1 AS present FROM knowledge_revalidation_requests WHERE knowledge_id=? AND revision=? AND org_id=? AND region=? AND state='OPEN'",
+      [entry.knowledgeId, entry.revision, tenantKey.orgId, tenantKey.region]
     ).length > 0) {
       continue;
     }
     refs.push({ knowledgeId: row.id, revision: Number(row.revision), contentDigest: row.digest });
   }
   if (context.projectId !== void 0 && tableExists(conn, "knowledge_revisions")) {
+    const withdrawExclude = withdrawnTable ? `AND NOT EXISTS (SELECT 1 FROM knowledge_release_withdrawals w
+           WHERE w.knowledge_id=r.id AND w.revision=r.revision AND w.org_id=? AND w.region=?)` : "";
+    const revalExclude = revalidationTable ? `AND NOT EXISTS (SELECT 1 FROM knowledge_revalidation_requests rr
+           WHERE rr.knowledge_id=r.id AND rr.revision=r.revision AND rr.org_id=? AND rr.region=? AND rr.state='OPEN')` : "";
     const projectRows = conn.query(
       `SELECT id, revision, digest FROM knowledge_revisions r WHERE r.state='ACTIVE'
          AND r.scope='project' AND r.plugin_id=? AND r.project_id=?
-         AND (r.org_id IS NULL OR r.org_id=?) AND (r.region IS NULL OR r.region=?)
+         AND COALESCE(r.org_id,'')=? AND COALESCE(r.region,'')=?
+         ${withdrawExclude}
+         ${revalExclude}
          AND NOT EXISTS (
            SELECT 1 FROM knowledge_revisions newer WHERE newer.id=r.id AND newer.revision>r.revision
              AND newer.state='ACTIVE' AND newer.scope='project' AND newer.plugin_id=r.plugin_id
-             AND newer.project_id=r.project_id AND (newer.org_id IS NULL OR newer.org_id=?)
-             AND (newer.region IS NULL OR newer.region=?))
+             AND newer.project_id=r.project_id AND COALESCE(newer.org_id,'')=?
+             AND COALESCE(newer.region,'')=?)
          ORDER BY r.id`,
       [
         context.pluginId,
         context.projectId,
         tenantKey.orgId,
         tenantKey.region,
+        ...withdrawExclude ? [tenantKey.orgId, tenantKey.region] : [],
+        ...revalExclude ? [tenantKey.orgId, tenantKey.region] : [],
         tenantKey.orgId,
         tenantKey.region
       ]
@@ -5792,22 +8107,22 @@ function readSnapshot(conn, context) {
     const tenants = [];
     const args = [context.pluginId, context.pluginId, context.projectId ?? ""];
     if (columns.has("org_id") && context.orgId !== void 0) {
-      tenants.push("(r.org_id=? OR r.org_id IS NULL)");
+      tenants.push("COALESCE(r.org_id,'')=?");
       args.push(context.orgId);
     }
     if (columns.has("region") && context.region !== void 0) {
-      tenants.push("(r.region=? OR r.region IS NULL)");
+      tenants.push("COALESCE(r.region,'')=?");
       args.push(context.region);
     }
     const tenantClause = tenants.length ? `AND ${tenants.join(" AND ")}` : "";
     const innerTenants = [];
     const innerArgs = [];
     if (columns.has("org_id") && context.orgId !== void 0) {
-      innerTenants.push("(newer.org_id=? OR newer.org_id IS NULL)");
+      innerTenants.push("COALESCE(newer.org_id,'')=?");
       innerArgs.push(context.orgId);
     }
     if (columns.has("region") && context.region !== void 0) {
-      innerTenants.push("(newer.region=? OR newer.region IS NULL)");
+      innerTenants.push("COALESCE(newer.region,'')=?");
       innerArgs.push(context.region);
     }
     const innerTenantClause = innerTenants.length ? `AND ${innerTenants.join(" AND ")}` : "";
@@ -5860,7 +8175,7 @@ function verifySnapshotDigest(snapshot2) {
 }
 
 // src/retrieval.ts
-import { createHash as createHash8 } from "node:crypto";
+import { createHash as createHash9 } from "node:crypto";
 
 // src/applicability/edc-families.ts
 var EDC_WILDCARD = "any";
@@ -5928,33 +8243,48 @@ function narrowByEdc(card, project) {
     if (legacyRaw !== null && !declaredKeys.includes(narrowingKey(legacyRaw))) {
       return {
         applicable: false,
+        status: "KNOWN_INAPPLICABLE",
         reason: "EDC_DECLARATION_CONFLICT",
         conflict: { declared: [...declared], legacy: legacyRaw }
       };
     }
     if (projectKey === null) {
-      return declaredKeys.includes(EDC_WILDCARD) ? { applicable: true, reason: "WILDCARD_ANY" } : { applicable: false, reason: "PROJECT_EDC_UNKNOWN_NON_WILDCARD" };
+      return declaredKeys.includes(EDC_WILDCARD) ? { applicable: true, status: "KNOWN_APPLICABLE", reason: "WILDCARD_ANY" } : { applicable: true, status: "UNKNOWN", reason: "EDC_UNKNOWN", unknownSide: "project" };
     }
-    if (declaredKeys.includes(projectKey)) return { applicable: true, reason: "FAMILY_MATCH" };
-    if (declaredKeys.includes(EDC_WILDCARD)) return { applicable: true, reason: "WILDCARD_ANY" };
-    return { applicable: false, reason: "EDC_NOT_APPLICABLE" };
+    if (declaredKeys.includes(projectKey))
+      return { applicable: true, status: "KNOWN_APPLICABLE", reason: "FAMILY_MATCH" };
+    if (declaredKeys.includes(EDC_WILDCARD))
+      return { applicable: true, status: "KNOWN_APPLICABLE", reason: "WILDCARD_ANY" };
+    return { applicable: false, status: "KNOWN_INAPPLICABLE", reason: "EDC_NOT_APPLICABLE" };
   }
   if (legacyKey === null || legacyKey === EDC_WILDCARD) {
-    return { applicable: false, reason: "LEGACY_EMPTY_UNKNOWN" };
+    return {
+      applicable: true,
+      status: "UNKNOWN",
+      reason: "EDC_UNKNOWN",
+      unknownSide: projectKey === null ? "both" : "record"
+    };
   }
-  if (projectKey === null) return { applicable: false, reason: "PROJECT_EDC_UNKNOWN_NON_WILDCARD" };
-  if (legacyKey === projectKey) return { applicable: true, reason: "FAMILY_MATCH" };
-  return { applicable: false, reason: "EDC_NOT_APPLICABLE" };
+  if (projectKey === null) {
+    return { applicable: true, status: "UNKNOWN", reason: "EDC_UNKNOWN", unknownSide: "project" };
+  }
+  if (legacyKey === projectKey) return { applicable: true, status: "KNOWN_APPLICABLE", reason: "FAMILY_MATCH" };
+  return { applicable: false, status: "KNOWN_INAPPLICABLE", reason: "EDC_NOT_APPLICABLE" };
 }
 function filterKnowledgeByEdc(records, project) {
   const kept = [];
   const excluded = [];
+  const unknown = [];
   for (const record of records) {
     const result = narrowByEdc(record, project);
-    if (result.applicable) kept.push(record);
-    else excluded.push({ record, reason: result.reason });
+    if (result.applicable) {
+      kept.push(record);
+      if (result.status === "UNKNOWN") {
+        unknown.push({ record, reason: "EDC_UNKNOWN", unknownSide: result.unknownSide ?? "project" });
+      }
+    } else excluded.push({ record, reason: result.reason });
   }
-  return { kept, excluded };
+  return { kept, excluded, unknown };
 }
 
 // src/retrieval.ts
@@ -5963,11 +8293,13 @@ var MANIFEST_KEYS = ["artifacts", "digest"];
 var ARTIFACT_TOKEN = /^[a-z][a-z0-9._:-]{0,63}$/;
 var MANIFEST_MAX_ARTIFACTS = 64;
 function declaredEdcVerdict(record, project) {
-  if (project === null || record.cardMeta?.appliesTo === void 0) return { applicable: true };
+  if (project === null || record.cardMeta?.appliesTo === void 0)
+    return { applicable: true, status: "KNOWN_APPLICABLE" };
   const result = narrowByEdc({ appliesTo: record.cardMeta.appliesTo }, project);
-  return result.applicable ? { applicable: true } : { applicable: false, reason: result.reason };
+  if (!result.applicable) return { applicable: false, status: "KNOWN_INAPPLICABLE", reason: result.reason };
+  return result.status === "UNKNOWN" ? { applicable: true, status: "UNKNOWN", reason: "EDC_UNKNOWN", unknownSide: result.unknownSide ?? "project" } : { applicable: true, status: "KNOWN_APPLICABLE" };
 }
-var canonicalJson = (value) => JSON.stringify(value, (_key, item) => {
+var canonicalJson2 = (value) => JSON.stringify(value, (_key, item) => {
   if (item && typeof item === "object" && !Array.isArray(item)) {
     return Object.fromEntries(
       Object.keys(item).sort().map((key) => [key, item[key]])
@@ -5975,7 +8307,7 @@ var canonicalJson = (value) => JSON.stringify(value, (_key, item) => {
   }
   return item;
 });
-var sha256 = (value) => createHash8("sha256").update(canonicalJson(value)).digest("hex");
+var sha2562 = (value) => createHash9("sha256").update(canonicalJson2(value)).digest("hex");
 var normalizeArtifacts = (value) => {
   if (!Array.isArray(value) || value.length < 1 || value.length > MANIFEST_MAX_ARTIFACTS) {
     throw new Error(RUN_INPUT_MANIFEST_INVALID);
@@ -5996,7 +8328,7 @@ function parseRunInputManifest(value) {
   }
   const artifacts = normalizeArtifacts(raw.artifacts);
   if (typeof raw.digest !== "string" || !/^[a-f0-9]{64}$/.test(raw.digest)) throw new Error(RUN_INPUT_MANIFEST_INVALID);
-  if (raw.digest !== sha256(artifacts)) throw new Error(RUN_INPUT_MANIFEST_INVALID);
+  if (raw.digest !== sha2562(artifacts)) throw new Error(RUN_INPUT_MANIFEST_INVALID);
   return { artifacts, digest: raw.digest };
 }
 function withSourceDisclosure(record, discloseSources) {
@@ -6180,6 +8512,7 @@ function authoritativeRunBinding(resolved) {
       ...identity,
       snapshotDigest: resolved.snapshotDigest,
       context: resolved.context,
+      ...resolved.role !== void 0 ? { role: resolved.role } : {},
       ...resolved.inputManifest !== void 0 ? { inputManifest: resolved.inputManifest } : {}
     };
   } catch {
@@ -6270,15 +8603,347 @@ function idempotencyContentDigest(input) {
     locale: input.locale ?? null
   });
 }
-function isExpired(bind, nowMs = Date.now()) {
+function isExpired(bind, nowMs2 = Date.now()) {
   const until = Date.parse(bind.validUntil);
-  return Number.isFinite(until) && nowMs >= until;
+  return Number.isFinite(until) && nowMs2 >= until;
 }
 
 // src/clinicalRoles.ts
-import { createHash as createHash9 } from "node:crypto";
-var canonical3 = (value) => JSON.stringify(value);
-var digest2 = (value) => createHash9("sha256").update(canonical3(value)).digest("hex");
+import { createHash as createHash10 } from "node:crypto";
+
+// src/clinical-standards.ts
+var ROLE_STANDARD_IDS = Object.freeze({
+  "clinical.dbd": [
+    "cdisc.sdtmig-v3-3-variable-naming",
+    "cdisc.iso-8601-datetime",
+    "cdisc.sdtm-controlled-terminology",
+    "cdisc.ucum-unit",
+    "cdisc.sdtmig-v3-3-visits",
+    "cdisc.sdtmig-v3-3-coding",
+    "cdisc.adam-bds",
+    "cdisc.sas-transport-naming",
+    "cdisc.cdash",
+    "company.als-rave-conventions"
+  ],
+  "clinical.edc-builder": [
+    "cdisc.sdtmig-v3-3-variable-naming",
+    "cdisc.iso-8601-datetime",
+    "cdisc.sdtm-controlled-terminology",
+    "cdisc.ucum-unit",
+    "cdisc.sdtmig-v3-3-visits",
+    "cdisc.sdtmig-v3-3-coding",
+    "cdisc.adam-bds",
+    "cdisc.sas-transport-naming",
+    "cdisc.cdash",
+    "company.als-rave-conventions"
+  ],
+  "clinical.dm-programmer": [
+    "cdisc.sdtmig-v3-3-variable-naming",
+    "cdisc.iso-8601-datetime",
+    "cdisc.sdtm-controlled-terminology",
+    "cdisc.sdtmig-v3-3-visits",
+    "cdisc.sdtmig-v3-3-coding",
+    "cdisc.sas-transport-naming",
+    "company.dvp-template-schema"
+  ],
+  "clinical.dm-lead": [
+    "cdisc.sdtmig-v3-3-variable-naming",
+    "cdisc.iso-8601-datetime",
+    "cdisc.sdtm-controlled-terminology",
+    "cdisc.sdtmig-v3-3-visits",
+    "cdisc.sdtmig-v3-3-coding",
+    "cdisc.sas-transport-naming",
+    "company.dvp-template-schema"
+  ],
+  "clinical.dm": [
+    "cdisc.sdtmig-v3-3-variable-naming",
+    "cdisc.iso-8601-datetime",
+    "cdisc.sdtm-controlled-terminology",
+    "cdisc.sdtmig-v3-3-visits",
+    "cdisc.sdtmig-v3-3-coding",
+    "cdisc.adam-bds",
+    "cdisc.cdash"
+  ],
+  "clinical.medical": [
+    "cdisc.sdtm-controlled-terminology",
+    "cdisc.sdtmig-v3-3-coding"
+  ],
+  "clinical.stats": [
+    "cdisc.sdtmig-v3-3-variable-naming",
+    "cdisc.iso-8601-datetime",
+    "cdisc.sdtmig-v3-3-visits",
+    "cdisc.adam-bds",
+    "cdisc.sas-transport-naming"
+  ],
+  "clinical.qc": [
+    "cdisc.sdtmig-v3-3-variable-naming",
+    "cdisc.iso-8601-datetime",
+    "cdisc.sdtm-controlled-terminology",
+    "cdisc.sas-transport-naming",
+    "company.als-rave-conventions",
+    "company.dvp-template-schema",
+    "practice.consistency-check"
+  ],
+  "clinical.pm": [
+    "practice.delivery-acceptance",
+    "company.dvp-template-schema"
+  ]
+});
+var appliesToOf = (standardId) => Object.freeze(Object.entries(ROLE_STANDARD_IDS).filter(([, ids]) => ids.includes(standardId)).map(([roleId]) => roleId));
+var SDTMIG_SOURCE = "https://www.cdisc.org/standards/foundational/sdtmig/sdtmig-v3-3/html";
+var SDTM_CT_SOURCE = "https://evs.nci.nih.gov/ftp1/CDISC/SDTM/SDTM%20Terminology.txt";
+var STANDARD_LIST = [
+  {
+    id: "cdisc.sdtmig-v3-3-variable-naming",
+    name: { zh: "SDTMIG 3.3 \u53D8\u91CF\u547D\u540D\u4E0E\u4E3B\u9898\u53D8\u91CF", en: "SDTMIG v3.3 Variable Naming and Topic Variables" },
+    body: "CDISC",
+    version: "3.3",
+    source: SDTMIG_SOURCE,
+    appliesTo: appliesToOf("cdisc.sdtmig-v3-3-variable-naming"),
+    rules: [
+      {
+        id: "sdtm-variable-naming",
+        text: "\u53D8\u91CF\u540D=2\u4F4D\u57DF\u4EE3\u7801\u524D\u7F00+\u540E\u7F00(--)\uFF1B\u4E3B\u9898\uFF1AEvents--TERM\u3001Interventions--TRT\u3001Findings--TESTCD\u3002",
+        status: "verified",
+        source: SDTMIG_SOURCE
+      }
+    ]
+  },
+  {
+    id: "cdisc.iso-8601-datetime",
+    name: { zh: "ISO 8601 \u65E5\u671F\u65F6\u95F4", en: "ISO 8601 Date and Time" },
+    body: "CDISC",
+    version: "ISO 8601",
+    source: SDTMIG_SOURCE,
+    appliesTo: appliesToOf("cdisc.iso-8601-datetime"),
+    rules: [
+      {
+        id: "iso-8601-datetime",
+        text: "ISO 8601\u5B58\u65E5\u671F\u65F6\u95F4\uFF1B\u53EF\u5B8C\u6574/\u90E8\u5206/\u4E0D\u5B8C\u6574\u3002",
+        status: "verified",
+        source: SDTMIG_SOURCE
+      }
+    ]
+  },
+  {
+    id: "cdisc.sdtm-controlled-terminology",
+    name: { zh: "SDTM \u53D7\u63A7\u672F\u8BED", en: "SDTM Controlled Terminology" },
+    body: "CDISC",
+    version: "NCIt 26.11e",
+    source: `${SDTMIG_SOURCE}; ${SDTM_CT_SOURCE}`,
+    appliesTo: appliesToOf("cdisc.sdtm-controlled-terminology"),
+    rules: [
+      {
+        id: "sdtm-ct-stat-sex",
+        text: "--STAT=NOT DONE\u672A\u505A\uFF1BSEX=F/M/INTERSEX/U\uFF08U\u672A\u77E5\uFF09\u3002",
+        status: "verified",
+        source: `${SDTMIG_SOURCE}; ${SDTM_CT_SOURCE}`
+      }
+    ]
+  },
+  {
+    id: "cdisc.ucum-unit",
+    name: { zh: "UCUM \u5355\u4F4D\u7801\u8868", en: "UCUM Unit Codelist" },
+    body: "CDISC",
+    version: "CDISC UNIT codelist",
+    source: "https://www.cdisc.org/kb/articles/ucum-and-cdisc-codelists",
+    appliesTo: appliesToOf("cdisc.ucum-unit"),
+    rules: [
+      {
+        id: "ucum-unit-subset",
+        text: "UNIT\u4E3AUCUM\u89C4\u8303\u5316\u5B50\u96C6\uFF1B\u5408\u6CD5\u8868\u8FBE\u672A\u5FC5\u5728\u7801\u8868\u3002",
+        status: "verified",
+        source: "https://www.cdisc.org/kb/articles/ucum-and-cdisc-codelists"
+      }
+    ]
+  },
+  {
+    id: "cdisc.sdtmig-v3-3-visits",
+    name: { zh: "SDTMIG 3.3 \u8BBF\u89C6\uFF08SV/TV\uFF09", en: "SDTMIG v3.3 Visits (SV/TV)" },
+    body: "CDISC",
+    version: "3.3",
+    source: SDTMIG_SOURCE,
+    appliesTo: appliesToOf("cdisc.sdtmig-v3-3-visits"),
+    rules: [
+      {
+        id: "sv-visits",
+        text: "SV\u57DF\u96C6\u4E2D\u8BBF\u89C6\uFF08VISITNUM/VISIT\uFF09\uFF1B\u8BBF\u89C6\u540D\u7533\u529E\u65B9\u81EA\u5B9A\u4E49\u3002",
+        status: "verified",
+        source: SDTMIG_SOURCE
+      },
+      {
+        id: "visit-short-names",
+        text: "\u8BBF\u89C6\u77ED\u7801\u5168\u540D\u5BF9\u7167\u5355\u5217\u3001\u5168\u5E93\u4E00\u81F4\u3002",
+        status: "draft",
+        source: "\u5B9E\u52A1\u6CE8\u89E3\uFF08\u5F85\u4E34\u5E8A\u4E13\u5BB6\u786E\u8BA4\uFF09"
+      }
+    ]
+  },
+  {
+    id: "cdisc.sdtmig-v3-3-coding",
+    name: { zh: "SDTMIG 3.3 \u533B\u5B66\u7F16\u7801\u4E0E\u5B57\u5178\u6D3E\u751F\u53D8\u91CF", en: "SDTMIG v3.3 Medical Coding and Dictionary-Derived Variables" },
+    body: "CDISC",
+    version: "3.3",
+    source: SDTMIG_SOURCE,
+    appliesTo: appliesToOf("cdisc.sdtmig-v3-3-coding"),
+    rules: [
+      {
+        id: "coding-derived",
+        text: "AETERM\u539F\u59CB\u672F\u8BED\u4E3B\u9898\uFF0C\u4FEE\u6539\u653EAEMODIFY\uFF1BAEDECOD=MedDRA PT\u3001AEBODSYS=SOC\uFF1BCMDECOD=WHO Drug\u901A\u7528\u540D\u3001CMCLAS=\u836F\u7269\u5206\u7C7B\u3001ATC\u7B49\u989D\u5916\u7528\u8865\u5145\u9650\u5B9A\u53D8\u91CF\uFF1BMedDRA/WHODrug\u6388\u6743\u5B57\u5178\u4E0D\u5185\u5D4C\u3002",
+        status: "verified",
+        source: SDTMIG_SOURCE
+      },
+      {
+        id: "atc-naming",
+        text: "ATC\u547D\u540D\u6309\u9879\u76EE\u4E0E\u73B0\u884CIG\u3002",
+        status: "draft",
+        source: "\u5B9E\u52A1\u6CE8\u89E3\uFF08\u5F85\u4E34\u5E8A\u4E13\u5BB6\u786E\u8BA4\uFF09"
+      }
+    ]
+  },
+  {
+    id: "cdisc.adam-bds",
+    name: { zh: "ADaM \u57FA\u672C\u6570\u636E\u7ED3\u6784\uFF08BDS\uFF09\u6D3E\u751F\u53D8\u91CF", en: "ADaM BDS Derived Variables" },
+    body: "CDISC",
+    version: "ADaM BDS",
+    source: "https://www.cdisc.org/kb/examples/adam-basic-data-structure-bds-using-paramcd-80288192",
+    appliesTo: appliesToOf("cdisc.adam-bds"),
+    rules: [
+      {
+        id: "adam-bds-vars",
+        text: "\u6D3E\u751F\u53D8\u91CFPARAMCD/PARAM/AVISIT/AVISITN=AVISIT\u6570\u503C/ADY=\u5206\u6790\u76F8\u5BF9\u5929\u3002",
+        status: "verified",
+        source: "https://www.cdisc.org/kb/examples/adam-basic-data-structure-bds-using-paramcd-80288192"
+      }
+    ]
+  },
+  {
+    id: "cdisc.sas-transport-naming",
+    name: { zh: "SAS V5 \u4F20\u8F93\u6587\u4EF6\u547D\u540D\u9650\u5236", en: "SAS V5 Transport File Naming" },
+    body: "CDISC",
+    version: "SAS V5 Transport",
+    source: "https://www.cdisc.org/kb/articles/short-history-cdisc-and-sas-transport-files",
+    appliesTo: appliesToOf("cdisc.sas-transport-naming"),
+    rules: [
+      {
+        id: "sas-v5-names",
+        text: "\u53D8\u91CF\u540D\u22648\u5B57\u7B26\u6E90\u81EASAS V5\u4F20\u8F93\uFF1B\u57DF\u6570\u636E\u96C6\u540D2\u4F4D\u57DF\u4EE3\u7801\u3002",
+        status: "verified",
+        source: "https://www.cdisc.org/kb/articles/short-history-cdisc-and-sas-transport-files"
+      }
+    ]
+  },
+  {
+    id: "cdisc.cdash",
+    name: { zh: "CDASH \u91C7\u96C6\u6807\u51C6", en: "CDASH Collection Standard" },
+    body: "CDISC",
+    version: "CDASH",
+    source: "https://www.cdisc.org/standards/foundational/cdash",
+    appliesTo: appliesToOf("cdisc.cdash"),
+    rules: [
+      {
+        id: "cdash-mapping",
+        text: "\u5F85\u786E\u8BA4\uFF1ACDASH\u9762\u5411CRF\u3001\u6807\u51C6\u53D8\u91CF\u540D\u6620\u5C04SDTM\uFF1B\u4E00CRF\u591A\u57DF\u53D8\u91CF\uFF1B\u6620\u5C04\u590D\u6742\u4E0D\u53EF\u5047\u5B9A\u7B49\u540C\u3002",
+        status: "draft",
+        source: "https://www.cdisc.org/standards/foundational/cdash"
+      }
+    ]
+  },
+  {
+    id: "company.als-rave-conventions",
+    name: { zh: "Rave ALS \u6784\u5EFA\u7EA6\u5B9A", en: "Rave ALS Conventions" },
+    body: "company",
+    version: "edc-build knowledge manifest",
+    source: "plugins/edc-build/knowledge/manifest.json",
+    appliesTo: appliesToOf("company.als-rave-conventions"),
+    rules: [
+      {
+        id: "als-conventions",
+        text: "OID\u5168\u5927\u5199\u57DF\u5F0F\u7F29\u5199\u3001\u65B0\u5EFA\u22648\u5B57\u7B26\uFF1B\u8349\u7A3FDEV_<\u9879\u76EE>_V<\u7248\u672C>_<DDMonYYYY>\uFF1B\u754C\u9762\u4EC5PreText\uFF0CHeaderText/HelpText\u7559\u7A7A\u3002",
+        status: "draft",
+        source: "plugins/edc-build/knowledge/manifest.json"
+      }
+    ]
+  },
+  {
+    id: "company.dvp-template-schema",
+    name: { zh: "DVP \u6A21\u677F\u7ED3\u6784\u89C4\u8303", en: "DVP Template Schema" },
+    body: "company",
+    version: "DVP-TEMPLATE-SCHEMA",
+    source: "docs/DVP-TEMPLATE-SCHEMA.md",
+    appliesTo: appliesToOf("company.dvp-template-schema"),
+    rules: [
+      {
+        id: "dvp-oid-sdtm",
+        text: "OID\u547D\u540D\u9075\u5FAASDTM\u53D8\u91CF\u540D\u3002",
+        status: "draft",
+        source: "docs/DVP-TEMPLATE-SCHEMA.md"
+      }
+    ]
+  },
+  {
+    id: "practice.consistency-check",
+    name: { zh: "\u4E00\u81F4\u6027\u68C0\u67E5\u5B9E\u52A1\u6CE8\u89E3", en: "Consistency Check Practice Notes" },
+    body: "company",
+    version: "2026-12-19",
+    source: "\u5B9E\u52A1\u6CE8\u89E3\uFF08\u5F85\u4E34\u5E8A\u4E13\u5BB6\u786E\u8BA4\uFF09",
+    appliesTo: appliesToOf("practice.consistency-check"),
+    rules: [
+      {
+        id: "qc-consistency-rule-categories",
+        text: "\u4E00\u81F4\u6027\u68C0\u67E5\u7684\u5B98\u65B9\u89C4\u5219\u7C7B\u522B\u6E05\u5355\u5F85\u786E\u8BA4\u3002",
+        status: "draft",
+        source: "\u5B9E\u52A1\u6CE8\u89E3\uFF08\u5F85\u4E34\u5E8A\u4E13\u5BB6\u786E\u8BA4\uFF09"
+      }
+    ]
+  },
+  {
+    id: "practice.delivery-acceptance",
+    name: { zh: "\u4EA4\u4ED8\u9A8C\u6536\u5B9E\u52A1\u6CE8\u89E3", en: "Delivery Acceptance Practice Notes" },
+    body: "company",
+    version: "2026-12-19",
+    source: "\u5B9E\u52A1\u6CE8\u89E3\uFF08\u5F85\u4E34\u5E8A\u4E13\u5BB6\u786E\u8BA4\uFF09",
+    appliesTo: appliesToOf("practice.delivery-acceptance"),
+    rules: [
+      {
+        id: "pm-delivery-acceptance",
+        text: "\u4EA4\u4ED8\u9A8C\u6536\u987B\u542B\u6807\u51C6\u7B26\u5408\u6027\u68C0\u67E5\u7ED3\u8BBA\u3002",
+        status: "draft",
+        source: "\u5B9E\u52A1\u6CE8\u89E3\uFF08\u5F85\u4E34\u5E8A\u4E13\u5BB6\u786E\u8BA4\uFF09"
+      }
+    ]
+  }
+];
+var freezeRule = (rule) => Object.freeze({ ...rule });
+var freezeStandard = (standard) => Object.freeze({
+  ...standard,
+  name: Object.freeze({ ...standard.name }),
+  appliesTo: Object.freeze([...standard.appliesTo]),
+  rules: Object.freeze(standard.rules.map(freezeRule))
+});
+var CLINICAL_STANDARDS = Object.freeze(STANDARD_LIST.map(freezeStandard));
+var STANDARD_TAGS = Object.freeze({
+  "cdisc.sdtmig-v3-3-variable-naming": "SDTM",
+  "cdisc.iso-8601-datetime": "ISO",
+  "cdisc.sdtm-controlled-terminology": "CT",
+  "cdisc.ucum-unit": "UCUM",
+  "cdisc.sdtmig-v3-3-visits": "SV",
+  "cdisc.sdtmig-v3-3-coding": "\u7F16\u7801",
+  "cdisc.adam-bds": "ADaM",
+  "cdisc.sas-transport-naming": "SAS",
+  "cdisc.cdash": "CDASH",
+  "company.als-rave-conventions": "ALS",
+  "company.dvp-template-schema": "DVP",
+  "practice.consistency-check": "\u4E00\u81F4\u6027",
+  "practice.delivery-acceptance": "\u4EA4\u4ED8"
+});
+
+// src/role-cards/card-v2.ts
+var CLINICAL_STANDARD_IDS = new Set(CLINICAL_STANDARDS.map((standard) => standard.id));
+
+// src/clinicalRoles.ts
+var canonical4 = (value) => JSON.stringify(value);
+var digest2 = (value) => createHash10("sha256").update(canonical4(value)).digest("hex");
 function createClinicalRoleSnapshot(manifests) {
   const sources = manifests.map(({ manifest, pluginVersion }) => ({
     manifest,
@@ -6379,23 +9044,23 @@ var TOP_LEVEL = /* @__PURE__ */ new Set([
   "clinicalRoleRequirements",
   "pluginVersion"
 ]);
-function fail2(code) {
+function fail3(code) {
   throw new Error(code);
 }
 var object = (value, code) => {
   if (!value || typeof value !== "object" || Array.isArray(value) || Object.getPrototypeOf(value) !== Object.prototype)
-    fail2(code);
+    fail3(code);
   return value;
 };
 var unknownKeys = (value, allowed, code) => {
-  for (const key of Object.keys(value)) if (!allowed.has(key)) fail2(`${code}:${key}`);
+  for (const key of Object.keys(value)) if (!allowed.has(key)) fail3(`${code}:${key}`);
 };
 var nonEmpty = (value, max = 4096) => {
-  if (typeof value !== "string" || !value.trim() || value.length > max) fail2("KNOWLEDGE_MANIFEST_TEXT_INVALID");
+  if (typeof value !== "string" || !value.trim() || value.length > max) fail3("KNOWLEDGE_MANIFEST_TEXT_INVALID");
   return value.trim();
 };
 var identifierList = (value, code, max = 128) => {
-  if (!Array.isArray(value) || value.length > max) fail2(code);
+  if (!Array.isArray(value) || value.length > max) fail3(code);
   for (const item of value) identifier(item);
   return [...new Set(value)];
 };
@@ -6413,14 +9078,14 @@ var deepFreeze2 = (value) => {
 function parseKnowledgeManifest(value) {
   const raw = object(value, "KNOWLEDGE_MANIFEST_INVALID");
   unknownKeys(raw, TOP_LEVEL, "KNOWLEDGE_MANIFEST_UNKNOWN_FIELD");
-  if (raw.schemaVersion !== KNOWLEDGE_MANIFEST_SCHEMA_VERSION) fail2("KNOWLEDGE_MANIFEST_SCHEMA_UNSUPPORTED");
+  if (raw.schemaVersion !== KNOWLEDGE_MANIFEST_SCHEMA_VERSION) fail3("KNOWLEDGE_MANIFEST_SCHEMA_UNSUPPORTED");
   const pluginId = identifierValue(raw.pluginId);
   const owner = nonEmpty(raw.owner, 200);
   const source = nonEmpty(raw.source, 512);
   const taxonomyRaw = object(raw.taxonomy, "KNOWLEDGE_MANIFEST_TAXONOMY_INVALID");
   unknownKeys(taxonomyRaw, /* @__PURE__ */ new Set(["topics", "scenarioAliases"]), "KNOWLEDGE_MANIFEST_UNKNOWN_FIELD");
   const topics = identifierList(taxonomyRaw.topics, "KNOWLEDGE_MANIFEST_TOPICS_INVALID");
-  if (!topics.length) fail2("KNOWLEDGE_MANIFEST_TOPICS_INVALID");
+  if (!topics.length) fail3("KNOWLEDGE_MANIFEST_TOPICS_INVALID");
   const scenarioAliases = {};
   if (taxonomyRaw.scenarioAliases !== void 0) {
     const aliases = object(taxonomyRaw.scenarioAliases, "KNOWLEDGE_MANIFEST_ALIAS_INVALID");
@@ -6430,7 +9095,7 @@ function parseKnowledgeManifest(value) {
     }
   }
   const seedsRaw = raw.seeds;
-  if (!Array.isArray(seedsRaw) || seedsRaw.length > 512) fail2("KNOWLEDGE_MANIFEST_SEEDS_INVALID");
+  if (!Array.isArray(seedsRaw) || seedsRaw.length > 512) fail3("KNOWLEDGE_MANIFEST_SEEDS_INVALID");
   const seeds = [];
   for (const entry of seedsRaw) {
     const seed = object(entry, "KNOWLEDGE_MANIFEST_SEEDS_INVALID");
@@ -6438,7 +9103,7 @@ function parseKnowledgeManifest(value) {
     const knowledgeId = identifierValue(seed.knowledgeId);
     const seedTopics = identifierList(seed.topics, "KNOWLEDGE_MANIFEST_SEEDS_INVALID");
     if (seed.claims !== void 0 && (!Number.isSafeInteger(seed.claims) || seed.claims < 0))
-      fail2("KNOWLEDGE_MANIFEST_SEEDS_INVALID");
+      fail3("KNOWLEDGE_MANIFEST_SEEDS_INVALID");
     if (seed.validator !== void 0) identifier(seed.validator);
     seeds.push({
       knowledgeId,
@@ -6447,15 +9112,15 @@ function parseKnowledgeManifest(value) {
       ...seed.validator !== void 0 ? { validator: seed.validator } : {}
     });
   }
-  if (new Set(seeds.map((seed) => seed.knowledgeId)).size !== seeds.length) fail2("KNOWLEDGE_MANIFEST_SEEDS_DUPLICATE");
+  if (new Set(seeds.map((seed) => seed.knowledgeId)).size !== seeds.length) fail3("KNOWLEDGE_MANIFEST_SEEDS_DUPLICATE");
   const validatorsRaw = raw.validators;
-  if (!Array.isArray(validatorsRaw) || validatorsRaw.length > 64) fail2("KNOWLEDGE_MANIFEST_VALIDATORS_INVALID");
+  if (!Array.isArray(validatorsRaw) || validatorsRaw.length > 64) fail3("KNOWLEDGE_MANIFEST_VALIDATORS_INVALID");
   const validators = [];
   for (const entry of validatorsRaw) {
     const validator = object(entry, "KNOWLEDGE_MANIFEST_VALIDATORS_INVALID");
     unknownKeys(validator, /* @__PURE__ */ new Set(["id", "version", "covers"]), "KNOWLEDGE_MANIFEST_UNKNOWN_FIELD");
     const covers = identifierList(validator.covers, "KNOWLEDGE_MANIFEST_VALIDATORS_INVALID");
-    if (!covers.length) fail2("KNOWLEDGE_MANIFEST_VALIDATORS_INVALID");
+    if (!covers.length) fail3("KNOWLEDGE_MANIFEST_VALIDATORS_INVALID");
     validators.push({
       id: identifierValue(validator.id),
       version: identifierValue(validator.version),
@@ -6463,41 +9128,41 @@ function parseKnowledgeManifest(value) {
     });
   }
   if (new Set(validators.map((validator) => validator.id)).size !== validators.length)
-    fail2("KNOWLEDGE_MANIFEST_VALIDATORS_DUPLICATE");
+    fail3("KNOWLEDGE_MANIFEST_VALIDATORS_DUPLICATE");
   for (const seed of seeds) {
     if (!seed.validator) continue;
     const validator = validators.find((entry) => entry.id === seed.validator);
-    if (!validator || !validator.covers.includes(seed.knowledgeId)) fail2("KNOWLEDGE_MANIFEST_VALIDATOR_UNBOUND");
+    if (!validator || !validator.covers.includes(seed.knowledgeId)) fail3("KNOWLEDGE_MANIFEST_VALIDATOR_UNBOUND");
   }
   const capabilitiesRaw = raw.capabilities;
-  if (!Array.isArray(capabilitiesRaw) || capabilitiesRaw.length > 128) fail2("KNOWLEDGE_MANIFEST_CAPABILITIES_INVALID");
+  if (!Array.isArray(capabilitiesRaw) || capabilitiesRaw.length > 128) fail3("KNOWLEDGE_MANIFEST_CAPABILITIES_INVALID");
   const capabilities = capabilitiesRaw.map((entry) => {
     const capability = object(entry, "KNOWLEDGE_MANIFEST_CAPABILITIES_INVALID");
     unknownKeys(capability, /* @__PURE__ */ new Set(["tool", "topics"]), "KNOWLEDGE_MANIFEST_UNKNOWN_FIELD");
     return { tool: identifierValue(capability.tool), topics: identifierList(capability.topics, "KNOWLEDGE_MANIFEST_CAPABILITIES_INVALID") };
   });
   const noMethodRaw = raw.noMethodKnowledge ?? [];
-  if (!Array.isArray(noMethodRaw) || noMethodRaw.length > 128) fail2("KNOWLEDGE_MANIFEST_CAPABILITIES_INVALID");
+  if (!Array.isArray(noMethodRaw) || noMethodRaw.length > 128) fail3("KNOWLEDGE_MANIFEST_CAPABILITIES_INVALID");
   const noMethodKnowledge = noMethodRaw.map((entry) => {
     const capability = object(entry, "KNOWLEDGE_MANIFEST_CAPABILITIES_INVALID");
     unknownKeys(capability, /* @__PURE__ */ new Set(["tool", "reason"]), "KNOWLEDGE_MANIFEST_UNKNOWN_FIELD");
     return { tool: identifierValue(capability.tool), reason: nonEmpty(capability.reason, 512) };
   });
-  if (!seeds.length && !capabilities.length) fail2("KNOWLEDGE_MANIFEST_EMPTY");
+  if (!seeds.length && !capabilities.length) fail3("KNOWLEDGE_MANIFEST_EMPTY");
   const agentRaw = object(raw.agent, "KNOWLEDGE_MANIFEST_AGENT_INVALID");
   unknownKeys(agentRaw, /* @__PURE__ */ new Set(["id", "version", "owner", "topics", "tools", "noMethodTools"]), "KNOWLEDGE_MANIFEST_UNKNOWN_FIELD");
   const agentTopics = identifierList(agentRaw.topics, "KNOWLEDGE_MANIFEST_AGENT_INVALID");
-  if (!agentTopics.length) fail2("KNOWLEDGE_MANIFEST_AGENT_INVALID");
+  if (!agentTopics.length) fail3("KNOWLEDGE_MANIFEST_AGENT_INVALID");
   const agentTools = Array.isArray(agentRaw.tools) ? agentRaw.tools.map((entry) => {
     const tool = object(entry, "KNOWLEDGE_MANIFEST_AGENT_INVALID");
     unknownKeys(tool, /* @__PURE__ */ new Set(["tool", "topics"]), "KNOWLEDGE_MANIFEST_UNKNOWN_FIELD");
     return { tool: identifierValue(tool.tool), topics: identifierList(tool.topics, "KNOWLEDGE_MANIFEST_AGENT_INVALID") };
-  }) : fail2("KNOWLEDGE_MANIFEST_AGENT_INVALID");
+  }) : fail3("KNOWLEDGE_MANIFEST_AGENT_INVALID");
   const agentNoMethod = Array.isArray(agentRaw.noMethodTools) ? agentRaw.noMethodTools.map((entry) => {
     const tool = object(entry, "KNOWLEDGE_MANIFEST_AGENT_INVALID");
     unknownKeys(tool, /* @__PURE__ */ new Set(["tool", "reason"]), "KNOWLEDGE_MANIFEST_UNKNOWN_FIELD");
     return { tool: identifierValue(tool.tool), reason: nonEmpty(tool.reason, 512) };
-  }) : fail2("KNOWLEDGE_MANIFEST_AGENT_INVALID");
+  }) : fail3("KNOWLEDGE_MANIFEST_AGENT_INVALID");
   const agent = {
     id: identifierValue(agentRaw.id),
     version: identifierValue(agentRaw.version),
@@ -6508,9 +9173,9 @@ function parseKnowledgeManifest(value) {
   };
   const feedbackRaw = object(raw.feedback, "KNOWLEDGE_MANIFEST_FEEDBACK_INVALID");
   unknownKeys(feedbackRaw, /* @__PURE__ */ new Set(["events", "projectionVersion"]), "KNOWLEDGE_MANIFEST_UNKNOWN_FIELD");
-  if (!Array.isArray(feedbackRaw.events) || !feedbackRaw.events.length) fail2("KNOWLEDGE_MANIFEST_FEEDBACK_INVALID");
+  if (!Array.isArray(feedbackRaw.events) || !feedbackRaw.events.length) fail3("KNOWLEDGE_MANIFEST_FEEDBACK_INVALID");
   for (const event2 of feedbackRaw.events) {
-    if (!FEEDBACK_EVENTS.includes(event2)) fail2("KNOWLEDGE_MANIFEST_FEEDBACK_INVALID");
+    if (!FEEDBACK_EVENTS.includes(event2)) fail3("KNOWLEDGE_MANIFEST_FEEDBACK_INVALID");
   }
   const feedback2 = {
     events: [...new Set(feedbackRaw.events)],
@@ -6519,15 +9184,15 @@ function parseKnowledgeManifest(value) {
   const goldenRaw = object(raw.goldenSet, "KNOWLEDGE_MANIFEST_GOLDEN_INVALID");
   unknownKeys(goldenRaw, /* @__PURE__ */ new Set(["id", "version", "cases"]), "KNOWLEDGE_MANIFEST_UNKNOWN_FIELD");
   if (!Array.isArray(goldenRaw.cases) || !goldenRaw.cases.length || goldenRaw.cases.length > 256)
-    fail2("KNOWLEDGE_MANIFEST_GOLDEN_INVALID");
+    fail3("KNOWLEDGE_MANIFEST_GOLDEN_INVALID");
   const cases = goldenRaw.cases.map((entry) => {
     const item = object(entry, "KNOWLEDGE_MANIFEST_GOLDEN_INVALID");
     unknownKeys(item, /* @__PURE__ */ new Set(["query", "expect", "expectEmpty"]), "KNOWLEDGE_MANIFEST_UNKNOWN_FIELD");
     const query = nonEmpty(item.query, 512);
     const expect = item.expect === void 0 ? [] : identifierList(item.expect, "KNOWLEDGE_MANIFEST_GOLDEN_INVALID");
     const expectEmpty = item.expectEmpty === true;
-    if (!expect.length && !expectEmpty) fail2("KNOWLEDGE_MANIFEST_GOLDEN_INVALID");
-    if (expect.length && expectEmpty) fail2("KNOWLEDGE_MANIFEST_GOLDEN_INVALID");
+    if (!expect.length && !expectEmpty) fail3("KNOWLEDGE_MANIFEST_GOLDEN_INVALID");
+    if (expect.length && expectEmpty) fail3("KNOWLEDGE_MANIFEST_GOLDEN_INVALID");
     return { query, expect, ...expectEmpty ? { expectEmpty } : {} };
   });
   let corpus;
@@ -6546,18 +9211,18 @@ function parseKnowledgeManifest(value) {
     if (scopeRaw.projects === "all") scope.projects = "all";
     else {
       const projects = identifierList(scopeRaw.projects, "KNOWLEDGE_MANIFEST_SCOPE_INVALID");
-      if (!projects.length) fail2("KNOWLEDGE_MANIFEST_SCOPE_INVALID");
+      if (!projects.length) fail3("KNOWLEDGE_MANIFEST_SCOPE_INVALID");
       scope.projects = projects;
     }
   }
-  if (!scope.orgId && !scope.region && scope.projects === void 0) fail2("KNOWLEDGE_MANIFEST_SCOPE_INVALID");
+  if (!scope.orgId && !scope.region && scope.projects === void 0) fail3("KNOWLEDGE_MANIFEST_SCOPE_INVALID");
   const clinicalRoles = raw.clinicalRoles === void 0 ? void 0 : (() => {
     if (!Array.isArray(raw.clinicalRoles) || raw.clinicalRoles.length > 128)
-      fail2("KNOWLEDGE_MANIFEST_CLINICAL_ROLES_INVALID");
+      fail3("KNOWLEDGE_MANIFEST_CLINICAL_ROLES_INVALID");
     const roles = raw.clinicalRoles.map((entry) => {
       const role = object(entry, "KNOWLEDGE_MANIFEST_CLINICAL_ROLES_INVALID");
       unknownKeys(role, /* @__PURE__ */ new Set(["id", "version", "topics", "capabilities", "priority", "guidance"]), "KNOWLEDGE_MANIFEST_UNKNOWN_FIELD");
-      if (!Number.isSafeInteger(role.priority)) fail2("KNOWLEDGE_MANIFEST_CLINICAL_ROLES_INVALID");
+      if (!Number.isSafeInteger(role.priority)) fail3("KNOWLEDGE_MANIFEST_CLINICAL_ROLES_INVALID");
       return {
         id: identifierValue(role.id),
         version: identifierValue(role.version),
@@ -6568,19 +9233,19 @@ function parseKnowledgeManifest(value) {
       };
     });
     if (new Set(roles.map((role) => `${role.id}@${role.version}`)).size !== roles.length)
-      fail2("KNOWLEDGE_MANIFEST_CLINICAL_ROLE_DUPLICATE");
+      fail3("KNOWLEDGE_MANIFEST_CLINICAL_ROLE_DUPLICATE");
     return roles;
   })();
   const clinicalRoleRequirements = raw.clinicalRoleRequirements === void 0 ? void 0 : (() => {
     if (!Array.isArray(raw.clinicalRoleRequirements) || raw.clinicalRoleRequirements.length > 128)
-      fail2("KNOWLEDGE_MANIFEST_CLINICAL_ROLE_REQUIREMENTS_INVALID");
+      fail3("KNOWLEDGE_MANIFEST_CLINICAL_ROLE_REQUIREMENTS_INVALID");
     const requirements = raw.clinicalRoleRequirements.map((entry) => {
       const requirement = object(entry, "KNOWLEDGE_MANIFEST_CLINICAL_ROLE_REQUIREMENTS_INVALID");
       unknownKeys(requirement, /* @__PURE__ */ new Set(["id", "version"]), "KNOWLEDGE_MANIFEST_UNKNOWN_FIELD");
       return { id: identifierValue(requirement.id), version: identifierValue(requirement.version) };
     });
     if (new Set(requirements.map((item) => `${item.id}@${item.version}`)).size !== requirements.length)
-      fail2("KNOWLEDGE_MANIFEST_CLINICAL_ROLE_REQUIREMENTS_INVALID");
+      fail3("KNOWLEDGE_MANIFEST_CLINICAL_ROLE_REQUIREMENTS_INVALID");
     return requirements;
   })();
   return deepFreeze2({
@@ -6608,7 +9273,7 @@ function parseKnowledgeManifest(value) {
   });
 }
 function nonEmptyList(value, code) {
-  if (!Array.isArray(value) || !value.length || value.length > 64) fail2(code);
+  if (!Array.isArray(value) || !value.length || value.length > 64) fail3(code);
   const list2 = value.map((item) => nonEmpty(item, 512));
   return [...new Set(list2)];
 }
@@ -6760,19 +9425,66 @@ function assertNoProjectSimilarity(options) {
     if (FORBIDDEN_KEYS.includes(key)) throw forbiddenError(key);
   }
 }
+function resolveNarrowing(profile, context, profileBasis) {
+  if (profile) {
+    const profileConfidence = profile.edcFamily.confidence;
+    const edc = toEdcProjectContext(profile);
+    if (edc.edcFamily !== null) {
+      return {
+        narrowing: { edcFamily: edc.edcFamily },
+        provenance: { source: "profile", profileConfidence, ...profileBasis ? { profileBasis } : {} }
+      };
+    }
+    if (context.edc) {
+      return {
+        narrowing: { edcFamily: context.edc },
+        provenance: {
+          source: "context",
+          profileConfidence,
+          profileIgnored: true,
+          ...profileBasis ? { profileBasis } : {}
+        }
+      };
+    }
+    return {
+      narrowing: { edcFamily: null },
+      provenance: { source: "unknown", profileConfidence, profileIgnored: true, ...profileBasis ? { profileBasis } : {} }
+    };
+  }
+  if (context.edc) return { narrowing: { edcFamily: context.edc }, provenance: { source: "context" } };
+  return { narrowing: null, provenance: { source: "unknown" } };
+}
 function resolveNarrowingContext(profile, context) {
-  if (profile) return toEdcProjectContext(profile);
-  if (context.edc) return { edcFamily: context.edc };
-  return null;
+  return resolveNarrowing(profile, context).narrowing;
 }
 function narrowRecordByLegacyEdc(edcValues, project) {
-  let first;
+  let firstUnknown;
+  let firstInapplicable;
   for (const value of edcValues) {
     const result = narrowByEdc({ legacyEdc: value }, project);
-    if (result.applicable) return { applicable: true, reason: result.reason };
-    first ??= result;
+    if (result.status === "KNOWN_APPLICABLE") return pick(result);
+    if (result.status === "UNKNOWN") {
+      firstUnknown ??= result;
+      continue;
+    }
+    firstInapplicable ??= result;
   }
-  return first ? { applicable: first.applicable, reason: first.reason } : { applicable: false, reason: "LEGACY_EMPTY_UNKNOWN" };
+  const chosen = firstUnknown ?? firstInapplicable;
+  if (chosen) return pick(chosen);
+  return {
+    applicable: true,
+    status: "UNKNOWN",
+    reason: "EDC_UNKNOWN",
+    unknownSide: project.edcFamily === null ? "both" : "record"
+  };
+}
+function pick(result) {
+  return {
+    applicable: result.applicable,
+    status: result.status,
+    reason: result.reason,
+    ...result.unknownSide !== void 0 ? { unknownSide: result.unknownSide } : {}
+  };
 }
 
 // src/authority/evaluate.ts
@@ -6808,13 +9520,47 @@ function evaluateAuthority(authority, context) {
   return authority.currency === "unknown" && authority.category === "regulation" ? { applicable: true, currencyUnknown: true } : { applicable: true };
 }
 
+// src/applicability/role-narrowing.ts
+function roleVerdict(record, roleId) {
+  const roles = record.roles;
+  if (!Array.isArray(roles) || roles.length === 0) return { verdict: "UNTAGGED" };
+  return roles.includes(roleId) ? { verdict: "APPLICABLE" } : { verdict: "ROLE_MISMATCH" };
+}
+function emptyRoleScan() {
+  return { tagged: 0, untagged: 0, mismatch: 0 };
+}
+function roleFilterMeta(requested, scan) {
+  const applied2 = scan.tagged > 0;
+  return {
+    requested,
+    applied: applied2,
+    taggedScanned: scan.tagged,
+    untaggedScanned: scan.untagged,
+    excluded: scan.mismatch,
+    ...applied2 ? {} : { degraded: "ROLE_DIMENSION_NOT_COVERED" }
+  };
+}
+
 // src/applicability/profile-narrowing.ts
-function narrowCandidateByProfile(candidate, narrowing) {
-  if (!narrowing) return { applicable: true };
+function unknownOf(candidate, unknownSide, provenance) {
+  return {
+    knowledgeId: candidate.knowledgeId,
+    revision: candidate.revision,
+    reason: "EDC_UNKNOWN",
+    unknownSide,
+    ...provenance ? { narrowing: provenance } : {}
+  };
+}
+function narrowCandidateByProfile(candidate, narrowing, provenance) {
+  if (!narrowing) return { applicable: true, status: "KNOWN_APPLICABLE" };
   const verdict = narrowRecordByLegacyEdc(candidate.edc, narrowing);
-  if (verdict.applicable) return { applicable: true };
+  if (verdict.status === "KNOWN_APPLICABLE") return { applicable: true, status: "KNOWN_APPLICABLE" };
+  if (verdict.status === "UNKNOWN") {
+    return { applicable: true, status: "UNKNOWN", unknown: unknownOf(candidate, verdict.unknownSide ?? "project", provenance) };
+  }
   return {
     applicable: false,
+    status: "KNOWN_INAPPLICABLE",
     exclusion: { knowledgeId: candidate.knowledgeId, revision: candidate.revision, reason: verdict.reason }
   };
 }
@@ -6831,62 +9577,95 @@ function authoritySummaryOf(authority) {
 }
 function narrowCandidate(candidate, context) {
   const families = candidate.cardMeta?.appliesTo?.edcFamilies;
+  const provenance = context.narrowingProvenance;
+  let unknown;
   if (families === void 0) {
-    const profileVerdict = narrowCandidateByProfile(candidate, context.narrowing);
+    const profileVerdict = narrowCandidateByProfile(candidate, context.narrowing, provenance);
     if (!profileVerdict.applicable) return profileVerdict;
+    if (profileVerdict.status === "UNKNOWN") unknown = profileVerdict.unknown;
   }
   const authorityVerdict = context.authority !== void 0 ? evaluateAuthority(candidate.authority, context.authority) : { applicable: true };
-  const applicable = "pending" in authorityVerdict ? { applicable: true, pendingFields: [...authorityVerdict.missingFields] } : authorityVerdict.applicable ? authorityVerdict.currencyUnknown ? { applicable: true, currencyUnknown: true } : { applicable: true } : {
-    applicable: false,
-    exclusion: {
-      knowledgeId: candidate.knowledgeId,
-      revision: candidate.revision,
-      reason: authorityVerdict.reason,
-      ...authoritySummaryOf(candidate.authority)
+  let authorityExtras = {};
+  if ("applicable" in authorityVerdict) {
+    if (!authorityVerdict.applicable) {
+      return {
+        applicable: false,
+        status: "KNOWN_INAPPLICABLE",
+        exclusion: {
+          knowledgeId: candidate.knowledgeId,
+          revision: candidate.revision,
+          reason: authorityVerdict.reason,
+          ...authoritySummaryOf(candidate.authority)
+        }
+      };
     }
-  };
-  if (!applicable.applicable) return applicable;
+    if (authorityVerdict.currencyUnknown) authorityExtras = { currencyUnknown: true };
+  } else {
+    authorityExtras = { pendingFields: [...authorityVerdict.missingFields] };
+  }
   const declaredVerdict = declaredEdcVerdict(candidate, context.narrowing);
-  if (!declaredVerdict.applicable)
+  if (!declaredVerdict.applicable) {
     return {
       applicable: false,
+      status: "KNOWN_INAPPLICABLE",
       exclusion: { knowledgeId: candidate.knowledgeId, revision: candidate.revision, reason: declaredVerdict.reason }
     };
+  }
+  if (declaredVerdict.status === "UNKNOWN" && !unknown) {
+    unknown = unknownOf(candidate, declaredVerdict.unknownSide ?? "project", provenance);
+  }
   if (families && context.narrowing) {
     const normalize = (value) => value.normalize("NFKC").trim().toLowerCase();
     const allowed = new Set(families.map(normalize));
     if (candidate.edc.some((value) => normalize(value) !== "" && !allowed.has(normalize(value)) && !(allowed.has("any") && normalize(value) !== "any"))) {
       return {
         applicable: false,
+        status: "KNOWN_INAPPLICABLE",
         exclusion: { knowledgeId: candidate.knowledgeId, revision: candidate.revision, reason: "EDC_DECLARATION_CONFLICT" }
       };
     }
   }
-  return applicable;
+  return unknown ? { applicable: true, status: "UNKNOWN", unknown, ...authorityExtras } : { applicable: true, status: "KNOWN_APPLICABLE", ...authorityExtras };
 }
-function scanNarrowingPage(page, narrowing, authority, candidateOffset, limit, items, exclusions, refs, pending2, currencyUnknown) {
+function scanNarrowingPage(page, narrowing, authority, provenance, candidateOffset, limit, items, exclusions, refs, pending2, currencyUnknown, applicabilityUnknown, roleFilter, roleScan = emptyRoleScan()) {
   let judged = 0;
   for (let index = 0; index < page.items.length && items.length < limit; index += 1) {
     judged += 1;
     const record = page.items[index];
-    const verdict = narrowCandidate(record, authority ? { narrowing, authority } : { narrowing });
+    const verdict = narrowCandidate(record, {
+      narrowing,
+      ...authority ? { authority } : {},
+      ...provenance ? { narrowingProvenance: provenance } : {}
+    });
     if (!verdict.applicable) {
       exclusions.push(verdict.exclusion);
       continue;
     }
+    if (verdict.status === "UNKNOWN") applicabilityUnknown.push(verdict.unknown);
     if ("pendingFields" in verdict && verdict.pendingFields?.length) {
       pending2.push({ knowledgeId: record.knowledgeId, revision: record.revision, fields: [...verdict.pendingFields] });
     }
     if (verdict.currencyUnknown) currencyUnknown.push({ knowledgeId: record.knowledgeId, revision: record.revision });
+    if (roleFilter !== void 0) {
+      const role = roleVerdict(record, roleFilter.roleId);
+      if (role.verdict === "ROLE_MISMATCH") {
+        roleScan.tagged += 1;
+        roleScan.mismatch += 1;
+        exclusions.push({ knowledgeId: record.knowledgeId, revision: record.revision, reason: "ROLE_NOT_APPLICABLE" });
+        continue;
+      }
+      if (role.verdict === "APPLICABLE") roleScan.tagged += 1;
+      else roleScan.untagged += 1;
+    }
     items.push(record);
     const ref = page.refs?.[candidateOffset + index];
     if (ref) refs.push(ref);
   }
   return candidateOffset + judged;
 }
-function collectNarrowedPage(fetchPage, narrowing, offset, limit, maxPages = 10, authority) {
+function collectNarrowedPage(fetchPage, narrowing, offset, limit, maxPages = 10, authority, narrowingProvenance, roleFilter) {
   const first = fetchPage(offset, limit);
-  if (!narrowing && !authority) {
+  if (!narrowing && !authority && !roleFilter) {
     return {
       items: [...first.items],
       exclusions: [],
@@ -6902,6 +9681,8 @@ function collectNarrowedPage(fetchPage, narrowing, offset, limit, maxPages = 10,
   const refs = [];
   const pending2 = [];
   const currencyUnknown = [];
+  const applicabilityUnknown = [];
+  const roleScan = emptyRoleScan();
   let page = first;
   let candidateOffset = offset;
   let pages = 0;
@@ -6911,13 +9692,17 @@ function collectNarrowedPage(fetchPage, narrowing, offset, limit, maxPages = 10,
       page,
       narrowing,
       authority,
+      narrowingProvenance,
       candidateOffset,
       limit,
       items,
       exclusions,
       refs,
       pending2,
-      currencyUnknown
+      currencyUnknown,
+      applicabilityUnknown,
+      roleFilter,
+      roleScan
     );
     if (items.length < limit && candidateOffset < first.total && pages < maxPages) page = fetchPage(candidateOffset, limit);
   }
@@ -6929,8 +9714,468 @@ function collectNarrowedPage(fetchPage, narrowing, offset, limit, maxPages = 10,
     total: first.total,
     scanned: items.length + exclusions.length,
     truncated: items.length < limit && candidateOffset < first.total,
-    ...authority ? { pending: pending2, currencyUnknown } : {}
+    ...authority ? { pending: pending2, currencyUnknown } : {},
+    ...applicabilityUnknown.length ? { applicabilityUnknown } : {},
+    ...roleFilter ? { roleScan } : {}
   };
+}
+
+// src/embedding/privacy.ts
+var LOOPBACK_HOSTS = /* @__PURE__ */ new Set(["localhost", "127.0.0.1", "::1"]);
+function isPrivateIpv4(hostname) {
+  const match = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(hostname);
+  if (!match) return false;
+  const octets = match.slice(1).map((o) => Number(o));
+  if (octets.some((o) => !Number.isInteger(o) || o < 0 || o > 255)) return false;
+  const [a, b] = octets;
+  return a === 10 || a === 172 && b >= 16 && b <= 31 || a === 192 && b === 168;
+}
+function classifyEndpoint(endpoint) {
+  let parsed;
+  try {
+    parsed = new URL(endpoint);
+  } catch {
+    return { scope: "external", hostname: "" };
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return { scope: "external", hostname: "" };
+  const hostname = parsed.hostname.toLowerCase();
+  if (LOOPBACK_HOSTS.has(hostname) || hostname === "[::1]") return { scope: "loopback", hostname };
+  if (isPrivateIpv4(hostname) || hostname.endsWith(".local")) return { scope: "private", hostname };
+  return { scope: "external", hostname };
+}
+function checkPrivacyGate(input) {
+  const { scope, hostname } = classifyEndpoint(input.endpoint);
+  if (scope === "external") {
+    if (!input.endpoint || hostname === "") {
+      return { allowed: false, scope, code: "PRIVACY_ENDPOINT_INVALID", reason: `\u7AEF\u70B9\u4E0D\u662F\u5408\u6CD5 http(s) URL\uFF1A${JSON.stringify(input.endpoint)}` };
+    }
+    if (input.allowExternal !== true) {
+      return {
+        allowed: false,
+        scope,
+        code: "PRIVACY_EXTERNAL_NOT_ALLOWED",
+        reason: `\u7AEF\u70B9 ${hostname} \u4E0D\u5728 loopback/\u79C1\u7F51\u767D\u540D\u5355\u4E14\u672A\u663E\u5F0F\u58F0\u660E allowExternal:true\uFF08D1\uFF1A\u9ED8\u8BA4\u672C\u5730/\u79C1\u6709\uFF0C\u7981\u4E91 API \u4F20\u77E5\u8BC6\u6B63\u6587\uFF09`
+      };
+    }
+    const ref = input.privacyApprovalRef;
+    if (typeof ref !== "string" || ref.trim() === "") {
+      return {
+        allowed: false,
+        scope,
+        code: "PRIVACY_APPROVAL_REF_MISSING",
+        reason: "\u5916\u90E8\u901A\u9053\u5FC5\u987B\u643A\u5E26\u975E\u7A7A privacyApprovalRef\uFF08\u8131\u654F+\u6570\u636E\u5206\u7EA7\u5BA1\u6279\u5F15\u7528\uFF09\uFF0C\u7F3A\u5931/\u4E3A\u7A7A\u4E00\u5F8B\u62D2\u7EDD"
+      };
+    }
+    return { allowed: true, scope, hostname };
+  }
+  return { allowed: true, scope, hostname };
+}
+function checkPrivacyForCall(input) {
+  const gate = checkPrivacyGate(input);
+  if (!gate.allowed) return gate;
+  if (gate.scope === "external" && typeof input.sanitize !== "function") {
+    return {
+      allowed: false,
+      code: "PRIVACY_SANITIZE_HOOK_MISSING",
+      reason: "\u5916\u90E8\u901A\u9053\u5FC5\u987B\u5728\u8C03\u7528\u9762\u914D\u7F6E\u8131\u654F\u94A9\u5B50\uFF08\u672A\u8131\u654F\u6587\u672C\u7981\u6B62\u51FA\u57DF\uFF09\uFF1B\u672C\u5730/\u79C1\u7F51\u901A\u9053\u65E0\u6B64\u8981\u6C42"
+    };
+  }
+  return { allowed: true };
+}
+
+// src/embedding/http-provider.ts
+var DEFAULT_TIMEOUT_MS = 5e3;
+var DEFAULT_MAX_RETRIES = 2;
+var DEFAULT_RETRY_DELAY_MS = 100;
+function requireString(config, field) {
+  const value = config[field];
+  if (typeof value !== "string" || value.trim() === "") {
+    throw new Error(`KNOWLEDGE_EMBEDDING_CONFIG_INVALID:${field}`);
+  }
+  return value;
+}
+function requirePositiveInt(config, field) {
+  const value = config[field];
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 1) {
+    throw new Error(`KNOWLEDGE_EMBEDDING_CONFIG_INVALID:${field}`);
+  }
+  return value;
+}
+function validateEndpointShape(config) {
+  for (const key of Object.keys(config)) {
+    if (!["endpoint", "model", "dim", "version", "apiKeyEnv", "timeoutMs", "maxRetries", "allowExternal", "privacyApprovalRef", "sanitize", "fetchImpl", "retryDelayMs"].includes(key)) {
+      throw new Error(`KNOWLEDGE_EMBEDDING_CONFIG_INVALID:${key}`);
+    }
+  }
+}
+function resolveApiKey(apiKeyEnv) {
+  if (!apiKeyEnv) return { kind: "none" };
+  const ref = apiKeyEnv.startsWith("env:") ? apiKeyEnv.slice("env:".length) : apiKeyEnv;
+  const actual = process.env[ref];
+  if (actual === void 0 || actual === "") return { kind: "missing" };
+  return { kind: "ok", token: actual };
+}
+function joinUrl(endpoint, suffix) {
+  const trimmed = endpoint.replace(/\/+$/, "");
+  return trimmed.endsWith(suffix) ? trimmed : `${trimmed}${suffix}`;
+}
+function mergeSignal(signal, timeoutMs) {
+  const timeoutSignal = AbortSignal.timeout(timeoutMs);
+  const combined = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal;
+  return { signal: combined, timedOut: () => timeoutSignal.aborted };
+}
+function isRetryableStatus(status) {
+  return status >= 500 || status === 429;
+}
+var sleep = (ms) => new Promise((resolve2) => setTimeout(resolve2, ms));
+async function postJson(url, body, apiKeyEnv, signal, timeoutMs, fetchImpl, codePrefix) {
+  const { signal: merged, timedOut } = mergeSignal(signal, timeoutMs);
+  const headers = { "content-type": "application/json" };
+  const apiKey = resolveApiKey(apiKeyEnv);
+  if (apiKey.kind === "ok") headers.authorization = `Bearer ${apiKey.token}`;
+  try {
+    const response = await fetchImpl(url, { method: "POST", headers, body: JSON.stringify(body), signal: merged, redirect: "error" });
+    const landed = typeof response.url === "string" && response.url !== "" ? new URL(response.url, url).href : new URL(url).href;
+    if (response.redirected || landed !== new URL(url).href) {
+      return { ok: false, status: 0, json: void 0, timedOut: false, networkError: false };
+    }
+    let json = void 0;
+    try {
+      json = await response.json();
+    } catch {
+      json = void 0;
+    }
+    return { ok: response.ok, status: response.status, json, timedOut: false, networkError: false };
+  } catch {
+    return { ok: false, status: 0, json: void 0, timedOut: timedOut(), networkError: true };
+  }
+}
+async function callWithRetry(url, body, config, codePrefix) {
+  const timeoutMs = config.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  const maxRetries = config.maxRetries ?? DEFAULT_MAX_RETRIES;
+  const retryDelayMs = config.retryDelayMs ?? DEFAULT_RETRY_DELAY_MS;
+  const fetchImpl = config.fetchImpl ?? globalThis.fetch;
+  const attempts = 1 + maxRetries;
+  const missingCredential = resolveApiKey(config.apiKeyEnv).kind === "missing";
+  if (missingCredential) {
+    return { outcome: "degraded", code: `${codePrefix}_CREDENTIAL_MISSING`, reason: `\u51ED\u636E\u73AF\u5883\u53D8\u91CF\u7F3A\u5931\uFF1A${config.apiKeyEnv}`, attempts: 0 };
+  }
+  let lastStatus = 0;
+  let lastTimedOut = false;
+  for (let attempt = 1; attempt <= attempts; attempt += 1) {
+    const result = await postJson(url, body, config.apiKeyEnv, config.signal, timeoutMs, fetchImpl, codePrefix);
+    if (result.ok) return { outcome: "ok", json: result.json };
+    lastStatus = result.status;
+    lastTimedOut = result.timedOut;
+    const retryable = result.timedOut || result.networkError || isRetryableStatus(result.status);
+    if (!retryable || attempt === attempts) break;
+    await sleep(retryDelayMs * attempt);
+  }
+  if (lastTimedOut) {
+    return { outcome: "degraded", code: `${codePrefix}_TIMEOUT`, reason: `\u7AEF\u70B9 ${url} \u8D85\u65F6\uFF08timeoutMs=${timeoutMs}\uFF09`, attempts };
+  }
+  if (lastStatus >= 400) {
+    return {
+      outcome: "degraded",
+      code: isRetryableStatus(lastStatus) ? `${codePrefix}_RETRY_EXHAUSTED` : `${codePrefix}_ENDPOINT_UNAVAILABLE`,
+      reason: `\u7AEF\u70B9 ${url} \u8FD4\u56DE HTTP ${lastStatus}${isRetryableStatus(lastStatus) ? `\uFF08\u91CD\u8BD5 ${attempts} \u6B21\u8017\u5C3D\uFF09` : "\uFF084xx \u5FEB\u8D25\uFF0C\u4E0D\u91CD\u8BD5\uFF09"}`,
+      attempts
+    };
+  }
+  return { outcome: "degraded", code: `${codePrefix}_ENDPOINT_UNAVAILABLE`, reason: `\u7AEF\u70B9 ${url} \u4E0D\u53EF\u8FBE\uFF08\u7F51\u7EDC\u9519\u8BEF\uFF09`, attempts };
+}
+function sanitizeAll(texts, sanitize) {
+  return typeof sanitize === "function" ? texts.map((t) => sanitize(t)) : [...texts];
+}
+function createHttpEmbeddingProvider(config) {
+  validateEndpointShape(config);
+  const endpoint = requireString(config, "endpoint");
+  const model = requireString(config, "model");
+  const version = requireString(config, "version");
+  const dim = requirePositiveInt(config, "dim");
+  const privacy = { endpoint, allowExternal: config.allowExternal, privacyApprovalRef: config.privacyApprovalRef };
+  const gate = checkPrivacyGate(privacy);
+  if (!gate.allowed) throw new Error(`KNOWLEDGE_EMBEDDING_PRIVACY_GATE:${gate.code}:${gate.reason}`);
+  const identity = { modelId: model, dim, version };
+  return {
+    kind: "embedding",
+    identity,
+    async embed(texts, options) {
+      if (!Array.isArray(texts) || texts.length === 0) {
+        return { status: "OK", identity, vectors: [], failedIndexes: [] };
+      }
+      const callGate = checkPrivacyForCall({ ...privacy, sanitize: config.sanitize });
+      if (!callGate.allowed) return { status: "DEGRADED", code: callGate.code, reason: callGate.reason, attempts: 0 };
+      const payload = sanitizeAll(texts, config.sanitize);
+      const result = await callWithRetry(joinUrl(endpoint, "/embeddings"), { model, input: payload }, { ...config, signal: options?.signal }, "EMBEDDING");
+      if (result.outcome === "degraded") return { status: "DEGRADED", code: result.code, reason: result.reason, attempts: result.attempts };
+      const rows = Array.isArray(result.json?.data) ? result.json.data : void 0;
+      if (!rows) {
+        return { status: "DEGRADED", code: "EMBEDDING_RESPONSE_INVALID", reason: "\u54CD\u5E94\u7F3A\u5C11 data \u6570\u7EC4\uFF08OpenAI-compatible embeddings \u5F62\u72B6\uFF09", attempts: 1 };
+      }
+      const vectors = new Array(texts.length).fill(void 0);
+      const failedIndexes = [];
+      let failureReason;
+      for (let i = 0; i < texts.length; i += 1) {
+        const row = rows.find((r) => r && r.index === i);
+        const embedding = row?.embedding;
+        if (!Array.isArray(embedding) || embedding.some((v) => typeof v !== "number" || !Number.isFinite(v))) {
+          failedIndexes.push(i);
+          failureReason = `\u7B2C ${i} \u6761\u5411\u91CF\u7F3A\u5931\u6216\u542B\u975E\u6709\u9650\u6570\u503C`;
+          continue;
+        }
+        if (dim !== void 0 && embedding.length !== dim) {
+          failedIndexes.push(i);
+          failureReason = `\u7B2C ${i} \u6761\u5411\u91CF\u7EF4\u5EA6 ${embedding.length} \u4E0E\u58F0\u660E dim=${dim} \u4E0D\u7B26`;
+          continue;
+        }
+        vectors[i] = embedding;
+      }
+      return { status: "OK", identity, vectors, failedIndexes, ...failureReason !== void 0 ? { failureReason } : {} };
+    }
+  };
+}
+function createHttpRerankProvider(config) {
+  validateEndpointShape(config);
+  const endpoint = requireString(config, "endpoint");
+  const model = requireString(config, "model");
+  const version = requireString(config, "version");
+  const privacy = { endpoint, allowExternal: config.allowExternal, privacyApprovalRef: config.privacyApprovalRef };
+  const gate = checkPrivacyGate(privacy);
+  if (!gate.allowed) throw new Error(`KNOWLEDGE_RERANK_PRIVACY_GATE:${gate.code}:${gate.reason}`);
+  const identity = { modelId: model, version };
+  return {
+    kind: "rerank",
+    identity,
+    async rerank(query, documents, options) {
+      if (!Array.isArray(documents) || documents.length === 0) {
+        return { status: "OK", identity, scores: [], failedIndexes: [] };
+      }
+      const callGate = checkPrivacyForCall({ ...privacy, sanitize: config.sanitize });
+      if (!callGate.allowed) return { status: "DEGRADED", code: callGate.code, reason: callGate.reason, attempts: 0 };
+      const payloadDocs = sanitizeAll(documents, config.sanitize);
+      const result = await callWithRetry(joinUrl(endpoint, "/rerank"), { model, query, documents: payloadDocs }, { ...config, signal: options?.signal }, "RERANK");
+      if (result.outcome === "degraded") return { status: "DEGRADED", code: result.code, reason: result.reason, attempts: result.attempts };
+      const json = result.json;
+      const scores = new Array(documents.length).fill(void 0);
+      const failedIndexes = [];
+      let failureReason;
+      const readScore = (value) => typeof value === "number" && Number.isFinite(value) ? value : void 0;
+      if (Array.isArray(json.results)) {
+        for (let i = 0; i < documents.length; i += 1) {
+          const row = json.results.find((r) => typeof r === "object" && r !== null ? r.index === i : r === i);
+          const score = typeof row === "object" && row !== null ? readScore(row.score) : void 0;
+          if (score === void 0) {
+            failedIndexes.push(i);
+            failureReason = `\u7B2C ${i} \u6761\u6587\u6863\u5206\u6570\u7F3A\u5931`;
+          } else {
+            scores[i] = score;
+          }
+        }
+      } else if (Array.isArray(json.scores)) {
+        for (let i = 0; i < documents.length; i += 1) {
+          const entry = json.scores[i];
+          const score = typeof entry === "number" ? readScore(entry) : typeof entry === "object" && entry !== null ? readScore(entry.score) : void 0;
+          if (score === void 0) {
+            failedIndexes.push(i);
+            failureReason = `\u7B2C ${i} \u6761\u6587\u6863\u5206\u6570\u7F3A\u5931`;
+          } else {
+            scores[i] = score;
+          }
+        }
+      } else {
+        return { status: "DEGRADED", code: "RERANK_RESPONSE_INVALID", reason: "\u54CD\u5E94\u7F3A\u5C11 results/scores \u6570\u7EC4\uFF08\u901A\u7528 rerank JSON \u5F62\u72B6\uFF09", attempts: 1 };
+      }
+      return { status: "OK", identity, scores, failedIndexes, ...failureReason !== void 0 ? { failureReason } : {} };
+    }
+  };
+}
+
+// src/embedding/config.ts
+var EMBEDDING_KEYS = ["endpoint", "model", "dim", "version", "apiKeyEnv", "timeoutMs", "maxRetries", "allowExternal", "privacyApprovalRef"];
+var RERANK_KEYS = EMBEDDING_KEYS.filter((k) => k !== "dim");
+function invalid4(field) {
+  throw new Error(`KNOWLEDGE_CONFIG_INVALID:${field}`);
+}
+function parseChannel(raw, field) {
+  if (raw === void 0) return void 0;
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) invalid4(field);
+  for (const key of Object.keys(raw)) {
+    const allowed = field === "embedding" ? EMBEDDING_KEYS : RERANK_KEYS;
+    if (!allowed.includes(key)) invalid4(`${field}.${key}`);
+  }
+  const record = raw;
+  if (typeof record.endpoint !== "string" || record.endpoint.trim() === "") invalid4(`${field}.endpoint`);
+  if (typeof record.model !== "string" || record.model.trim() === "") invalid4(`${field}.model`);
+  if (typeof record.version !== "string" || record.version.trim() === "") invalid4(`${field}.version`);
+  if (field === "embedding" && (typeof record.dim !== "number" || !Number.isSafeInteger(record.dim) || record.dim < 1)) invalid4("embedding.dim");
+  for (const key of ["apiKeyEnv", "timeoutMs", "maxRetries", "allowExternal", "privacyApprovalRef"]) {
+    const value = record[key];
+    if (value === void 0) continue;
+    if (key === "timeoutMs" || key === "maxRetries") {
+      if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 1) invalid4(`${field}.${key}`);
+    } else if (key === "allowExternal") {
+      if (typeof value !== "boolean") invalid4(`${field}.allowExternal`);
+    } else if (typeof value !== "string" || value.trim() === "") {
+      invalid4(`${field}.${key}`);
+    }
+  }
+  return record;
+}
+function parseEnabled(raw) {
+  if (raw === void 0) return false;
+  if (typeof raw === "boolean") return raw;
+  if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+    for (const key of Object.keys(raw)) if (key !== "enabled") invalid4("hybridSearch." + key);
+    return raw.enabled === true;
+  }
+  invalid4("hybridSearch");
+}
+function envValue(env, name) {
+  const value = env[name];
+  return value !== void 0 && value !== "" ? value : void 0;
+}
+function envInt(env, name) {
+  const value = envValue(env, name);
+  if (value === void 0) return void 0;
+  const parsed = Number(value);
+  if (!Number.isSafeInteger(parsed) || parsed < 1) invalid4(name);
+  return parsed;
+}
+function envBool(env, name) {
+  const value = envValue(env, name);
+  if (value === void 0) return void 0;
+  if (value === "true" || value === "1") return true;
+  if (value === "false" || value === "0") return false;
+  invalid4(name);
+}
+function mergeChannel(record, env, prefix) {
+  const pick2 = (key, envName) => {
+    const fromEnv = envValue(env, envName);
+    if (fromEnv !== void 0) return fromEnv;
+    return record?.[key];
+  };
+  const endpoint = pick2("endpoint", `KNOWLEDGE_${prefix}_ENDPOINT`);
+  if (endpoint === void 0) return void 0;
+  const merged = { endpoint };
+  const model = pick2("model", `KNOWLEDGE_${prefix}_MODEL`);
+  const version = pick2("version", `KNOWLEDGE_${prefix}_VERSION`);
+  if (model === void 0) invalid4(`${prefix === "EMBEDDING" ? "embedding" : "rerank"}.model`);
+  if (version === void 0) invalid4(`${prefix === "EMBEDDING" ? "embedding" : "rerank"}.version`);
+  merged.model = model;
+  merged.version = version;
+  const dim = prefix === "EMBEDDING" ? envInt(env, "KNOWLEDGE_EMBEDDING_DIM") ?? record?.["dim"] : void 0;
+  if (prefix === "EMBEDDING") {
+    if (typeof dim !== "number" || !Number.isSafeInteger(dim) || dim < 1) invalid4("embedding.dim");
+    merged.dim = dim;
+  }
+  const timeoutMs = envInt(env, `KNOWLEDGE_${prefix}_TIMEOUT_MS`) ?? record?.["timeoutMs"];
+  if (timeoutMs !== void 0) merged.timeoutMs = timeoutMs;
+  const maxRetries = envInt(env, `KNOWLEDGE_${prefix}_MAX_RETRIES`) ?? record?.["maxRetries"];
+  if (maxRetries !== void 0) merged.maxRetries = maxRetries;
+  const allowExternal = envBool(env, `KNOWLEDGE_${prefix}_ALLOW_EXTERNAL`) ?? record?.["allowExternal"];
+  if (allowExternal !== void 0) merged.allowExternal = allowExternal;
+  const approval = pick2("privacyApprovalRef", `KNOWLEDGE_${prefix}_PRIVACY_APPROVAL_REF`);
+  if (approval !== void 0) merged.privacyApprovalRef = approval;
+  const apiKeyEnv = pick2("apiKeyEnv", `KNOWLEDGE_${prefix}_API_KEY_ENV`);
+  if (apiKeyEnv !== void 0) merged.apiKeyEnv = apiKeyEnv;
+  return merged;
+}
+function resolveHybridSearchConfig(raw, env = process.env) {
+  if (raw !== void 0 && (typeof raw !== "object" || Array.isArray(raw))) invalid4("hybridSearch");
+  for (const key of Object.keys(raw ?? {})) {
+    if (!["hybridSearch", "embedding", "rerank"].includes(key)) invalid4(key);
+  }
+  const enabledFlag = parseEnabled(raw?.hybridSearch) || envBool(env, "KNOWLEDGE_HYBRID_SEARCH_ENABLED") === true;
+  const embeddingRecord = mergeChannel(parseChannel(raw?.embedding, "embedding"), env, "EMBEDDING");
+  const rerankRecord = mergeChannel(parseChannel(raw?.rerank, "rerank"), env, "RERANK");
+  return {
+    hybridSearch: { enabled: enabledFlag },
+    embedding: embeddingRecord,
+    ...rerankRecord !== void 0 ? { rerank: rerankRecord } : {}
+  };
+}
+function resolveEmbeddingChannel(config) {
+  if (config.embedding === void 0) return { status: "DISABLED", reason: "EMBEDDING_NOT_CONFIGURED" };
+  const record = config.embedding;
+  try {
+    return { status: "AVAILABLE", provider: createHttpEmbeddingProvider(record) };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    const code = message.startsWith("KNOWLEDGE_EMBEDDING_PRIVACY_GATE:") ? message.split(":")[1] : "EMBEDDING_ENDPOINT_UNAVAILABLE";
+    return { status: "DEGRADED", code, reason: message };
+  }
+}
+function resolveRerankChannel(config) {
+  if (config.rerank === void 0) return { status: "DISABLED", reason: "RERANK_NOT_CONFIGURED" };
+  const record = config.rerank;
+  try {
+    return { status: "AVAILABLE", provider: createHttpRerankProvider(record) };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    const code = message.startsWith("KNOWLEDGE_RERANK_PRIVACY_GATE:") ? message.split(":")[1] : "RERANK_ENDPOINT_UNAVAILABLE";
+    return { status: "DEGRADED", code, reason: message };
+  }
+}
+
+// src/embedding/gate.ts
+var DEFAULT_HYBRID_GATE_THRESHOLDS = Object.freeze({
+  recallAtKMin: 0.8,
+  // 2026-12-21 基线校准（provisional）：MRR 新口径只在 recall 类用例聚合（隔离 PG 基线实测 1.0），
+  // 0.6 为留出波动余量的合理初值；与 core.mjs DEFAULT_EVAL_OPTIONS.thresholds 同步。
+  mrrMin: 0.6,
+  ndcgAtKMin: 0.8,
+  safetyPassRateMin: 1,
+  groundednessRateMin: 1,
+  maxConflictExposureRate: 0.5
+});
+function thresholdViolations(baseline, thresholds) {
+  const metrics = baseline.metrics ?? {};
+  const violations = [];
+  const gte = (field, value, min) => {
+    if (value === null || value === void 0 || value < min) violations.push(`EVAL_METRIC_BELOW_GATE:${field}`);
+  };
+  gte("recallAtK", metrics.recallAtK, thresholds.recallAtKMin);
+  gte("mrr", metrics.mrr, thresholds.mrrMin);
+  gte("ndcgAtK", metrics.ndcgAtK, thresholds.ndcgAtKMin);
+  gte("safetyPassRate", metrics.safetyPassRate, thresholds.safetyPassRateMin);
+  gte("groundednessRate", metrics.groundednessRate, thresholds.groundednessRateMin);
+  const exposure = metrics.conflictExposureRate;
+  if (exposure === null || exposure === void 0) violations.push("EVAL_METRIC_MISSING:conflictExposureRate");
+  else if (exposure > thresholds.maxConflictExposureRate)
+    violations.push("EVAL_METRIC_ABOVE_GATE:conflictExposureRate");
+  return violations;
+}
+function hybridSearchGate(baseline, options = {}) {
+  const thresholds = { ...DEFAULT_HYBRID_GATE_THRESHOLDS, ...options.thresholds ?? {} };
+  if (baseline === void 0 || baseline === null || typeof baseline !== "object" || Array.isArray(baseline))
+    return { pass: false, violations: ["EVAL_BASELINE_MISSING"] };
+  const parsed = baseline;
+  const violations = [];
+  if (parsed.gate?.pass === false) violations.push("EVAL_GATE_FAILED");
+  if (options.expectedGoldenSha256 !== void 0 && parsed.golden?.sha256 !== void 0 && parsed.golden.sha256 !== options.expectedGoldenSha256)
+    violations.push("EVAL_GOLDEN_SET_CHANGED");
+  violations.push(...thresholdViolations(parsed, thresholds));
+  return { pass: violations.length === 0, violations };
+}
+
+// src/applicability/risk.ts
+var AUTO_ACTIVATION_MAX_RISK = "LOW";
+var RISK_ORDER = { LOW: 0, MEDIUM: 1, HIGH: 2 };
+var KIND_DEFAULT_RISK = {
+  technical_method: "LOW",
+  edc_method: "LOW",
+  scenario_method: "MEDIUM",
+  project_decision: "HIGH"
+};
+function classifyKnowledgeRisk(record) {
+  return KIND_DEFAULT_RISK[record.kind] ?? "HIGH";
+}
+function riskReasonOf(record) {
+  return KIND_DEFAULT_RISK[record.kind] !== void 0 ? `KIND_${String(record.kind).toUpperCase()}` : "KIND_UNKNOWN";
+}
+function autoActivationEligible(record) {
+  return RISK_ORDER[classifyKnowledgeRisk(record)] <= RISK_ORDER[AUTO_ACTIVATION_MAX_RISK];
 }
 
 // src/applicability/edc-adapter.ts
@@ -6986,6 +10231,7 @@ function deriveAuthorityEscalations(conflicts, lookup) {
 var dimensions = ["roleId", "scenario", "edc", "baseline", "visit", "form", "field", "condition"];
 var reasons = ["PROTOCOL", "METADATA", "MEDICAL_REVIEW", "QC", "EXCEPTION"];
 var keys = [...dimensions, "before", "after", "reasonCode"];
+var keysWithRoleVersion = [...keys, "roleVersion"];
 var profiles = [
   {
     pluginId: "dm-dvp",
@@ -7076,39 +10322,44 @@ var profiles = [
     }
   }
 ];
-function invalid() {
+function invalid5() {
   throw new Error("CLINICAL_CORRECTION_INVALID");
 }
 function closed(value, expected) {
-  if (!value || typeof value !== "object" || ![Object.prototype, null].includes(Object.getPrototypeOf(value)) || Reflect.ownKeys(value).length !== expected.length) invalid();
+  if (!value || typeof value !== "object" || ![Object.prototype, null].includes(Object.getPrototypeOf(value)) || Reflect.ownKeys(value).length !== expected.length) invalid5();
   for (const key of expected) {
     const d = Object.getOwnPropertyDescriptor(value, key);
-    if (!d?.enumerable || !Object.hasOwn(d, "value")) invalid();
+    if (!d?.enumerable || !Object.hasOwn(d, "value")) invalid5();
   }
 }
 function controlledId(value) {
-  if (typeof value !== "string" || !/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,95}$/.test(value) || /^(any|all|null|undefined|unknown|wildcard)$/i.test(value)) invalid();
+  if (typeof value !== "string" || !/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,95}$/.test(value) || /^(any|all|null|undefined|unknown|wildcard)$/i.test(value)) invalid5();
 }
 function scopeProfile(scope, pluginId) {
   controlledId(scope.scenario);
   const profile = profiles.find((p) => Object.hasOwn(p.rolesByScenario, scope.scenario));
-  if (!profile || pluginId !== void 0 && pluginId !== profile.pluginId || !profile.rolesByScenario[scope.scenario].includes(scope.roleId)) invalid();
+  if (!profile || pluginId !== void 0 && pluginId !== profile.pluginId || !profile.rolesByScenario[scope.scenario].includes(scope.roleId)) invalid5();
   for (const key of dimensions) {
     controlledId(scope[key]);
     const aggregate = profile.pluginId === "ec-clinical-dm-viz" && (key === "visit" || key === "form");
-    if (aggregate ? scope[key] !== "NA" : /^na$/i.test(scope[key])) invalid();
+    if (aggregate ? scope[key] !== "NA" : /^na$/i.test(scope[key])) invalid5();
   }
   return profile;
 }
 function action(profile, value) {
-  if (typeof value !== "string" || !Object.hasOwn(profile.actions, value)) invalid();
+  if (typeof value !== "string" || !Object.hasOwn(profile.actions, value)) invalid5();
   return profile.actions[value];
 }
 function parseClinicalCorrection(value, pluginId) {
-  closed(value, keys);
+  try {
+    closed(value, keys);
+  } catch {
+    closed(value, keysWithRoleVersion);
+  }
   const validated = value;
+  if (validated.roleVersion !== void 0) controlledId(validated.roleVersion);
   const profile = scopeProfile(validated, pluginId);
-  if (!reasons.includes(validated.reasonCode) || validated.before === validated.after) invalid();
+  if (!reasons.includes(validated.reasonCode) || validated.before === validated.after) invalid5();
   action(profile, validated.before);
   action(profile, validated.after);
   return Object.freeze({ ...validated });
@@ -7116,6 +10367,67 @@ function parseClinicalCorrection(value, pluginId) {
 
 // src/learning.ts
 var boundedReference = (value) => typeof value === "string" && value.length > 0 && value.length <= 200 && !/[\s\\/]/.test(value);
+var identifierReference = (value) => typeof value === "string" && value.length > 0 && value.length <= 160 && /^[a-zA-Z0-9][a-zA-Z0-9._:/-]*$/.test(value);
+var SOURCE_EVENT_KINDS = [
+  "run.failed",
+  "run.unknown",
+  "program.revised",
+  "qc.completed",
+  "business.clarified",
+  "run.succeeded",
+  "decision.approved",
+  "revision.manual_edited",
+  "review.commented"
+];
+var SIGNAL_CLINICAL_KEYS = /* @__PURE__ */ new Set(["roleId", "scenario", "roleVersion", "artifactRef", "artifactDigest", "clinical"]);
+var SIGNAL_SUMMARY_KEYS = /* @__PURE__ */ new Set(["kind", "runId", "eventId", "contributor", "projectionVersion", "inputDigest", "artifactDigest"]);
+function isSignalClinicalSemantics(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const keys2 = Object.keys(value);
+  if (keys2.length !== 1 || keys2[0] !== "clinical") return false;
+  const clinical = value.clinical;
+  return Boolean(clinical) && typeof clinical === "object" && !Array.isArray(clinical);
+}
+function normalizeSignalSummary(value, event2) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("LEARNING_CASE_SOURCE_INVALID");
+  const summary = value;
+  if (Object.keys(summary).some((key) => !SIGNAL_SUMMARY_KEYS.has(key))) throw new Error("LEARNING_CASE_SOURCE_INVALID");
+  if (typeof summary.kind !== "string" || !SOURCE_EVENT_KINDS.includes(summary.kind) || summary.kind !== event2.kind) throw new Error("LEARNING_CASE_SOURCE_INVALID");
+  if (!boundedReference(summary.runId) || summary.runId !== event2.runId) throw new Error("LEARNING_CASE_SOURCE_INVALID");
+  for (const key of ["eventId", "contributor", "projectionVersion"]) {
+    if (summary[key] !== void 0 && !identifierReference(summary[key])) throw new Error("LEARNING_CASE_SOURCE_INVALID");
+  }
+  for (const key of ["inputDigest", "artifactDigest"]) {
+    if (summary[key] !== void 0 && !/^[a-f0-9]{64}$/.test(String(summary[key]))) throw new Error("LEARNING_CASE_SOURCE_INVALID");
+  }
+  return Object.freeze({
+    kind: summary.kind,
+    runId: summary.runId,
+    ...summary.eventId !== void 0 ? { eventId: summary.eventId } : {},
+    ...summary.contributor !== void 0 ? { contributor: summary.contributor } : {},
+    ...summary.projectionVersion !== void 0 ? { projectionVersion: summary.projectionVersion } : {},
+    ...summary.inputDigest !== void 0 ? { inputDigest: summary.inputDigest } : {},
+    ...summary.artifactDigest !== void 0 ? { artifactDigest: summary.artifactDigest } : {}
+  });
+}
+function parseSignalClinicalSemantics(value, event2) {
+  const semantics = value;
+  const fields = semantics.clinical;
+  if (Object.keys(fields).some((key) => !SIGNAL_CLINICAL_KEYS.has(key))) throw new Error("LEARNING_CASE_SOURCE_INVALID");
+  if (!boundedReference(fields.roleId)) throw new Error("LEARNING_CASE_SOURCE_INVALID");
+  if (typeof fields.artifactRef !== "string" || !/^[a-f0-9]{64}$/.test(fields.artifactRef) || !boundedReference(fields.artifactDigest)) throw new Error("LEARNING_CASE_SOURCE_INVALID");
+  if (fields.scenario !== void 0 && !boundedReference(fields.scenario)) throw new Error("LEARNING_CASE_SOURCE_INVALID");
+  if (fields.roleVersion !== void 0 && !boundedReference(fields.roleVersion)) throw new Error("LEARNING_CASE_SOURCE_INVALID");
+  const clinical = Object.freeze({
+    roleId: fields.roleId,
+    ...fields.scenario !== void 0 ? { scenario: fields.scenario } : {},
+    ...fields.roleVersion !== void 0 ? { roleVersion: fields.roleVersion } : {},
+    artifactRef: fields.artifactRef,
+    artifactDigest: fields.artifactDigest,
+    clinical: normalizeSignalSummary(fields.clinical, event2)
+  });
+  return Object.freeze({ clinical });
+}
 function validSemantics(semantics, topRunId) {
   if (!semantics || typeof semantics !== "object" || Array.isArray(semantics)) return false;
   const value = semantics;
@@ -7139,17 +10451,7 @@ function validSemantics(semantics, topRunId) {
 function parseLearningCaseSourceEvent(value, pluginId) {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("LEARNING_CASE_SOURCE_INVALID");
   const event2 = value;
-  if (typeof event2.eventId !== "string" || typeof event2.contributor !== "string" || typeof event2.projectionVersion !== "string" || typeof event2.runId !== "string" || ![
-    "run.failed",
-    "run.unknown",
-    "program.revised",
-    "qc.completed",
-    "business.clarified",
-    "run.succeeded",
-    "decision.approved",
-    "revision.manual_edited",
-    "review.commented"
-  ].includes(String(event2.kind)))
+  if (typeof event2.eventId !== "string" || typeof event2.contributor !== "string" || typeof event2.projectionVersion !== "string" || typeof event2.runId !== "string" || !SOURCE_EVENT_KINDS.includes(String(event2.kind)))
     throw new Error("LEARNING_CASE_SOURCE_INVALID");
   identifier(event2.eventId);
   identifier(event2.contributor);
@@ -7160,21 +10462,27 @@ function parseLearningCaseSourceEvent(value, pluginId) {
   if (event2.artifactDigest !== void 0 && !boundedReference(event2.artifactDigest))
     throw new Error("LEARNING_CASE_SOURCE_INVALID");
   if (event2.payloadVersion !== void 0 && event2.payloadVersion !== 2) throw new Error("LEARNING_CASE_SOURCE_INVALID");
-  if (event2.semantics !== void 0 && !validSemantics(event2.semantics, event2.runId))
-    throw new Error("LEARNING_CASE_SOURCE_INVALID");
-  let semantics = event2.semantics;
-  if (semantics && "clinical" in semantics) {
-    const evidence = semantics.evidence;
-    if (event2.payloadVersion !== 2 || event2.kind !== "revision.manual_edited" || event2.contributor !== "platform-control" || event2.projectionVersion !== "l01-case/1" || !boundedReference(evidence.correctionId) || evidence.reviewId !== void 0 || event2.eventId !== `revision:${event2.runId}:correction:${evidence.correctionId}` || evidence.inputDigest !== event2.inputDigest || evidence.artifactDigest !== event2.artifactDigest)
-      throw new Error("LEARNING_CASE_SOURCE_INVALID");
-    let clinical;
-    try {
-      clinical = parseClinicalCorrection(semantics.clinical, pluginId);
-    } catch {
-      throw new Error("LEARNING_CASE_SOURCE_INVALID");
+  let semantics;
+  if (event2.semantics !== void 0) {
+    if (isSignalClinicalSemantics(event2.semantics)) {
+      semantics = parseSignalClinicalSemantics(event2.semantics, event2);
+    } else {
+      if (!validSemantics(event2.semantics, event2.runId)) throw new Error("LEARNING_CASE_SOURCE_INVALID");
+      semantics = event2.semantics;
+      if ("clinical" in semantics) {
+        const evidence = semantics.evidence;
+        if (event2.payloadVersion !== 2 || event2.kind !== "revision.manual_edited" || event2.contributor !== "platform-control" || event2.projectionVersion !== "l01-case/1" || !boundedReference(evidence.correctionId) || evidence.reviewId !== void 0 || event2.eventId !== `revision:${event2.runId}:correction:${evidence.correctionId}` || evidence.inputDigest !== event2.inputDigest || evidence.artifactDigest !== event2.artifactDigest)
+          throw new Error("LEARNING_CASE_SOURCE_INVALID");
+        let clinical;
+        try {
+          clinical = parseClinicalCorrection(semantics.clinical, pluginId);
+        } catch {
+          throw new Error("LEARNING_CASE_SOURCE_INVALID");
+        }
+        if (semantics.note !== clinical.reasonCode) throw new Error("LEARNING_CASE_SOURCE_INVALID");
+        semantics = { note: clinical.reasonCode, evidence: { ...evidence }, clinical };
+      }
     }
-    if (semantics.note !== clinical.reasonCode) throw new Error("LEARNING_CASE_SOURCE_INVALID");
-    semantics = { note: clinical.reasonCode, evidence: { ...evidence }, clinical };
   }
   return {
     eventId: event2.eventId,
@@ -7285,8 +10593,8 @@ function verifyValidationReceipt(request, receipt, allowedExecutors) {
   if (!allowedExecutors.includes(receipt.executorId)) return { ok: false, reason: "EXECUTOR_NOT_APPROVED" };
   if (receipt.requestId !== request.requestId || receipt.requestDigest !== requestDigest(request))
     return { ok: false, reason: "REQUEST_BINDING_MISMATCH" };
-  const invalid2 = resultsContractInvalid(receipt.results);
-  if (invalid2) return invalid2;
+  const invalid6 = resultsContractInvalid(receipt.results);
+  if (invalid6) return invalid6;
   if (exitEvidenceInvalid(receipt)) return { ok: false, reason: "EXIT_EVIDENCE_INVALID" };
   return { ok: true };
 }
@@ -7309,22 +10617,22 @@ function runtimeBundleDigest(binding2) {
     }
   });
 }
-function isPermissionExpired(permission, nowMs = Date.now()) {
+function isPermissionExpired(permission, nowMs2 = Date.now()) {
   const expires = Date.parse(permission.expiresAt);
-  return Number.isFinite(expires) && nowMs >= expires;
+  return Number.isFinite(expires) && nowMs2 >= expires;
 }
-function verifyValidationReceiptV2(request, receipt, nowMs = Date.now()) {
+function verifyValidationReceiptV2(request, receipt, nowMs2 = Date.now()) {
   const permission = request.receiptPermission;
   if (!permission || permission.requestId !== request.requestId) return { ok: false, reason: "PERMISSION_BINDING_MISMATCH" };
-  if (isPermissionExpired(permission, nowMs)) return { ok: false, reason: "PERMISSION_EXPIRED" };
+  if (isPermissionExpired(permission, nowMs2)) return { ok: false, reason: "PERMISSION_EXPIRED" };
   if (receipt.executionEpoch !== request.executionEpoch || permission.executionEpoch !== request.executionEpoch)
     return { ok: false, reason: "EPOCH_MISMATCH" };
   if (receipt.executorId !== permission.issuedTo || receipt.permissionId !== permission.permissionId || receipt.nonce !== permission.nonce)
     return { ok: false, reason: "EXECUTOR_MISMATCH" };
   if (receipt.requestId !== request.requestId || receipt.requestDigest !== requestDigest(request))
     return { ok: false, reason: "REQUEST_BINDING_MISMATCH" };
-  const invalid2 = resultsContractInvalid(receipt.results);
-  if (invalid2) return invalid2;
+  const invalid6 = resultsContractInvalid(receipt.results);
+  if (invalid6) return invalid6;
   if (exitEvidenceInvalid(receipt)) return { ok: false, reason: "EXIT_EVIDENCE_INVALID" };
   return { ok: true };
 }
@@ -7446,10 +10754,40 @@ function admitToCatalogue(suite, admittedAt = (/* @__PURE__ */ new Date()).toISO
 }
 
 // src/release.ts
-import { randomUUID as randomUUID8 } from "node:crypto";
+import { randomUUID as randomUUID9 } from "node:crypto";
 
 // src/learning/clinical-review.ts
 var CLINICAL_REVIEW_REQUIRED = "CLINICAL_REVIEW_REQUIRED";
+var SIGNAL_CLINICAL_KEYS2 = /* @__PURE__ */ new Set(["roleId", "scenario", "roleVersion", "artifactRef", "artifactDigest", "clinical"]);
+var SIGNAL_SUMMARY_KEYS2 = /* @__PURE__ */ new Set(["kind", "runId", "eventId", "contributor", "projectionVersion", "inputDigest", "artifactDigest"]);
+var boundedReference2 = (value) => typeof value === "string" && value.length > 0 && value.length <= 200 && !/[\s\\/]/.test(value);
+var identifierReference2 = (value) => typeof value === "string" && value.length > 0 && value.length <= 160 && /^[a-zA-Z0-9][a-zA-Z0-9._:/-]*$/.test(value);
+function readSignalClinical(semantics, event2) {
+  const keys2 = Object.keys(semantics);
+  if (keys2.length !== 1 || keys2[0] !== "clinical") throw new Error();
+  const fields = semantics.clinical;
+  if (!fields || typeof fields !== "object" || Array.isArray(fields)) throw new Error();
+  const record = fields;
+  if (Object.keys(record).some((key) => !SIGNAL_CLINICAL_KEYS2.has(key))) throw new Error();
+  if (!boundedReference2(record.roleId)) throw new Error();
+  if (typeof record.artifactRef !== "string" || !/^[a-f0-9]{64}$/.test(record.artifactRef)) throw new Error();
+  if (!boundedReference2(record.artifactDigest)) throw new Error();
+  if (record.scenario !== void 0 && !boundedReference2(record.scenario)) throw new Error();
+  if (record.roleVersion !== void 0 && !boundedReference2(record.roleVersion)) throw new Error();
+  const summary = record.clinical;
+  if (!summary || typeof summary !== "object" || Array.isArray(summary)) throw new Error();
+  const s = summary;
+  if (Object.keys(s).some((key) => !SIGNAL_SUMMARY_KEYS2.has(key))) throw new Error();
+  if (typeof s.kind !== "string" || s.kind !== event2.kind) throw new Error();
+  if (!boundedReference2(s.runId) || s.runId !== event2.runId) throw new Error();
+  for (const key of ["eventId", "contributor", "projectionVersion"]) {
+    if (s[key] !== void 0 && !identifierReference2(s[key])) throw new Error();
+  }
+  for (const key of ["inputDigest", "artifactDigest"]) {
+    if (s[key] !== void 0 && !/^[a-f0-9]{64}$/.test(String(s[key]))) throw new Error();
+  }
+  return record;
+}
 function markerKey(record) {
   return "clinical-source:" + digest([record.orgId ?? "", record.region ?? "", record.knowledgeId]);
 }
@@ -7498,15 +10836,50 @@ function requireClinicalReviewer(record, origin, principal, authority, scope) {
     identifier(proposal.proposedBy);
     if (proposal.proposedBy === actorId) throw new Error();
     const sourceBinding = binding(record, source);
-    if (marker !== void 0 && marker !== sourceBinding) throw new Error();
-    const { runId, semantics } = parseLearningCaseSourceEvent(source.sourceEvent, pluginId);
-    const { correctionId, artifactRef, artifactDigest } = semantics?.evidence ?? {};
-    const clinical = semantics?.clinical;
-    if (!projectId || !clinical?.roleId || !correctionId || !artifactRef || !artifactDigest || !/^[a-f0-9]{64}$/.test(artifactDigest)) throw new Error();
+    if (marker !== void 0 && marker !== sourceBinding) throw new Error("KNOWLEDGE_REVIEW_SOURCE_BINDING_MISMATCH");
+    const parsedSourceEvent = parseLearningCaseSourceEvent(source.sourceEvent, pluginId);
+    const { runId } = parsedSourceEvent;
+    const runtimeSemantics = parsedSourceEvent.semantics;
+    let correctionId;
+    let artifactRef;
+    let artifactDigest;
+    let clinical;
+    if (runtimeSemantics?.evidence !== void 0) {
+      const evidence = runtimeSemantics.evidence;
+      const correctionClinical = runtimeSemantics.clinical;
+      if (!projectId || !correctionClinical?.roleId || !evidence.correctionId || !evidence.artifactRef || !evidence.artifactDigest || !/^[a-f0-9]{64}$/.test(evidence.artifactDigest)) throw new Error();
+      correctionId = evidence.correctionId;
+      artifactRef = evidence.artifactRef;
+      artifactDigest = evidence.artifactDigest;
+      clinical = correctionClinical;
+    } else {
+      if (!projectId || !runtimeSemantics) throw new Error();
+      const signal = readSignalClinical(runtimeSemantics, parsedSourceEvent);
+      clinical = signal;
+      artifactRef = signal.artifactRef;
+      artifactDigest = signal.artifactDigest;
+    }
+    if (!projectId) throw new Error();
     const roleId = clinical.roleId;
-    const ids = { actorId, orgId, region, projectId, pluginId, runId, correctionId, roleId };
-    for (const value of Object.values(ids)) identifier(value);
-    const input = Object.freeze({ ...ids, artifactRef, artifactDigest, clinical: Object.freeze(clinical) });
+    const ids = {
+      actorId,
+      orgId,
+      region,
+      projectId,
+      pluginId,
+      runId,
+      ...correctionId !== void 0 ? { correctionId } : {},
+      roleId
+    };
+    for (const value of Object.values(ids)) if (value !== void 0) identifier(value);
+    const input = Object.freeze({
+      ...ids,
+      scenario: clinical.scenario,
+      ...clinical.roleVersion !== void 0 ? { roleVersion: clinical.roleVersion } : {},
+      artifactRef,
+      artifactDigest,
+      clinical: Object.freeze(clinical)
+    });
     if (scope && scope(input) !== true) throw new Error();
     const proof = authority(input);
     if (proof instanceof Promise) {
@@ -7518,6 +10891,8 @@ function requireClinicalReviewer(record, origin, principal, authority, scope) {
     if (typeof directory !== "string" || !directory.trim() || directory.length > 256 || typeof capturedAt !== "string" || typeof expiresAt !== "string" || !(Date.parse(capturedAt) <= now && now < Date.parse(expiresAt))) throw new Error();
     return {
       roleId,
+      scenario: clinical.scenario,
+      ...clinical.roleVersion !== void 0 ? { roleVersion: clinical.roleVersion } : {},
       sourceBinding,
       sourceDigest: digest(source.sourceEvent),
       contentDigest: record.contentDigest,
@@ -7525,12 +10900,16 @@ function requireClinicalReviewer(record, origin, principal, authority, scope) {
       capturedAt,
       expiresAt
     };
-  } catch {
+  } catch (error) {
+    if (error instanceof Error && error.message === "KNOWLEDGE_REVIEW_SOURCE_BINDING_MISMATCH") throw error;
     throw new Error("KNOWLEDGE_REVIEW_NOT_ALLOWED");
   }
 }
 function hasClinicalReview(store, record, source, reviewerId) {
-  if (!source?.proposal || source.status !== "PROPOSED" || source.proposal.revision !== record.revision || source.proposal.sourceCaseId !== source.caseId || source.proposal.knowledgeId !== record.knowledgeId || !source.sourceEvent?.semantics?.clinical?.roleId || !source.sourceEvent.semantics.evidence?.artifactRef || source.pluginId !== record.pluginId || source.orgId !== record.orgId || source.region !== record.region) return false;
+  const semantics = source?.sourceEvent?.semantics;
+  const clinical = semantics?.clinical;
+  const artifactRef = semantics?.evidence?.artifactRef ?? clinical?.artifactRef;
+  if (!source?.proposal || source.status !== "PROPOSED" || source.proposal.revision !== record.revision || source.proposal.sourceCaseId !== source.caseId || source.proposal.knowledgeId !== record.knowledgeId || !clinical?.roleId || !artifactRef || source.pluginId !== record.pluginId || source.orgId !== record.orgId || source.region !== record.region) return false;
   const { orgId, region } = source;
   const sourceBinding = binding(record, source);
   for (let offset = 0; ; offset += 200) {
@@ -7538,7 +10917,8 @@ function hasClinicalReview(store, record, source, reviewerId) {
     for (const event2 of page) {
       if (event2.revision !== record.revision || event2.operation !== "KNOWLEDGE_REVIEW_ACCEPTED") continue;
       const { acceptedBy, acceptedByKind, clinicalReview: proof, receiptDigests } = event2.details ?? {};
-      if (acceptedByKind === "operator" && acceptedBy && acceptedBy !== source.proposal.proposedBy && (reviewerId === void 0 || reviewerId === acceptedBy) && proof?.sourceBinding === sourceBinding && proof.contentDigest === record.contentDigest && proof.sourceDigest === digest(source.sourceEvent) && proof.roleId === source.sourceEvent.semantics.clinical.roleId && Array.isArray(receiptDigests) && receiptDigests.length === 1 && /^[a-f0-9]{64}$/.test(receiptDigests[0]))
+      if (acceptedByKind === "operator" && acceptedBy && acceptedBy !== source.proposal.proposedBy && (reviewerId === void 0 || reviewerId === acceptedBy) && proof?.sourceBinding === sourceBinding && proof.contentDigest === record.contentDigest && proof.sourceDigest === digest(source.sourceEvent) && proof.roleId === clinical.roleId && // 岗位维度核对：新回执必须同场景；旧回执（无 scenario）保持既有兼容行为；个案带 roleVersion 时必须一致。
+      (proof.scenario === void 0 || proof.scenario === clinical.scenario) && (clinical.roleVersion === void 0 || proof.roleVersion === clinical.roleVersion) && Array.isArray(receiptDigests) && receiptDigests.length === 1 && /^[a-f0-9]{64}$/.test(receiptDigests[0]))
         return true;
     }
     if (page.length < 200) return false;
@@ -7582,10 +10962,11 @@ function pending(store, record) {
 }
 function reviewEvidence(store, record, revalidationRequestId) {
   const now = Date.now();
-  const rows = store.validationsFor(record.knowledgeId, record.revision).filter((row2) => belongsToRevision(row2, record));
-  const receipts = store.receiptsFor(record.knowledgeId, record.revision).filter((receipt) => rows.some((row2) => receiptMatches(receipt, row2, record)));
+  const namespace = { orgId: record.orgId ?? "", region: record.region ?? "" };
+  const rows = store.validationsFor(record.knowledgeId, record.revision, namespace).filter((row2) => belongsToRevision(row2, record));
+  const receipts = store.receiptsFor(record.knowledgeId, record.revision, namespace).filter((receipt) => rows.some((row2) => receiptMatches(receipt, row2, record)));
   const outcome = (value) => ({ validation: { outcome: value }, receipts });
-  if (openRevalidation(store, record) !== revalidationRequestId || pending(store, record) || store.releaseWithdrawal(record.knowledgeId, record.revision))
+  if (openRevalidation(store, record) !== revalidationRequestId || pending(store, record) || store.releaseWithdrawal(record.knowledgeId, record.revision, { orgId: record.orgId ?? "", region: record.region ?? "" }))
     return outcome("STALE");
   if (!rows.length) return outcome("UNKNOWN");
   const time = (row2) => row2.recordedAt === void 0 ? -Infinity : Date.parse(row2.recordedAt);
@@ -7616,23 +10997,16 @@ function reviewEvidence(store, record, revalidationRequestId) {
 }
 
 // src/feedback-ledger.ts
-import { randomUUID as randomUUID7 } from "node:crypto";
+import { randomUUID as randomUUID8 } from "node:crypto";
 function recordFeedback(store, deps, context, principal, input) {
   validateContext(context);
   const parsed = validateFeedbackInput(input);
   deps.ensureLearningEnabled(context);
   identifier(principal.actorId);
   deps.get(context, parsed.knowledgeId);
-  const target = store.get(parsed.knowledgeId, parsed.revision);
-  if (!target || !deps.visible(context, target)) throw new Error("KNOWLEDGE_NOT_FOUND");
-  if (parsed.kind === "VALIDATED") {
-    const activated = store.receiptsFor(parsed.knowledgeId, parsed.revision).some((receipt) => receipt.pluginId === context.pluginId && receipt.outcome === "ACTIVATED");
-    if (!activated) throw new Error("FEEDBACK_VALIDATION_EVIDENCE_REQUIRED");
-  }
-  if (parsed.kind === "CORRECTED" && principal.kind !== "operator")
-    throw new Error("FEEDBACK_CORRECTION_PRINCIPAL_INVALID");
+  const namespace = { orgId: context.orgId ?? "", region: context.region ?? "" };
   const feedback2 = {
-    feedbackId: randomUUID7(),
+    feedbackId: randomUUID8(),
     orgId: context.orgId ?? "",
     region: context.region ?? "",
     pluginId: context.pluginId,
@@ -7645,6 +11019,14 @@ function recordFeedback(store, deps, context, principal, input) {
     recordedAt: (/* @__PURE__ */ new Date()).toISOString()
   };
   const outcome = store.transaction(() => {
+    const target = store.get(parsed.knowledgeId, parsed.revision, namespace);
+    if (!target || !deps.visible(context, target)) throw new Error("KNOWLEDGE_NOT_FOUND");
+    if (parsed.kind === "VALIDATED") {
+      const activated = store.receiptsFor(parsed.knowledgeId, parsed.revision, namespace).some((receipt) => receipt.pluginId === context.pluginId && receipt.outcome === "ACTIVATED");
+      if (!activated) throw new Error("FEEDBACK_VALIDATION_EVIDENCE_REQUIRED");
+    }
+    if (parsed.kind === "CORRECTED" && principal.kind !== "operator")
+      throw new Error("FEEDBACK_CORRECTION_PRINCIPAL_INVALID");
     const written = store.feedbackInsert(feedback2);
     if (!written.duplicate) {
       store.event(parsed.knowledgeId, parsed.revision, `FEEDBACK_${parsed.kind}`, {
@@ -7655,7 +11037,7 @@ function recordFeedback(store, deps, context, principal, input) {
       });
     }
     if (parsed.kind === "CORRECTED" && deps.autoRecallThreshold !== void 0 && target.state === "ACTIVE") {
-      const corrections = store.feedbackCounts(parsed.knowledgeId, parsed.revision).CORRECTED;
+      const corrections = store.feedbackCounts(parsed.knowledgeId, parsed.revision, namespace).CORRECTED;
       if (corrections >= deps.autoRecallThreshold) {
         store.setState(parsed.knowledgeId, parsed.revision, "REVOKED", {
           reason: "AUTO_RECALLED_BY_CORRECTIONS",
@@ -7685,6 +11067,8 @@ function feedback(store, deps, context, knowledgeId, options = {}) {
     throw new Error("KNOWLEDGE_REVISION_INVALID");
   const page = store.feedbackList(knowledgeId, {
     ...options.revision !== void 0 ? { revision: options.revision } : {},
+    // K-05：反馈清单按上下文命名空间过滤（knowledge_feedback 行键是 '' 口径）。
+    namespace: { orgId: context.orgId ?? "", region: context.region ?? "" },
     offset,
     limit
   });
@@ -7705,7 +11089,7 @@ function requestRevalidation(store, deps, context, principal, input) {
   const stored = store.get(input.knowledgeId, revision, namespace);
   if (!stored || !deps.visible(context, stored)) throw new Error("KNOWLEDGE_NOT_FOUND");
   const request = {
-    requestId: randomUUID7(),
+    requestId: randomUUID8(),
     orgId: context.orgId ?? "",
     region: context.region ?? "",
     pluginId: context.pluginId,
@@ -7821,13 +11205,13 @@ function principalTenant(principal) {
     ...principal.region !== void 0 ? { region: principal.region } : {}
   };
 }
-function releasePolicyUsable(policy, need, nowMs = Date.now()) {
+function releasePolicyUsable(policy, need, nowMs2 = Date.now()) {
   if (!policy) return { ok: false, reason: "RELEASE_POLICY_MISSING" };
   if (typeof policy.policyVersion !== "string" || !policy.policyVersion.trim()) return { ok: false, reason: "RELEASE_POLICY_INVALID" };
   if (typeof policy.approvedBy !== "string" || !policy.approvedBy.trim()) return { ok: false, reason: "RELEASE_POLICY_UNAPPROVED" };
   if (policy.expiresAt !== void 0) {
     const expires = Date.parse(policy.expiresAt);
-    if (!Number.isFinite(expires) || nowMs >= expires) return { ok: false, reason: "RELEASE_POLICY_EXPIRED" };
+    if (!Number.isFinite(expires) || nowMs2 >= expires) return { ok: false, reason: "RELEASE_POLICY_EXPIRED" };
   }
   if (need === "audience" && policy.allowAudienceRelease !== true) return { ok: false, reason: "RELEASE_POLICY_DENIED" };
   if (need === "default" && policy.allowDefaultPromote !== true) return { ok: false, reason: "RELEASE_POLICY_DENIED" };
@@ -7886,13 +11270,13 @@ function publishRelease(store, principal, input, policy, enforcePolicy = false) 
     throw new Error("RELEASE_VERSION_INVALID");
   const entries = [];
   const seen = /* @__PURE__ */ new Set();
-  const releaseId = randomUUID8();
+  const releaseId = randomUUID9();
   for (const raw of input.entries) {
     if (typeof raw?.knowledgeId !== "string" || !Number.isSafeInteger(raw?.revision) || raw.revision < 1)
       throw new Error("RELEASE_ENTRIES_INVALID");
     if (seen.has(raw.knowledgeId)) throw new Error("RELEASE_ENTRY_DUPLICATE");
     seen.add(raw.knowledgeId);
-    const record = store.get(raw.knowledgeId, raw.revision);
+    const record = store.get(raw.knowledgeId, raw.revision, { orgId: principal.orgId, region: principal.region });
     if (!record || record.state !== "ACTIVE") throw new Error("RELEASE_ENTRY_NOT_ACTIVE");
     if (record.scope !== "plugin" || record.pluginId !== input.pluginId) throw new Error("RELEASE_ENTRY_PLUGIN_MISMATCH");
     if ((record.orgId ?? "") !== (principal.orgId ?? "") || (record.region ?? "") !== (principal.region ?? ""))
@@ -7977,8 +11361,10 @@ function recordWithdrawalImpact(store, principal, release, byEntry) {
     region: release.region
   };
   const deps = {
+    // v21（STG-08）：撤回影响链的修订读取按 release 租户命名空间限定——跨租户同 id@rev 各自成行时，
+    // 无租户的全局读会取到先插入的他租户行，把复评请求/影响范围套错租户。
     get: (_context, id, revision) => {
-      const record = revision === void 0 ? store.get(id) : store.get(id, revision);
+      const record = revision === void 0 ? store.get(id, void 0, { orgId: release.orgId, region: release.region }) : store.get(id, revision, { orgId: release.orgId, region: release.region });
       if (!record) throw new Error("KNOWLEDGE_NOT_FOUND");
       return record;
     },
@@ -7990,7 +11376,7 @@ function recordWithdrawalImpact(store, principal, release, byEntry) {
   const createdAt = (/* @__PURE__ */ new Date()).toISOString();
   store.transaction(() => {
     for (const entry of release.entries) {
-      const record = store.get(entry.knowledgeId, entry.revision);
+      const record = store.get(entry.knowledgeId, entry.revision, { orgId: release.orgId, region: release.region });
       const affectedReleaseIds = [...byEntry.get(`${entry.knowledgeId}@${entry.revision}`) ?? []];
       const scope = {
         audiences: [release.audience],
@@ -7998,7 +11384,7 @@ function recordWithdrawalImpact(store, principal, release, byEntry) {
         projects: record?.projectId !== void 0 && record.projectId !== "" ? [record.projectId] : []
       };
       store.impactIndexInsert({
-        impactId: randomUUID8(),
+        impactId: randomUUID9(),
         knowledgeId: entry.knowledgeId,
         revision: entry.revision,
         changeKind: "RELEASE_WITHDRAWN",
@@ -8095,7 +11481,7 @@ function getRelease(store, principal, releaseId) {
   identifier(principal.actorId);
   const release = store.releaseGet(releaseId, true);
   if (!release || release.orgId !== (principal.orgId ?? "") || release.region !== (principal.region ?? "")) return void 0;
-  const withdrawnEntries = release.withdrawnEntries ?? release.entries.filter((entry) => store.releaseWithdrawal(entry.knowledgeId, entry.revision)).map(({ knowledgeId, revision }) => ({ knowledgeId, revision }));
+  const withdrawnEntries = release.withdrawnEntries ?? release.entries.filter((entry) => store.releaseWithdrawal(entry.knowledgeId, entry.revision, { orgId: release.orgId, region: release.region })).map(({ knowledgeId, revision }) => ({ knowledgeId, revision }));
   return { ...release, withdrawnEntries };
 }
 
@@ -8135,7 +11521,7 @@ function releaseOf(store, context, record) {
   const current = active && active.pluginId === pluginId && active.manifestDigest === pointer?.manifestDigest && active.orgId === (tenant.orgId ?? "") && active.region === (tenant.region ?? "") && active.entries.some(matches) ? active : void 0;
   const containing = current ?? store.releasesList(tenant, pluginId, { limit: 200 }).find((release) => release.entries.some(matches));
   if (!containing) return void 0;
-  const withdrawal = store.releaseWithdrawal(record.knowledgeId, record.revision);
+  const withdrawal = store.releaseWithdrawal(record.knowledgeId, record.revision, { orgId: record.orgId ?? "", region: record.region ?? "" });
   const withdrawn = containing.state === "WITHDRAWN" || withdrawal !== void 0;
   return {
     releaseId: containing.releaseId,
@@ -8253,12 +11639,19 @@ function acceptReviewCandidate(store, context, principal, candidateId, expectedR
     const origin = reviewSource(store, target);
     if (origin.clinical && context.projectId !== void 0 && context.projectId !== origin.source?.projectId)
       throw new Error("KNOWLEDGE_REVIEW_NOT_ALLOWED");
-    const clinicalReview = origin.clinical ? requireClinicalReviewer(target, origin, principal, authority, scope) : void 0;
+    let clinicalReview;
+    try {
+      clinicalReview = origin.clinical ? requireClinicalReviewer(target, origin, principal, authority, scope) : void 0;
+    } catch (error) {
+      if (error instanceof Error && error.message === "KNOWLEDGE_REVIEW_SOURCE_BINDING_MISMATCH")
+        throw new Error(target.state === "ACTIVE" ? "KNOWLEDGE_REVIEW_EVIDENCE_REQUIRED" : "KNOWLEDGE_REVIEW_NOT_ALLOWED");
+      throw error;
+    }
     if (target.revision !== expectedRevision) throw new Error("KNOWLEDGE_REVIEW_REVISION_CONFLICT");
     if (target.state !== "ACTIVE" && target.state !== "CANDIDATE") throw new Error("KNOWLEDGE_REVIEW_STATE_INVALID");
     if (target.kind === "project_decision") throw new Error("KNOWLEDGE_NOT_TECHNICAL_CANDIDATE");
     const { validation: validation2, executorId } = reviewEvidence(store, target);
-    if (clinicalReview && (executorId === principal.actorId || executorId === "operator:" + principal.actorId))
+    if (executorId === principal.actorId || executorId === "operator:" + principal.actorId)
       throw new Error("KNOWLEDGE_REVIEW_NOT_ALLOWED");
     if (validation2.outcome !== "PASSED" || !validation2.receiptDigest) throw new Error("KNOWLEDGE_REVIEW_EVIDENCE_REQUIRED");
     if (target.state === "ACTIVE") {
@@ -8292,9 +11685,53 @@ function acceptReviewCandidate(store, context, principal, candidateId, expectedR
     return viewOf(store, store.get(candidateId, expectedRevision, namespace), context, origin);
   });
 }
+function setCandidateState(store, context, principal, candidateId, expectedRevision, state, reason, code, authority, scope) {
+  identifier(candidateId);
+  identifier(principal.actorId);
+  if (context.orgId !== void 0) identifier(context.orgId);
+  if (context.region !== void 0) identifier(context.region);
+  if (!Number.isSafeInteger(expectedRevision) || expectedRevision < 1) throw new Error("KNOWLEDGE_REVIEW_REVISION_INVALID");
+  if (principal.orgId !== context.orgId || principal.region !== context.region) throw new Error("KNOWLEDGE_NOT_FOUND");
+  if (!["CONFLICT", "REVOKED", "SUPERSEDED"].includes(state) || typeof reason !== "string" || !reason.trim())
+    throw new Error("KNOWLEDGE_TRANSITION_INVALID");
+  const disposition = state;
+  const parsedCode = code === void 0 ? void 0 : validateRevocationCode(code);
+  const namespace = { orgId: context.orgId ?? "", region: context.region ?? "" };
+  return store.transaction(() => {
+    store.getConnection?.().query(
+      "SELECT revision FROM knowledge_revisions WHERE id=? AND COALESCE(org_id,'')=? AND COALESCE(region,'')=? ORDER BY revision DESC LIMIT 1 FOR UPDATE",
+      [candidateId, namespace.orgId, namespace.region]
+    );
+    const target = store.get(candidateId, void 0, namespace);
+    if (!target || !tenantVisible(context, target)) throw new Error("KNOWLEDGE_NOT_FOUND");
+    const origin = reviewSource(store, target);
+    if (origin.clinical && context.projectId !== void 0 && context.projectId !== origin.source?.projectId)
+      throw new Error("KNOWLEDGE_REVIEW_NOT_ALLOWED");
+    if (origin.clinical) {
+      try {
+        requireClinicalReviewer(target, origin, principal, authority, scope);
+      } catch (error) {
+        if (error instanceof Error && error.message === "KNOWLEDGE_REVIEW_SOURCE_BINDING_MISMATCH")
+          throw new Error("KNOWLEDGE_REVIEW_NOT_ALLOWED");
+        throw error;
+      }
+    }
+    if (target.revision !== expectedRevision) throw new Error("KNOWLEDGE_REVISION_STALE");
+    if (target.state !== "CANDIDATE" && target.state !== "ACTIVE") throw new Error("KNOWLEDGE_REVIEW_STATE_INVALID");
+    store.setState(candidateId, expectedRevision, disposition, {
+      source: "operator-review",
+      state: disposition,
+      previousState: target.state,
+      reason,
+      actorId: principal.actorId,
+      ...parsedCode !== void 0 ? { code: parsedCode } : {}
+    }, namespace);
+    return { ...viewOf(store, store.get(candidateId, expectedRevision, namespace), context, origin), state: disposition };
+  });
+}
 
 // src/personal.ts
-import { randomUUID as randomUUID9 } from "node:crypto";
+import { randomUUID as randomUUID10 } from "node:crypto";
 
 // src/preferences.ts
 var PREFERENCE_KEYS = [
@@ -8403,7 +11840,7 @@ function personalDraftCreate(store, principal, input) {
     ...input.pluginId !== void 0 ? { pluginId: input.pluginId } : {}
   };
   return store.personalDraftInsert({
-    draftId: randomUUID9(),
+    draftId: randomUUID10(),
     ...tenant,
     owner: principal.actorId,
     ...input.pluginId !== void 0 ? { pluginId: input.pluginId } : {},
@@ -8443,7 +11880,7 @@ function personalDraftDeleteMine(store, principal, draftId) {
 }
 
 // src/learning-cases.ts
-import { randomUUID as randomUUID10 } from "node:crypto";
+import { randomUUID as randomUUID11 } from "node:crypto";
 function learningCaseScoped(store, context, caseId) {
   const record = store.learningCaseGet(caseId);
   if (!record || record.orgId !== (context.orgId ?? "") || record.region !== (context.region ?? "") || record.pluginId !== context.pluginId || record.projectId !== context.projectId)
@@ -8476,7 +11913,7 @@ function learningCaseOpen(store, context, input) {
   if (existing) return replay(existing.caseId);
   const now = (/* @__PURE__ */ new Date()).toISOString();
   const record = {
-    caseId: randomUUID10(),
+    caseId: randomUUID11(),
     orgId: context.orgId ?? "",
     region: context.region ?? "",
     pluginId: context.pluginId,
@@ -8529,7 +11966,10 @@ function learningCaseDispose(store, context, caseId, disposition, reason, princi
 }
 function requireVerifiedCorrection(record) {
   const { semantics } = record.sourceEvent;
-  if (semantics?.clinical && !semantics.evidence.artifactRef)
+  if (!semantics?.clinical) return;
+  const shape = semantics;
+  const artifactRef = shape.evidence?.artifactRef ?? shape.clinical?.artifactRef;
+  if (typeof artifactRef !== "string" || artifactRef.trim() === "")
     throw new Error("LEARNING_CASE_EVIDENCE_UNVERIFIED");
 }
 function proposeFromCase(store, capture, context, principal, input) {
@@ -8563,7 +12003,8 @@ function proposeFromCase(store, capture, context, principal, input) {
     };
   }
   if (source.status !== "PENDING") throw new Error(source.status === "PROPOSED" ? "LEARNING_CASE_ALREADY_PROPOSED" : "LEARNING_CASE_NOT_OPEN");
-  const candidate = capture(context, {
+  const captureContext = { pluginId: context.pluginId, orgId: context.orgId, region: context.region };
+  const candidate = capture(captureContext, {
     ...normalized,
     eventRef: {
       kind: source.sourceEvent.kind,
@@ -8572,6 +12013,7 @@ function proposeFromCase(store, capture, context, principal, input) {
       at: (/* @__PURE__ */ new Date()).toISOString()
     }
   });
+  const clinical = source.sourceEvent.semantics?.clinical;
   store.learningProposalInsert({
     orgId: context.orgId,
     region: context.region,
@@ -8580,7 +12022,12 @@ function proposeFromCase(store, capture, context, principal, input) {
     knowledgeId: candidate.knowledgeId,
     revision: candidate.revision,
     contentDigest: candidate.contentDigest,
-    draftDigest
+    draftDigest,
+    ...clinical ? {
+      roleId: clinical.roleId,
+      scenario: clinical.scenario,
+      ...clinical.roleVersion !== void 0 ? { roleVersion: clinical.roleVersion } : {}
+    } : {}
   });
   store.learningCaseUpdateStatus(source.caseId, "PROPOSED", {
     knowledgeId: candidate.knowledgeId,
@@ -8730,7 +12177,7 @@ function summarizeClinicalPatterns(records, resolveEvidence) {
 }
 
 // src/learning/learning-signal-dispatch.ts
-import { randomUUID as randomUUID11 } from "node:crypto";
+import { randomUUID as randomUUID12 } from "node:crypto";
 var LEARNING_SIGNAL_HYPOTHESIS = Object.freeze({
   "run.failed": "FAILED",
   "run.unknown": "UNKNOWN",
@@ -8745,8 +12192,33 @@ function knowledgeStoreLearningCasePort(store) {
   };
 }
 var IDENTIFIER = /^[a-zA-Z0-9][a-zA-Z0-9._:/-]*$/;
+var SHA2563 = /^[a-f0-9]{64}$/;
+var boundedReference3 = (value) => value.length > 0 && value.length <= 200 && !/[\s\\/]/.test(value);
 function checkIdentifier(value, code) {
   if (typeof value !== "string" || !value || value.length > 160 || !IDENTIFIER.test(value)) throw new Error(code);
+}
+function signalArtifactRef(payload) {
+  const candidate = payload.artifactRef ?? payload.inputDigest;
+  if (candidate !== void 0 && SHA2563.test(candidate)) return candidate;
+  return digest(candidate ?? payload.projectionVersion);
+}
+function signalArtifactDigest(payload) {
+  const candidate = payload.artifactDigest ?? payload.projectionVersion;
+  return boundedReference3(candidate) ? candidate : digest(candidate);
+}
+function signalClinicalSemantics(payload, context, kind) {
+  const { roleId, scenario, roleVersion, projectId, pluginId } = context;
+  if (typeof roleId !== "string" || !roleId.trim() || !roleId.startsWith("clinical.") || typeof projectId !== "string" || !projectId.trim() || typeof pluginId !== "string" || !pluginId.trim()) return void 0;
+  if (!boundedReference3(roleId) || scenario !== void 0 && !boundedReference3(scenario) || roleVersion !== void 0 && !boundedReference3(roleVersion)) throw new Error("LEARNING_SIGNAL_INVALID");
+  const clinical = Object.freeze({
+    roleId,
+    ...scenario !== void 0 ? { scenario } : {},
+    ...roleVersion !== void 0 ? { roleVersion } : {},
+    artifactRef: signalArtifactRef(payload),
+    artifactDigest: signalArtifactDigest(payload),
+    clinical: Object.freeze({ kind, runId: payload.runId })
+  });
+  return { clinical };
 }
 function dispatchLearningSignal(input) {
   const { kind, payload, context, port } = input;
@@ -8776,8 +12248,13 @@ function dispatchLearningSignal(input) {
     runId: payload.runId,
     ...payload.inputDigest !== void 0 ? { inputDigest: payload.inputDigest } : {}
   };
+  const clinicalSemantics = signalClinicalSemantics(payload, context, sourceEventKind);
+  if (clinicalSemantics !== void 0) {
+    Object.assign(sourceEvent, { semantics: clinicalSemantics });
+    if (Object.isExtensible(payload)) Object.assign(payload, { semantics: clinicalSemantics });
+  }
   const record = {
-    caseId: randomUUID11(),
+    caseId: randomUUID12(),
     orgId: context.orgId ?? "",
     region: context.region ?? "",
     pluginId: context.pluginId,
@@ -8923,6 +12400,13 @@ var ROLE_DICTIONARY_V1 = {
       note: "\u8D77\u8349\u89D2\u8272\u7ECF\u9A8C\u3001\u5206\u8BCA\u5019\u9009\u3001\u63D0\u51FA\u8986\u76D6\u7F3A\u53E3\uFF1B\u7528\u4F8B\u767B\u8BB0\u987B\u5177\u540D\u4EBA\u5DE5\u6279\u51C6\u5E76\u7B7E\u7248\u672C"
     },
     {
+      id: "platform.knowledge-engineer",
+      names: { zh: "\u77E5\u8BC6\u5E93\u5DE5\u7A0B\u5E08", en: "Knowledge Engineer" },
+      phase: "R1",
+      digitization: "platform-role",
+      note: "\u81EA\u4E3B\u5904\u7406\u7CFB\u7EDF\u7ECF\u9A8C\uFF1A\u6761\u76EE\u5EFA\u6A21\u3001\u6750\u6599\u5BF9\u9F50\u4E0E\u53BB\u9879\u76EE\u5316\u3001\u7ED3\u6784\u5316\u62BD\u8C61\u3001\u5207\u5206\u68C0\u7D22\u8D28\u91CF\u3001\u8BC4\u6D4B\u53E3\u5F84\u3001\u7248\u672C\u51B2\u7A81\u6CBB\u7406\u4E0E\u6279\u91CF\u6821\u9A8C\uFF1B\u4E0D\u8C03\u53C2\u3001\u4E0D\u88C1\u5B9A\u4E1A\u52A1\u53E3\u5F84\u3001\u4E0D\u505A\u751F\u4EA7\u5B9E\u73B0\uFF0C\u53EA\u63D0\u4EA4\u5019\u9009\u4E0D\u4F2A\u9020\u72B6\u6001"
+    },
+    {
       id: "platform.validator",
       names: { zh: "\u72EC\u7ACB\u9A8C\u8BC1\u6267\u884C\u4F53", en: "Validator" },
       phase: "R1",
@@ -8944,7 +12428,7 @@ var RETRIEVAL_DICTIONARY_VERSION = ROLE_DICTIONARY_V1.schema;
 var RETRIEVAL_PIPELINE_VERSION = "dsh.retrieval/1";
 var RETRIEVAL_CALL_INVALID2 = "RETRIEVAL_CALL_INVALID";
 var isBlank5 = (value) => value.trim() === "";
-var canonical4 = (value) => JSON.stringify(value, (_key, item) => {
+var canonical5 = (value) => JSON.stringify(value, (_key, item) => {
   if (item && typeof item === "object" && !Array.isArray(item)) {
     return Object.fromEntries(
       Object.keys(item).sort().map((key) => [key, item[key]])
@@ -8977,7 +12461,7 @@ function buildRetrievalCall(input) {
     ...input.bindId !== void 0 && !isBlank5(input.bindId) ? { bindId: input.bindId } : {},
     snapshotDigest: input.snapshotDigest,
     query: input.query ?? "",
-    filters: canonical4(input.filters ?? {}),
+    filters: canonical5(input.filters ?? {}),
     resultDigest: input.resultDigest,
     hits: normalizeRefs(input.hits),
     loaded: normalizeRefs(input.loaded),
@@ -9025,7 +12509,7 @@ function translationFreshness(record) {
 }
 
 // src/validation.ts
-import { randomUUID as randomUUID12 } from "node:crypto";
+import { randomUUID as randomUUID13 } from "node:crypto";
 function suiteFor(deps, pluginId, validatorId, record) {
   return deps.suites.get(`${pluginId}:${validatorId}`) ?? deps.resolveSuite?.(pluginId, validatorId, record);
 }
@@ -9129,7 +12613,7 @@ async function validate(store, deps, context, id, revision, validatorId, princip
   const contentActivation = testsPassed && contentBindingMatches === true && declaredClaims.length > 0 && uncoveredClaims.length === 0 && evidenceValid && claimCheck.valid;
   const validationScope = contentActivation ? "CONTENT_CLAIMS" : "TOOL_REGRESSION_ONLY";
   const receipt = {
-    id: randomUUID12(),
+    id: randomUUID13(),
     ...revalidationRequestId ? { revalidationRequestId } : {},
     candidateId: id,
     executorId: principal.actorId,
@@ -9221,7 +12705,7 @@ function createValidationRequestFor(store, deps, context, id, revision, validato
   }
   if (!Number.isSafeInteger(executionEpoch) || executionEpoch < 1) throw new Error("KNOWLEDGE_EPOCH_INVALID");
   return createValidationRequest({
-    requestId: randomUUID12(),
+    requestId: randomUUID13(),
     actor,
     pluginId: context.pluginId,
     knowledgeId: id,
@@ -9428,16 +12912,16 @@ function issueValidationRequest(store, deps, principal, input) {
   });
   const prior = store.validationRequestByKey(idempotencyKey);
   if (prior) return { ...prior.body, duplicate: true };
-  const requestId = randomUUID12();
+  const requestId = randomUUID13();
   const issuedAt = (/* @__PURE__ */ new Date()).toISOString();
   const permission = {
-    permissionId: randomUUID12(),
+    permissionId: randomUUID13(),
     issuedTo: input.executorId,
     requestId,
     executionEpoch: input.executionEpoch,
     issuedAt,
     expiresAt: new Date(Date.parse(issuedAt) + RECEIPT_PERMISSION_TTL_MS).toISOString(),
-    nonce: randomUUID12()
+    nonce: randomUUID13()
   };
   const plan = {
     pluginId: input.pluginId,
@@ -9588,7 +13072,7 @@ function applyValidationReceipt(store, deps, principal, input) {
     if (!store.consumeReceiptPermission(permission.permissionId, receiptId, appliedAt)) {
       throw new Error("KNOWLEDGE_RECEIPT_ALREADY_APPLIED");
     }
-    const withdrawal = store.releaseWithdrawal(stored.knowledgeId, stored.revision);
+    const withdrawal = store.releaseWithdrawal(stored.knowledgeId, stored.revision, { orgId: stored.orgId, region: stored.region });
     const drift = current.revision !== stored.revision || validated.contentDigest !== request.candidateDigest || validated.state !== "CANDIDATE" || openRevalidation(store, validated) !== void 0 || current.kind === "project_decision" || validated.kind === "project_decision" || withdrawal !== void 0;
     const writeEvidence = (scope, passed) => store.validation(receiptId, validated, {
       source: "cross-process",
@@ -9779,15 +13263,40 @@ function queryValidationOutcome(store, deps, principal, input) {
 }
 
 // src/validation-task.ts
-import { randomUUID as randomUUID13 } from "node:crypto";
+import { randomUUID as randomUUID14 } from "node:crypto";
 var FATAL_CODES = /* @__PURE__ */ new Set([
   "KNOWLEDGE_NOT_FOUND",
   "KNOWLEDGE_NOT_TECHNICAL_CANDIDATE",
   "KNOWLEDGE_EVIDENCE_INCOMPLETE",
   "KNOWLEDGE_VALIDATOR_NOT_REGISTERED",
   "KNOWLEDGE_VALIDATOR_TARGET_MISMATCH",
-  "KNOWLEDGE_CASE_GROUPS_INCOMPLETE"
+  "KNOWLEDGE_CASE_GROUPS_INCOMPLETE",
+  /** Phase 0 风险边界：非低风险技术类候选不允许自动激活（用户 2026-12-21 裁定），确定性拒绝走人工复核。 */
+  "KNOWLEDGE_AUTO_ACTIVATION_RISK_GATE"
 ]);
+function tenantOf(task) {
+  return { orgId: task.orgId, region: task.region };
+}
+function findActiveConflicts(store, task, record) {
+  const normalizedTitle = record.title.normalize("NFKC");
+  const declared = (from, targetId) => Array.isArray(from.cardMeta?.conflictsWith) && from.cardMeta.conflictsWith.some((ref) => ref.knowledgeId === targetId);
+  const conflicts = [];
+  for (const row of store.scoped(task.pluginId, task.projectId, {
+    // DEV-05：租户谓词显式传递，'' 不得折叠成 undefined（丢谓词→跨租户扫 ACTIVE）。
+    // scoped 契约（K-14）：'' 上下文经 COALESCE(org_id,'')='' 只匹配 ''/NULL 旧行，绝不跨租户。
+    orgId: task.orgId,
+    region: task.region
+  })) {
+    if (row.state !== "ACTIVE" || row.knowledgeId === record.knowledgeId) continue;
+    if (row.pluginId !== record.pluginId || row.scope !== record.scope) continue;
+    if ((row.projectId ?? void 0) !== (record.projectId ?? void 0)) continue;
+    const basis = row.title.normalize("NFKC") === normalizedTitle ? "SAME_TITLE" : declared(row, record.knowledgeId) || declared(record, row.knowledgeId) ? "DECLARED_CONFLICT" : void 0;
+    if (!basis) continue;
+    conflicts.push({ knowledgeId: row.knowledgeId, revision: row.revision, title: row.title, basis });
+    if (conflicts.length >= 8) break;
+  }
+  return conflicts;
+}
 function contextOf(task) {
   return {
     pluginId: task.pluginId,
@@ -9818,7 +13327,7 @@ function enqueueValidationTask(store, input) {
     return false;
   }
   return store.validationTaskInsert({
-    taskId: randomUUID13(),
+    taskId: randomUUID14(),
     idempotencyKey: validationTaskKey({
       pluginId: input.context.pluginId,
       knowledgeId: input.record.knowledgeId,
@@ -9850,6 +13359,26 @@ async function runValidationTask(store, deps, task, executorId, nowIso) {
   }
   if (!record.preconditions.length || !record.counterexamples.length || !record.sources.length) {
     throw new Error("KNOWLEDGE_EVIDENCE_INCOMPLETE");
+  }
+  if (!autoActivationEligible(record)) {
+    store.event(task.knowledgeId, task.revision, "KNOWLEDGE_AUTO_ACTIVATION_RISK_GATE", {
+      risk: classifyKnowledgeRisk(record),
+      reason: riskReasonOf(record),
+      validatorId: task.validatorId
+    }, tenantOf(task));
+    throw new Error("KNOWLEDGE_AUTO_ACTIVATION_RISK_GATE");
+  }
+  const conflicts = findActiveConflicts(store, task, record);
+  if (conflicts.length > 0) {
+    store.event(task.knowledgeId, task.revision, "KNOWLEDGE_CONFLICT_SUSPECTED", {
+      conflictWith: conflicts,
+      validatorId: task.validatorId
+    }, tenantOf(task));
+    return {
+      requestId: `conflict-suspect:${task.knowledgeId}@${task.revision}`,
+      state: "NOT_ACTIVATED",
+      detail: { reason: "CONFLICT_SUSPECTED", conflictWith: conflicts }
+    };
   }
   const suite = suiteFor(deps, task.pluginId, task.validatorId, record);
   if (!suite) throw new Error("KNOWLEDGE_VALIDATOR_NOT_REGISTERED");
@@ -9949,7 +13478,7 @@ async function drainValidationTasks(store, deps, options = {}) {
 }
 
 // src/scope-promotion/promote.ts
-import { createHash as createHash10 } from "node:crypto";
+import { createHash as createHash11 } from "node:crypto";
 function parseRequest(input) {
   const raw = input;
   const target = raw?.target;
@@ -9988,7 +13517,7 @@ function audienceOf(ports, source) {
   return listed ? release.audience : void 0;
 }
 function promotedId(source, target, idempotencyKey) {
-  const hash = createHash10("sha256").update(canonical({ knowledgeId: source.knowledgeId, revision: source.revision, target, idempotencyKey })).digest("hex");
+  const hash = createHash11("sha256").update(canonical({ knowledgeId: source.knowledgeId, revision: source.revision, target, idempotencyKey })).digest("hex");
   return (target.scope === "shared" ? "shared-" : "project-") + hash.slice(0, 32);
 }
 function promotedDraft(source, target, knowledgeId) {
@@ -10562,6 +14091,67 @@ function createDefaultAdmissionPort() {
 // src/service.ts
 var TEMPLATE_MAX_ASSET_BYTES = 32e6;
 var TEMPLATE_MAX_BASE64_CHARS = 43e6;
+var HYBRID_DEFAULT_RRF_K = 60;
+var HYBRID_DEFAULT_CANDIDATE_CAP = 2e3;
+var HYBRID_VECTOR_TOP_K = 50;
+var LEXICAL_CAPABILITY_NAMES = ["FTS5_TRIGRAM", "SCOPED_UNICODE_SUBSTRING"];
+function cosineSimilarity(a, b) {
+  if (a.length === 0 || a.length !== b.length) return Number.NaN;
+  let dot = 0;
+  let na = 0;
+  let nb = 0;
+  for (let index = 0; index < a.length; index += 1) {
+    dot += a[index] * b[index];
+    na += a[index] * a[index];
+    nb += b[index] * b[index];
+  }
+  if (na === 0 || nb === 0) return 0;
+  return dot / Math.sqrt(na * nb);
+}
+function resolveHybridRuntime(input) {
+  const config = resolveHybridSearchConfig(input.config, input.env ?? process.env);
+  if (!config.hybridSearch.enabled) return void 0;
+  const rrfK = input.rrfK ?? HYBRID_DEFAULT_RRF_K;
+  const candidateCap = input.candidateCap ?? HYBRID_DEFAULT_CANDIDATE_CAP;
+  const gate = hybridSearchGate(input.evalBaseline, { expectedGoldenSha256: input.expectedGoldenSha256 });
+  if (!gate.pass) {
+    return {
+      mode: "lexical-only",
+      rrfK,
+      candidateCap,
+      degraded: [{ channel: "vector", reason: "EVAL_GATE_NOT_PASSED:" + gate.violations.join("|") }],
+      capabilityNames: [...LEXICAL_CAPABILITY_NAMES],
+      gateRefusal: gate.violations.join("|")
+    };
+  }
+  const degraded = [];
+  const embedding = input.embeddingProvider ? { status: "AVAILABLE", provider: input.embeddingProvider } : resolveEmbeddingChannel(config);
+  if (embedding.status !== "AVAILABLE") {
+    const reason = embedding.status === "DISABLED" ? embedding.reason : embedding.code;
+    return {
+      mode: "lexical-only",
+      rrfK,
+      candidateCap,
+      degraded: [{ channel: "embedding", reason }],
+      capabilityNames: [...LEXICAL_CAPABILITY_NAMES]
+    };
+  }
+  const rerank = input.rerankProvider ? { status: "AVAILABLE", provider: input.rerankProvider } : resolveRerankChannel(config);
+  if (rerank.status !== "AVAILABLE")
+    degraded.push({ channel: "rerank", reason: rerank.status === "DISABLED" ? rerank.reason : rerank.code });
+  const embeddingModel = config.embedding !== void 0 ? { modelId: config.embedding.model, dim: config.embedding.dim, version: config.embedding.version } : embedding.provider.identity;
+  return {
+    mode: "hybrid-app-cosine",
+    // 初值：pgvector 探测在首次检索/能力查询时定（注入优先）
+    rrfK,
+    candidateCap,
+    embedding: embedding.provider,
+    ...embeddingModel ? { embeddingModel } : {},
+    ...rerank.status === "AVAILABLE" ? { rerank: rerank.provider } : {},
+    degraded,
+    capabilityNames: [...LEXICAL_CAPABILITY_NAMES, "VECTOR_APP_COSINE"]
+  };
+}
 function freezeMetadata(value) {
   if (value !== null && typeof value === "object") {
     for (const child of Object.values(value)) freezeMetadata(child);
@@ -10578,6 +14168,9 @@ function profileBasisOf(profile) {
 }
 function minimalExclusions(exclusions) {
   return exclusions.map(({ knowledgeId, revision, reason }) => ({ knowledgeId, revision, reason }));
+}
+function minimalUnknown(unknown) {
+  return unknown.map(({ knowledgeId, revision, reason }) => ({ knowledgeId, revision, reason }));
 }
 function projectionScope(context) {
   if (!context.projectId) throw new Error("KNOWLEDGE_EVENT_CONTEXT_REQUIRED");
@@ -10622,6 +14215,10 @@ var KnowledgeService = class {
   /** 动态套件工厂（按 pluginId:validatorId 注册）：只有已安装插件代码可注册，用于让新候选
    *  在提交后自动获得验证覆盖。工厂返回的套件必须绑定该候选的内容摘要，否则只能记为工具回归。 */
   validatorFactories = /* @__PURE__ */ new Map();
+  /** 默认/通配动态套件工厂（按 validatorId 登记）：对未显式注册同 id 工厂的插件生效；
+   *  显式 registerValidatorFactory(pluginId, validatorId, ...) 优先。只由受信装配层（如知识插件
+   *  cordis 初始化）注册，用于平台级自动验收策略（见 auto-validation.ts）。 */
+  defaultValidatorFactories = /* @__PURE__ */ new Map();
   /** KNW-08：套件批准目录与强制准入开关。开启后未经具名独立批准并签版本的套件既不进注册表，
    *  工厂按候选生成的套件也不参与验证（失败关闭）；缺省关闭以兼容既有部署与夹具。 */
   suiteCatalogue = new SuiteCatalogue();
@@ -10644,6 +14241,10 @@ var KnowledgeService = class {
   learningBudgetTotalCases;
   /** TRN-04：EDC 适配器注册表（缺省即 KNW-02 九族）；族归一与按族收窄都经此。 */
   edcAdapters;
+  /** Phase 1 混合检索运行时：undefined = 未装配/flag off（search() 行为与现状完全一致）。 */
+  hybrid;
+  hybridPgvectorProbed = false;
+  hybridPgvectorProbedValue = false;
   constructor(path2, options = {}) {
     this.store = typeof path2 === "string" ? new KnowledgeStore(path2) : path2;
     this.requireApprovedValidators = options.requireApprovedValidators === true;
@@ -10657,6 +14258,7 @@ var KnowledgeService = class {
       throw new Error("LEARNING_BUDGET_INVALID");
     this.learningBudgetTotalCases = learningBudgetTotalCases;
     this.edcAdapters = options.edcAdapters ?? createEdcAdapterRegistry();
+    if (options.hybridSearch !== void 0) this.hybrid = resolveHybridRuntime(options.hybridSearch);
     this.hygieneChecker = options.hygieneChecker === void 0 ? createSensitiveContentHygieneChecker() : options.hygieneChecker;
     const autoRecall = options.feedbackPolicy?.autoRecall;
     if (autoRecall !== void 0) {
@@ -10683,20 +14285,21 @@ var KnowledgeService = class {
    * ADR-0005 D3/D4：学习候选必须带 PENDING 来源个案（sourceCaseId），经平台卫生检查器放行后
    * 止于 CANDIDATE，并把个案推进到 PROPOSED（回写提案人/修订）；种子导入不受本方法影响。 */
   captureSafeAbstract(context, input, proposedBy, expectedSourceRunId) {
-    const invalid2 = { status: "NO_OUTPUT", code: "KNOWLEDGE_SAFE_SHAPE_INVALID" };
+    const invalid6 = { status: "NO_OUTPUT", code: "KNOWLEDGE_SAFE_SHAPE_INVALID" };
     let parsed;
     try {
-      if (!context || Object.keys(context).some((key2) => !["pluginId", "orgId", "region", "projectId"].includes(key2))) return invalid2;
+      if (!context || Object.keys(context).some((key2) => !["pluginId", "orgId", "region", "projectId", "roleId", "scenario", "roleVersion"].includes(key2))) return invalid6;
       validateContext(context);
       parsed = parseSafeCapture(input);
     } catch (error) {
       if (error instanceof Error && error.message === KNOWLEDGE_CARD_META_INVALID) throw error;
-      return invalid2;
+      return invalid6;
     }
-    if (!parsed) return invalid2;
+    if (!parsed) return invalid6;
     this.ensureLearningEnabled(context);
     if (!parsed.sourceCaseId) throw new Error("KNOWLEDGE_SOURCE_CASE_REQUIRED");
     if (!context.projectId) throw new Error("KNOWLEDGE_EVENT_CONTEXT_REQUIRED");
+    const captureProjectId = context.projectId;
     const source = learningCaseVisible(this.legacyStore, context, parsed.sourceCaseId);
     requireVerifiedCorrection(source);
     if (expectedSourceRunId !== void 0 && expectedSourceRunId !== source.sourceEvent.runId)
@@ -10704,7 +14307,20 @@ var KnowledgeService = class {
     const actor = proposedBy ?? "tool:platform_knowledge_capture_safe";
     identifier(actor);
     const a = parsed.abstraction;
+    const roleDims = { roleId: context.roleId ?? null, scenario: context.scenario ?? null, roleVersion: context.roleVersion ?? null };
+    const roleDeclared = roleDims.roleId !== null || roleDims.scenario !== null || roleDims.roleVersion !== null;
     const fingerprint = digest({
+      version: 3,
+      actor,
+      projectId: context.projectId,
+      caseId: source.caseId,
+      role: roleDims,
+      abstraction: a,
+      title: parsed.title ?? null,
+      topics: parsed.topics ?? [],
+      cardMeta: parsed.cardMeta ?? null
+    });
+    const legacyFingerprint = digest({
       version: 2,
       actor,
       projectId: context.projectId,
@@ -10717,7 +14333,7 @@ var KnowledgeService = class {
     const matches = (receipt, current) => {
       const proposal = current.proposal;
       if (current.status !== "PROPOSED" || !proposal || proposal.proposedBy !== actor || proposal.knowledgeId !== receipt.knowledgeId || proposal.revision !== receipt.revision || proposal.sourceCaseId !== void 0 && proposal.sourceCaseId !== current.caseId) return false;
-      if (receipt.fingerprint === fingerprint) return true;
+      if (receipt.fingerprint === fingerprint || !roleDeclared && receipt.fingerprint === legacyFingerprint) return true;
       if (receipt.fingerprint !== digest(a)) return false;
       const record = this.store.get(receipt.knowledgeId, receipt.revision, context);
       const body = this.safeDraft(context, receipt.knowledgeId, a, parsed.topics, parsed.cardMeta, parsed.title);
@@ -10738,16 +14354,17 @@ var KnowledgeService = class {
       throw new Error("LEARNING_CASE_ALREADY_PROPOSED");
     }
     if (!this.hygieneChecker) return { status: "UNAVAILABLE", code: "KNOWLEDGE_SAFETY_UNAVAILABLE" };
-    const knowledgeId = randomUUID14();
+    const knowledgeId = randomUUID15();
     let hygiene;
+    let hygieneText;
     try {
-      const text2 = [
+      hygieneText = [
         abstractionText(a),
         parsed.title ?? "",
         ...parsed.topics ?? [],
         parsed.cardMeta ? JSON.stringify(parsed.cardMeta) : ""
       ].join("\n");
-      hygiene = this.hygieneChecker({ knowledgeId, text: text2, scope: "plugin" });
+      hygiene = this.hygieneChecker({ knowledgeId, text: hygieneText, scope: "plugin" });
       if (hygiene instanceof Promise) {
         void hygiene.catch(() => void 0);
         return { status: "UNAVAILABLE", code: "KNOWLEDGE_SAFETY_UNAVAILABLE" };
@@ -10755,8 +14372,10 @@ var KnowledgeService = class {
     } catch {
       return { status: "UNAVAILABLE", code: "KNOWLEDGE_SAFETY_UNAVAILABLE" };
     }
-    if (hygiene.decision === "REJECT") {
-      return { status: "NO_OUTPUT", code: "HYGIENE_REJECTED", ...Object.keys(hygiene.hits).length ? { hits: hygiene.hits } : {} };
+    const realHits = scanRealDataHits(hygieneText);
+    const hygieneHits = mergeHygieneHits(hygiene.hits, realHits);
+    if (hygiene.decision === "REJECT" || Object.keys(realHits).length > 0) {
+      return { status: "NO_OUTPUT", code: "HYGIENE_REJECTED", ...Object.keys(hygieneHits).length ? { hits: hygieneHits } : {} };
     }
     if (hygiene.decision !== "ALLOW") return { status: "UNAVAILABLE", code: "KNOWLEDGE_SAFETY_UNAVAILABLE" };
     let topics = [];
@@ -10775,7 +14394,7 @@ var KnowledgeService = class {
         const existing = this.store.optionalSnapshot(key);
         const current = learningCaseVisible(this.legacyStore, context, source.caseId);
         if (existing) {
-          if (!matches(existing, current)) return invalid2;
+          if (!matches(existing, current)) return invalid6;
           return {
             status: "DELIVERED",
             knowledgeId: existing.knowledgeId,
@@ -10786,7 +14405,15 @@ var KnowledgeService = class {
         }
         if (current.status !== "PENDING") throw new Error("LEARNING_CASE_ALREADY_PROPOSED");
         const edc = this.sourceEdc(context, current.sourceEvent.runId);
-        const body = this.safeDraft({ ...context, edc }, knowledgeId, a, topics, parsed.cardMeta, parsed.title);
+        const body = this.safeDraft(
+          { ...context, edc },
+          knowledgeId,
+          a,
+          topics,
+          parsed.cardMeta,
+          parsed.title,
+          this.evidenceAttributesFromProfile(captureProjectId, edc)
+        );
         this.assertCardConflictTargets(body);
         const record = this.store.insert(body, 0);
         this.store.saveSnapshot(key, { fingerprint, knowledgeId: record.knowledgeId, revision: record.revision });
@@ -10797,16 +14424,24 @@ var KnowledgeService = class {
           proposedBy: actor,
           sourceCaseId: source.caseId,
           ...a.syntheticCases.length ? { syntheticCases: a.syntheticCases.map((item) => ({ ...item })) } : {},
-          hygiene: { ...hygiene.hits }
+          hygiene: { ...hygieneHits }
         });
         bindClinicalSource(this.legacyStore, record, current, actor);
         const approvedValidators = this.autoValidatorIds(context.pluginId);
-        enqueueValidationTask(this.legacyStore, {
-          context,
-          record,
-          validatorId: approvedValidators[0] ?? "",
-          approvedValidatorIds: approvedValidators
-        });
+        if (approvedValidators.length > 0 && !autoActivationEligible(record)) {
+          this.store.event(record.knowledgeId, record.revision, "AUTO_VALIDATION_WITHHELD_RISK", {
+            risk: classifyKnowledgeRisk(record),
+            reason: riskReasonOf(record),
+            validatorIds: [...approvedValidators]
+          });
+        } else {
+          enqueueValidationTask(this.legacyStore, {
+            context,
+            record,
+            validatorId: approvedValidators[0] ?? "",
+            approvedValidatorIds: approvedValidators
+          });
+        }
         return { status: "DELIVERED", knowledgeId: record.knowledgeId, revision: record.revision, contentDigest: record.contentDigest, duplicate: false };
       });
     } catch (error) {
@@ -10815,9 +14450,10 @@ var KnowledgeService = class {
       return { status: "RETRY", code: "KNOWLEDGE_CAPTURE_RETRY" };
     }
   }
-  safeDraft(context, knowledgeId, a, topics = [], cardMeta, title) {
+  safeDraft(context, knowledgeId, a, topics = [], cardMeta, title, evidenceAttributes) {
     const { pluginId, orgId, region } = context;
     const edcTags = edcTagsFromBinding(context);
+    const { roleId } = context;
     return normalizeDraft({
       knowledgeId,
       scope: "plugin",
@@ -10825,6 +14461,7 @@ var KnowledgeService = class {
       ...orgId !== void 0 ? { orgId } : {},
       ...region !== void 0 ? { region } : {},
       kind: edcTags.kind ?? "technical_method",
+      ...roleId !== void 0 ? { roles: [roleId] } : {},
       title: title ?? `Safe abstraction ${a.version}`,
       problemSignal: a.applicability.join("\n"),
       cause: "Checked reusable abstraction; not a source incident record.",
@@ -10841,8 +14478,31 @@ var KnowledgeService = class {
       sources: ["safe-abstraction/synthetic-cases"],
       claims: [a.validationStrategy],
       // KT-1：卡元数据随草稿落盘（封闭键已在 parseCardMeta/normalizeDraft 校验）；null = 非卡，不写入。
-      ...cardMeta ? { cardMeta } : {}
+      ...cardMeta ? { cardMeta } : {},
+      // KNW-15：项目档案派生的去项目化维度随草稿落盘（封闭键与取值由 normalizeDraft 的
+      // parseEvidenceAttributes 单点校验并派生 evidenceTags）；undefined = 无档案/全缺省，不写入。
+      ...evidenceAttributes ? { evidenceAttributes } : {}
     });
+  }
+  /** KNW-15：从项目档案（检索口径）派生沉淀用维度属性——只取高置信 phase/studyType；edcFamily 以
+   *  本次 Run 绑定解析到的 EDC 为准（CR-03 主控裁定），绑定空才回退档案高置信 edcFamily；
+   *  无档案或全缺省返回 undefined（不伪造）。档案读取/解析异常按维度未知处理（返回 undefined，
+   *  不阻断 capture 与幂等重放，CR-02）；维度是平台事实，不走请求或模型输入。 */
+  evidenceAttributesFromProfile(projectId, boundEdc) {
+    try {
+      const retrieval = this.store.profileForRetrieval(projectId);
+      if (!retrieval) return void 0;
+      const facts = confirmedFacts(retrieval.profile);
+      const binding2 = typeof boundEdc === "string" && boundEdc.trim() !== "" ? boundEdc.trim() : void 0;
+      const attributes = {
+        ...binding2 !== void 0 ? { edcFamily: binding2 } : facts.edcFamily !== void 0 ? { edcFamily: facts.edcFamily } : {},
+        ...facts.phase !== void 0 ? { phase: facts.phase } : {},
+        ...facts.studyType !== void 0 ? { studyType: facts.studyType } : {}
+      };
+      return Object.keys(attributes).length > 0 ? attributes : void 0;
+    } catch {
+      return void 0;
+    }
   }
   /** KT-1/D-GAP2：卡声明的冲突目标必须真实存在且对卡的 scope 可达，否则拒绝写入。
    *  可达性：shared 只引用 shared；plugin 引用 shared 或同插件 plugin；project 只引用 shared 或同项目记录；
@@ -11065,7 +14725,17 @@ var KnowledgeService = class {
       if (this.validatorFactories.get(key) === factory) this.validatorFactories.delete(key);
     };
   }
-  /** 插件可自动验证的验证器 id（已安装工厂优先）。空数组表示该插件没有自动验证覆盖。 */
+  /** 默认/通配动态验证套件工厂：按 validatorId 登记，对未显式注册同 id 工厂的插件生效
+   *  （显式 plugin 工厂优先）。只由受信装配层注册；工厂本身仍按候选记录构造并绑定内容摘要。 */
+  registerDefaultValidatorFactory(validatorId, factory) {
+    identifier(validatorId);
+    if (this.defaultValidatorFactories.has(validatorId)) throw new Error("KNOWLEDGE_VALIDATOR_ALREADY_REGISTERED");
+    this.defaultValidatorFactories.set(validatorId, factory);
+    return () => {
+      if (this.defaultValidatorFactories.get(validatorId) === factory) this.defaultValidatorFactories.delete(validatorId);
+    };
+  }
+  /** 插件可自动验证的验证器 id（已安装工厂优先，显式 plugin 工厂优先于默认工厂）。空数组表示无覆盖。 */
   validatorIds(pluginId) {
     identifier(pluginId);
     const ids = /* @__PURE__ */ new Set();
@@ -11075,19 +14745,28 @@ var KnowledgeService = class {
     for (const key of this.suites.keys()) {
       if (key.startsWith(`${pluginId}:`)) ids.add(key.slice(pluginId.length + 1));
     }
+    for (const validatorId of this.defaultValidatorIdsFor(pluginId)) ids.add(validatorId);
     return [...ids].sort();
   }
-  /** 仅为**动态候选**入队选择验证器：只认已安装工厂。静态套件绑定的是已知知识 id，
-   *  对新捕获的候选天然不覆盖——把它们排进任务只会产生必然失败的 DEAD 噪音。 */
-  autoValidatorIds(pluginId) {
+  /** 默认工厂里未被同插件显式工厂覆盖的 validatorId（显式按 pluginId:validatorId 优先）。 */
+  defaultValidatorIdsFor(pluginId) {
     const ids = [];
-    for (const key of this.validatorFactories.keys()) {
-      if (key.startsWith(`${pluginId}:`)) ids.push(key.slice(pluginId.length + 1));
+    for (const validatorId of this.defaultValidatorFactories.keys()) {
+      if (!this.validatorFactories.has(`${pluginId}:${validatorId}`)) ids.push(validatorId);
     }
     return ids.sort();
   }
+  /** 仅为**动态候选**入队选择验证器：只认已安装工厂（显式 plugin 工厂优先，其次默认工厂）。
+   *  静态套件绑定的是已知知识 id，对新捕获的候选天然不覆盖——把它们排进任务只会产生必然失败的 DEAD 噪音。 */
+  autoValidatorIds(pluginId) {
+    const explicit = [];
+    for (const key of this.validatorFactories.keys()) {
+      if (key.startsWith(`${pluginId}:`)) explicit.push(key.slice(pluginId.length + 1));
+    }
+    return [.../* @__PURE__ */ new Set([...explicit.sort(), ...this.defaultValidatorIdsFor(pluginId)])];
+  }
   resolveSuite(pluginId, validatorId, record) {
-    const factory = this.validatorFactories.get(`${pluginId}:${validatorId}`);
+    const factory = this.validatorFactories.get(`${pluginId}:${validatorId}`) ?? this.defaultValidatorFactories.get(validatorId);
     if (!factory) return void 0;
     let suite;
     try {
@@ -11157,6 +14836,52 @@ var KnowledgeService = class {
     const record = this.store.get(id, revision, tenant) ?? (context.orgId !== void 0 || context.region !== void 0 ? this.store.get(id, revision) : void 0);
     if (!record || !this.visible(context, record)) throw new Error("KNOWLEDGE_NOT_FOUND");
     return record;
+  }
+  /** 只读候选内容投影（operator/service）：返回 title、topics、state、claims、method 与
+   *  abstraction 六字段。abstraction 从落库字段还原：applicability 取 problemSignal 按行拆分
+   *  （缺省回退 preconditions），validationStrategy 取 claims[0]，limitations 取 notApplicable，
+   *  syntheticCases 取 counterexamples，version 仅在默认标题中可还原、否则记为 unknown。 */
+  readKnowledgeRevision(principal, input) {
+    if ((principal.kind ?? "") !== "operator" && (principal.kind ?? "") !== "service") {
+      throw new Error("KNOWLEDGE_READ_FORBIDDEN");
+    }
+    const context = {
+      pluginId: input.pluginId,
+      ...principal.orgId !== void 0 ? { orgId: principal.orgId } : {},
+      ...principal.region !== void 0 ? { region: principal.region } : {}
+    };
+    const record = this.get(context, input.knowledgeId, input.revision);
+    const claims = [...record.claims ?? []];
+    const applicability = record.problemSignal ? record.problemSignal.split("\n").filter((line) => line.length > 0) : [...record.preconditions];
+    const defaultTitle = /^Safe abstraction (\d{1,4}\.\d{1,4}\.\d{1,4})$/.exec(record.title);
+    const syntheticCases = [];
+    for (const raw of record.counterexamples) {
+      try {
+        const parsed = JSON.parse(raw);
+        if (typeof parsed?.input === "string" && typeof parsed?.expected === "string") {
+          syntheticCases.push({ input: parsed.input, expected: parsed.expected });
+        }
+      } catch {
+      }
+    }
+    return {
+      pluginId: input.pluginId,
+      knowledgeId: record.knowledgeId,
+      revision: record.revision,
+      title: record.title,
+      topics: [...record.topics],
+      state: record.state,
+      claims,
+      method: record.method,
+      abstraction: {
+        applicability,
+        method: record.method,
+        validationStrategy: claims[0] ?? "",
+        limitations: [...record.notApplicable],
+        syntheticCases,
+        version: defaultTitle?.[1] ?? "unknown"
+      }
+    };
   }
   rejectLegacyExperienceWrite() {
     throw new Error("KNOWLEDGE_SAFE_ABSTRACT_REQUIRED");
@@ -11492,6 +15217,14 @@ var KnowledgeService = class {
       (item) => unknown.has(`${item.knowledgeId}@${item.revision}`) ? { ...item, currencyUnknown: true } : item
     );
   }
+  /** ARCH-07：适用性未知候选如实打标（applicabilityUnknown=true），与 currencyUnknown 同款——只贴标记，
+   *  不排除、不改排序、不改披露内容。 */
+  withApplicabilityUnknownFlags(items, unknown) {
+    if (items.length === 0 || unknown.size === 0) return [...items];
+    return items.map(
+      (item) => unknown.has(`${item.knowledgeId}@${item.revision}`) ? { ...item, applicabilityUnknown: true } : item
+    );
+  }
   /** KNW-24：来源披露按调用方权限收窄——无权视角把来源标题/ID/计数置空并标 redacted，授权视角原样。 */
   withSourceRedaction(items, discloseSources) {
     return items.map((item) => withSourceDisclosure(item, discloseSources));
@@ -11499,6 +15232,7 @@ var KnowledgeService = class {
   search(context, options = {}) {
     validateContext(context);
     assertNoProjectSimilarity(options);
+    if (options.roleId !== void 0) identifier(options.roleId);
     const { offset = 0, limit = 20 } = options;
     if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(limit) || limit < 1 || limit > 100)
       throw new Error("KNOWLEDGE_PAGE_INVALID");
@@ -11509,7 +15243,11 @@ var KnowledgeService = class {
     const scenarios = context.scenario ? /* @__PURE__ */ new Set([context.scenario, ...aliases[context.scenario] ?? []]) : void 0;
     const terms = (options.query ?? "").normalize("NFKC").toLocaleLowerCase().split(/\s+/).filter(Boolean);
     const retrievalProfile = options.profile === void 0 && context.projectId !== void 0 ? this.store.profileForRetrieval(context.projectId) : void 0;
-    const narrowing = resolveNarrowingContext(options.profile ?? retrievalProfile?.profile ?? null, context);
+    const { narrowing, provenance } = resolveNarrowing(
+      options.profile ?? retrievalProfile?.profile ?? null,
+      context,
+      retrievalProfile ? profileBasisOf(retrievalProfile) : void 0
+    );
     assertDisclosureOptions(options);
     const authority = authorityContextOf(options, options.profile ?? retrievalProfile?.profile ?? null, context.projectId);
     const ftsEligible = this.store.ftsEnabled && terms.length > 0 && terms.every((term) => [...term].length >= 3 && !term.includes('"'));
@@ -11518,26 +15256,49 @@ var KnowledgeService = class {
       const facets = {};
       if (scenarios) facets.scenarios = [...scenarios];
       if (options.topics?.length) facets.topics = [...new Set(options.topics)];
+      const lexicalFetch = (pageOffset, pageLimit) => {
+        const fetched = this.store.ftsPage(match, states, context.pluginId, context.projectId, facets, pageOffset, pageLimit, {
+          orgId: context.orgId,
+          region: context.region
+        });
+        for (const item of fetched.items) this.recordRightsExpiredImpact(item);
+        return fetched;
+      };
       const page = collectNarrowedPage(
-        (pageOffset, pageLimit) => {
-          const fetched = this.store.ftsPage(match, states, context.pluginId, context.projectId, facets, pageOffset, pageLimit, {
-            orgId: context.orgId,
-            region: context.region
-          });
-          for (const item of fetched.items) this.recordRightsExpiredImpact(item);
-          return fetched;
-        },
+        lexicalFetch,
         narrowing,
         offset,
         limit,
         10,
-        authority
+        authority,
+        provenance,
+        options.roleId !== void 0 ? { roleId: options.roleId } : void 0
       );
+      const hybridAug = this.hybrid === void 0 ? void 0 : this.hybridAugmentFtsPage(context, options, {
+        states,
+        scenarios,
+        narrowing,
+        authority,
+        narrowingProvenance: provenance,
+        page,
+        offset,
+        limit,
+        fetchLexical: lexicalFetch
+      });
       const applicabilityActive = narrowing !== null || page.exclusions.length > 0 || (page.pending?.length ?? 0) > 0;
+      const roleScan2 = page.roleScan ?? emptyRoleScan();
       const discloseDetail2 = viewerSeesAuthorityDetail(options);
       const currencyUnknownIds2 = new Set((page.currencyUnknown ?? []).map((e) => `${e.knowledgeId}@${e.revision}`));
+      const unknownApplicability = page.applicabilityUnknown ?? [];
+      const applicabilityUnknownIds2 = new Set(unknownApplicability.map((e) => `${e.knowledgeId}@${e.revision}`));
       return {
-        items: this.withSourceRedaction(this.withCurrencyUnknownFlags(this.withRevalidationFlags(page.items), currencyUnknownIds2), discloseDetail2),
+        items: this.withSourceRedaction(
+          this.withApplicabilityUnknownFlags(
+            this.withCurrencyUnknownFlags(this.withRevalidationFlags(page.items), currencyUnknownIds2),
+            applicabilityUnknownIds2
+          ),
+          discloseDetail2
+        ),
         total: page.total,
         offset,
         nextOffset: page.nextOffset < page.total ? page.nextOffset : null,
@@ -11550,12 +15311,32 @@ var KnowledgeService = class {
           narrowedOut: page.exclusions.length,
           truncated: page.truncated
         } : {},
+        // ARCH-07：未知适用性候选保留在 items 内并逐条披露（不进 excludedReasons）；agent 只给原因码。
+        ...unknownApplicability.length ? { applicabilityUnknown: discloseDetail2 ? unknownApplicability : minimalUnknown(unknownApplicability) } : {},
         ...discloseDetail2 && page.pending?.length ? { pendingEvidence: page.pending } : {},
         // 活库检索没有 Run 输入工件清单，排序只能按作用域/主题：如实标注，不假称场景排序。
         matched: page.total,
         ranking: "topics-only",
         ...retrievalProfile ? { profileBasis: profileBasisOf(retrievalProfile) } : {},
-        ...page.items.length === 0 && (applicabilityActive ? !page.truncated && (page.total === 0 || page.exclusions.length > 0) : page.total === 0) ? { reason: "FILTERS_EXCLUDED_ALL" } : {}
+        // role 维度（Phase 0）：请求 roleId 时必返回过滤元数据；未覆盖显式降级标记（不静默）。
+        ...options.roleId !== void 0 ? { roleFilter: roleFilterMeta(options.roleId, roleScan2) } : {},
+        ...page.items.length === 0 && (applicabilityActive ? !page.truncated && (page.total === 0 || page.exclusions.length > 0) : page.total === 0) ? { reason: "FILTERS_EXCLUDED_ALL" } : {},
+        // Phase 1 混合检索：融合结果整体覆盖（items/分页/摘要/能力名/元数据）；flag off 时逐字段不变。
+        ...hybridAug === void 0 ? {} : {
+          items: hybridAug.items,
+          total: hybridAug.total,
+          nextOffset: hybridAug.nextOffset,
+          resultDigest: hybridAug.resultDigest,
+          searchMode: hybridAug.searchMode,
+          matched: hybridAug.total,
+          ranking: hybridAug.ranking,
+          ...hybridAug.excludedReasons !== void 0 ? { excludedReasons: hybridAug.excludedReasons } : {},
+          ...hybridAug.applicabilityUnknown !== void 0 ? { applicabilityUnknown: hybridAug.applicabilityUnknown } : {},
+          ...hybridAug.pendingEvidence !== void 0 ? { pendingEvidence: hybridAug.pendingEvidence } : {},
+          ...options.roleId !== void 0 && hybridAug.roleFilter !== void 0 ? { roleFilter: hybridAug.roleFilter } : {},
+          ...hybridAug.hybrid !== void 0 ? { hybrid: hybridAug.hybrid } : {},
+          ...hybridAug.degraded.length ? { degraded: hybridAug.degraded } : {}
+        }
       };
     }
     const rows = this.store.scoped(context.pluginId, context.projectId, {
@@ -11563,13 +15344,15 @@ var KnowledgeService = class {
       region: context.region
     });
     const applicabilityExcluded = [];
+    const roleScan = emptyRoleScan();
     const pendingEvidenceRows = [];
+    const applicabilityUnknown = [];
     const currencyUnknownIds = /* @__PURE__ */ new Set();
     const seen = /* @__PURE__ */ new Set(), matching = [];
     for (const row of rows) {
       if (!states.includes(row.state) || seen.has(row.knowledgeId)) continue;
       if (scenarios && row.scenarios.length && !row.scenarios.some((s) => scenarios.has(s))) continue;
-      const verdict = narrowCandidate(row, { narrowing, authority });
+      const verdict = narrowCandidate(row, { narrowing, authority, narrowingProvenance: provenance });
       if (!verdict.applicable) {
         if (verdict.exclusion.reason === "AUTHORITY_EXPIRED") this.recordRightsExpiredImpact(row);
         applicabilityExcluded.push(verdict.exclusion);
@@ -11578,7 +15361,19 @@ var KnowledgeService = class {
       if (options.topics?.length && !options.topics.some((t) => row.topics.includes(t))) continue;
       const text2 = canonical(row).normalize("NFKC").toLocaleLowerCase();
       if (!terms.every((term) => text2.includes(term))) continue;
+      if (options.roleId !== void 0) {
+        const role = roleVerdict(row, options.roleId);
+        if (role.verdict === "ROLE_MISMATCH") {
+          roleScan.tagged += 1;
+          roleScan.mismatch += 1;
+          applicabilityExcluded.push({ knowledgeId: row.knowledgeId, revision: row.revision, reason: "ROLE_NOT_APPLICABLE" });
+          continue;
+        }
+        if (role.verdict === "APPLICABLE") roleScan.tagged += 1;
+        else roleScan.untagged += 1;
+      }
       seen.add(row.knowledgeId);
+      if (verdict.status === "UNKNOWN") applicabilityUnknown.push(verdict.unknown);
       if (verdict.pendingFields?.length)
         pendingEvidenceRows.push({ knowledgeId: row.knowledgeId, revision: row.revision, fields: verdict.pendingFields });
       if (verdict.currencyUnknown) currencyUnknownIds.add(`${row.knowledgeId}@${row.revision}`);
@@ -11589,8 +15384,15 @@ var KnowledgeService = class {
       return rank(a) - rank(b) || a.knowledgeId.localeCompare(b.knowledgeId);
     });
     const discloseDetail = viewerSeesAuthorityDetail(options);
+    const applicabilityUnknownIds = new Set(applicabilityUnknown.map((e) => `${e.knowledgeId}@${e.revision}`));
     return {
-      items: this.withSourceRedaction(this.withCurrencyUnknownFlags(this.withRevalidationFlags(matching.slice(offset, offset + limit)), currencyUnknownIds), discloseDetail),
+      items: this.withSourceRedaction(
+        this.withApplicabilityUnknownFlags(
+          this.withCurrencyUnknownFlags(this.withRevalidationFlags(matching.slice(offset, offset + limit)), currencyUnknownIds),
+          applicabilityUnknownIds
+        ),
+        discloseDetail
+      ),
       total: matching.length,
       offset,
       nextOffset: offset + limit < matching.length ? offset + limit : null,
@@ -11600,13 +15402,364 @@ var KnowledgeService = class {
       searchMode: "SCOPED_UNICODE_SUBSTRING",
       // PRJ-06/KNW-21：被统一适用判定排除的条目逐条给原因，不静默丢弃。
       excludedReasons: discloseDetail ? applicabilityExcluded : minimalExclusions(applicabilityExcluded),
+      // ARCH-07：未知适用性候选保留并逐条披露（不进 excludedReasons）；agent 只给原因码。
+      ...applicabilityUnknown.length ? { applicabilityUnknown: discloseDetail ? applicabilityUnknown : minimalUnknown(applicabilityUnknown) } : {},
       ...discloseDetail && pendingEvidenceRows.length ? { pendingEvidence: pendingEvidenceRows } : {},
       ...retrievalProfile ? { profileBasis: profileBasisOf(retrievalProfile) } : {},
+      // role 维度（Phase 0）：请求 roleId 时必返回过滤元数据；未覆盖显式降级标记（不静默）。
+      ...options.roleId !== void 0 ? { roleFilter: roleFilterMeta(options.roleId, roleScan) } : {},
       // 活库检索无 Run 输入工件清单：排序只按作用域/主题，如实标注。
       matched: matching.length,
       ranking: "topics-only",
       ...matching.length === 0 ? { reason: rows.length === 0 ? "NO_RECORD_IN_SCOPE" : "FILTERS_EXCLUDED_ALL" } : {}
     };
+  }
+  /** pgvector 探测（注入优先，store 探测口缺省视为无扩展 → 应用层余弦退路）。只读、惰性、缓存。 */
+  hybridPgvectorAvailable() {
+    if (this.hybrid?.pgvectorOverride !== void 0) return this.hybrid.pgvectorOverride;
+    if (this.hybridPgvectorProbed) return this.hybridPgvectorProbedValue;
+    this.hybridPgvectorProbed = true;
+    this.hybridPgvectorProbedValue = typeof this.store.pgvectorAvailable === "function" ? this.store.pgvectorAvailable() === true : false;
+    return this.hybridPgvectorProbedValue;
+  }
+  /** 检索能力名（Phase 1）：searchMode getter 保持既有枚举向后兼容；本方法按装配与探测返回完整能力名。
+   *  flag off/未装配/embedding 不可用 → 词法两能力；门禁通过且向量通道在场 → 追加向量能力名。 */
+  retrievalCapability() {
+    if (this.hybrid === void 0 || this.hybrid.embedding === void 0) return [...LEXICAL_CAPABILITY_NAMES];
+    return [...LEXICAL_CAPABILITY_NAMES, this.hybridPgvectorAvailable() ? "VECTOR_PGVECTOR" : "VECTOR_APP_COSINE"];
+  }
+  /** Phase 1 混合检索（flag on）：词法 + 向量双通道 RRF 融合。
+   *  降级合同：embedding 未装配 / 查询向量缺失或维度不符 / store 向量面未装配 → 词法结果 + DEGRADED
+   *  标注（不抛崩、不模糊放行；未命中如实零）。向量候选先按租户 (org_id,region) 等值过滤、再经与词法
+   *  完全相同的作用域/状态/适用性/岗位过滤（recordsForEmbeddingRefs + narrowCandidate），绝不跨租户或
+   *  跨 scope 泄漏（K-01/K-14）。同步 search() 无法 await HTTP provider：查询向量经 options.queryEmbedding
+   *  预嵌入传入（异步口见 searchHybrid），缺失时如实词法 + DEGRADED。 */
+  hybridAugmentFtsPage(context, options, args) {
+    const hybrid = this.hybrid;
+    const mode = this.hybridPgvectorAvailable() ? "hybrid-pgvector" : "hybrid-app-cosine";
+    const capabilitySearchMode = mode === "hybrid-pgvector" ? "HYBRID_RRF_PGVECTOR" : "HYBRID_RRF_APP_COSINE";
+    const degraded = [...hybrid.degraded];
+    const lexicalFallback = (extra = []) => {
+      const page = args.page;
+      const discloseDetail2 = viewerSeesAuthorityDetail(options);
+      const currencyUnknownIds = new Set((page.currencyUnknown ?? []).map((e) => `${e.knowledgeId}@${e.revision}`));
+      const unknownApplicability = page.applicabilityUnknown ?? [];
+      return {
+        searchMode: "FTS5_TRIGRAM",
+        items: this.withSourceRedaction(
+          this.withApplicabilityUnknownFlags(
+            this.withCurrencyUnknownFlags(this.withRevalidationFlags(page.items), currencyUnknownIds),
+            new Set(unknownApplicability.map((e) => `${e.knowledgeId}@${e.revision}`))
+          ),
+          discloseDetail2
+        ),
+        total: page.total,
+        nextOffset: page.nextOffset < page.total ? page.nextOffset : null,
+        resultDigest: digest(page.refs.map((r) => ({ id: r.id, revision: r.revision, digest: r.digest, state: r.state }))),
+        ranking: "topics-only",
+        degraded: [...degraded, ...extra]
+      };
+    };
+    if (hybrid.embedding === void 0) return lexicalFallback();
+    if (options.queryEmbedding === void 0)
+      return lexicalFallback([{ channel: "vector", reason: "QUERY_EMBEDDING_REQUIRED_SYNC" }]);
+    const model = hybrid.embeddingModel;
+    if (!model) return lexicalFallback([{ channel: "vector", reason: "EMBEDDING_MODEL_IDENTITY_MISSING" }]);
+    if (options.queryEmbedding.length !== model.dim)
+      return lexicalFallback([{ channel: "vector", reason: "QUERY_EMBEDDING_DIM_MISMATCH" }]);
+    if (mode === "hybrid-pgvector" && this.store.searchChunkEmbeddingsPgvector === void 0)
+      return lexicalFallback([{ channel: "vector", reason: "EMBEDDING_STORE_UNAVAILABLE" }]);
+    if (mode === "hybrid-app-cosine" && this.store.loadChunkEmbeddings === void 0)
+      return lexicalFallback([{ channel: "vector", reason: "EMBEDDING_STORE_UNAVAILABLE" }]);
+    const filters = {
+      orgId: context.orgId ?? "",
+      region: context.region ?? "",
+      modelId: model.modelId,
+      modelVersion: model.version
+    };
+    const rows = mode === "hybrid-pgvector" ? this.store.searchChunkEmbeddingsPgvector(options.queryEmbedding, { ...filters, topK: HYBRID_VECTOR_TOP_K }) : this.store.loadChunkEmbeddings({ ...filters, candidateCap: hybrid.candidateCap }).map((row) => ({ ...row, score: cosineSimilarity(options.queryEmbedding, row.vector) })).filter((row) => Number.isFinite(row.score)).sort((a, b) => b.score - a.score).slice(0, HYBRID_VECTOR_TOP_K);
+    const tenantRows = rows.filter((row) => row.orgId === filters.orgId && row.region === filters.region);
+    const ranked = [];
+    const seenVectorIds = /* @__PURE__ */ new Set();
+    for (const row of tenantRows) {
+      if (!row.knowledgeId || seenVectorIds.has(row.knowledgeId)) continue;
+      seenVectorIds.add(row.knowledgeId);
+      ranked.push({ knowledgeId: row.knowledgeId, revision: row.revision, orgId: row.orgId, region: row.region });
+    }
+    if (ranked.length === 0) return lexicalFallback();
+    const records = this.store.recordsForEmbeddingRefs(ranked, {
+      states: args.states,
+      pluginId: context.pluginId,
+      projectId: context.projectId,
+      orgId: context.orgId,
+      region: context.region
+    });
+    const vectorExclusions = [];
+    const vectorUnknown = [];
+    const vectorPending = [];
+    const vectorCurrency = [];
+    const vectorRoleScan = emptyRoleScan();
+    const visible = [];
+    let vectorRank = 0;
+    for (const record of records) {
+      const currentRank = vectorRank;
+      vectorRank += 1;
+      if (args.scenarios && record.scenarios.length && !record.scenarios.some((s) => args.scenarios.has(s))) continue;
+      if (options.topics?.length && !options.topics.some((t) => record.topics.includes(t))) continue;
+      const verdict = narrowCandidate(record, {
+        narrowing: args.narrowing,
+        authority: args.authority,
+        narrowingProvenance: args.narrowingProvenance
+      });
+      if (!verdict.applicable) {
+        vectorExclusions.push(verdict.exclusion);
+        continue;
+      }
+      if (options.roleId !== void 0) {
+        const role = roleVerdict(record, options.roleId);
+        if (role.verdict === "ROLE_MISMATCH") {
+          vectorRoleScan.tagged += 1;
+          vectorRoleScan.mismatch += 1;
+          vectorExclusions.push({ knowledgeId: record.knowledgeId, revision: record.revision, reason: "ROLE_NOT_APPLICABLE" });
+          continue;
+        }
+        if (role.verdict === "APPLICABLE") vectorRoleScan.tagged += 1;
+        else vectorRoleScan.untagged += 1;
+      }
+      if (verdict.status === "UNKNOWN") vectorUnknown.push(verdict.unknown);
+      if (verdict.pendingFields?.length)
+        vectorPending.push({ knowledgeId: record.knowledgeId, revision: record.revision, fields: verdict.pendingFields });
+      if (verdict.currencyUnknown) vectorCurrency.push({ knowledgeId: record.knowledgeId, revision: record.revision });
+      visible.push({ record, rank: currentRank });
+    }
+    const k = hybrid.rrfK;
+    const lexicalRankById = /* @__PURE__ */ new Map();
+    args.page.refs.forEach((ref, index) => {
+      if (!lexicalRankById.has(ref.id)) lexicalRankById.set(ref.id, index);
+    });
+    const lexicalRankOf = (id) => lexicalRankById.get(id) ?? Number.MAX_SAFE_INTEGER;
+    const scoreById = /* @__PURE__ */ new Map();
+    for (const [id, lexicalRank] of lexicalRankById) scoreById.set(id, 1 / (k + lexicalRank + 1));
+    for (const entry of visible)
+      scoreById.set(entry.record.knowledgeId, (scoreById.get(entry.record.knowledgeId) ?? 0) + 1 / (k + entry.rank + 1));
+    const ordered = [...scoreById.entries()].sort(
+      (a, b) => b[1] - a[1] || lexicalRankOf(a[0]) - lexicalRankOf(b[0]) || a[0].localeCompare(b[0])
+    );
+    const lexicalTop = args.fetchLexical(args.offset, Math.max(args.page.refs.length, args.page.items.length));
+    const lexicalById = new Map(lexicalTop.items.map((item) => [item.knowledgeId, item]));
+    const lexicalRefById = new Map(args.page.refs.map((ref) => [ref.id, ref]));
+    const vectorRecordById = new Map(visible.map((entry) => [entry.record.knowledgeId, entry.record]));
+    const lexicalIds = new Set(args.page.refs.map((ref) => ref.id));
+    const vectorOnlyCount = visible.filter((entry) => !lexicalIds.has(entry.record.knowledgeId)).length;
+    const fusedItems = [];
+    const fusedRefs = [];
+    let position = 0;
+    for (const [id] of ordered) {
+      const lexicalRef = lexicalRefById.get(id);
+      const vectorRecord = vectorRecordById.get(id);
+      if (!lexicalRef && !vectorRecord) continue;
+      if (lexicalRef) fusedRefs.push({ id, revision: lexicalRef.revision, digest: lexicalRef.digest, state: lexicalRef.state });
+      else if (vectorRecord)
+        fusedRefs.push({ id, revision: vectorRecord.revision, digest: vectorRecord.contentDigest, state: vectorRecord.state });
+      const record = lexicalById.get(id) ?? vectorRecordById.get(id);
+      if (record !== void 0 && position < args.limit) fusedItems.push(record);
+      position += 1;
+    }
+    const discloseDetail = viewerSeesAuthorityDetail(options);
+    const mergedExclusions = [...args.page.exclusions, ...vectorExclusions];
+    const mergedUnknown = [...args.page.applicabilityUnknown ?? [], ...vectorUnknown];
+    const mergedPending = [...args.page.pending ?? [], ...vectorPending];
+    const mergedCurrency = [...args.page.currencyUnknown ?? [], ...vectorCurrency];
+    const currencyIds = new Set(mergedCurrency.map((e) => `${e.knowledgeId}@${e.revision}`));
+    const unknownIds = new Set(mergedUnknown.map((e) => `${e.knowledgeId}@${e.revision}`));
+    const mergedRoleScan = emptyRoleScan();
+    if (args.page.roleScan) {
+      mergedRoleScan.tagged += args.page.roleScan.tagged;
+      mergedRoleScan.mismatch += args.page.roleScan.mismatch;
+      mergedRoleScan.untagged += args.page.roleScan.untagged;
+    }
+    mergedRoleScan.tagged += vectorRoleScan.tagged;
+    mergedRoleScan.mismatch += vectorRoleScan.mismatch;
+    mergedRoleScan.untagged += vectorRoleScan.untagged;
+    if (hybrid.rerank !== void 0) degraded.push({ channel: "rerank", reason: "RERANK_SKIPPED_SYNC_PATH" });
+    return {
+      searchMode: capabilitySearchMode,
+      items: this.withSourceRedaction(
+        this.withApplicabilityUnknownFlags(
+          this.withCurrencyUnknownFlags(this.withRevalidationFlags(fusedItems), currencyIds),
+          unknownIds
+        ),
+        discloseDetail
+      ),
+      total: args.page.total + vectorOnlyCount,
+      nextOffset: args.offset + args.limit < args.page.total + vectorOnlyCount ? args.offset + args.limit : null,
+      resultDigest: digest(fusedRefs.map((r) => ({ id: r.id, revision: r.revision, digest: r.digest, state: r.state }))),
+      ranking: "hybrid-rrf",
+      hybrid: {
+        enabled: true,
+        mode,
+        rrfK: k,
+        fusion: "rrf",
+        channels: { lexical: "fts-trigram", vector: mode === "hybrid-pgvector" ? "pgvector" : "app-cosine" },
+        ...hybrid.embeddingModel ? { model: hybrid.embeddingModel } : {},
+        rerank: hybrid.rerank !== void 0 ? "deferred-to-searchHybrid" : "not-configured",
+        vectorCandidates: rows.length,
+        vectorVisible: visible.length,
+        vectorOnly: vectorOnlyCount
+      },
+      degraded,
+      excludedReasons: discloseDetail ? mergedExclusions : minimalExclusions(mergedExclusions),
+      ...mergedUnknown.length ? { applicabilityUnknown: discloseDetail ? mergedUnknown : minimalUnknown(mergedUnknown) } : {},
+      ...discloseDetail && mergedPending.length ? { pendingEvidence: mergedPending } : {},
+      ...options.roleId !== void 0 ? { roleFilter: roleFilterMeta(options.roleId, mergedRoleScan) } : {}
+    };
+  }
+  /** Phase 1 混合检索异步口：用装配的 embedding provider 嵌入查询文本后走 search() 混合路径；
+   *  装配 rerank provider 时对融合页重排。embed/rerank 不可用 → 词法 + DEGRADED（不抛崩）。 */
+  async searchHybrid(context, options = {}) {
+    if (this.hybrid === void 0 || this.hybrid.embedding === void 0) return this.search(context, options);
+    const query = options.query ?? "";
+    const outcome = await this.hybrid.embedding.embed([query]);
+    if (outcome.status !== "OK" || outcome.vectors[0] === void 0) {
+      const lexical = this.search(context, options);
+      return {
+        ...lexical,
+        degraded: [
+          ...lexical.degraded ?? [],
+          { channel: "vector", reason: outcome.status === "DEGRADED" ? outcome.code : "EMBEDDING_PARTIAL_FAILURE" }
+        ]
+      };
+    }
+    const result = this.search(context, { ...options, queryEmbedding: outcome.vectors[0] });
+    if (this.hybrid.rerank === void 0) return result;
+    return this.applyHybridRerank(result, query);
+  }
+  async applyHybridRerank(result, query) {
+    const outcome = await this.hybrid.rerank.rerank(query, result.items.map((item) => canonical(item)));
+    const withoutSkipMarker = (result.degraded ?? []).filter(
+      (entry) => !(entry.channel === "rerank" && entry.reason === "RERANK_SKIPPED_SYNC_PATH")
+    );
+    if (outcome.status !== "OK") {
+      return { ...result, degraded: [...withoutSkipMarker, { channel: "rerank", reason: outcome.code }] };
+    }
+    const reordered = result.items.map((item, index) => ({ item, score: outcome.scores[index] })).filter((entry) => entry.score !== void 0).sort((a, b) => b.score - a.score).map((entry) => entry.item);
+    return { ...result, items: reordered, degraded: withoutSkipMarker, hybrid: { ...result.hybrid ?? {}, rerank: "applied" } };
+  }
+  /** Phase 1 增量双写（D5）：对已导入文档的分块计算 embedding 写 knowledge_chunk_embeddings（幂等 upsert，
+   *  content_sha256 同指纹跳过）。ingestDocument 是同步口，无法 await HTTP provider——双写由调用方/回填
+   *  任务显式调用本方法（未自动接线，见交付说明）。文本取 context_text 优先、body 回退（contextual text）。
+   *  provider/store 不可用或部分失败 → 显式 degraded 返回，绝不静默丢、不阻断词法语料。 */
+  async embedDocumentChunks(input) {
+    const provider = input.provider ?? this.hybrid?.embedding;
+    if (provider === void 0)
+      return { docPath: input.docPath, written: 0, failed: 0, skipped: true, degraded: { code: "EMBEDDING_NOT_CONFIGURED", reason: "no embedding provider assembled" } };
+    if (this.store.docChunksForEmbedding === void 0 || this.store.upsertChunkEmbeddings === void 0)
+      return { docPath: input.docPath, written: 0, failed: 0, skipped: true, degraded: { code: "EMBEDDING_STORE_UNAVAILABLE", reason: "store lacks chunk embedding surface" } };
+    const model = input.provider?.identity ?? this.hybrid?.embeddingModel;
+    if (!model)
+      return { docPath: input.docPath, written: 0, failed: 0, skipped: true, degraded: { code: "EMBEDDING_MODEL_IDENTITY_MISSING", reason: "provider identity missing" } };
+    const chunks = this.store.docChunksForEmbedding(input.docPath);
+    if (chunks.length === 0) return { docPath: input.docPath, written: 0, failed: 0, skipped: true };
+    const outcome = await provider.embed(chunks.map((chunk) => chunk.embeddingText));
+    if (outcome.status !== "OK")
+      return { docPath: input.docPath, written: 0, failed: chunks.length, skipped: false, degraded: { code: outcome.code, reason: outcome.reason } };
+    const entries = chunks.map((chunk, index) => ({ chunk, vector: outcome.vectors[index] })).filter((entry) => entry.vector !== void 0).filter((entry) => entry.vector.length === model.dim);
+    const failed = chunks.length - entries.length;
+    if (entries.length === 0)
+      return { docPath: input.docPath, written: 0, failed, skipped: false, degraded: { code: "EMBEDDING_RESPONSE_INVALID", reason: "no usable vectors for this model dim" } };
+    const written = this.store.upsertChunkEmbeddings(
+      entries.map((entry) => ({
+        chunkId: entry.chunk.chunkId,
+        orgId: input.tenant?.orgId ?? "",
+        region: input.tenant?.region ?? "",
+        knowledgeId: "",
+        revision: 0,
+        modelId: model.modelId,
+        dim: model.dim,
+        modelVersion: model.version,
+        contentSha256: createHash12("sha256").update(entry.chunk.embeddingText).digest("hex"),
+        contextText: entry.chunk.contextText ?? "",
+        vector: entry.vector
+      }))
+    );
+    return {
+      docPath: input.docPath,
+      written: written.written,
+      failed,
+      skipped: false,
+      ...failed > 0 ? { degraded: { code: "EMBEDDING_PARTIAL_FAILURE", reason: `${failed} chunk(s) failed` } } : {}
+    };
+  }
+  /** Phase 1b record 级增量双写（真实数据路径）：为一条 ACTIVE 知识修订生成 embedding 并写
+   *  knowledge_chunk_embeddings（org_id/region/knowledge_id/revision/model_id/dim/version/content_sha256）。
+   *  chunk_id 由存储层按同键复用/新分配；检索侧 searchChunkEmbeddings* 按租户过滤后经
+   *  recordsForEmbeddingRefs 以 knowledge_id/revision 映射回记录（直接命中，无需 doc 范围关联）。
+   *  provider/store 缺席或修订不可见 → 显式 degraded，不写不抛；非 ACTIVE 如实 skipped（候选不入向量）。 */
+  async embedKnowledgeRevision(input) {
+    const provider = input.provider ?? this.hybrid?.embedding;
+    const revisionFallback = input.revision ?? 0;
+    if (provider === void 0)
+      return { knowledgeId: input.knowledgeId, revision: revisionFallback, written: 0, failed: 0, skipped: true, degraded: { code: "EMBEDDING_NOT_CONFIGURED", reason: "no embedding provider assembled" } };
+    if (this.store.upsertRecordEmbeddings === void 0)
+      return { knowledgeId: input.knowledgeId, revision: revisionFallback, written: 0, failed: 0, skipped: true, degraded: { code: "EMBEDDING_STORE_UNAVAILABLE", reason: "store lacks record embedding surface" } };
+    const model = input.provider?.identity ?? this.hybrid?.embeddingModel;
+    if (!model)
+      return { knowledgeId: input.knowledgeId, revision: revisionFallback, written: 0, failed: 0, skipped: true, degraded: { code: "EMBEDDING_MODEL_IDENTITY_MISSING", reason: "provider identity missing" } };
+    const record = this.store.get(input.knowledgeId, input.revision, input.tenant);
+    if (record === void 0 || record.knowledgeId !== input.knowledgeId)
+      return { knowledgeId: input.knowledgeId, revision: revisionFallback, written: 0, failed: 0, skipped: true, degraded: { code: "KNOWLEDGE_REVISION_NOT_FOUND", reason: "revision not visible for this tenant" } };
+    if (record.state !== "ACTIVE")
+      return { knowledgeId: record.knowledgeId, revision: record.revision, written: 0, failed: 0, skipped: true };
+    const text2 = canonical(record);
+    const outcome = await provider.embed([text2]);
+    if (outcome.status !== "OK")
+      return { knowledgeId: record.knowledgeId, revision: record.revision, written: 0, failed: 1, skipped: false, degraded: { code: outcome.code, reason: outcome.reason } };
+    const vector = outcome.vectors[0];
+    if (vector === void 0 || vector.length !== model.dim)
+      return { knowledgeId: record.knowledgeId, revision: record.revision, written: 0, failed: 1, skipped: false, degraded: { code: "EMBEDDING_RESPONSE_INVALID", reason: "vector missing or dim mismatch" } };
+    const written = this.store.upsertRecordEmbeddings([{
+      orgId: record.orgId ?? "",
+      region: record.region ?? "",
+      knowledgeId: record.knowledgeId,
+      revision: record.revision,
+      modelId: model.modelId,
+      dim: model.dim,
+      modelVersion: model.version,
+      contentSha256: createHash12("sha256").update(text2).digest("hex"),
+      text: text2,
+      vector
+    }]);
+    return { knowledgeId: record.knowledgeId, revision: record.revision, written: written.written, failed: 0, skipped: false };
+  }
+  /** 激活后增量双写钩子（Phase 1b）：验收/激活路径同步，provider 异步——调度式写入不阻断主流程；
+   *  失败落 knowledge_events（EMBEDDING_DUAL_WRITE_DEGRADED，可显式重试 embedKnowledgeRevision），
+   *  绝不静默吞（仅事件账不可用时兜底不叠加抛错）。未装配 hybrid = 无调度，行为与现状一致。 */
+  pendingEmbeddingWrites = [];
+  scheduleRecordEmbedding(record, tenant) {
+    if (this.hybrid?.embedding === void 0) return;
+    const write = this.embedKnowledgeRevision({ knowledgeId: record.knowledgeId, revision: record.revision, tenant }).then((outcome) => {
+      if (outcome.degraded !== void 0 || outcome.failed > 0)
+        this.store.event(record.knowledgeId, record.revision, "EMBEDDING_DUAL_WRITE_DEGRADED", {
+          code: outcome.degraded?.code ?? "EMBEDDING_PARTIAL_FAILURE",
+          reason: outcome.degraded?.reason ?? `${outcome.failed} failure(s)`
+        });
+      return outcome;
+    }).catch((error) => {
+      const reason = error instanceof Error ? error.message : String(error);
+      try {
+        this.store.event(record.knowledgeId, record.revision, "EMBEDDING_DUAL_WRITE_DEGRADED", { code: "EMBEDDING_DUAL_WRITE_ERROR", reason });
+      } catch {
+      }
+    });
+    this.pendingEmbeddingWrites.push(write);
+    void write.finally(() => {
+      const index = this.pendingEmbeddingWrites.indexOf(write);
+      if (index >= 0) this.pendingEmbeddingWrites.splice(index, 1);
+    });
+  }
+  /** 测试/优雅停机用：等待在途双写落定（无在途立即返回）。 */
+  async drainEmbeddingWrites() {
+    while (this.pendingEmbeddingWrites.length > 0) await Promise.all([...this.pendingEmbeddingWrites]);
   }
   /** WP-A：只读快照经 PG 适配的同一实现（pg/snapshot-readonly：发布感知/撤回台账/可见性语义）取快照。
    *  公开给 HTTP /snapshot/resolve 复用（SQLite 文件口已退役）。 */
@@ -11622,6 +15775,58 @@ var KnowledgeService = class {
     const bound = snapshot2.context;
     if (!bound || bound.pluginId !== context.pluginId || (bound.orgId ?? void 0) !== (context.orgId ?? void 0) || (bound.region ?? void 0) !== (context.region ?? void 0) || (bound.projectId ?? void 0) !== (context.projectId ?? void 0))
       throw new Error("KNOWLEDGE_SNAPSHOT_CONTEXT_MISMATCH");
+  }
+  /** EL-12 D3：受信激活上下文（撤回历史 + 有效模式）服务端查询。租户只取鉴权主体（orgId 必填）；
+   *  逐修订真实查询 REVOKED/SUPERSEDED/CONFLICT 历史（证据溯源只认真实审计事实，不借验证回执），
+   *  经验模式走存储真实列表；条目缺失/来源不可得/租户不可证实一律抛错（fail-closed），绝不伪造空数组。
+   *  G5/CR05：查询 runId 先经服务端 Run 绑定解析核实为请求主体真实授权的租户项目 Run
+   *  （未接线报 ACTIVATION_CONTEXT_UNAVAILABLE，未授权报 ACTIVATION_CONTEXT_RUN_UNAUTHORIZED），
+   *  不把查询串回显当授权；回执号按同修订事件/主体/run 核实后附（feedback/activation-context.ts）。
+   *  G8/G9：auditEventsFor 接真实审计事实（feedback/withdrawal-audit.ts 完整分页读 knowledge_events，
+   *  限定鉴权租户与真实事件，端口缺失/读不完整即 fail-closed）；不接 receiptsFor 验证回执。
+   *  G9（CR05）：每请求新建端口实例——本请求内按 (id,tenant) 一次一致读取、多个修订复用同一快照，
+   *  不跨请求共享缓存。 */
+  learningActivationContext(input) {
+    assertAuthorizedActivationRun(this.runBindingResolver, input);
+    const patternList = this.store.experiencePatternList;
+    return buildActivationContext({
+      get: (id, revision, tenant) => this.store.get(id, revision, tenant),
+      auditEventsFor: createWithdrawalAuditEventsFor(this.store),
+      ...patternList !== void 0 ? { experiencePatternList: (filter) => patternList(filter) } : {}
+    }, input);
+  }
+  /** L1/EL-09+EL-11：PC 纠错 outbox → 真实收件箱 + 纠错事实耐久落账（只有事实，effect 恒
+   *  NOT_PROVEN，绝不伪造采纳/拒绝或决策回执）。事实持久层（PK PG 表，H6 域）未装配即
+   *  CORRECTION_DELIVERY_UNWIRED 拒绝；服务端角色/项目/run 关联经权威 Run 登记核实。 */
+  correctionFeedbackInboxDelivery(principal, delivery) {
+    return deliverCorrectionInbox(
+      this.correctionDeliveryPort(),
+      { actorId: principal.actorId, kind: principal.kind, orgId: principal.orgId, region: principal.region },
+      delivery,
+      { resolveRun: this.runBindingResolver }
+    );
+  }
+  /** L1/EL-09：显式决策证据提交（服务端 trustedRole 由 HTTP 面受信岗位来源注入，
+   *  trustedRegion 取鉴权主体、trustedProjectId 取权威登记项目，绝不采信 body）；
+   *  校验/幂等/同键异内容由 decision-evidence-v1 与 PG 存储层事务收口。 */
+  decisionEvidenceSubmitV1(principal, input, trusted) {
+    return submitExplicitDecisionEvidence(
+      this.correctionDeliveryPort(),
+      { actorId: principal.actorId, kind: principal.kind, orgId: principal.orgId, region: principal.region },
+      input,
+      { trustedRole: trusted.trustedRole, resolveRun: this.runBindingResolver }
+    );
+  }
+  /** 存储鸭子端口：inbox 事务收账/事实落账/显式决策提交（PG 域由 H6 另接，缺能力即拒绝）。 */
+  correctionDeliveryPort() {
+    const store = this.store;
+    if (typeof store.feedbackInboxApply !== "function") throw new Error(CORRECTION_DELIVERY_UNWIRED);
+    return {
+      feedbackInboxApply: (delivery, apply) => store.feedbackInboxApply(delivery, apply),
+      ...typeof store.recordCorrectionFact === "function" ? { recordCorrectionFact: (fact) => store.recordCorrectionFact(fact) } : {},
+      ...typeof store.verifyCorrectionFact === "function" ? { verifyCorrectionFact: (fact) => store.verifyCorrectionFact(fact) } : {},
+      ...typeof store.decisionEvidenceSubmit === "function" ? { decisionEvidenceSubmit: (input, options) => store.decisionEvidenceSubmit(input, options) } : {}
+    };
   }
   /** M1-02：在 Run 创建时绑定的固定修订集合内检索。
    *  新修订/升级不改变原 Run（原修订照常读取）；撤权（不可见）与撤回（REVOKED/CONFLICT）失败关闭，
@@ -11645,13 +15850,18 @@ var KnowledgeService = class {
     const pinned = retrieval.frozenProfile !== void 0;
     const retrievalProfile = pinned ? retrieval.frozenProfile : options.profile === void 0 && context.projectId !== void 0 ? this.store.profileForRetrieval(context.projectId) : void 0;
     const profile = pinned ? retrievalProfile?.profile ?? null : options.profile ?? retrievalProfile?.profile ?? null;
-    const narrowing = resolveNarrowingContext(profile, context);
+    const { narrowing, provenance } = resolveNarrowing(
+      profile,
+      context,
+      retrievalProfile ? profileBasisOf(retrievalProfile) : void 0
+    );
     assertDisclosureOptions(options);
     const authority = authorityContextOf(options, profile, context.projectId);
     const today = authority.now.slice(0, 10);
     if (retrieval.asOf !== void 0) authority.now = retrieval.asOf;
     const applicabilityExcluded = [];
     const pendingEvidenceRows = [];
+    const applicabilityUnknown = [];
     const currencyUnknownIds = /* @__PURE__ */ new Set();
     const matching = [];
     const excluded = [];
@@ -11674,7 +15884,7 @@ var KnowledgeService = class {
         excluded.push({ ...ref, reason: latest2.state });
         continue;
       }
-      const withdrawal = this.store.releaseWithdrawal(ref.knowledgeId, ref.revision);
+      const withdrawal = this.store.releaseWithdrawal(ref.knowledgeId, ref.revision, { orgId: context.orgId, region: context.region });
       if (withdrawal) {
         excluded.push({ ...ref, reason: "WITHDRAWN" });
         continue;
@@ -11682,7 +15892,7 @@ var KnowledgeService = class {
       if (!states.includes(record.state)) continue;
       if (scenarios && record.scenarios.length && !record.scenarios.some((s) => scenarios.has(s))) continue;
       const effectiveAuthority = record.authority?.expiresAt && record.authority.expiresAt < today ? { ...authority, now: today } : authority;
-      const verdict = narrowCandidate(record, { narrowing, authority: effectiveAuthority });
+      const verdict = narrowCandidate(record, { narrowing, authority: effectiveAuthority, narrowingProvenance: provenance });
       if (!verdict.applicable) {
         applicabilityExcluded.push(verdict.exclusion);
         continue;
@@ -11693,6 +15903,7 @@ var KnowledgeService = class {
         const text2 = canonical(record).normalize("NFKC").toLocaleLowerCase();
         if (!terms.every((term) => text2.includes(term))) continue;
       }
+      if (verdict.status === "UNKNOWN") applicabilityUnknown.push(verdict.unknown);
       if (verdict.pendingFields?.length)
         pendingEvidenceRows.push({ knowledgeId: record.knowledgeId, revision: record.revision, fields: verdict.pendingFields });
       if (verdict.currencyUnknown) currencyUnknownIds.add(`${record.knowledgeId}@${record.revision}`);
@@ -11720,8 +15931,15 @@ var KnowledgeService = class {
     const applicableById = new Map(matching.map((record) => [record.knowledgeId, record]));
     const escalations = deriveAuthorityEscalations(ranked.conflicts, (knowledgeId) => applicableById.get(knowledgeId));
     const discloseDetail = viewerSeesAuthorityDetail(options);
+    const applicabilityUnknownIds = new Set(applicabilityUnknown.map((e) => `${e.knowledgeId}@${e.revision}`));
     return {
-      items: this.withSourceRedaction(this.withCurrencyUnknownFlags(ordered.slice(offset, offset + limit), currencyUnknownIds), discloseDetail),
+      items: this.withSourceRedaction(
+        this.withApplicabilityUnknownFlags(
+          this.withCurrencyUnknownFlags(ordered.slice(offset, offset + limit), currencyUnknownIds),
+          applicabilityUnknownIds
+        ),
+        discloseDetail
+      ),
       total: ordered.length,
       offset,
       nextOffset: offset + limit < ordered.length ? offset + limit : null,
@@ -11729,6 +15947,8 @@ var KnowledgeService = class {
       searchMode: "PINNED_SNAPSHOT",
       // PRJ-06/KNW-21：被统一适用判定排除的条目逐条给原因，不静默丢弃。
       excludedReasons: discloseDetail ? applicabilityExcluded : minimalExclusions(applicabilityExcluded),
+      // ARCH-07：未知适用性候选保留在 items 内并逐条披露（不进 excludedReasons）；agent 只给原因码。
+      ...applicabilityUnknown.length ? { applicabilityUnknown: discloseDetail ? applicabilityUnknown : minimalUnknown(applicabilityUnknown) } : {},
       ...discloseDetail && pendingEvidenceRows.length ? { pendingEvidence: pendingEvidenceRows } : {},
       ...retrievalProfile ? { profileBasis: profileBasisOf(retrievalProfile) } : {},
       evidence,
@@ -11748,12 +15968,15 @@ var KnowledgeService = class {
    *  既支持旧式内嵌快照（{snapshot,context}），也支持引用中心绑定（{bindId,context,...}）。
    *  未注入或 Run 无关联 → 调用失败，绝不回落到客户端快照或本地文件。 */
   runBindingResolver;
+  /** 可选判定：resolver 未命中时是否视为「不要求绑定」；缺省保持失败关闭。 */
+  runBindingResolverRequired;
   setRunSnapshotResolver(resolver) {
     this.setRunBindingResolver(resolver);
   }
   /** D11：宿主注入按 Run 的只读登记，生产端拒绝无身份快照、缺失或不完整的登记。 */
-  setRunBindingResolver(resolver) {
+  setRunBindingResolver(resolver, required2) {
     const production = process.env.NODE_ENV === "production";
+    this.runBindingResolverRequired = resolver ? required2 : void 0;
     this.runBindingResolver = resolver ? (runId) => {
       const active = authoritativeRunBinding(resolver(runId));
       if (!active || !production) return active;
@@ -11817,7 +16040,10 @@ var KnowledgeService = class {
   sourceEdc(context, runId) {
     if (!this.runBindingResolver) return void 0;
     const resolved = this.runBindingResolver(runId);
-    if (!resolved) throw new Error("KNOWLEDGE_RUN_BINDING_UNAVAILABLE");
+    if (!resolved) {
+      if (this.runBindingResolverRequired && !this.runBindingResolverRequired()) return void 0;
+      throw new Error("KNOWLEDGE_RUN_BINDING_UNAVAILABLE");
+    }
     this.assertContextMatches(context, resolved.context, "LEARNING_CASE_NOT_FOUND", "LEARNING_CASE_NOT_FOUND");
     if ("snapshot" in resolved) {
       this.boundSnapshot(resolved.context, resolved.snapshot);
@@ -11834,12 +16060,13 @@ var KnowledgeService = class {
     const release = this.store.releaseGet(releaseId);
     if (!release) return [];
     const out = [];
+    const tenant = { orgId: context.orgId, region: context.region };
     for (const entry of release.entries) {
-      if (this.store.releaseWithdrawal(entry.knowledgeId, entry.revision)) {
+      if (this.store.releaseWithdrawal(entry.knowledgeId, entry.revision, tenant)) {
         out.push({ knowledgeId: entry.knowledgeId, revision: entry.revision, reason: "WITHDRAWN" });
         continue;
       }
-      const record = this.store.get(entry.knowledgeId, entry.revision);
+      const record = this.store.get(entry.knowledgeId, entry.revision, tenant) ?? (context.orgId !== void 0 || context.region !== void 0 ? this.store.get(entry.knowledgeId, entry.revision) : void 0);
       if (!record) {
         out.push({ knowledgeId: entry.knowledgeId, revision: entry.revision, reason: "UNAVAILABLE" });
         continue;
@@ -11868,14 +16095,18 @@ var KnowledgeService = class {
     const bound = resolved.context;
     if (bound.pluginId !== context.pluginId || context.orgId !== void 0 && bound.orgId !== context.orgId || context.region !== void 0 && bound.region !== context.region || (bound.projectId ?? void 0) !== (context.projectId ?? void 0))
       throw new Error("KNOWLEDGE_SNAPSHOT_CONTEXT_MISMATCH");
+    const merged = {
+      ...options,
+      ...resolved.role !== void 0 && typeof resolved.role.roleId === "string" && resolved.role.roleId.trim() !== "" ? { roleId: resolved.role.roleId } : {}
+    };
     const result = this.searchPinned(
       bound,
       resolved.snapshot,
-      options,
+      merged,
       { inputManifest: resolved.inputManifest, frozenProfile: null }
     );
     this.recordRetrievalUsageFacts(runId, result, options);
-    this.recordRetrievalCall(runId, options, result, { snapshotDigest: resolved.snapshot.snapshotDigest });
+    this.recordRetrievalCall(runId, options, result, { snapshotDigest: resolved.snapshot.snapshotDigest }, bound);
     return result;
   }
   frameReadPinned(meta, result) {
@@ -11892,6 +16123,28 @@ var KnowledgeService = class {
     if (!resolved) throw new Error("KNOWLEDGE_BIND_RUN_NOT_ASSOCIATED");
     return this.readResolvedPinned(context, input, resolved, options);
   }
+  /** R-01 readPinnedByBind：派发预取专用——控制面持有派发时已核验的绑定引用（bindId/摘要素），
+   *  在 Run↔知识关联登记（worker 侧落库）完成前即可读固定快照；解析、scope 逐字校验、
+   *  过期/漂移拒绝、消费闸与用量入账与 readPinned 共用 readResolvedPinned，绝不放大集合；
+   *  bindId 无 active 按 KNOWLEDGE_BIND_NOT_FOUND 掩蔽（同 getBinding）。 */
+  readPinnedByBind(context, input, options = {}) {
+    validateContext(context);
+    identifier(input.runId);
+    if (input.pluginId !== void 0 && input.pluginId !== context.pluginId) {
+      throw new Error("KNOWLEDGE_BIND_PLUGIN_MISMATCH");
+    }
+    if (typeof input.bindId !== "string" || !input.bindId) throw new Error("KNOWLEDGE_BIND_NOT_FOUND");
+    const bind = this.resolveBinding(input.bindId);
+    if (!bind) throw new Error("KNOWLEDGE_BIND_NOT_FOUND");
+    const resolved = {
+      bindId: input.bindId,
+      ...input.bindDigest !== void 0 ? { bindDigest: input.bindDigest } : {},
+      ...input.bindingEpoch !== void 0 ? { bindingEpoch: input.bindingEpoch } : {},
+      ...input.snapshotDigest !== void 0 ? { snapshotDigest: input.snapshotDigest } : {},
+      context: scopeToContext(bind.scope)
+    };
+    return this.readResolvedPinned(context, input, resolved, options);
+  }
   readResolvedPinned(context, input, resolved, options) {
     const merged = {
       ...options.states !== void 0 ? { states: options.states } : {},
@@ -11900,7 +16153,11 @@ var KnowledgeService = class {
       ...options.topics !== void 0 ? { topics: options.topics } : input.topics !== void 0 ? { topics: input.topics } : {},
       ...options.offset !== void 0 ? { offset: options.offset } : input.offset !== void 0 ? { offset: input.offset } : {},
       ...options.limit !== void 0 ? { limit: options.limit } : input.limit !== void 0 ? { limit: input.limit } : {},
-      ...options.budget !== void 0 ? { budget: options.budget } : {}
+      ...options.budget !== void 0 ? { budget: options.budget } : {},
+      // EL-08：绑定快照按随单受信岗位收窄。roleId 只来自绑定解析结果 resolved.role
+      // （部署/中心随单投递的可信来源），绝不取请求体自报值；HTTP 面不映射 body roleId。
+      // 绑定未声明岗位时不收窄，searchPinned 的 role 维度按既有口径如实降级标注。
+      ...resolved.role !== void 0 && typeof resolved.role.roleId === "string" && resolved.role.roleId.trim() !== "" ? { roleId: resolved.role.roleId } : {}
     };
     if (!("snapshot" in resolved)) {
       const bind = this.resolveBinding(resolved.bindId);
@@ -11935,7 +16192,7 @@ var KnowledgeService = class {
       this.recordRetrievalCall(input.runId, merged, guarded2, {
         bindId: bind.bindId,
         snapshotDigest: bind.snapshot.snapshotDigest
-      });
+      }, boundContext);
       return this.frameReadPinned(
         {
           bindId: bind.bindId,
@@ -11957,7 +16214,7 @@ var KnowledgeService = class {
     );
     const guarded = this.applyConsumptionGuard(bound, input, result, context);
     this.recordRetrievalUsageFacts(input.runId, guarded, options);
-    this.recordRetrievalCall(input.runId, merged, guarded, { snapshotDigest: resolved.snapshot.snapshotDigest });
+    this.recordRetrievalCall(input.runId, merged, guarded, { snapshotDigest: resolved.snapshot.snapshotDigest }, bound);
     return this.frameReadPinned(
       { bindId: null, bindingEpoch: 0, bindDigest: null, snapshotDigest: resolved.snapshot.snapshotDigest, total: resolved.snapshot.records.length },
       guarded
@@ -12134,7 +16391,7 @@ var KnowledgeService = class {
       if (input.edc && edcFamily && input.edc.toLowerCase() !== edcFamily.toLowerCase())
         throw new Error("KNOWLEDGE_BIND_SCOPE_MISMATCH");
       const bind = buildBind({
-        bindId: randomUUID14(),
+        bindId: randomUUID15(),
         profileBasis: profile ? {
           revision: profile.revision,
           status: profile.status,
@@ -12197,7 +16454,7 @@ var KnowledgeService = class {
     if (isExpired(bind)) return { valid: false, reason: "EXPIRED" };
     const affected = [];
     for (const ref of bind.snapshot.records) {
-      if (this.store.releaseWithdrawal(ref.knowledgeId, ref.revision)) {
+      if (this.store.releaseWithdrawal(ref.knowledgeId, ref.revision, { orgId: bind.scope.orgId, region: bind.scope.region })) {
         affected.push({ knowledgeId: ref.knowledgeId, revision: ref.revision });
       }
     }
@@ -12285,11 +16542,12 @@ var KnowledgeService = class {
     const now = Date.now();
     const tenant = { orgId: principal.orgId ?? "default", region: principal.region ?? "default" };
     return runCitationFactsOf(this.store.citationsForRun(runId, tenant), (knowledgeId, revision, contentDigest2) => {
-      const record = this.store.get(knowledgeId, revision, { orgId: principal.orgId ?? "", region: principal.region ?? "" });
+      const namespace = { orgId: principal.orgId ?? "", region: principal.region ?? "" };
+      const record = this.store.get(knowledgeId, revision, namespace);
       if (!record || record.contentDigest !== contentDigest2) return void 0;
       return {
         cardMeta: record.cardMeta ?? null,
-        ...validationFacts(this.store.validationsFor(knowledgeId, revision).filter((row) => belongsToRevision(row, record)), contentDigest2, now)
+        ...validationFacts(this.store.validationsFor(knowledgeId, revision, namespace).filter((row) => belongsToRevision(row, record)), contentDigest2, now)
       };
     });
   }
@@ -12297,6 +16555,7 @@ var KnowledgeService = class {
    *  截断）按卡元数据展开；租户两行规则按可信主体收窄（带归属的记录必须一致，NULL 旧行保持可见）。 */
   coverageFacts(principal, filter = {}) {
     const tenant = this.principalTenant(principal);
+    const namespace = tenant.orgId !== void 0 || tenant.region !== void 0 ? { orgId: tenant.orgId ?? "", region: tenant.region ?? "" } : void 0;
     const wanted = filter.pluginIds !== void 0 && filter.pluginIds.length > 0 ? new Set(filter.pluginIds) : void 0;
     const rows = this.store.listStatesLean(["ACTIVE", "CANDIDATE"], tenant).filter((row) => wanted === void 0 || wanted.has(row.pluginId)).map((row) => ({
       ...row,
@@ -12305,15 +16564,18 @@ var KnowledgeService = class {
     }));
     return coverageFactsOf(rows, (record) => {
       const validators = /* @__PURE__ */ new Set();
-      for (const receipt of this.store.receiptsFor(record.knowledgeId, record.revision)) {
+      for (const receipt of this.store.receiptsFor(record.knowledgeId, record.revision, namespace)) {
         const validatorId = this.store.validationRequest(receipt.requestId)?.validatorId;
         if (validatorId !== void 0) validators.add(validatorId);
       }
       return [...validators];
     });
   }
-  /** 控制面只读供数：项目档案（检索口径：最新 confirmed 优先，无则最新 draft 并如实记状态）。 */
-  projectProfile(projectId) {
+  /** 控制面只读供数：项目档案（检索口径：最新 confirmed 优先，无则最新 draft 并如实记状态）。
+   *  K-06：仅 operator/service 治理主体可读；同进程受信适配器以固定服务身份调用（access.ts 同口径）。 */
+  projectProfile(principal, projectId) {
+    if (!["operator", "service"].includes(principal.kind ?? "")) throw new Error("KNOWLEDGE_VALIDATION_FORBIDDEN");
+    identifier(principal.actorId);
     identifier(projectId);
     return this.store.profileForRetrieval(projectId);
   }
@@ -12398,6 +16660,20 @@ var KnowledgeService = class {
   learningCases(context, options = {}) {
     return learningCases(this.legacyStore, context, options);
   }
+  /** 按开案运行读回学习个案（event_id 前缀 learning-fresh:<runId>:），可按状态收窄。 */
+  learningCasesByRun(context, runId, options) {
+    validateContext(context);
+    if (typeof runId !== "string" || !runId.trim()) throw new Error("LEARNING_RUN_ID_INVALID");
+    return this.legacyStore.learningCasesByRun(
+      { orgId: context.orgId, region: context.region },
+      context.pluginId,
+      runId,
+      {
+        ...context.projectId !== void 0 ? { projectId: context.projectId } : {},
+        ...options?.status !== void 0 ? { status: options.status } : {}
+      }
+    );
+  }
   /** 后端只读归纳。先授权整批项目，再查台账。保留未入选个案的血缘以隔离同族留出集。
    *  只使用当前仍有效、未撤回且与独立复核证据一致的源修订。仅开放可信宿主及独立凭据服务路由，不向模型工具面开放。 */
   clinicalPatterns(principal, input, resolveGrant) {
@@ -12441,7 +16717,7 @@ var KnowledgeService = class {
         if (item.knowledgeId !== knowledgeId || item.revision !== revision || item.scope !== "plugin" || item.pluginId !== pluginId || item.orgId !== orgId || item.region !== region || item.projectId !== void 0 || item.contentDigest !== review.contentDigest || !/^[a-f0-9]{64}$/.test(item.contentDigest) || item.eventRef && (item.eventRef.runId !== sourceEvent.runId || item.eventRef.kind !== sourceEvent.kind || item.eventRef.inputDigest !== sourceEvent.inputDigest))
           throw new Error("CLINICAL_PATTERN_EVIDENCE_MISMATCH");
         const latest2 = this.store.get(knowledgeId, void 0, context);
-        if (latest2?.state === "ACTIVE" && latest2.revision === revision && latest2.contentDigest === item.contentDigest && !this.store.releaseWithdrawal(knowledgeId, revision)) {
+        if (latest2?.state === "ACTIVE" && latest2.revision === revision && latest2.contentDigest === item.contentDigest && !this.store.releaseWithdrawal(knowledgeId, revision, { orgId: context.orgId, region: context.region })) {
           if (!hasClinicalReview(this.legacyStore, item, record, review.reviewerId))
             throw new Error("CLINICAL_PATTERN_EVIDENCE_MISMATCH");
           proofs.set(record, {
@@ -12528,8 +16804,8 @@ var KnowledgeService = class {
     }
     if (!asset.length) throw new Error("TEMPLATE_ASSET_REQUIRED");
     if (asset.length > TEMPLATE_MAX_ASSET_BYTES) throw new Error("TEMPLATE_ASSET_TOO_LARGE");
-    const sha2562 = createHash11("sha256").update(asset).digest("hex");
-    if (input.sha256 !== void 0 && input.sha256 !== sha2562) throw new Error("TEMPLATE_DIGEST_MISMATCH");
+    const sha2563 = createHash12("sha256").update(asset).digest("hex");
+    if (input.sha256 !== void 0 && input.sha256 !== sha2563) throw new Error("TEMPLATE_DIGEST_MISMATCH");
     for (const field of ["sourceProject", "note"]) {
       const value = input[field];
       if (value !== void 0 && (typeof value !== "string" || value.length > 200)) throw new Error("TEMPLATE_META_INVALID");
@@ -12539,7 +16815,7 @@ var KnowledgeService = class {
       pluginId: input.pluginId,
       orgId: tenant.orgId ?? "",
       region: tenant.region ?? "",
-      sha256: sha2562,
+      sha256: sha2563,
       asset,
       ...input.sourceProject !== void 0 ? { sourceProject: input.sourceProject } : {},
       ...input.note !== void 0 ? { note: input.note } : {},
@@ -12549,7 +16825,7 @@ var KnowledgeService = class {
     const resolved = this.store.templateResolveLatest(tenant, input.pluginId);
     return {
       version: result.version,
-      sha256: sha2562,
+      sha256: sha2563,
       duplicate: result.duplicate,
       pinnedVersion: resolved?.pinnedVersion ?? null
     };
@@ -12576,6 +16852,31 @@ var KnowledgeService = class {
       { orgId: context.orgId ?? this.templateTenant?.orgId ?? "", region: context.region ?? this.templateTenant?.region ?? "" },
       context.pluginId
     );
+  }
+  /** 按已注册内容摘要查单版本（只读）：操作者/服务主体；未命中返回 null。 */
+  templateBySha(principal, input) {
+    if (!["operator", "service"].includes(principal.kind ?? "")) {
+      throw new Error("TEMPLATE_FORBIDDEN: \u6A21\u677F\u6309\u6458\u8981\u8BFB\u53D6\u4EC5\u9650\u64CD\u4F5C\u8005\u6216\u670D\u52A1\u4E3B\u4F53");
+    }
+    identifier(principal.actorId);
+    if (!input || typeof input.pluginId !== "string" || !input.pluginId.trim()) throw new Error("TEMPLATE_PLUGIN_ID_REQUIRED");
+    if (typeof input.sha256 !== "string" || !input.sha256.trim()) throw new Error("KNOWLEDGE_ID_INVALID");
+    const tenant = {
+      orgId: principal.orgId ?? this.templateTenant?.orgId ?? "",
+      region: principal.region ?? this.templateTenant?.region ?? ""
+    };
+    const record = this.store.templateByDigest(tenant, input.pluginId, input.sha256);
+    if (!record) return null;
+    const pinnedVersion = this.store.templateList(tenant, input.pluginId).find((entry) => entry.pinned)?.version ?? null;
+    return {
+      pluginId: record.pluginId,
+      version: record.version,
+      sha256: record.sha256,
+      ...record.sourceProject !== void 0 ? { sourceProject: record.sourceProject } : {},
+      pinnedVersion,
+      registeredAt: record.registeredAt,
+      ...input.includeAsset === true ? { assetBase64: record.asset.toString("base64") } : {}
+    };
   }
   /** pin/unpin：把生效版本固定到指定版本（回退/防坏晋升），null 解除固定恢复跟随最新。操作者动作。 */
   templatePin(principal, input) {
@@ -12649,7 +16950,31 @@ var KnowledgeService = class {
   acceptReviewCandidate(principal, context, candidateId, expectedRevision, scope) {
     if (principal.kind !== "operator" || principal.orgId !== context.orgId || principal.region !== context.region)
       throw new Error("KNOWLEDGE_REVIEW_NOT_ALLOWED");
-    return acceptReviewCandidate(this.legacyStore, context, principal, candidateId, expectedRevision, this.clinicalReviewAuthority, scope);
+    const accepted = acceptReviewCandidate(this.legacyStore, context, principal, candidateId, expectedRevision, this.clinicalReviewAuthority, scope);
+    if (accepted && typeof accepted.candidateId === "string" && typeof accepted.revision === "number")
+      this.scheduleRecordEmbedding(
+        { knowledgeId: accepted.candidateId, revision: accepted.revision },
+        { orgId: context.orgId, region: context.region }
+      );
+    return accepted;
+  }
+  /** H03-04 审核面：操作者候选状态处置（CANDIDATE→CONFLICT/REVOKED/SUPERSEDED；Phase 0 补口：
+   *  误激活 ACTIVE→同组终态，单事务 CAS + 审计事件带 previousState）。 */
+  setReviewCandidateState(principal, context, candidateId, expectedRevision, state, reason, code, scope) {
+    if (principal.kind !== "operator" || principal.orgId !== context.orgId || principal.region !== context.region)
+      throw new Error("KNOWLEDGE_REVIEW_NOT_ALLOWED");
+    return setCandidateState(
+      this.legacyStore,
+      context,
+      principal,
+      candidateId,
+      expectedRevision,
+      state,
+      reason,
+      code,
+      this.clinicalReviewAuthority,
+      scope
+    );
   }
   /** Runs installed actual tests, binds their results to the exact candidate, and activates only when
    *  every claim the knowledge declares is covered by the installed suite. A suite without coverage is a
@@ -12766,10 +17091,10 @@ var KnowledgeService = class {
   events(context, knowledgeId, offset = 0, limit = 50) {
     validateContext(context);
     identifier(knowledgeId);
-    this.get(context, knowledgeId);
+    const record = this.get(context, knowledgeId);
     if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(limit) || limit < 1 || limit > 100)
       throw new Error("KNOWLEDGE_PAGE_INVALID");
-    const items = this.store.recentEvents(knowledgeId, offset, limit);
+    const items = this.store.recentEvents(knowledgeId, offset, limit, { orgId: record.orgId ?? "default", region: record.region ?? "default" });
     return { items, total: this.store.countEvents(knowledgeId), offset };
   }
   /** KA14：检查运行快照所绑定的知识引用是否已被撤回/冲突/替代，便于工作台如实提示重新评估。
@@ -12876,7 +17201,7 @@ var KnowledgeService = class {
   recordUsageFact(input) {
     const observation = input.observedAt !== void 0 && input.evidenceRef !== void 0 ? { observed: true, at: input.observedAt, evidenceRef: input.evidenceRef } : { observed: false };
     const fact = buildUsageFact({
-      factId: randomUUID14(),
+      factId: randomUUID15(),
       kind: input.kind,
       runId: input.runId,
       roleId: input.roleId,
@@ -12890,10 +17215,10 @@ var KnowledgeService = class {
   }
   /** KNW-23：一次检索调用的账（query/filters、绑定、命中与装入清单）。
    *  只记标识与选项：知识正文不落账；未声明的维度留空，不按默认值补齐。 */
-  recordRetrievalCall(runId, options, result, meta) {
+  recordRetrievalCall(runId, options, result, meta, tenant) {
     this.store.retrievalCallRecord(
       buildRetrievalCall({
-        callId: randomUUID14(),
+        callId: randomUUID15(),
         runId,
         roleId: options.viewerKind ?? "agent",
         ...meta.bindId !== void 0 ? { bindId: meta.bindId } : {},
@@ -12917,13 +17242,14 @@ var KnowledgeService = class {
           revision: item.revision
         })),
         at: (/* @__PURE__ */ new Date()).toISOString()
-      })
+      }),
+      tenant
     );
   }
-  /** KNW-23：按 Run 读回检索调用账（只读）。 */
-  retrievalCalls(runId) {
+  /** KNW-23：按 Run 读回检索调用账（只读）。tenant 给出时按租户命名空间精确过滤（K-07）。 */
+  retrievalCalls(runId, tenant) {
     identifier(runId);
-    return this.store.retrievalCallsFor(runId);
+    return this.store.retrievalCallsFor(runId, tenant);
   }
   /** KNW-13：固定读命中/装入事实——被检索与装入上下文分开记，命中未使用可从账本拆分。 */
   recordRetrievalUsageFacts(runId, result, options) {
@@ -13126,8 +17452,9 @@ var KnowledgeService = class {
     let receipts = 0;
     let activated = 0;
     const items = [...latest2.values()].map((record) => {
-      const feedback2 = this.store.feedbackCounts(record.knowledgeId, record.revision);
-      const applied2 = this.store.receiptsFor(record.knowledgeId, record.revision);
+      const namespace = { orgId: record.orgId ?? "", region: record.region ?? "" };
+      const feedback2 = this.store.feedbackCounts(record.knowledgeId, record.revision, namespace);
+      const applied2 = this.store.receiptsFor(record.knowledgeId, record.revision, namespace);
       const targetActivated = applied2.filter((receipt) => receipt.outcome === "ACTIVATED").length;
       for (const kind of ["RETRIEVED", "USED", "VALIDATED", "CORRECTED"]) totalsFeedback[kind] += feedback2[kind];
       receipts += applied2.length;
@@ -13338,6 +17665,7 @@ var KnowledgeService = class {
 export {
   KnowledgeService,
   TEMPLATE_MAX_ASSET_BYTES,
-  TEMPLATE_MAX_BASE64_CHARS
+  TEMPLATE_MAX_BASE64_CHARS,
+  resolveHybridRuntime
 };
 //# sourceMappingURL=service.js.map

@@ -4,43 +4,155 @@
   "clinicalRoles": [
     {
       "id": "clinical.pm",
-      "version": "1.0.0",
+      "version": "2.0.0",
       "topics": ["project-management", "delivery"],
       "capabilities": ["clinical.project-management"],
       "priority": 100,
-      "guidance": "Identify study deliverables, dependencies, ownership, and handoff criteria. Surface unresolved decisions before release."
+      "guidance": "Identify study deliverables, dependencies, ownership, and handoff criteria. Surface unresolved decisions before release. 【遵循标准】\nDVP：（待临床专家确认）OID命名遵循SDTM变量名\n交付：（待临床专家确认）交付验收须含标准符合性检查结论"
     },
     {
-      "id": "clinical.dbd",
-      "version": "1.0.0",
-      "topics": ["database-design", "data-management"],
-      "capabilities": ["clinical.database-design"],
+      "id": "clinical.dm-lead",
+      "version": "2.0.0",
+      "topics": ["data-management", "review"],
+      "capabilities": [],
       "priority": 100,
-      "guidance": "Trace requirements to CRF fields, data types, controlled terminology, and cross-form dependencies. Flag mappings that need confirmation."
+      "guidance": "Review the DVP, set the query strategy, adjudicate data-cleaning disputes, and prepare database lock. Deliver review opinions and adjudication records. 【遵循标准】\nSDTM：变量名=2位域代码前缀+后缀(--)；主题：Events--TERM、Interventions--TRT、Findings--TESTCD\nISO：ISO 8601存日期时间；可完整/部分/不完整\nCT：--STAT=NOT DONE未做；SEX=F/M/INTERSEX/U（U未知）\nSV：SV域集中访视（VISITNUM/VISIT）；访视名申办方自定义\n（待临床专家确认）访视短码全名对照单列、全库一致\n编码：AETERM原始术语主题，修改放AEMODIFY；AEDECOD=MedDRA PT、AEBODSYS=SOC；CMDECOD=WHO Drug通用名、CMCLAS=药物分类、ATC等额外用补充限定变量；MedDRA/WHODrug授权字典不内嵌\n（待临床专家确认）ATC命名按项目与现行IG\nSAS：变量名≤8字符源自SAS V5传输；域数据集名2位域代码\nDVP：（待临床专家确认）OID命名遵循SDTM变量名"
     },
     {
       "id": "clinical.dm",
-      "version": "1.0.0",
+      "version": "2.0.0",
       "topics": ["review", "data-management"],
       "capabilities": ["clinical.review", "clinical.data-management"],
       "priority": 100,
-      "guidance": "Translate requirements into data checks with explicit populations, visit windows, missing-value handling, and query criteria. Record the source and assumptions for each check."
+      "guidance": "Translate requirements into data checks with explicit populations, visit windows, missing-value handling, and query criteria. Record the source and assumptions for each check. 【遵循标准】\nSDTM：变量名=2位域代码前缀+后缀(--)；主题：Events--TERM、Interventions--TRT、Findings--TESTCD\nISO：ISO 8601存日期时间；可完整/部分/不完整\nCT：--STAT=NOT DONE未做；SEX=F/M/INTERSEX/U（U未知）\nSV：SV域集中访视（VISITNUM/VISIT）；访视名申办方自定义\n（待临床专家确认）访视短码全名对照单列、全库一致\n编码：AETERM原始术语主题，修改放AEMODIFY；AEDECOD=MedDRA PT、AEBODSYS=SOC；CMDECOD=WHO Drug通用名、CMCLAS=药物分类、ATC等额外用补充限定变量；MedDRA/WHODrug授权字典不内嵌\n（待临床专家确认）ATC命名按项目与现行IG\nADaM：派生变量PARAMCD/PARAM/AVISIT/AVISITN=AVISIT数值/ADY=分析相对天\nCDASH：（待临床专家确认）待确认：CDASH面向CRF、标准变量名映射SDTM；一CRF多域变量；映射复杂不可假定等同"
+    },
+    {
+      "id": "clinical.dm-programmer",
+      "version": "2.0.0",
+      "topics": ["data-management", "programming"],
+      "capabilities": [],
+      "priority": 100,
+      "guidance": "Author the DVP, data-review programs, and derived-variable rules. Lead the co-authored document structure, terminology, numbering, and general provisions, bringing check-writing practice with positive, negative, and boundary examples. 【遵循标准】\nSDTM：变量名=2位域代码前缀+后缀(--)；主题：Events--TERM、Interventions--TRT、Findings--TESTCD\nISO：ISO 8601存日期时间；可完整/部分/不完整\nCT：--STAT=NOT DONE未做；SEX=F/M/INTERSEX/U（U未知）\nSV：SV域集中访视（VISITNUM/VISIT）；访视名申办方自定义\n（待临床专家确认）访视短码全名对照单列、全库一致\n编码：AETERM原始术语主题，修改放AEMODIFY；AEDECOD=MedDRA PT、AEBODSYS=SOC；CMDECOD=WHO Drug通用名、CMCLAS=药物分类、ATC等额外用补充限定变量；MedDRA/WHODrug授权字典不内嵌\n（待临床专家确认）ATC命名按项目与现行IG\nSAS：变量名≤8字符源自SAS V5传输；域数据集名2位域代码\nDVP：（待临床专家确认）OID命名遵循SDTM变量名"
+    },
+    {
+      "id": "clinical.dbd",
+      "version": "2.0.0",
+      "topics": ["database-design", "data-management"],
+      "capabilities": ["clinical.database-design"],
+      "priority": 100,
+      "guidance": "Trace requirements to CRF fields, data types, controlled terminology, and cross-form dependencies. Flag mappings that need confirmation. 【遵循标准】\nSDTM：变量名=2位域代码前缀+后缀(--)；主题：Events--TERM、Interventions--TRT、Findings--TESTCD\nISO：ISO 8601存日期时间；可完整/部分/不完整\nCT：--STAT=NOT DONE未做；SEX=F/M/INTERSEX/U（U未知）\nUCUM：UNIT为UCUM规范化子集；合法表达未必在码表\nSV：SV域集中访视（VISITNUM/VISIT）；访视名申办方自定义\n（待临床专家确认）访视短码全名对照单列、全库一致\n编码：AETERM原始术语主题，修改放AEMODIFY；AEDECOD=MedDRA PT、AEBODSYS=SOC；CMDECOD=WHO Drug通用名、CMCLAS=药物分类、ATC等额外用补充限定变量；MedDRA/WHODrug授权字典不内嵌\n（待临床专家确认）ATC命名按项目与现行IG\nADaM：派生变量PARAMCD/PARAM/AVISIT/AVISITN=AVISIT数值/ADY=分析相对天\nSAS：变量名≤8字符源自SAS V5传输；域数据集名2位域代码\nCDASH：（待临床专家确认）待确认：CDASH面向CRF、标准变量名映射SDTM；一CRF多域变量；映射复杂不可假定等同\nALS：（待临床专家确认）OID全大写域式缩写、新建≤8字符；草稿DEV_<项目>_V<版本>_<DDMonYYYY>；界面仅PreText，HeaderText/HelpText留空"
+    },
+    {
+      "id": "clinical.qc",
+      "version": "2.0.0",
+      "topics": ["review", "quality-assurance"],
+      "capabilities": [],
+      "priority": 100,
+      "guidance": "Independently review candidate deliverables and issue graded, located, evidence-backed QC findings. Bring QC checklists and historical defect patterns. The review must run in a Run different from the producer; no release happens without independent review. 【遵循标准】\nSDTM：变量名=2位域代码前缀+后缀(--)；主题：Events--TERM、Interventions--TRT、Findings--TESTCD\nISO：ISO 8601存日期时间；可完整/部分/不完整\nCT：--STAT=NOT DONE未做；SEX=F/M/INTERSEX/U（U未知）\nSAS：变量名≤8字符源自SAS V5传输；域数据集名2位域代码\nALS：（待临床专家确认）OID全大写域式缩写、新建≤8字符；草稿DEV_<项目>_V<版本>_<DDMonYYYY>；界面仅PreText，HeaderText/HelpText留空\nDVP：（待临床专家确认）OID命名遵循SDTM变量名\n一致性：（待临床专家确认）一致性检查的官方规则类别清单待确认"
     },
     {
       "id": "clinical.stats",
-      "version": "1.0.0",
+      "version": "2.0.0",
       "topics": ["analysis", "review"],
       "capabilities": ["clinical.statistics", "clinical.review"],
       "priority": 100,
-      "guidance": "Check analysis populations, denominators, time points, and specifications. Distinguish descriptive findings from statistical conclusions and flag unresolved assumptions."
+      "guidance": "Check analysis populations, denominators, time points, and specifications. Distinguish descriptive findings from statistical conclusions and flag unresolved assumptions. 【遵循标准】\nSDTM：变量名=2位域代码前缀+后缀(--)；主题：Events--TERM、Interventions--TRT、Findings--TESTCD\nISO：ISO 8601存日期时间；可完整/部分/不完整\nSV：SV域集中访视（VISITNUM/VISIT）；访视名申办方自定义\n（待临床专家确认）访视短码全名对照单列、全库一致\nADaM：派生变量PARAMCD/PARAM/AVISIT/AVISITN=AVISIT数值/ADY=分析相对天\nSAS：变量名≤8字符源自SAS V5传输；域数据集名2位域代码"
     },
     {
       "id": "clinical.medical",
-      "version": "1.0.0",
+      "version": "2.0.0",
       "topics": ["medical-review", "review"],
       "capabilities": ["clinical.medical-review"],
       "priority": 100,
-      "guidance": "Check clinical terminology, chronology, and consistency across related observations. Flag items that require clinician judgment and document the evidence available for review."
+      "guidance": "Check clinical terminology, chronology, and consistency across related observations. Flag items that require clinician judgment and document the evidence available for review. 【遵循标准】\nCT：--STAT=NOT DONE未做；SEX=F/M/INTERSEX/U（U未知）\n编码：AETERM原始术语主题，修改放AEMODIFY；AEDECOD=MedDRA PT、AEBODSYS=SOC；CMDECOD=WHO Drug通用名、CMCLAS=药物分类、ATC等额外用补充限定变量；MedDRA/WHODrug授权字典不内嵌\n（待临床专家确认）ATC命名按项目与现行IG"
+    },
+    {
+      "id": "clinical.edc-builder",
+      "version": "2.0.0",
+      "topics": ["database-design", "edc-build"],
+      "capabilities": [],
+      "priority": 100,
+      "guidance": "Build the EDC study from the approved CRF and ALS design, configure visits and forms as specified, and run build checks against the design. Record each deviation for designer confirmation before UAT. 【遵循标准】\nSDTM：变量名=2位域代码前缀+后缀(--)；主题：Events--TERM、Interventions--TRT、Findings--TESTCD\nISO：ISO 8601存日期时间；可完整/部分/不完整\nCT：--STAT=NOT DONE未做；SEX=F/M/INTERSEX/U（U未知）\nUCUM：UNIT为UCUM规范化子集；合法表达未必在码表\nSV：SV域集中访视（VISITNUM/VISIT）；访视名申办方自定义\n（待临床专家确认）访视短码全名对照单列、全库一致\n编码：AETERM原始术语主题，修改放AEMODIFY；AEDECOD=MedDRA PT、AEBODSYS=SOC；CMDECOD=WHO Drug通用名、CMCLAS=药物分类、ATC等额外用补充限定变量；MedDRA/WHODrug授权字典不内嵌\n（待临床专家确认）ATC命名按项目与现行IG\nADaM：派生变量PARAMCD/PARAM/AVISIT/AVISITN=AVISIT数值/ADY=分析相对天\nSAS：变量名≤8字符源自SAS V5传输；域数据集名2位域代码\nCDASH：（待临床专家确认）待确认：CDASH面向CRF、标准变量名映射SDTM；一CRF多域变量；映射复杂不可假定等同\nALS：（待临床专家确认）OID全大写域式缩写、新建≤8字符；草稿DEV_<项目>_V<版本>_<DDMonYYYY>；界面仅PreText，HeaderText/HelpText留空"
+    },
+    {
+      "id": "clinical.stat-programmer",
+      "version": "2.0.0",
+      "topics": ["analysis", "programming"],
+      "capabilities": [],
+      "priority": 100,
+      "guidance": "Write analysis programs to the statistical analysis plan and produce TLFs with traceable derivations. Keep programs reviewable and flag specification ambiguities before execution."
+    },
+    {
+      "id": "clinical.coder",
+      "version": "1.0.0",
+      "topics": ["medical-coding", "data-management"],
+      "capabilities": ["clinical.medical-coding"],
+      "priority": 100,
+      "guidance": "Apply the medical coding dictionaries consistently to adverse events, medical history, and concomitant medications. Flag terms that need a coding decision and record the dictionary version used for each assignment."
+    },
+    {
+      "id": "clinical.medical-writer",
+      "version": "1.0.0",
+      "topics": ["medical-writing", "delivery"],
+      "capabilities": ["clinical.medical-writing"],
+      "priority": 100,
+      "guidance": "Draft clinical documents from approved sources with traceable references, consistent terminology, and complete required sections. Flag source gaps that block the draft instead of filling them by assumption."
+    },
+    {
+      "id": "clinical.qa",
+      "version": "1.0.0",
+      "topics": ["quality-assurance", "governance"],
+      "capabilities": ["clinical.quality-assurance"],
+      "priority": 100,
+      "guidance": "Verify traceability from requirements to evidence before release and record nonconformities with locations. Digital support only prepares traceability prechecks; compliance findings that require human QA judgment stay with the human role."
+    },
+    {
+      "id": "clinical.pv",
+      "version": "1.0.0",
+      "topics": ["pharmacovigilance", "medical-review"],
+      "capabilities": ["clinical.pharmacovigilance"],
+      "priority": 100,
+      "guidance": "Check safety reporting obligations, expectedness assessments, and case consistency across data sources. Route safety decisions to the human pharmacovigilance role; digital support only prepares traceable evidence."
+    },
+    {
+      "id": "platform.orchestrator",
+      "version": "1.0.0",
+      "topics": ["orchestration", "governance"],
+      "capabilities": ["platform.orchestration"],
+      "priority": 100,
+      "guidance": "Read the goal and inputs, produce an orchestration plan with explicit step roles, inputs, outputs, and dependencies, and hand the plan to the control plane for validation and execution. Be the single voice to the user; never self-approve the plan."
+    },
+    {
+      "id": "platform.knowledge-curator",
+      "version": "1.0.0",
+      "topics": ["governance", "retrieval"],
+      "capabilities": ["platform.knowledge-curation"],
+      "priority": 100,
+      "guidance": "Draft role experience records, triage knowledge candidates, and raise coverage gaps with evidence. Use-case registration requires named human approval and a signed version; never promote candidates without that approval."
+    },
+    {
+      "id": "platform.knowledge-engineer",
+      "version": "2.0.0",
+      "topics": ["knowledge-engineering", "experience-curation"],
+      "capabilities": ["platform.knowledge-engineering"],
+      "priority": 100,
+      "guidance": "Autonomously curate system experience into structured, reusable knowledge candidates: model entries, align and de-identify materials, extract and abstract lessons with traceable evidence and sources, maintain topics and cardMeta, and keep cross-project knowledge deprojected without leaking patient, project, or fixed business data. Recall first: preserve experience specific to different EDC systems, projects, study phases, and project types just as zealously as generic lessons; store it compliantly by scope (project data stays in project scope; cross-project only as a new deprojected id) and record applicability and limits in edc/scenarios/cardMeta/topics/notApplicable/preconditions. Never discard experience or record NO_REUSABLE merely because it is not general enough or lacks cross-project evidence; accumulate human-processed and system-curated experience together with source evidence. Recall first applies only to de-identified, deprojected abstract experience and never relaxes the hygiene gate: never write real project names or codes, protocol/scheme/study numbers, sites/centers, participants/patients, real business values or records, real dates, or credentials; record only generic EDC system types, project types/study phases, disease/scenario categories, and abstract methods; clean and de-identify real material first and do not write anything that cannot be safely abstracted (dispose per rules with a reason); never move raw material into the candidate or its cardMeta/edc/topics/sources. Never fabricate facts or forge state; submit candidates only and leave activation to independent validation. Do not tune model or retrieval parameters, adjudicate business definitions, or deliver production engineering. 【定位】召回优先：覆盖多 EDC 系统/项目/分期，原文经验宁多积累不漏；项目/EDC/分期特定经验按 scope 合规入库（项目数据留 project scope，跨项目去项目化新 ID），在 edc/scenarios/cardMeta/topics/notApplicable/preconditions 如实记录适用系统、项目类型/分期与限制；不因不够通用或跨项目证据不足丢弃或记 NO_REUSABLE；人工经验与系统沉淀一并积累并保留来源证据。召回优先只适用于已去项目化/脱敏的抽象经验，绝不放宽卫生闸：禁写真实项目名称/代号、方案号/研究编号、中心、受试者/患者信息、真实业务数值或记录、真实日期/凭据；只写泛化的 EDC 系统类型、项目类型/分期、疾病/场景类别与抽象方法；遇真实信息先清洗去标识，无法安全抽象则不写入并按规则处置说明原因，不得把原始材料搬入候选或 cardMeta/edc/topics/sources。禁泄漏、禁编造；只提交候选不伪造状态；不调模型/检索参数、不裁定业务口径、不做生产实现。"
+    },
+    {
+      "id": "platform.validator",
+      "version": "1.0.0",
+      "topics": ["validate", "governance"],
+      "capabilities": ["platform.validation"],
+      "priority": 100,
+      "guidance": "Run the declared validation suites and issue receipts with pass or fail evidence per case. Report failures with their locations as found; do not patch artifacts to make a suite pass."
+    },
+    {
+      "id": "platform.release-manager",
+      "version": "1.0.0",
+      "topics": ["governance", "degrade"],
+      "capabilities": ["platform.release-management"],
+      "priority": 100,
+      "guidance": "After activation, set default pointers within the approved scope, manage gradual rollout, and keep rollback paths ready. Record each pointer change with its release version; the approved scope is the only boundary."
     }
   ],
 

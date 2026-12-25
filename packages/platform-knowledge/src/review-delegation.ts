@@ -11,6 +11,10 @@ export const REVIEW_PURPOSES = Object.freeze({
   '/review/candidates': 'knowledge.review.read',
   '/review/candidates/accept': 'knowledge.review.accept',
   '/review/candidates/detail': 'knowledge.review.detail',
+  '/review/candidates/state': 'knowledge.review.state',
+  // KG5 r1 AC3：候选隔离/恢复与候选状态处置同一显式映射——purpose 字符串不扩大，仅扩登记键；
+  // 未登记路径在 reviewHeaders 走 denied()，不存在「普通 token 静默复用」。
+  '/review/candidates/hold': 'knowledge.review.state',
 });
 export type ReviewPath = keyof typeof REVIEW_PURPOSES;
 export const isReviewPath = (path: string): path is ReviewPath => Object.hasOwn(REVIEW_PURPOSES, path);
@@ -63,6 +67,7 @@ export async function reviewHeaders(
     const { actorId, kind, orgId, region } = principal;
     const raw = JSON.parse(body) as {
       context: KnowledgeContext; projectId?: string; candidateId?: string; expectedRevision?: number;
+      knowledgeId?: string; revision?: number; expectedVersion?: number; held?: boolean;
     };
     const { projectId, pluginId } = raw.context;
     identifier(actorId);
@@ -81,6 +86,16 @@ export async function reviewHeaders(
       if (typeof raw.expectedRevision !== 'number' || !Number.isSafeInteger(raw.expectedRevision) ||
           raw.expectedRevision < 1) throw denied();
     }
+    // KG5 r1 AC3：隔离/恢复命令的签发面校验——主体/租户逐字一致已在上方核对，这里只核对
+    // 命令标识（knowledgeId/revision/held/expectedVersion）形状，语义与 held 行版本并发由权威服务裁决。
+    const hold = path === '/review/candidates/hold';
+    if (hold) {
+      identifier(raw.knowledgeId);
+      if (typeof raw.revision !== 'number' || !Number.isSafeInteger(raw.revision) || raw.revision < 1) throw denied();
+      if (typeof raw.expectedVersion !== 'number' || !Number.isSafeInteger(raw.expectedVersion) ||
+          raw.expectedVersion < 0) throw denied();
+      if (typeof raw.held !== 'boolean') throw denied();
+    }
     const now = Date.now();
     const presentation = JSON.stringify({
       subjectService, audience, keyId, purposes: [purpose],
@@ -93,6 +108,7 @@ export async function reviewHeaders(
     }), Object.freeze({
       orgId, region, projectId, pluginId,
       ...(detail ? { knowledgeId: raw.candidateId, revision: raw.expectedRevision } : {}),
+      ...(hold ? { knowledgeId: raw.knowledgeId, revision: raw.revision } : {}),
     }));
     if (!headerToken(token) || !headerToken(signature) ||
         [credentials.token, credentials.serviceToken, credentials.validatorToken].includes(token)) throw denied();

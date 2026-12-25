@@ -31,7 +31,7 @@ const sample = {
   note: 'blood pressure stable',
 };
 
-test('switch: explicit config wins, env var is the fallback, default is off', () => {
+test('switch: explicit config wins, env var is the fallback, invalid env fails closed', () => {
   assert.equal(isDesensitizationEnabled(off), false);
   assert.equal(isDesensitizationEnabled(on), true);
   assert.equal(isDesensitizationEnabled(), false);
@@ -41,8 +41,13 @@ test('switch: explicit config wins, env var is the fallback, default is off', ()
     assert.equal(isDesensitizationEnabled(off), false);
     process.env[DATA_SECURITY_ENV] = 'off';
     assert.equal(isDesensitizationEnabled(), false);
+    // C-22：无法识别的环境值显式抛 PLATFORM_CONFIG_INVALID，不再静默回落关闭（fail-open）。
     process.env[DATA_SECURITY_ENV] = 'not-a-flag';
-    assert.equal(isDesensitizationEnabled(), false);
+    assert.throws(() => isDesensitizationEnabled(), (error: unknown) => {
+      assert.ok(error instanceof PlatformError);
+      assert.equal((error as PlatformError).code, 'PLATFORM_CONFIG_INVALID');
+      return true;
+    });
   } finally {
     delete process.env[DATA_SECURITY_ENV];
   }

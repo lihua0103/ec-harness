@@ -47,7 +47,14 @@ let closing = false;
 const shutdown = () => {
   if (closing) return;
   closing = true;
-  const finish = () => recorder.close().then(() => process.exit(0));
+  const finish = () =>
+    recorder.close()
+      .then(() => process.exit(0))
+      // S-08：落盘已失败时 close 以原始错误拒绝——显式告警并以非零码退出，不静默。
+      .catch((err) => {
+        console.error(`[llm-metering-proxy] 落盘收尾失败：${err?.code ?? ''} ${err?.message ?? err}`);
+        process.exit(1);
+      });
   server.close(() => finish());
   server.closeIdleConnections?.();
 };

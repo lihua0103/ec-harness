@@ -2,9 +2,9 @@
   "schemaVersion": 2,
   "pluginId": "dm-dvp",
   "clinicalRoleRequirements": [
-    {"id": "clinical.dbd", "version": "1.0.0"},
-    {"id": "clinical.dm", "version": "1.0.0"},
-    {"id": "clinical.stats", "version": "1.0.0"}
+    {"id": "clinical.dbd", "version": "2.0.0"},
+    {"id": "clinical.dm", "version": "2.0.0"},
+    {"id": "clinical.stats", "version": "2.0.0"}
   ],
 
   "owner": "dm-dvp 维护者",
@@ -21,7 +21,8 @@
       "boundary",
       "cases",
       "design",
-      "change-mark"
+      "change-mark",
+      "standards"
     ]
   },
   "seeds": [
@@ -194,6 +195,29 @@
       ],
       "claims": 1,
       "validator": "dm-dvp.methods-suite"
+    },
+    {
+      "knowledgeId": "dm-dvp.standards.sdtm-naming",
+      "topics": [
+        "standards",
+        "template"
+      ]
+    },
+    {
+      "knowledgeId": "dm-dvp.standards.iso8601-ct",
+      "topics": [
+        "standards",
+        "writer",
+        "template"
+      ]
+    },
+    {
+      "knowledgeId": "dm-dvp.standards.coding-and-visits",
+      "topics": [
+        "standards",
+        "protocol",
+        "template"
+      ]
     }
   ],
   "validators": [
@@ -315,7 +339,8 @@
       "boundary",
       "cases",
       "design",
-      "change-mark"
+      "change-mark",
+      "standards"
     ],
     "tools": [
       {

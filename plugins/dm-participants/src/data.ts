@@ -74,7 +74,8 @@ const bool = (v: unknown): boolean => {
 const str = (v: unknown): string => String(v ?? '').trim();
 const num = (v: unknown, where: string): number => {
   const n = Number(v);
-  if (!str(v) || !Number.isFinite(n)) throw new VizError('PARTICIPANT_ROW_INVALID', `${where}: number expected, got ${JSON.stringify(v)}`);
+  // 错误只带列名/位置/规则，不回显原始单元格值（P-29：原始值可能含受试者数据，不得回传给模型）。
+  if (!str(v) || !Number.isFinite(n)) throw new VizError('PARTICIPANT_ROW_INVALID', `${where}: number expected`);
   return n;
 };
 
@@ -83,7 +84,10 @@ export const PARTICIPANT_SHEETS: SheetSpec[] = [
     name: 'participants',
     required: true,
     datasetId: 'pt-participants',
-    columns: ['participantId', 'site', 'cohort', 'arm', 'weeks', 'status', 'consentGapDays', 'adherencePct'],
+    // 可选三列必须登记进 canonical 列集：读取器把列键统一小写，缺登记则驼峰键永远回映射不到
+    // （P-22：exitWeek 恒空、procBeforeConsent 恒 false、screeningDay 恒 0）。
+    columns: ['participantId', 'site', 'cohort', 'arm', 'weeks', 'status', 'consentGapDays', 'adherencePct',
+      'exitWeek', 'procBeforeConsent', 'screeningDay'],
   },
   { name: 'labs', required: false, datasetId: 'pt-labs', columns: ['participantId', 'analyte', 'week', 'value'] },
   { name: 'aes', required: false, datasetId: 'pt-aes', columns: ['participantId', 'week', 'term', 'grade', 'serious'] },
@@ -147,7 +151,7 @@ function readParticipants(state: ImportState): Participant[] {
     }
     const status = str(r.status).toLowerCase();
     if (!['active', 'completed', 'withdrawn'].includes(status)) {
-      throw new VizError('PARTICIPANT_ROW_INVALID', `participants ${id}: invalid status ${JSON.stringify(r.status)}`);
+      throw new VizError('PARTICIPANT_ROW_INVALID', `participants ${id}: invalid status (active|completed|withdrawn)`);
     }
     list.push({
       id,
@@ -188,7 +192,7 @@ function applyAes(state: ImportState, list: Participant[]): void {
     p.aes = (byId.get(p.id) ?? []).map((r) => {
       const g = num(r.grade, `aes ${p.id}.grade`);
       if (!Number.isInteger(g) || g < 1 || g > 5) {
-        throw new VizError('PARTICIPANT_ROW_INVALID', `aes ${p.id}: grade out of range ${JSON.stringify(r.grade)} (1-5)`);
+        throw new VizError('PARTICIPANT_ROW_INVALID', `aes ${p.id}: grade out of range (1-5)`);
       }
       return { wk: num(r.week, `aes ${p.id}.week`), grade: g, serious: bool(r.serious), term: str(r.term) || 'AE' };
     });
@@ -233,7 +237,7 @@ function applyLabs(state: ImportState, list: Participant[]): void {
     for (const r of mine) {
       const analyte = str(r.analyte).toLowerCase();
       if (!LABS.some((l) => l.key === analyte)) {
-        state.warnings.push(`[labs] ${p.id}: unknown analyte ${JSON.stringify(r.analyte)} → row ignored (not fabricated)`);
+        state.warnings.push(`[labs] ${p.id}: unknown analyte → row ignored (not fabricated)`);
       }
     }
     for (const l of LABS) {

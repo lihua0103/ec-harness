@@ -105,7 +105,9 @@ function gridOf(content: AlsSheetContent): Map<number, Map<number, string>> {
 function rowsOf(content: AlsSheetContent, maxRows = 500): string[][] {
   const grid = gridOf(content);
   const rows = [...grid.keys()].sort((a, b) => a - b);
-  const width = Math.max(0, ...[...grid.values()].flatMap((row) => [...row.keys()]));
+  // 循环归约求最大列（Math.max(...spread) 对大表会展开成超长实参列表，栈上限约 6.5 万项）。
+  let width = 0;
+  for (const row of grid.values()) for (const key of row.keys()) if (key > width) width = key;
   return rows.slice(0, maxRows).map((rowIndex) => {
     const rowMap = grid.get(rowIndex) ?? new Map<number, string>();
     return Array.from({ length: width }, (_, c) => rowMap.get(c + 1) ?? '');
@@ -130,7 +132,10 @@ interface ColumnSpec { key: string; pattern: RegExp; }
 
 /** 表头行识别：前 5 行内取“关键词命中数最多”的行（≥2 命中才算表）；平局取最先出现。 */
 function extractTable(grid: Map<number, Map<number, string>>, specs: ColumnSpec[]): { columns: Map<string, number>; headerRow: number } | null {
-  const maxRow = Math.min(5, Math.max(...[...grid.keys()], 0));
+  // 循环归约求最大行号（同 rowsOf：不展开实参列表）。
+  let lastRow = 0;
+  for (const key of grid.keys()) if (key > lastRow) lastRow = key;
+  const maxRow = Math.min(5, lastRow);
   let best: { columns: Map<string, number>; headerRow: number } | null = null;
   for (let row = 1; row <= maxRow; row++) {
     const rowMap = grid.get(row);

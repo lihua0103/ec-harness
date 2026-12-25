@@ -41,7 +41,7 @@ const activate = async (service, id, tenant = {}) => {
   return service.validate(context(tenant), id, captured.revision, `suite-${id}`, validator);
 };
 
-test('列表/计数/分页：跨租户条目不泄漏，无租户条目对同插件各租户可见', async () => {
+test('列表/计数/分页：跨租户条目不泄漏；K-14 后无租户旧行对租户上下文不可见（精确归属）', async () => {
   const { root, service } = makeService();
   try {
     await activate(service, 'acme.a');
@@ -49,20 +49,28 @@ test('列表/计数/分页：跨租户条目不泄漏，无租户条目对同插
     await activate(service, 'other.a', { orgId: 'other' });
     await activate(service, 'shared.z', { orgId: undefined, region: undefined });
 
+    // K-14：带租户上下文时 (org_id,region) 精确匹配，无租户旧行（'' 命名空间）不再对租户可见；
+    // 旧行归属需显式迁移，不得 fail-open 对所有租户可见。
     const acme = service.search(context(), { limit: 1 });
-    assert.equal(acme.total, 3, 'acme 看到 2 条本组织 + 1 条无租户');
+    assert.equal(acme.total, 2, 'acme 只看到 2 条本组织，无租户旧行不再可见');
     assert.equal(acme.items.length, 1, '分页只返回当前页');
     const page2 = service.search(context(), { limit: 1, offset: 1 });
-    assert.equal(page2.total, 3, '分页 total 不因页大小泄漏或截断');
+    assert.equal(page2.total, 2, '分页 total 不因页大小泄漏或截断');
     const page3 = service.search(context(), { limit: 1, offset: 2 });
     assert.deepEqual(
       [...acme.items, ...page2.items, ...page3.items].map((r) => r.knowledgeId),
-      ['acme.a', 'acme.b', 'shared.z'],
-      '跨组织记录不在任何一页出现',
+      ['acme.a', 'acme.b'],
+      '跨组织记录与无租户旧行都不在任何一页出现',
     );
     const other = service.search(context({ orgId: 'other' }), {});
-    assert.equal(other.total, 2);
-    assert.deepEqual(other.items.map((r) => r.knowledgeId).sort(), ['other.a', 'shared.z']);
+    assert.equal(other.total, 1);
+    assert.deepEqual(other.items.map((r) => r.knowledgeId).sort(), ['other.a']);
+    // 无租户上下文（系统/操作者全局视图）仍可见全部归属行与 '' 命名空间旧行。
+    const unscoped = service.search(context({ orgId: undefined, region: undefined }), {});
+    assert.deepEqual(
+      unscoped.items.map((r) => r.knowledgeId).sort(),
+      ['acme.a', 'acme.b', 'other.a', 'shared.z'],
+    );
   } finally {
     service.close();
     rmSync(root, { recursive: true, force: true });

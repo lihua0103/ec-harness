@@ -8,7 +8,9 @@ import type { ReviewCandidateOptions, ReviewCandidateView } from './review.js';
 import type { ClinicalReviewAuthority } from './learning/clinical-review.js';
 export type { ClinicalReviewAuthority } from './learning/clinical-review.js';
 import { reviewHeaders, isReviewPath, type KnowledgeReviewDelegation } from './review-delegation.js';
-export { installKnowledgeReviewDelegation, takeKnowledgeReviewDelegation, type KnowledgeReviewDelegation } from './review-delegation.js';
+export { installKnowledgeReviewDelegation, takeKnowledgeReviewDelegation, REVIEW_PURPOSES, isReviewPath, type KnowledgeReviewDelegation } from './review-delegation.js';
+/** KG5 r1 AC1：审核面只读清点事实（纯计数聚合）随访问面合同一并出站，控制面按此对型。 */
+export type { InventoryFacts } from './read-facts/inventory-facts.js';
 import type { SafeCaptureInput, SafeCaptureResult } from './safety.js';
 type SafeContext = Pick<KnowledgeContext, 'pluginId' | 'orgId' | 'region' | 'projectId'>;
 function safeContext(principal: KnowledgePrincipal, context: SafeContext): SafeContext {
@@ -29,14 +31,24 @@ import type {
 import type { KnowledgePrincipal } from './identity-scope.js';
 import type { KnowledgeContext } from './schema.js';
 import type { BindInput, KnowledgeBind, ReadPinnedInput, RevalidateResult } from './binding.js';
+
+/** 派发预取按绑定引用直读的入参：绑定身份/摘要素由控制面派发时核验后固定，
+ *  服务端仍按 readResolvedPinned 复核 scope/过期/漂移（绝不放大集合）。 */
+export type ReadPinnedByBindInput = ReadPinnedInput & {
+  bindId: string;
+  bindDigest?: string;
+  bindingEpoch?: number;
+  snapshotDigest?: string;
+};
 import type { ValidationReceiptV2, ValidationRequestV2 } from './validation-protocol.js';
 import type { RunCitationFact } from './read-facts/citation-facts.js';
 import type { CoverageFact } from './read-facts/coverage-facts.js';
+import type { InventoryFacts } from './read-facts/inventory-facts.js';
 import type { RetrievalProfile } from './profile/confirm.js';
 import type { LensReadResult } from './lens/lens-read-service.js';
 import type { ReviewLensResult } from './lens/review-detail.js';
 import type { OperatorAcceptanceInput, OperatorAcceptanceResult } from './operator-acceptance.js';
-import { CLINICAL_OPEN_ROUTE, SERVICE_ROUTES, projectLearningCase, requireClinicalDelivery } from './http.js';
+import { CLINICAL_OPEN_ROUTE, CONTROL_READ_ROUTES, SERVICE_ROUTES, projectLearningCase, requireClinicalDelivery } from './http.js';
 
 /** V-02 结局：与 service.applyValidationReceipt 同形（HTTP 与进程内共享）。 */
 export interface ReceiptOutcome {
@@ -75,6 +87,40 @@ export interface KnowledgeRunRuleUsageInput {
   }>;
 }
 
+/** 按内容摘要查已注册模板版本（可选只读能力；includeAsset 时随行模板字节）。 */
+export interface KnowledgeTemplateByShaView {
+  pluginId: string;
+  version: number;
+  sha256: string;
+  sourceProject?: string;
+  pinnedVersion: number | null;
+  registeredAt: string;
+  assetBase64?: string;
+}
+
+/** 检索调用账只读摘要（按 Run 读回；只含标识、查询词、命中/装入清单与时间）。 */
+export interface KnowledgeRetrievalCallView {
+  callId: string;
+  runId: string;
+  roleId: string;
+  query: string;
+  hits: Array<{ knowledgeId: string; revision: number }>;
+  loaded: Array<{ knowledgeId: string; revision: number }>;
+  createdAt: string;
+}
+
+/** KT-3：规则级采用账只读回查形状（与 service.runRuleUsage 一致）。 */
+export interface KnowledgeRunRuleUsageReport {
+  runId: string;
+  rules: Array<{
+    ruleId: string;
+    matrixDigest: string;
+    artifactRef: { sha256: string; page: string; rowKey: string } | null;
+    knowledgeRefs: Array<{ knowledgeId: string; revision: number; contentDigest: string }>;
+  }>;
+  recordedAt: string | null;
+}
+
 export interface KnowledgeAccess {
   /** 仅供同进程受信宿主安装；远端权威服务独立安装自己的复核授权器。 */
   setClinicalReviewAuthority?(authority: ClinicalReviewAuthority): void;
@@ -107,6 +153,13 @@ export interface KnowledgeAccess {
     principal: KnowledgePrincipal,
     context: KnowledgeContext,
     options?: { status?: LearningCaseStatus; limit?: number; caseId?: string },
+  ): Promise<LearningCaseRecord[]>;
+  /** 按 Run 读回已沉淀个案清单（可选只读能力；status 缺省不过滤）。 */
+  learningCasesByRun?(
+    principal: KnowledgePrincipal,
+    context: KnowledgeContext,
+    runId: string,
+    options?: { status?: LearningCaseStatus },
   ): Promise<LearningCaseRecord[]>;
   learningCaseDispose(
     principal: KnowledgePrincipal,
@@ -167,6 +220,30 @@ export interface KnowledgeAccess {
     context: KnowledgeContext,
     input: { candidateId: string; expectedRevision: number },
   ): Promise<ReviewCandidateView>;
+  /** 审核面状态处置（撤回/替代/冲突标记；控制面代理转发权威服务 /review/candidates/state）。
+   *  可选能力：旧访问实现缺席时调用方显式 KNOWLEDGE_SERVICE_UNAVAILABLE，不静默。 */
+  setReviewCandidateState?(
+    principal: KnowledgePrincipal,
+    context: KnowledgeContext,
+    input: { candidateId: string; expectedRevision: number; state: string; reason: string; code?: string },
+  ): Promise<unknown>;
+  /** KG5 r1 AC1：审核面只读脱敏清点（仅非负整数计数，不回 knowledgeId/正文）。与 /knowledge/read
+   *  同 CONTROL_READ_ROUTES 可信服务读通道——租户由服务端按连接凭据盖章，请求体不参与选租户。
+   *  可选能力：旧访问实现缺席时调用方显式 KNOWLEDGE_SERVICE_UNAVAILABLE，不静默。 */
+  inventoryFacts?(principal: KnowledgePrincipal): Promise<InventoryFacts>;
+  /** KG5 r1 AC3：候选隔离/恢复（operator 写命令；经审核委托 /review/candidates/hold，
+   *  purpose 与候选状态处置同映射 knowledge.review.state，普通 token 不可达）。
+   *  KG5-SVC r3：evidenceRef 为写命令必填项（审计可追溯的合同必填，不依赖服务层兜底）；
+   *  形态由权威服务 revision-hold 合同核验，先行失败关闭。
+   *  可选能力：旧访问实现缺席时调用方显式 KNOWLEDGE_SERVICE_UNAVAILABLE，不静默。 */
+  setReviewCandidateHold?(
+    principal: KnowledgePrincipal,
+    context: KnowledgeContext,
+    input: {
+      knowledgeId: string; revision: number; expectedVersion: number;
+      held: boolean; reasonCode: string; evidenceRef: string;
+    },
+  ): Promise<{ held: boolean; version: number; changed: boolean }>;
   /** H01-02/REG-03①：DVP 母本模板注册表（控制面代理；租户来自可信主体，请求体不参与）。 */
   templateRegister(
     principal: KnowledgePrincipal,
@@ -191,6 +268,14 @@ export interface KnowledgeAccess {
     principal: KnowledgePrincipal,
     input: { pluginId: string; version: number | null },
   ): Promise<{ pinnedVersion: number | null }>;
+  /** H01-02：按内容摘要查已注册模板版本（可选只读能力；未命中 template 为 null）。 */
+  templateBySha?(input: { pluginId: string; sha256: string; includeAsset?: boolean }): Promise<{
+    template: KnowledgeTemplateByShaView | null;
+  }>;
+  /** KNW-23：按 Run 读回检索调用账（可选只读能力；无记录返回空数组）。 */
+  retrievalCalls?(runId: string): Promise<KnowledgeRetrievalCallView[]>;
+  /** KT-3：按 Run 读回规则级采用账（可选只读能力）。 */
+  runRuleUsageReport?(runId: string): Promise<KnowledgeRunRuleUsageReport>;
   // D11 中心固定绑定（服务间通道；草稿/候选仍按本人，发布/撤回仅服务/操作者通道）。
   bindKnowledge(principal: KnowledgePrincipal, input: BindInput): Promise<KnowledgeBind & { duplicate: boolean }>;
   getBinding(principal: KnowledgePrincipal, input: { bindId: string; bindDigest?: string }): Promise<KnowledgeBind>;
@@ -214,6 +299,22 @@ export interface KnowledgeAccess {
     input: { bindId: string; bindDigest: string; need?: 'records' | 'digest-only' },
   ): Promise<RevalidateResult>;
   readPinned(principal: KnowledgePrincipal, input: ReadPinnedInput): Promise<unknown>;
+  /** 派发预取：按派发时已核验的绑定引用（bindId/摘要）直读固定快照，不依赖 Run↔知识关联登记。
+   *  可选成员：旧访问实现缺席时调用方回落 readPinned（按 runId 服务端解析）。 */
+  readPinnedByBind?(principal: KnowledgePrincipal, input: ReadPinnedByBindInput): Promise<unknown>;
+  /** Phase 0 反馈账生产写入：消费面经既定 HTTP 反馈路由落账。可选成员——缺席时调用方按
+   *  KNOWLEDGE_FEEDBACK_CHANNEL_UNAVAILABLE 留痕，不静默吞。租户由服务端按连接凭据盖章，
+   *  调用方只带目标与 runId，不携带 orgId/region（与 HTTP /knowledge/feedback 同一合同）。 */
+  recordFeedback?(
+    principal: KnowledgePrincipal,
+    input: {
+      knowledgeId: string;
+      revision: number;
+      kind: 'RETRIEVED' | 'USED' | 'VALIDATED' | 'CORRECTED';
+      runId?: string;
+      correctionCode?: string;
+    },
+  ): Promise<unknown>;
   // D23 独立验证（V 族）：签发归 operator/service，回执归被分配的执行实例；不挂员工入口。
   issueValidationRequest(
     principal: KnowledgePrincipal,
@@ -240,11 +341,27 @@ export interface KnowledgeAccess {
     principal: KnowledgePrincipal,
     options?: { limit?: number; executorId?: string; leaseTtlMs?: number; maxAttempts?: number },
   ): Promise<{ claimed: number; activated: number; notActivated: number; retried: number; dead: number }>;
+  /** EL-11 L6（可选投递能力）：只由持有受信 HTTP 投递通道的访问面提供（HttpKnowledgeAccess，或
+   *  同进程面在已有配置化 HTTP 访问面可委派时）。无受信通道的访问面不得提供本方法——调度泵探测
+   *  不到即如实保留 outbox pending，绝不构造服务身份或读取凭据映射。 */
+  feedbackInboxDeliver?(input: KnowledgeFeedbackInboxDeliveryInput): Promise<KnowledgeFeedbackInboxAck>;
   close?(): void | Promise<void>;
 }
 
 /** 进程内适配：DSH bundle 与知识服务同进程时使用（单一写者即本进程）。 */
+/** 进程内通道与 HTTP call 同语义：服务层抛出的 KNOWLEDGE_* 码（错误对象 message 即码）
+ *  随 error.code 透出，调用方按 code 降级/审计时不被静默掩码。 */
+const withServiceCode = (error: unknown): unknown => {
+  if (error instanceof Error && !('code' in error) && /^[A-Z][A-Z0-9_]*$/.test(error.message)) {
+    return Object.assign(error, { code: error.message });
+  }
+  return error;
+};
+
 export class InProcessKnowledgeAccess implements KnowledgeAccess {
+  /** EL-11 L6：默认不提供投递能力（保持 undefined）；仅当组合根确认已配置受信 HTTP 访问面具备
+   *  feedbackInboxDeliver 时按接口委派，不新建主体、不读凭据映射。 */
+  feedbackInboxDeliver?: KnowledgeAccess['feedbackInboxDeliver'];
   constructor(private readonly service: KnowledgeService) {}
   setClinicalReviewAuthority(authority: ClinicalReviewAuthority): void {
     this.service.setClinicalReviewAuthority(authority);
@@ -294,6 +411,14 @@ export class InProcessKnowledgeAccess implements KnowledgeAccess {
   }
   learningCases(principal: KnowledgePrincipal, context: KnowledgeContext, options?: { status?: LearningCaseStatus; limit?: number; caseId?: string }) {
     return Promise.resolve(this.service.learningCases(context, options).map(projectLearningCase));
+  }
+  learningCasesByRun(
+    _principal: KnowledgePrincipal,
+    context: KnowledgeContext,
+    runId: string,
+    options?: { status?: LearningCaseStatus },
+  ) {
+    return Promise.resolve(this.service.learningCasesByRun(context, runId, options));
   }
   learningCaseDispose(
     principal: KnowledgePrincipal,
@@ -371,6 +496,29 @@ export class InProcessKnowledgeAccess implements KnowledgeAccess {
     return Promise.resolve(this.reviewInTenant(principal, () =>
       this.service.acceptReviewCandidate(principal, context, input.candidateId, input.expectedRevision)));
   }
+  setReviewCandidateState(
+    principal: KnowledgePrincipal,
+    context: KnowledgeContext,
+    input: { candidateId: string; expectedRevision: number; state: string; reason: string; code?: string },
+  ) {
+    return Promise.resolve(this.reviewInTenant(principal, () =>
+      this.service.setReviewCandidateState(
+        principal, context, input.candidateId, input.expectedRevision, input.state, input.reason, input.code)));
+  }
+  /** KG5 r1 AC1：权威服务端清点（同步方法按访问面既定异步合同包装；租户=已认证主体）。 */
+  inventoryFacts(principal: KnowledgePrincipal): Promise<InventoryFacts> {
+    return Promise.resolve(this.reviewInTenant(principal, () => this.service.inventoryFacts(principal)));
+  }
+  /** KG5 r1 AC3：候选隔离/恢复——方法名/入参与权威服务 setReviewCandidateHold 一致，不重复造形；
+   *  KG5-SVC r3：evidenceRef 写命令必填（原样透传，权威服务按封闭格式失败关闭）。 */
+  setReviewCandidateHold(
+    principal: KnowledgePrincipal,
+    context: KnowledgeContext,
+    input: { knowledgeId: string; revision: number; expectedVersion: number; held: boolean; reasonCode: string; evidenceRef: string },
+  ) {
+    return Promise.resolve(this.reviewInTenant(principal, () =>
+      this.service.setReviewCandidateHold(principal, context, input)));
+  }
   bindKnowledge(principal: KnowledgePrincipal, input: BindInput) {
     return Promise.resolve(this.service.bindKnowledge(principal, input));
   }
@@ -393,14 +541,41 @@ export class InProcessKnowledgeAccess implements KnowledgeAccess {
       ...(principal.orgId !== undefined ? { orgId: principal.orgId } : {}),
       ...(principal.region !== undefined ? { region: principal.region } : {}),
     };
-    return Promise.resolve(
-      this.service.readPinned(context, input, {
-        ...(input.query !== undefined ? { query: input.query } : {}),
-        ...(input.topics !== undefined ? { topics: input.topics } : {}),
-        ...(input.offset !== undefined ? { offset: input.offset } : {}),
-        ...(input.limit !== undefined ? { limit: input.limit } : {}),
-      }),
-    );
+    try {
+      return Promise.resolve(
+        this.service.readPinned(context, input, {
+          ...(input.query !== undefined ? { query: input.query } : {}),
+          ...(input.topics !== undefined ? { topics: input.topics } : {}),
+          ...(input.offset !== undefined ? { offset: input.offset } : {}),
+          ...(input.limit !== undefined ? { limit: input.limit } : {}),
+        }),
+      );
+    } catch (error) {
+      throw withServiceCode(error);
+    }
+  }
+  readPinnedByBind(principal: KnowledgePrincipal, input: ReadPinnedByBindInput) {
+    const context: KnowledgeContext = {
+      pluginId: input.pluginId,
+      ...(input.projectId !== undefined ? { projectId: input.projectId } : {}),
+      ...(input.scenario !== undefined ? { scenario: input.scenario } : {}),
+      ...(input.edc !== undefined ? { edc: input.edc } : {}),
+      ...(input.locale !== undefined ? { locale: input.locale } : {}),
+      ...(principal.orgId !== undefined ? { orgId: principal.orgId } : {}),
+      ...(principal.region !== undefined ? { region: principal.region } : {}),
+    };
+    try {
+      return Promise.resolve(
+        this.service.readPinnedByBind(context, input, {
+          ...(input.query !== undefined ? { query: input.query } : {}),
+          ...(input.topics !== undefined ? { topics: input.topics } : {}),
+          ...(input.offset !== undefined ? { offset: input.offset } : {}),
+          ...(input.limit !== undefined ? { limit: input.limit } : {}),
+        }),
+      );
+    } catch (error) {
+      throw withServiceCode(error);
+    }
   }
   issueValidationRequest(
     principal: KnowledgePrincipal,
@@ -469,7 +644,8 @@ export class InProcessKnowledgeAccess implements KnowledgeAccess {
     return Promise.resolve(this.service.coverageFacts(principal, filter));
   }
   projectProfile(projectId: string): Promise<RetrievalProfile | undefined> {
-    return Promise.resolve(this.service.projectProfile(projectId));
+    // 同 recordRunUsage：服务身份由本适配器固定（service），不落调用方可控主体（K-06 门控放行同进程受信路径）。
+    return Promise.resolve(this.service.projectProfile({ actorId: 'service:platform-control', kind: 'service' }, projectId));
   }
   /** 验证镜头读取转发：同进程直接转发 service（KNW-10；查看者名册由服务端装配裁决）。 */
   readCandidate(
@@ -524,6 +700,30 @@ export interface HttpKnowledgeAccessOptions {
   correlationId?: () => string | undefined;
 }
 
+/** EL-11 L2：PC 纠错决策 outbox → PK 受信收件箱（POST /knowledge/feedback/inbox）投递信封。
+ *  字段与 feedback/feedback-inbox.ts 的封闭解析一致：只带事件标识/幂等键/来源服务/项目与原始
+ *  payload；orgId/region/角色不在请求体自报（由服务端凭据映射裁决），未知键会被服务端拒绝。 */
+export interface KnowledgeFeedbackInboxDeliveryInput {
+  eventId: string;
+  idempotencyKey: string;
+  sourceService: 'platform-control';
+  projectId?: string;
+  payload: unknown;
+}
+
+/** 收件箱回执（L1 受信服务形状）：accepted=true 仅表示收件箱收账与纠错事实耐久落账的确认，
+ *  effect 恒 NOT_PROVEN（操作发生不等于采纳/改善）；duplicate=true 表示重投确认（幂等不重放）；
+ *  accepted=false 时带拒绝码（errorCode）。调用方必须再按本条 messageId/idempotencyKey/effect
+ *  严格核实，不把确认当采用。 */
+export interface KnowledgeFeedbackInboxAck {
+  eventId: string;
+  idempotencyKey: string;
+  accepted: boolean;
+  effect: 'NOT_PROVEN';
+  duplicate?: boolean;
+  errorCode?: string;
+}
+
 /** HTTP 适配：知识服务与控制面分进程部署时使用（同一区域一个权威服务实例，§3）。
  *  审核路由仅允许操作者专属委托。其余服务间路由按凭据选项路由，serviceToken/validatorToken 优先，
  *  未配置专用凭据时回落通道 token（D05 §4 显式开发态；企业态服务端按凭据映射裁决并拒绝）。 */
@@ -533,6 +733,27 @@ export class HttpKnowledgeAccess implements KnowledgeAccess {
   }
   recordRunUsage(input: KnowledgeRunUsageInput): Promise<{ recorded: number }> {
     return this.call('/usage/run', { body: input });
+  }
+  /** Phase 0 反馈账生产写入：POST /knowledge/feedback（SERVICE_ROUTES，走服务凭据通道；
+   *  请求体不带 orgId/region——主体与租户由服务端凭据映射裁决，插件不可自报越权）。 */
+  recordFeedback(
+    principal: KnowledgePrincipal,
+    input: {
+      knowledgeId: string;
+      revision: number;
+      kind: 'RETRIEVED' | 'USED' | 'VALIDATED' | 'CORRECTED';
+      runId?: string;
+      correctionCode?: string;
+    },
+  ): Promise<{ feedbackId: string; knowledgeId: string; revision: number; kind: string; duplicate: boolean }> {
+    return this.call('/knowledge/feedback', { principal, body: input });
+  }
+  /** EL-11 L2：PC 纠错决策 outbox 投递（POST /knowledge/feedback/inbox，SERVICE_ROUTES 服务凭据
+   *  通道，复用既有 HttpKnowledgeAccess 认证：serviceToken 优先、开发态回落 token，不携带主体
+   *  转发头/orgId/region 自报）。只做传输与类型收敛：回执的 accepted/eventId/idempotencyKey/
+   *  effect 由 PC 泵按本条消息严格核实，绝不在此解释为采纳或改善。 */
+  feedbackInboxDeliver(input: KnowledgeFeedbackInboxDeliveryInput): Promise<KnowledgeFeedbackInboxAck> {
+    return this.call<KnowledgeFeedbackInboxAck>('/knowledge/feedback/inbox', { body: input });
   }
   recordRunRuleUsage(input: KnowledgeRunRuleUsageInput): Promise<{ recorded: number; rules: number }> {
     return this.call('/usage/rules', { body: input });
@@ -603,7 +824,7 @@ export class HttpKnowledgeAccess implements KnowledgeAccess {
     if (review) {
       Object.assign(headers, await reviewHeaders(url, path, principal, body, this.credentials));
       principal = undefined;
-    } else if (SERVICE_ROUTES.has(path)) {
+    } else if (SERVICE_ROUTES.has(path) || CONTROL_READ_ROUTES.has(path)) {
       const credential =
         path === '/receipt/apply'
           ? this.credentials.validatorToken ?? this.credentials.serviceToken
@@ -636,7 +857,12 @@ export class HttpKnowledgeAccess implements KnowledgeAccess {
       ...(review ? { redirect: 'error' } : {}),
     });
     const payload = (await response.json().catch(() => ({}))) as { ok?: boolean; result?: T; error?: string };
-    if (!response.ok || !payload.ok) throw new Error(payload.error ?? `KNOWLEDGE_HTTP_STATUS_${response.status}`);
+    if (!response.ok || !payload.ok) {
+      // 真实错误码随错误对象透出（message 保持不变，既有按 message 匹配的调用方不受影响）；
+      // HTTP 层无错误码（如 5xx/网关错）时回落 KNOWLEDGE_HTTP_STATUS_<status>，不静默吞码。
+      const code = payload.error ?? `KNOWLEDGE_HTTP_STATUS_${response.status}`;
+      throw Object.assign(new Error(code), { code });
+    }
     return payload.result as T;
   }
   preferencesGetMine(principal: KnowledgePrincipal, options?: { pluginId?: string }) {
@@ -793,6 +1019,55 @@ export class HttpKnowledgeAccess implements KnowledgeAccess {
       body: { context: { pluginId, projectId, orgId, region }, candidateId: input.candidateId, expectedRevision: input.expectedRevision },
     });
   }
+  /** 审核面状态处置：转发权威服务 /review/candidates/state（body 形状经服务端 requestReviewScope
+   *  白名单核对：context/candidateId/expectedRevision/state/reason/code；purpose=knowledge.review.state）。 */
+  setReviewCandidateState(
+    principal: KnowledgePrincipal,
+    context: KnowledgeContext,
+    input: { candidateId: string; expectedRevision: number; state: string; reason: string; code?: string },
+  ): Promise<unknown> {
+    const { pluginId, projectId, orgId, region } = context;
+    return this.call<unknown>('/review/candidates/state', {
+      principal,
+      body: {
+        context: { pluginId, projectId, orgId, region },
+        candidateId: input.candidateId,
+        expectedRevision: input.expectedRevision,
+        state: input.state,
+        reason: input.reason,
+        ...(input.code !== undefined ? { code: input.code } : {}),
+      },
+    });
+  }
+  /** KG5 r1 AC1：审核面只读清点——与 /knowledge/read 同 CONTROL_READ_ROUTES 可信服务读通道：
+   *  计数租户由服务端按连接凭据盖章（body 一律为空，禁止主体/租户/context 字段，路由闸拒绝），
+   *  不走审核写委托。 */
+  inventoryFacts(principal: KnowledgePrincipal): Promise<InventoryFacts> {
+    return this.call<InventoryFacts>('/inventory-facts', { principal, body: {} });
+  }
+  /** KG5 r1 AC3：候选隔离/恢复——转发权威服务 /review/candidates/hold（REVIEW_PURPOSES 显式登记
+   *  purpose=knowledge.review.state；body 白名单 context/knowledgeId/revision/expectedVersion/held/
+   *  reasonCode/evidenceRef，held 必须布尔；服务凭据委托通道，普通 token 不可达）。
+   *  KG5-SVC r3：evidenceRef 写命令必填，无条件携带（缺失由权威服务按封闭格式失败关闭）。 */
+  setReviewCandidateHold(
+    principal: KnowledgePrincipal,
+    context: KnowledgeContext,
+    input: { knowledgeId: string; revision: number; expectedVersion: number; held: boolean; reasonCode: string; evidenceRef: string },
+  ): Promise<{ held: boolean; version: number; changed: boolean }> {
+    const { pluginId, projectId, orgId, region } = context;
+    return this.call<{ held: boolean; version: number; changed: boolean }>('/review/candidates/hold', {
+      principal,
+      body: {
+        context: { pluginId, projectId, orgId, region },
+        knowledgeId: input.knowledgeId,
+        revision: input.revision,
+        expectedVersion: input.expectedVersion,
+        held: input.held,
+        reasonCode: input.reasonCode,
+        evidenceRef: input.evidenceRef,
+      },
+    });
+  }
   templateRegister(
     principal: KnowledgePrincipal,
     input: { pluginId: string; assetBase64: string; sha256?: string; sourceProject?: string; note?: string },
@@ -814,6 +1089,39 @@ export class HttpKnowledgeAccess implements KnowledgeAccess {
   templatePin(principal: KnowledgePrincipal, input: { pluginId: string; version: number | null }) {
     return this.call<{ pinnedVersion: number | null }>('/templates/pin', { principal, body: input });
   }
+  /** 控制面只读回查：模板按摘要/检索调用账/规则采用账走凭据通道（serviceToken 优先，或回落通道 token），
+   *  不携带客户端自报主体；主体由服务端凭据映射裁决，租户由服务端凭据或部署模板租户确定。 */
+  templateBySha(input: { pluginId: string; sha256: string; includeAsset?: boolean }) {
+    return this.call<{ template: KnowledgeTemplateByShaView | null }>('/templates/by-sha', { body: input });
+  }
+  retrievalCalls(runId: string) {
+    return this
+      .call<{ items: KnowledgeRetrievalCallView[] }>('/retrieval/calls', { body: { runId } })
+      .then((page) => page.items);
+  }
+  runRuleUsageReport(runId: string) {
+    return this.call<KnowledgeRunRuleUsageReport>('/usage/rules/report', { body: { runId } });
+  }
+  learningCasesByRun(
+    principal: KnowledgePrincipal,
+    context: KnowledgeContext,
+    runId: string,
+    _options?: { status?: LearningCaseStatus },
+  ) {
+    const { pluginId, projectId, orgId, region } = context;
+    return this.call<LearningCaseRecord[]>('/learning/captures/by-run', {
+      principal,
+      body: {
+        context: {
+          pluginId,
+          ...(projectId !== undefined ? { projectId } : {}),
+          ...(orgId !== undefined ? { orgId } : {}),
+          ...(region !== undefined ? { region } : {}),
+        },
+        runId,
+      },
+    });
+  }
   bindKnowledge(principal: KnowledgePrincipal, input: BindInput) {
     return this.call<KnowledgeBind & { duplicate: boolean }>('/binding/bind', { principal, body: input });
   }
@@ -828,6 +1136,10 @@ export class HttpKnowledgeAccess implements KnowledgeAccess {
   }
   readPinned(principal: KnowledgePrincipal, input: ReadPinnedInput) {
     return this.call<unknown>('/binding/read', { principal, body: input });
+  }
+  readPinnedByBind(principal: KnowledgePrincipal, input: ReadPinnedByBindInput) {
+    // 服务间专用路由（SERVICE_ROUTES）：只能走服务凭据通道，不落员工/控制面可读路由。
+    return this.call<unknown>('/binding/read-by-bind', { principal, body: input });
   }
   issueValidationRequest(
     principal: KnowledgePrincipal,

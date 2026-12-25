@@ -1,6 +1,6 @@
 {
   "name": "@ec-clinical/dsh-edc-build",
-  "version": "0.1.0",
+  "version": "0.1.4",
   "description": "EDC 构建助手：CRF Matrix＋行级裁决＋参考 ALS 编译为 EDC 无关 BuildSpec，经族适配器（Rave SpreadsheetML）出包，并对账与基准比对；生成物需业务审核。",
   "type": "module",
   "main": "./lib/index.js",

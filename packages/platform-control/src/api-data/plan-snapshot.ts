@@ -5,8 +5,10 @@
  *  控制面不 import 工作台包，这里只做同构镜像：plan.revision 与 expectedPlanRevision
  *  都取计划记录的 version；步骤执行状态由队形步骤状态与活动 Run 状态共同推导。
  */
+import { PlatformError } from '../registry.js';
 import type { FormationSnapshot, FormationStepRecord } from '../formation-store.js';
 import type { OrchestrationPlanRecord } from '../orchestration-plan-store.js';
+import { hasFrozenRoleContext, parseFrozenPlanStrict } from '../scenarios/frozen-role-runtime.js';
 
 /** 步骤执行状态（同工作台 PlanStepExecutionState）：not-started 待启动；queued 已排队定序；running 运行中。 */
 export type PlanStepExecutionState = 'not-started' | 'queued' | 'running';
@@ -46,14 +48,8 @@ const deepFreeze = <T>(value: T): T => {
   return value;
 };
 
-/** 计划文档里的步骤：只取 stepId 与 roleId；文档损坏按无步骤处理，不猜测。 */
-const planStepsOf = (document: string): PlanSnapshotStep[] => {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(document);
-  } catch {
-    return [];
-  }
+/** 历史（无 frozenRoleContext 键）文档：沿用原宽松投影，只取 stepId/roleId，损坏或缺失 steps 按无步骤。 */
+const legacyPlanStepsOf = (parsed: unknown): PlanSnapshotStep[] => {
   const steps = (parsed as { steps?: unknown } | null)?.steps;
   if (!Array.isArray(steps)) return [];
   return steps.flatMap((step): PlanSnapshotStep[] => {
@@ -63,6 +59,25 @@ const planStepsOf = (document: string): PlanSnapshotStep[] => {
       ? [{ stepId: record.stepId, roleId: record.roleId }]
       : [];
   });
+};
+
+/** 计划文档投影：无冻结声明（缺失该键）走原处理；声明了 frozenRoleContext（含非法 null）必须
+ *  严格解析并核对身份版本，坏件或旧运行时缺能力显式 PlatformError，不静默降级为空步骤。 */
+const planDocumentOf = (plan: OrchestrationPlanRecord): PlanSnapshotStep[] => {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(plan.document);
+  } catch {
+    return [];
+  }
+  if (!hasFrozenRoleContext(raw)) return legacyPlanStepsOf(raw);
+  const parsed = parseFrozenPlanStrict(raw);
+  if (parsed.planId !== plan.planId
+    || parsed.version !== plan.version
+    || parsed.scenarioId !== plan.scenarioId) {
+    throw new PlatformError('ORCHESTRATION_PLAN_MISMATCH', `${plan.planId}`);
+  }
+  return parsed.steps.map((step) => ({ stepId: step.stepId, roleId: step.roleId }));
 };
 
 /** 单步执行状态：队形里没有 → 未开始；PENDING 无活动 Run → 未开始；有活动 Run 按该 Run
@@ -84,7 +99,7 @@ export function planSnapshotOf(input: {
   formation: FormationSnapshot | undefined;
   runStateOf(runId: string): string | undefined;
 }): PlanSnapshotShape {
-  const steps = planStepsOf(input.plan.document);
+  const steps = planDocumentOf(input.plan);
   const formationByStepId = new Map<string, FormationStepRecord>(
     (input.formation?.steps ?? []).map((step) => [step.stepId, step]),
   );

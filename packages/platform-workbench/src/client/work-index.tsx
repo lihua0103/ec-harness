@@ -221,6 +221,12 @@ export function WorkIndex({ index, filters, onFiltersChange, selectedId, session
           ? (
             <div className="ec-wb-desk-index-empty">
               <p role="status">{emptyMessage()}</p>
+              {index.error
+                ? (
+                  // QA-02：整列表为空且读取失败时，重试是第一动作（网络恢复后一键拉回）。
+                  <button type="button" className="ec-wb-button" onClick={() => index.retry()}>{t('home.retry', locale)}</button>
+                )
+                : null}
               {index.filtering && index.loadedCount > 0
                 ? (
                   <button
@@ -254,7 +260,13 @@ export function WorkIndex({ index, filters, onFiltersChange, selectedId, session
             </div>
           ))}
         {index.error && index.rows.length > 0
-          ? <p className="ec-wb-error-text ec-wb-desk-index-note" role="alert">{index.error}</p>
+          ? (
+            <p className="ec-wb-error-text ec-wb-desk-index-note" role="alert">
+              {index.error}
+              {/* QA-02：读取失败给显性重试（重新拉取当前模式的数据）。 */}
+              <button type="button" className="ec-wb-button" onClick={() => index.retry()}>{t('home.retry', locale)}</button>
+            </p>
+          )
           : null}
       </div>
 

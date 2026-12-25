@@ -195,6 +195,8 @@ test('P07 host: real missing workbook I/O is sanitized isError', async () => {
 test('P07 host: real artifact mkdir failure (not permission simulation)', async () => {
   await withHost(unusedSearch, async (invoke, home) => {
     await build(invoke);
+    // P-21：verify 只会话内配对后才会走到验收写盘阶段。
+    await invoke('dm_viz_design_pair', { pageId: verifyArgs.pageId, designJson: '[]' });
     const root = join(home, 'dm-viz');
     await writeFile(root, sensitive, { flag: 'wx' });
     await assert.rejects(mkdir(join(root, 'probe'), { recursive: true }));
@@ -206,6 +208,8 @@ test('P07 host: real artifact mkdir failure (not permission simulation)', async 
 test('P07 host: real permission-denied artifact write', async (t) => {
   await withHost(unusedSearch, async (invoke, home) => {
     await build(invoke);
+    // P-21：verify 只会话内配对后才会走到验收写盘阶段。
+    await invoke('dm_viz_design_pair', { pageId: verifyArgs.pageId, designJson: '[]' });
     const root = join(home, 'dm-viz');
     await mkdir(root);
     let restore: (() => Promise<void>) | undefined;
@@ -236,14 +240,53 @@ test('P07 host: real permission-denied artifact write', async (t) => {
 test('P07 host: legitimate pending acceptance is business output, not isError', async () => {
   await withHost(unusedSearch, async (invoke) => {
     await build(invoke);
-    const pairs = [{ specId: pendingSpec, designRef: 'synthetic', renderRef: 'synthetic', verdict: 'pending', knownDiffs: [] }];
-    const value = business(await invoke('dm_viz_verify', { ...verifyArgs, pairsJson: JSON.stringify(pairs) }));
+    // P-21：配对结论必须来自本会话 dm_viz_design_pair；空设计稿 → 单图 pending。
+    const paired = business(await invoke('dm_viz_design_pair', { pageId: verifyArgs.pageId, designJson: '[]' })) as {
+      pairs: Array<Record<string, unknown>>;
+    };
+    assert.equal(paired.pairs.length, 1);
+    assert.equal(paired.pairs[0]!.verdict, 'pending');
+    const pairsJson = JSON.stringify(paired.pairs);
+    const value = business(await invoke('dm_viz_verify', { ...verifyArgs, pairsJson }));
     assert.equal(value.ok, true);
     assert.equal(value.result, 'fail');
-    assert.deepEqual(value.pairs, pairs);
+    assert.deepEqual(value.pairs, paired.pairs);
     assert.equal(typeof value.path, 'string');
     const persisted = JSON.parse(await readFile(String(value.path), 'utf8'));
     assert.equal(persisted.result, 'fail');
-    assert.deepEqual(persisted.pairs, pairs);
+    assert.deepEqual(persisted.pairs, paired.pairs);
+  });
+});
+
+test('P21 host: verify/deliver refuse externally supplied pairs without a session pairing', async () => {
+  await withHost(unusedSearch, async (invoke) => {
+    await build(invoke);
+    const foreign = [{ specId: pendingSpec, designRef: 'synthetic', renderRef: 'synthetic', verdict: 'match', knownDiffs: [] }];
+    for (const name of ['dm_viz_verify', 'dm_viz_deliver']) {
+      const result = await invoke(name, { pageId: verifyArgs.pageId, pairsJson: JSON.stringify(foreign) });
+      assert.equal(result.isError, false, `${name} surfaces PAIRING_REQUIRED as structured envelope`);
+      const value = result.value as { ok: boolean; code?: string };
+      assert.equal(value.ok, false);
+      assert.equal(value.code, 'PAIRING_REQUIRED');
+    }
+  });
+});
+
+test('P21 host: pairsJson must canonical-match the session pairing; rebuild invalidates pairing', async () => {
+  await withHost(unusedSearch, async (invoke) => {
+    await build(invoke);
+    const paired = business(await invoke('dm_viz_design_pair', { pageId: verifyArgs.pageId, designJson: '[]' })) as {
+      pairs: Array<Record<string, unknown>>;
+    };
+    const forged = (paired.pairs as Array<Record<string, unknown>>).map((pair) => ({ ...pair, verdict: 'match' }));
+    const mismatch = await invoke('dm_viz_verify', { pageId: verifyArgs.pageId, pairsJson: JSON.stringify(forged) });
+    assert.equal((mismatch.value as { code?: string }).code, 'PAIRS_MISMATCH');
+    // 原样回传：通过。
+    const ok = business(await invoke('dm_viz_verify', { pageId: verifyArgs.pageId, pairsJson: JSON.stringify(paired.pairs) }));
+    assert.equal(ok.ok, true);
+    // 重建页面后配对结论失效，必须重新配对才能再验收/交付。
+    await build(invoke);
+    const stale = await invoke('dm_viz_deliver', { pageId: verifyArgs.pageId });
+    assert.equal((stale.value as { code?: string }).code, 'PAIRING_REQUIRED');
   });
 });

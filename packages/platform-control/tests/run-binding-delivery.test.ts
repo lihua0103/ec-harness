@@ -9,6 +9,7 @@ import { join } from 'node:path';
 import { PlatformControlService, type RunOutcome } from '../src/service.js';
 import { DshProfileExecutor, type WorkerHarnessFactory } from '../src/worker.js';
 import { knowledgeBindingArtifact, resolveRunBindingFile } from '../src/knowledge-binding.js';
+import { parseRunBindingFile } from '@ec-clinical/platform-knowledge/run-binding-file';
 import type { RunRecord } from '../src/store.js';
 import { draft } from './helpers.js';
 
@@ -46,6 +47,39 @@ test('knowledgeBindingArtifact：绑定→文件形状+patch 引用路径；未�
     'off.json',
   );
   assert.ok(off && off.file.records.length === 0 && off.file.snapshotDigest === '');
+});
+
+test('knowledgeBindingArtifact：临床角色 run 带 role（roleId + roleVersion），非临床不带；非法 role 解析失败关闭', () => {
+  const roleKnowledge = () => syntheticKnowledge({
+    orgId: 'ORG', region: 'CN', bindingMode: 'service',
+    bindId: 'b-role-1', bindDigest: 'f'.repeat(64), bindingEpoch: 1,
+    validUntil: new Date(Date.now() + 60_000).toISOString(),
+  });
+  const roleRun = (roleId: string, version: string) => ({
+    runId: 'run-role-1',
+    knowledge: roleKnowledge(),
+    clinicalRoleSelection: { roles: [{ id: roleId, version }] },
+  }) as unknown as RunRecord;
+
+  const clinical = roleRun('clinical.dm', '1.2.0');
+  const artifact = knowledgeBindingArtifact(clinical, 'job.json');
+  assert.ok(artifact);
+  assert.deepEqual(artifact.file.role, { roleId: 'clinical.dm', roleVersion: '1.2.0' });
+  const resolved = parseRunBindingFile(artifact.file, clinical.runId, true);
+  assert.ok(resolved);
+  assert.deepEqual(resolved.role, { roleId: 'clinical.dm', roleVersion: '1.2.0' });
+
+  const nonClinical = roleRun('general.operator', '1.0.0');
+  const other = knowledgeBindingArtifact(nonClinical, 'job.json');
+  assert.ok(other);
+  assert.equal(Object.hasOwn(other.file, 'role'), false);
+  const resolvedOther = parseRunBindingFile(other.file, nonClinical.runId, true);
+  assert.ok(resolvedOther);
+  assert.equal(Object.hasOwn(resolvedOther, 'role'), false);
+
+  for (const bad of [{ roleId: 42 }, { roleId: '  ' }, { roleId: 'clinical.dm', roleVersion: 7 }, null, 'clinical.dm']) {
+    assert.equal(parseRunBindingFile({ ...artifact.file, role: bad }, clinical.runId, true), undefined, JSON.stringify(bad));
+  }
 });
 
 test('resolveRunBindingFile：合法文件→解析；缺失/坏 JSON/形状不符→undefined（失败关闭）', async () => {

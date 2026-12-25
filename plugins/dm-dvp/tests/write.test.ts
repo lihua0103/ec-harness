@@ -1,12 +1,33 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { unzipSync, strFromU8 } from 'fflate';
 import { writeDvpWorkbook, readWrittenWorkbook, composeEditChecksHeaders, composeFieldLevelHeaders, changeMarkText } from '../src/write.js';
 import { parseDvpWorkbook, overviewDvpWorkbook, DvpError } from '../src/parse.js';
 import { InputError, coerceFieldLevel, coerceManualReview, parseWorkbookInputJson } from '../src/input.js';
+import { symlinkSync } from 'node:fs';
+
+// P-05：bulk 文件引用经由符号链接/目录联结逃逸 directory 时，realpath 复核后必须拒绝。
+test('bulk file reference through a symlink escape is rejected by realpath recheck', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'dvp-bulk-escape-'));
+  const outside = mkdtempSync(join(tmpdir(), 'dvp-bulk-escape-out-'));
+  t.after(() => { rmSync(dir, { recursive: true, force: true }); rmSync(outside, { recursive: true, force: true }); });
+  writeFileSync(join(outside, 'cross.ndjson'), '{"a":1}\n');
+  const link = join(dir, 'linked');
+  try {
+    symlinkSync(outside, link, process.platform === 'win32' ? 'junction' : 'dir');
+  } catch (error) {
+    t.skip(`symlink unavailable: ${error instanceof Error ? error.message : 'UNKNOWN'}`);
+    return;
+  }
+  assert.throws(
+    () => writeDvpWorkbook(dir, 'bulk.xlsx', JSON.stringify({ crossField: join('linked', 'cross.ndjson') })),
+    (e: unknown) => e instanceof InputError && e.code === 'BULK_REF_OUTSIDE_DIRECTORY',
+    'junction-pointed reference outside directory must be rejected',
+  );
+});
 
 const DOCUMENT = JSON.stringify({
   project: { studyCode: 'SYN-001', dvpVersion: 'V2.0' },
@@ -199,13 +220,13 @@ test('同输入字节可复现（固定 mtime）', () => {
   }
 });
 
-test('Dynamic Type 枚举：越枚举计入 issues.dynamic 不静默，合法枚举零诊断', () => {
+test('Dynamic Type 枚举：越枚举阻断 preview/write，合法枚举零诊断', () => {
   const dir = withTempDir();
   try {
     // 合法枚举（DOCUMENT 夹具用 Dynamic Field）：dynamic 不带诊断。
     const ok = writeDvpWorkbook(dir, 'ok.xlsx', DOCUMENT);
     assert.equal(ok.issues.dynamic ?? 0, 0, '合法 Dynamic Type 不应带诊断');
-    // 越枚举（Require/Show）：写出仍成功（不硬拒），但 issues.dynamic 如实计数。
+    // 越枚举（Require/Show）：preview 与正式写簿同口径阻断（R5），不产出文件。
     const bad = JSON.stringify({
       dynamic: [
         { id: 'DY-B01', formName: 'VS', fieldName: 'VSPOS', type: 'Require', discrepancyText: 'Check position.' },
@@ -213,9 +234,15 @@ test('Dynamic Type 枚举：越枚举计入 issues.dynamic 不静默，合法枚
         { id: 'DY-B03', formName: 'VS', fieldName: 'VSPOS3', type: 'Derivation', discrepancyText: 'Check position.' },
       ],
     });
-    const result = writeDvpWorkbook(dir, 'bad.xlsx', bad);
-    assert.equal(result.issues.dynamic, 2, '两条越枚举应计入 issues.dynamic');
-    assert.equal(result.sheets.find((s) => s.name === 'Dynamic')?.rows, 3, '越枚举不硬拒，仍写出供核对');
+    for (const preview of [true, false]) {
+      assert.throws(
+        () => writeDvpWorkbook(dir, 'bad.xlsx', bad, { preview }),
+        (e: unknown) => e instanceof DvpError && e.code === 'RULE_VALIDATION_BLOCKED'
+          && e.message.includes('DYNAMIC_TYPE_UNRECOGNIZED:Require'),
+        `越枚举应阻断 preview=${String(preview)}`,
+      );
+    }
+    assert.equal(existsSync(join(dir, 'bad.xlsx')), false, '阻断发生在落盘前，零产物');
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
@@ -226,7 +253,7 @@ test('bulk 写入：NDJSON/JSON 数组文件引用展开，BULK_SOURCE 回报，
       { id: 'EC-B01', formName: 'AE', targetField: 'AEEND', relatedFields: ['AESTDT'], queryType: 'Missing', discrepancyText: 'AEEND 已提供，但 AESTDT 未提供。请核实。', logic: 'AEEND <> Null AND AESTDT = Null', visits: 'ALL' },
       { id: 'EC-B02', formName: 'LB', targetField: 'LBRES', queryType: 'Range', discrepancyText: 'LBRES 超出允许范围。请核实。', logic: 'LBRES > 10' },
       '',
-      { id: 'EC-B03', formName: 'VS', targetField: 'VSRES', queryType: 'Custom', discrepancyText: 'VSRES 不等于 VSPOS，请核实。', logic: 'VSRES <> VSPOS' },
+      { id: 'EC-B03', formName: 'VS', targetField: 'VSRES', relatedFields: ['VSPOS'], queryType: 'Custom', discrepancyText: 'VSRES 不等于 VSPOS，请核实。', logic: 'VSRES <> VSPOS' },
     ].map((r) => (r === '' ? '' : JSON.stringify(r))).join('\n');
     writeFileSync(join(dir, 'cross.ndjson'), ndjson, 'utf8');
     writeFileSync(join(dir, 'fields.json'), JSON.stringify([
@@ -253,6 +280,68 @@ test('bulk 写入：NDJSON/JSON 数组文件引用展开，BULK_SOURCE 回报，
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
+test('bulk 多文件合并引用：{files:[...]} 顺序拼接全量进 data 行、逐文件 BULK_SOURCE、坏行/越界/缺文件/空列表逐文件拒绝', async () => {
+  const dir = withTempDir();
+  try {
+    const fieldRow = (oid: string) => JSON.stringify({
+      formOid: 'AE', formName: 'Adverse Event', fieldOid: oid, preText: 'End Date', controlType: 'Text',
+      dataFormat: '$10', isLog: false, isRequired: true, queryFutureDate: false, queryNonConformance: false,
+    });
+    // 两个分窗文件：窗口 1 两条 + 窗口 2 一条；合并后全部行进入字段级 data 行（R14 全量合并窗口）。
+    writeFileSync(join(dir, 'w1.ndjson'), [fieldRow('AEEND1'), fieldRow('AEEND2')].join('\n'), 'utf8');
+    writeFileSync(join(dir, 'w2.ndjson'), [fieldRow('AEEND3')].join('\n'), 'utf8');
+    const result = writeDvpWorkbook(dir, 'merged.xlsx', JSON.stringify({ fieldLevel: { files: ['w1.ndjson', 'w2.ndjson'] } }));
+    assert.equal(result.sheets.find((s) => s.name === 'Edit Checks(Field Level)')?.rows, 3, '两窗口合并后全部行进入 data 行');
+    assert.ok(result.notices.includes('BULK_SOURCE:fieldLevel=w1.ndjson(2 rows)'), result.notices.join(' | '));
+    assert.ok(result.notices.includes('BULK_SOURCE:fieldLevel=w2.ndjson(1 rows)'));
+    // documentJson 校验通过：parse 往返读回合并后的全部行。
+    const { document } = await parseDvpWorkbook(dir, 'merged.xlsx');
+    assert.deepEqual(document.fieldLevel.map((r) => r.fieldOid), ['AEEND1', 'AEEND2', 'AEEND3']);
+    // 坏行逐文件定位（第二文件第 1 行）。
+    writeFileSync(join(dir, 'bad.ndjson'), '{"formOid":\n', 'utf8');
+    assert.throws(
+      () => writeDvpWorkbook(dir, 'bad.xlsx', JSON.stringify({ fieldLevel: { files: ['w1.ndjson', 'bad.ndjson'] } })),
+      (e: unknown) => e instanceof InputError && e.code === 'BULK_FILE_BAD_LINE:bad.ndjson:1',
+    );
+    assert.throws(
+      () => writeDvpWorkbook(dir, 'esc.xlsx', JSON.stringify({ fieldLevel: { files: ['../outside.ndjson'] } })),
+      (e: unknown) => e instanceof InputError && e.code === 'BULK_REF_OUTSIDE_DIRECTORY:../outside.ndjson',
+    );
+    assert.throws(
+      () => writeDvpWorkbook(dir, 'nf.xlsx', JSON.stringify({ fieldLevel: { files: ['w1.ndjson', 'missing.ndjson'] } })),
+      (e: unknown) => e instanceof InputError && e.code === 'BULK_FILE_NOT_FOUND:missing.ndjson',
+    );
+    assert.throws(
+      () => writeDvpWorkbook(dir, 'empty.xlsx', JSON.stringify({ fieldLevel: { files: [] } })),
+      (e: unknown) => e instanceof InputError && e.code === 'BULK_FILES_INVALID:fieldLevel',
+    );
+    assert.throws(
+      () => writeDvpWorkbook(dir, 'extra.xlsx', JSON.stringify({ fieldLevel: { files: ['w1.ndjson'], mode: 'x' } })),
+      (e: unknown) => e instanceof InputError && e.code === 'BULK_FILES_INVALID:fieldLevel',
+    );
+    // R14 真跑 #190：字段级窗口 fields-01..fields-18（18 个文件）必须全部合并，不得被文件数上限拒绝。
+    const windowRows: string[] = [];
+    const windowNames: string[] = [];
+    for (let i = 1; i <= 18; i++) {
+      const name = `fields-${String(i).padStart(2, '0')}.ndjson`;
+      writeFileSync(join(dir, name), `${fieldRow(`AEW${String(i).padStart(2, '0')}`)}\n`, 'utf8');
+      windowNames.push(name);
+      windowRows.push(`AEW${String(i).padStart(2, '0')}`);
+    }
+    const windows = writeDvpWorkbook(dir, 'windows18.xlsx', JSON.stringify({ fieldLevel: { files: windowNames } }));
+    assert.equal(windows.sheets.find((s) => s.name === 'Edit Checks(Field Level)')?.rows, 18, '18 个窗口文件全部合并进 data 行');
+    assert.equal(windows.notices.filter((n) => n.startsWith('BULK_SOURCE:fieldLevel=')).length, 18, 'notices 逐文件回报 18 条');
+    const { document: windowsDoc } = await parseDvpWorkbook(dir, 'windows18.xlsx');
+    assert.deepEqual(windowsDoc.fieldLevel.map((r) => r.fieldOid), windowRows, '顺序拼接保持窗口序');
+    // 超上限（65 个文件）硬拒：数量校验先于磁盘读取。
+    const tooMany = Array.from({ length: 65 }, (_, i) => `no-such-${i + 1}.ndjson`);
+    assert.throws(
+      () => writeDvpWorkbook(dir, 'too-many.xlsx', JSON.stringify({ fieldLevel: { files: tooMany } })),
+      (e: unknown) => e instanceof InputError && e.code === 'BULK_FILES_INVALID:fieldLevel',
+    );
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
 test('模板差量配置（V6.0 形态）：approval-first、无 Query Type、Rave 页名、无 Programming 页、Subject Status/Matrix 页', () => {
   const dir = withTempDir();
   try {
@@ -262,7 +351,7 @@ test('模板差量配置（V6.0 形态）：approval-first、无 Query Type、Ra
         fieldLevelSheetName: 'Edit Checks Rave', includeProgramming: false,
         includeSubjectStatus: true, includeMatrix: true,
       },
-      crossField: [{ id: 'SV_01', visits: '筛选期', formName: '知情同意书', targetField: '签署日期', discrepancyText: '访视日期早于知情同意书签署日期。请核实。', logic: '访视日期 < 【知情同意书.签署日期】' }],
+      crossField: [{ id: 'SV_01', visits: '筛选期', formName: '知情同意书', targetField: 'IRCDAT', relatedFields: ['VISDAT'], discrepancyText: '访视日期早于知情同意书签署日期。请核实。', logic: 'fire when IRCDAT < VISDAT' }],
       subjectStatus: [
         { status: 'Screening', condition: '【受试者信息.受试者筛选号】<> Null' },
         { status: 'Enrolled', condition: '【筛选/入组确认.计划入组】= 是' },
@@ -327,9 +416,9 @@ test('DXP 实物形态旋钮：Testcase 两列、ALS 14 列布局、MR note 行�
         manualReviewNote: ['Note for Listing Programmer:  1. 所有的Data listing的最初几列固定为：Protocol, Site, Subject, Visit;'],
         discrepancyTail: '请核查',
       },
-      crossField: [{ id: 'IE_01', visits: '筛选期（D-14~D-1）', formName: '入选标准', targetField: '年龄', discrepancyText: '筛选年龄超出方案范围。请核实。', logic: '年龄 > 75' }],
+      crossField: [{ id: 'IE_01', visits: '筛选期（D-14~D-1）', formName: '入选标准', targetField: 'IEAGE', discrepancyText: '筛选年龄超出方案范围。请核实。', logic: 'fire when IEAGE > 75' }],
       fieldLevel: [{ changeMark: { action: 'Add', version: 'V1.0' }, formOid: 'IE', formName: '入选标准', fieldOid: 'IEAGE', preText: '年龄', controlType: 'Text', dataFormat: '', isLog: false, isRequired: true, queryFutureDate: false, queryNonConformance: false }],
-      manualReview: [{ id: 'MR_01', visits: 'ALL', formName: '血常规', relatedFields: 'WBC', reportDescription: '复核白细胞异常。', discrepancyText: '白细胞计数异常，请核实。', logic: '人工核查' }],
+      manualReview: [{ id: 'LISTING_HX_01', visits: 'ALL', formName: '血常规', relatedFields: '血常规\nAll field', reportDescription: '复核白细胞异常（Raw data listing）。', discrepancyText: '白细胞计数异常，请核实。', logic: 'Raw data' }],
     });
     const result = writeDvpWorkbook(dir, 'dxp-form.xlsx', payload);
     assert.ok(result.sheets.find((s) => s.name === 'ALS'), 'fieldLevelSheetName=ALS 应生效');
@@ -478,9 +567,9 @@ test('DXP r2 旋钮：testcase 值列、sheetHeaders 表头覆盖与 MR extra、
         editChecksTestcaseColumns: true,
         includeProgramming: false,
       },
-      crossField: [{ id: 'EC_01', changeMark: { action: 'Add', version: 'V1.0' }, formName: '访视日期', targetField: '访视日期', visits: '筛选期', discrepancyText: '计划访视日期外。', logic: '访视日期 > 计划访视日期上限', testcaseFired: '16 Feb 2021', testcaseNotFired: '17 Feb 2021' }],
+      crossField: [{ id: 'EC_01', changeMark: { action: 'Add', version: 'V1.0' }, formName: '访视日期', targetField: 'SVDATE', relatedFields: ['SVPLAN'], visits: '筛选期', discrepancyText: '计划访视日期外。', logic: 'fire when SVDATE > SVPLAN', testcaseFired: '16 Feb 2021', testcaseNotFired: '17 Feb 2021' }],
       fieldLevel: [{ changeMark: { action: 'Add', version: 'V1.0' }, formOid: 'SV', formName: '访视日期', fieldOid: 'SVDATE', preText: '访视日期', controlType: 'DateTime', dataFormat: 'dd mmm yyyy', isLog: false, isRequired: true, queryFutureDate: false, queryNonConformance: false }],
-      manualReview: [{ id: 'MR_01', visits: 'ALL', formName: '血常规', relatedFields: 'WBC', reportDescription: '复核白细胞。', discrepancyText: '白细胞异常。', logic: '人工核查', extraCells: ['Fail', 'WBC 偏高', 'XY 2021-03-01'] }],
+      manualReview: [{ id: 'LISTING_HX_01', visits: 'ALL', formName: '血常规', relatedFields: '血常规\nAll field', reportDescription: '复核白细胞（Raw data listing）。', discrepancyText: '白细胞异常。', logic: 'Raw data', extraCells: ['Fail', 'WBC 偏高', 'XY 2021-03-01'] }],
     });
     const result = writeDvpWorkbook(dir, 'r2.xlsx', payload);
     assert.deepEqual(result.sheets.map((s) => s.name),
@@ -490,4 +579,73 @@ test('DXP r2 旋钮：testcase 值列、sheetHeaders 表头覆盖与 MR extra、
     assert.equal(result.sheets.find((s) => s.name === 'Manual Review')?.rows, 2, '默认 STD 便签行应计入');
     assert.ok(result.notices.every((n) => !n.startsWith('UNKNOWN_KEYS_IGNORED')), '新键名应全部已知：' + result.notices.join(' | '));
   } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('R5 生成侧阻断：Related Field 丢失/日期窗口逻辑退化/自由文本/Dynamic 术语混写 preview 与 write 同口径拒绝，合法单字段不误杀', () => {
+  const dir = withTempDir();
+  try {
+    const cases: Array<[string, string, string]> = [
+      ['相关字段缺失（逻辑引用 targetField 以外字段）', JSON.stringify({ crossField: [
+        { id: 'EC-R5-1', formName: 'EX', targetField: 'EXENDAT', relatedFields: [], queryType: 'Date', discrepancyText: 'Date order.', logic: 'fire when EXENDAT < EXSTDAT' },
+      ] }), 'RELATED_FIELDS_REQUIRED:EXSTDAT'],
+      ['日期窗口退化为单字段 is not missing 且相关字段为空', JSON.stringify({ crossField: [
+        { id: 'EC-R5-2', formName: 'EX', targetField: 'EXENDAT', relatedFields: [], queryType: 'Date', discrepancyText: 'Date window.', logic: 'fire when EX.EXDAT is not missing' },
+      ] }), 'RELATED_FIELDS_REQUIRED'],
+      ['自由文本逻辑（非结构化）', JSON.stringify({ crossField: [
+        { id: 'EC-R5-3', formName: 'EX', targetField: 'EXDAT', queryType: 'Date', discrepancyText: 'Window.', logic: 'check the exposure date window' },
+      ] }), 'LOGIC_NOT_STRUCTURED'],
+      ['Participant Status 写进 Rave Dynamic Type（非 Rave 词表，按适配器映射）', JSON.stringify({ dynamic: [
+        { id: 'DY-T1', formName: 'VS', fieldName: 'VSPOS', type: 'Participant Status', discrepancyText: 'Status effect.' },
+      ] }), 'DYNAMIC_TYPE_UNRECOGNIZED:Participant Status'],
+    ];
+    for (const [label, documentJson, code] of cases) {
+      for (const preview of [true, false]) {
+        assert.throws(
+          () => writeDvpWorkbook(dir, 'blocked.xlsx', documentJson, { preview }),
+          (e: unknown) => e instanceof DvpError && e.code === 'RULE_VALIDATION_BLOCKED' && e.message.includes(code),
+          `${label} preview=${String(preview)}`,
+        );
+      }
+    }
+    assert.equal(existsSync(join(dir, 'blocked.xlsx')), false, '阻断发生在落盘前，零产物');
+    // 合法单字段规则（Logic 只引用 targetField）不要求 relatedFields，不被误杀。
+    const singleField = writeDvpWorkbook(dir, 'single.xlsx', JSON.stringify({ crossField: [
+      { id: 'EC-S1', formName: 'VS', targetField: 'VSRES', queryType: 'Range', discrepancyText: 'Out of range.', logic: 'fire when VSRES > 3' },
+    ] }));
+    assert.equal(singleField.issues.crossField ?? 0, 0);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('R14 P1 占位规则阻断：dynamic fieldName 占位形态 "(add form 体重)" 与 TBD/待补充 占位 token 同拒（preview 同口径）', () => {
+  const dir = withTempDir();
+  try {
+    const cases: Array<[string, string]> = [
+      ['dynamic fieldName 括注占位', JSON.stringify({ dynamic: [{ id: 'DY-P1', formName: 'AE', fieldName: '(add form 体重)', type: 'Dynamic Field', discrepancyText: 'x' }] })],
+      ['dynamic id 占位 token', JSON.stringify({ dynamic: [{ id: 'TBD', formName: 'AE', fieldName: 'VSPOS', type: 'Dynamic Field', discrepancyText: 'x' }] })],
+      ['crossField targetField 占位', JSON.stringify({ crossField: [{ id: 'EC-P1', formName: 'AE', targetField: '待补充', queryType: 'Missing', discrepancyText: 'x', logic: '待补充 is missing' }] })],
+    ];
+    for (const [label, doc] of cases) {
+      for (const preview of [true, false]) {
+        assert.throws(
+          () => writeDvpWorkbook(dir, 'placeholder.xlsx', doc, { preview }),
+          (e: unknown) => e instanceof DvpError && e.code === 'RULE_VALIDATION_BLOCKED' && e.message.includes('PLACEHOLDER_RULE_VALUE'),
+          `${label} preview=${String(preview)}`,
+        );
+      }
+    }
+    assert.equal(existsSync(join(dir, 'placeholder.xlsx')), false, '占位规则零产物');
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('本地 templatePath 超 32MB 上限显式拒绝（与注册表通道一致）', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dvp-template-too-large-'));
+  try {
+    writeFileSync(join(dir, 'big.xlsx'), Buffer.alloc(32_000_001, 0x50));
+    assert.throws(
+      () => writeDvpWorkbook(dir, 'out.xlsx', JSON.stringify({ dynamic: [], template: { templatePath: 'big.xlsx' } })),
+      (e: unknown) => e instanceof DvpError && e.code === 'TEMPLATE_TOO_LARGE',
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

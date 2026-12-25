@@ -902,6 +902,19 @@ CREATE INDEX IF NOT EXISTS external_handoffs_work ON external_handoffs(work_id);
       UNIQUE(run_id)
     );
 
+-- EL-16 预登记独立留档：运行前服务端封存，只增不改不删；content 存密封预登记快照 JSON，
+    -- digest 为可复算摘要；评测按 preregistration_id 取留档判定，不采信客户端事后补交对象。
+    CREATE TABLE IF NOT EXISTS role_evaluation_preregistrations(
+      preregistration_id TEXT PRIMARY KEY,
+      digest TEXT NOT NULL,
+      set_id TEXT NOT NULL,
+      role_id TEXT NOT NULL,
+      scenario_id TEXT NOT NULL,
+      content TEXT NOT NULL,
+      registered_at TEXT NOT NULL,
+      created_by TEXT NOT NULL
+    );
+
 -- 一条工作评论：seq 在工作内严格递增，撤回不删行、只补 withdrawn_at。
     CREATE TABLE IF NOT EXISTS work_comments(
       comment_id TEXT PRIMARY KEY,
@@ -1501,6 +1514,28 @@ CREATE TABLE IF NOT EXISTS defect_patterns(
   note TEXT,
   CHECK(state IN ('CANDIDATE','VERIFIED','REJECTED'))
 );
+-- C-44：同 (owner_role_id, finding_key) 只允许一行 CANDIDATE；并发提出由
+-- defectPatternPropose 的 ON CONFLICT ... DO UPDATE 吸收（幂等重放安全）。
+-- CR-06b 迁移前存量去重（幂等）：部分唯一索引建出前，存量库可能已有同 (owner_role_id,
+-- finding_key) 多行 CANDIDATE，直接建索引会失败并卡死迁移。先按「保留 proposed_at 最新
+-- （并列取 pattern_id 最大）的一行，其余置 REJECTED 并留审计说明」去重；无重复时零行更新，
+-- 可重放。
+do $$ begin
+  update defect_patterns p
+     set state = 'REJECTED',
+         note = coalesce(p.note || '; ', '')
+              || 'CR-06b 存量去重：同 (owner_role_id, finding_key) 保留最新 CANDIDATE，本行降级为 REJECTED'
+   where p.state = 'CANDIDATE'
+     and exists (
+       select 1 from defect_patterns q
+        where q.owner_role_id = p.owner_role_id
+          and q.finding_key = p.finding_key
+          and q.state = 'CANDIDATE'
+          and (q.proposed_at, q.pattern_id) > (p.proposed_at, p.pattern_id)
+     );
+end $$;
+CREATE UNIQUE INDEX IF NOT EXISTS defect_patterns_candidate_natural_key
+  ON defect_patterns(owner_role_id, finding_key) WHERE state = 'CANDIDATE';
 
 -- 项目画像中心绑定（src/project/profile-schema.ts）。
 CREATE TABLE IF NOT EXISTS project_profile_center_bindings(
@@ -1650,3 +1685,49 @@ CREATE UNIQUE INDEX IF NOT EXISTS run_command_outbox_intent_key ON run_command_o
 CREATE UNIQUE INDEX IF NOT EXISTS run_command_outbox_entity_claimed ON run_command_outbox(org_id, entity_type, entity_id)
   WHERE org_id IS NOT NULL AND entity_type IS NOT NULL AND entity_id IS NOT NULL AND state = 'CLAIMED';
 CREATE INDEX IF NOT EXISTS run_command_outbox_entity_due ON run_command_outbox(org_id, entity_type, entity_id, state, next_attempt_at);
+
+-- OPS-02 审计链完整性检查点（src/schema-tables.ts ensureAuditIntegritySchema）：只读 worker 分批校验
+-- audit_events 链头后写入最近已验证结论（末序号/链头/条数/连续性/首断点）；全局单行登记（无 org_id），
+-- 不按租户分行。追加表不改已应用级别，CREATE IF NOT EXISTS 可重放，存量库补建即可。
+CREATE TABLE IF NOT EXISTS audit_integrity_checkpoint(
+      singleton INTEGER PRIMARY KEY CHECK(singleton = 1),
+      last_sequence BIGINT NOT NULL,
+      head_digest TEXT NOT NULL,
+      verified_count BIGINT NOT NULL,
+      chain_consistent BOOLEAN NOT NULL,
+      first_broken_sequence BIGINT,
+      first_broken_reason TEXT,
+      mode TEXT NOT NULL,
+      complete BOOLEAN NOT NULL,
+      verified_at TEXT NOT NULL
+    );
+-- OPS-02 操作审计分页：按 action 过滤并倒序分页走索引（与 audit_by_target 同口径）。
+CREATE INDEX IF NOT EXISTS audit_by_action ON audit_events(action, sequence);
+
+-- 跨租户发现专用只读视图（C-19 / CR-06）：此前只由 rls-policies.sql 建出，未纳入受管迁移，
+-- 未应用 rls-policies.sql 的库上发现拍（recallRequestDueTenants 等消费口）直接报视图缺失。
+-- 视图 DDL 纳入权威 schema：CREATE OR REPLACE VIEW 幂等可重放；属主为迁移执行角色（与
+-- rls-policies.sql 同一约定，具 BYPASSRLS），普通受限角色只能经视图读最小面。授权对尚未
+-- 建出的角色跳过（幂等 do 块），由 rls-policies.sql 重放补齐。
+CREATE OR REPLACE VIEW recall_request_due_tenants AS
+  SELECT DISTINCT org_id FROM recall_requests WHERE state = 'PENDING' AND org_id IS NOT NULL;
+
+CREATE OR REPLACE VIEW run_command_due_orgs AS
+  SELECT DISTINCT org_id, next_attempt_at FROM run_command_outbox
+   WHERE state = 'PENDING'
+     AND NOT (kind = 'run.bind-knowledge' AND org_id IS NULL)
+     AND org_id IS NOT NULL;
+
+-- 视图授权用不带 schema 限定的名字：硬编码 public. 会在测试 schema（search_path 非 public，
+-- 视图建在测试 schema）下指向不存在的对象，整份 schema 应用失败；不带限定随 search_path
+-- 解析到当前 schema（生产 search_path=public 行为不变）。
+do $$ begin
+  if exists (select 1 from pg_roles where rolname = 'ec_app') then
+    execute 'grant select on recall_request_due_tenants to ec_app';
+    execute 'grant select on run_command_due_orgs to ec_app';
+  end if;
+  if exists (select 1 from pg_roles where rolname = 'ec_control_writer') then
+    execute 'grant select on recall_request_due_tenants to ec_control_writer';
+    execute 'grant select on run_command_due_orgs to ec_control_writer';
+  end if;
+end $$;

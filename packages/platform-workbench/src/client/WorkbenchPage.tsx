@@ -47,7 +47,10 @@ import type {} from '@deepseek-ai/dsh-client-ui-session/client'
 import {
   PlatformApiError,
   WorkbenchApi,
+  errorDetail,
+  errorDisplay,
   errorText,
+  friendlyFromDetail,
   type ArtifactItem,
   type AuditEntryItem,
   type CatalogReleaseDetail,
@@ -67,6 +70,7 @@ import {
   type ReviewItem,
   type ResultViewDecl,
   type RunActivity,
+  type RunAnchor,
   type RunDetail,
   type RunSummary,
   type WorkbenchBootstrap,
@@ -82,9 +86,21 @@ import type { SubmissionWatchOptions } from './submission-observer.js'
 import {
   associationFromRunDetail,
   classifyRunSessionFailure,
+  isSessionRetainRace,
   RUN_SESSION_UNAVAILABLE_TITLE_KEY,
   type RunSessionUnavailable,
 } from './session-run-association.js'
+import { ACTIVE_RUN_STATES, decideInitialRun, pickAutoLinkRunId, pickMainRunId } from './work-console-auto-link.js'
+import {
+  conversationTargetKey,
+  createRunRequest,
+  redactLocalPaths,
+  runConversationTarget,
+  workConversationTarget,
+  type ConversationTarget,
+} from './run-conversation.js'
+import { RunConversationView } from './run-conversation-view.js'
+import { startSessionTextMask } from './session-text-mask.js'
 import {
   accessRetryable,
   accessStateFrom,
@@ -106,7 +122,7 @@ import {
   type DownloadEvidence,
 } from './deliverable-states.js'
 import { workPointers } from './pointers.js'
-import { clearPersistedView, coordinateFor, hashToView, isCoordinateCanonicalisation, readPersistedView, viewKey, viewToHash, writePersistedView, type PersistedView, type WorkbenchView } from './view-state.js'
+import { clearPersistedView, coordinateFor, hashToView, initialPageFromView, isCoordinateCanonicalisation, readPersistedView, viewKey, viewToHash, writePersistedView, type PersistedView, type WorkbenchView } from './view-state.js'
 import { NavigationGate } from './navigation.js'
 import type { WorkbenchRouteCommand, WorkbenchRouteStore } from './route-store.js'
 import { CHAT_VIEW_ID, EmbeddedConversationViews, EmbeddedViewsProvider, useEmbeddedViewElection } from './embedded-views.js'
@@ -133,13 +149,14 @@ import { DecisionInboxPage } from './decision-inbox-panel.js'
 import { AuditPage } from './audit-page.js'
 import { DeliverableAxisPage } from './deliverable-axis-page.js'
 import { SpotCheckPage } from './spot-check-page.js'
-import { GlobalStopPanel } from './global-stop-panel.js'
+import { GlobalStopBanner, GlobalStopPanel } from './global-stop-panel.js'
 import { FormationPanel } from './formation-panel.js'
 import { PlanActivityPanel } from './plan-activity-panel.js'
 import { RunDiagnosisPanel, WorkUsagePanel } from './usage-panel.js'
 import { PlanReassignPanel } from './plan-reassign-panel.js'
 import { IssuesPanel } from './issues-panel.js'
 import { WorkCollabPanel } from './work-collab-panel.js'
+import { WorkReceiptPanel } from './collaboration/receipt-panel.js'
 import { KnowledgeReviewPanel } from './knowledge-review.js'
 import type { KnowledgeReviewRow } from './knowledge-states.js'
 import { RUN_EVENT_LABELS, WorkBrief } from './work-brief.js'
@@ -519,7 +536,7 @@ function RunTranscript({ api, runId, token, onRetryError }: {
       } catch (reason) {
         if (!live) return
         setDetail(null)
-        setLoadError(errorText(reason))
+        setLoadError(errorDetail(reason))
       } finally {
         if (live) setLoading(false)
       }
@@ -679,10 +696,21 @@ function Pager({ total, offset, limit, busy, onOffset }: {
   )
 }
 
-function ErrorBox({ message, onRetry }: { message: string; onRetry?(): void }) {
+function ErrorBox({ message, onRetry, technical }: { message: string; onRetry?(): void; technical?: string }) {
+  // CR-01：统一走 errorDisplay——识别「前缀：CODE: detail」「CODE: detail」或已人话文本；
+  // 首屏只显示人话（前缀保留），脱敏原文只在默认关闭的技术详情里（按派生 detail 决定是否渲染）。
+  const display = errorDisplay(message, technical, (value) => redactLocalPaths(value))
   return (
     <div className="ec-wb-error" role="alert">
-      <p>{message}</p>
+      <p>{display.text}</p>
+      {display.detail
+        ? (
+          <details className="ec-wb-chat-tech">
+            <summary>{t('runConversation.technicalDetails')}</summary>
+            <pre>{display.detail}</pre>
+          </details>
+        )
+        : null}
       {onRetry ? <button type="button" className="ec-wb-button" onClick={onRetry}>重试</button> : null}
     </div>
   )
@@ -1046,18 +1074,24 @@ function NewWorkForm({ api, data, initialProjectId, initialAppKey, onCreated, on
   const [createdProjects, setCreatedProjects] = useState<Array<{ projectId: string; name: string }>>([])
   const [spaceFormOpen, setSpaceFormOpen] = useState(false)
 
+  // 工作空间与获准目录按最近一次请求的项目守卫（W-08）：切换项目后慢的旧响应不得覆盖。
+  const spacesProjectRef = useRef('')
+  const catalogProjectRef = useRef('')
   const loadSpaces = useCallback(async (id: string) => {
     if (!id) { setSpaces([]); return }
+    spacesProjectRef.current = id
     setSpacesError('')
     try {
       const result = await api.projectWorkspaces(id)
+      if (spacesProjectRef.current !== id) return
       setSpaces(result.items)
       setWorkspaceId((previous) => result.items.some((item) => item.workspaceId === previous)
         ? previous
         : result.items[0]?.workspaceId ?? '')
     } catch (reason) {
+      if (spacesProjectRef.current !== id) return
       setSpaces(null)
-      setSpacesError(errorText(reason))
+      setSpacesError(errorDetail(reason))
     }
   }, [api])
 
@@ -1071,23 +1105,31 @@ function NewWorkForm({ api, data, initialProjectId, initialAppKey, onCreated, on
   // 撤权后这里直接报错，不显示缓存的旧目录（R2/R4）。
   const loadCatalog = useCallback(async (id: string) => {
     if (!id) { setCatalog([]); setCatalogState('ready'); return }
+    catalogProjectRef.current = id
     setCatalogState('loading')
     try {
       const items: CatalogSummary[] = []
       let cursor: string | null = null
-      for (;;) {
+      // 分页页数上限 + 游标不前进检测（W-08）：服务端游标异常时如实报错并终止，不做无限循环。
+      const maxPages = 50
+      for (let pageIndex = 0; ; pageIndex += 1) {
+        if (pageIndex >= maxPages) throw new Error(`目录分页超过 ${maxPages} 页，已中止读取。`)
         const page = await api.catalogSummaries(id, { cursor, limit: 100 })
         items.push(...page.items)
+        if (page.nextCursor !== null && page.nextCursor === cursor) throw new Error('目录分页游标未前进，已中止读取。')
         cursor = page.nextCursor
+        if (catalogProjectRef.current !== id) return
         if (!cursor) break
       }
+      if (catalogProjectRef.current !== id) return
       setCatalog(items)
       setCatalogState('ready')
       setCatalogError('')
     } catch (reason) {
+      if (catalogProjectRef.current !== id) return
       setCatalog([])
       setCatalogState('error')
-      setCatalogError(errorText(reason))
+      setCatalogError(errorDetail(reason))
     }
   }, [api])
   useEffect(() => { void loadCatalog(projectId) }, [projectId, loadCatalog])
@@ -1547,10 +1589,11 @@ function RunLauncher({ api, workId, catalog, preference, hasWorkspace, listingTy
     setError('')
     setNotice('')
     try {
-      const run = await api.createRun(workId, {
-        input: runInput(text, listingType || undefined),
-        modelSelectionId: model,
-      })
+      const run = await api.createRun(workId, createRunRequest(
+        runInput(text, listingType || undefined),
+        model,
+        'page',
+      ))
       setNotice('运行已创建。执行记录与成果会由平台登记；工作台不显示推定的进度。')
       onCreated(run.runId)
     } catch (reason) {
@@ -1597,7 +1640,8 @@ function interactionQuestions(item: InteractionItem): NativeQuestion[] {
   return Array.isArray(questions) ? (questions as NativeQuestion[]) : []
 }
 
-function InteractionPanel({ api, runId, refreshToken, onChanged }: {
+/** 导出仅供定向回归测试（W-09 渲染守卫）使用；运行台内部仍按内部组件引用。 */
+export function InteractionPanel({ api, runId, refreshToken, onChanged }: {
   api: WorkbenchApi
   runId: string
   refreshToken: number
@@ -1611,14 +1655,25 @@ function InteractionPanel({ api, runId, refreshToken, onChanged }: {
   // terminal refusal (forbidden/closed) must neither clear the draft nor offer another send.
   const [answerFailure, setAnswerFailure] = useState<{ interactionId: string; failure: AnswerFailure } | null>(null)
   const [values, setValues] = useState<Record<string, { selected: string[]; custom: string }>>({})
+  // 问答读取按序号守卫（W-09）：切换运行后慢的旧响应不得覆盖新运行的列表。
+  const loadSeqRef = useRef(0)
+
+  // 运行切换即清空上一运行的问答列表与未提交草稿；只随 runId 触发，refreshToken 重读不清草稿。
+  useEffect(() => {
+    setItems([])
+    setValues({})
+  }, [runId])
 
   const load = useCallback(async () => {
     if (!runId) { setItems([]); return }
+    const seq = ++loadSeqRef.current
     setError('')
     try {
       const page = await api.runInteractions(runId)
+      if (seq !== loadSeqRef.current) return
       setItems(page.items)
     } catch (reason) {
+      if (seq !== loadSeqRef.current) return
       setError(errorText(reason))
     }
   }, [api, runId])
@@ -1950,7 +2005,7 @@ function EvaluationCard({ api, run }: { api: WorkbenchApi; run: RunSummary | nul
         setSelectedSetId(active[0]?.evaluationSetId ?? '')
       })
       .catch((reason) => {
-        if (!controller.signal.aborted && (reason as Error)?.name !== 'AbortError') setSetsError(errorText(reason))
+        if (!controller.signal.aborted && (reason as Error)?.name !== 'AbortError') setSetsError(errorDetail(reason))
       })
     return () => controller.abort()
   }, [api, run?.appId])
@@ -2156,14 +2211,15 @@ function RerunForm({ api, workId, catalog, preference, hasWorkspace, activeRunId
     setNotice('')
     try {
       const baseline = await api.appendInputBaseline(workId, { sourceRef: sourceRef.trim(), digest: digest.trim().toLowerCase() })
-      const run = await api.createRun(workId, {
-        input: runInput(
+      const run = await api.createRun(workId, createRunRequest(
+        runInput(
           note.trim() ? `换批重跑（第 ${baseline.revision} 批）：${note.trim()}` : `换批重跑：使用第 ${baseline.revision} 批资料再次执行`,
           undefined,
           { baselineId: baseline.baselineId, revision: baseline.revision, sourceRef: baseline.sourceRef, digest: baseline.digest },
         ),
-        modelSelectionId: model,
-      })
+        model,
+        'page',
+      ))
       setNotice(`已登记第 ${baseline.revision} 批（旧批次原样保留），并以它发起新运行 ${run.runId.slice(0, 8)}。`)
       setSourceRef('')
       setDigest('')
@@ -2301,7 +2357,7 @@ function RunInputsCard({ api, runId, refreshToken }: {
       setInputsOffset(offset)
     } catch (reason) {
       setInputs({ total: 0, items: [] })
-      setInputsError(errorText(reason))
+      setInputsError(errorDetail(reason))
     }
   }, [api, runId])
 
@@ -2340,7 +2396,7 @@ function WorkDetail({ api, data, workId, initialRunId, projectName, onBack, onOp
   initialRunId?: string
   projectName(projectId: string): string
   onBack(): void
-  onOpenSession(workId: string, sessionId: string, domainId: string, since?: string): void
+  onOpenSession(workId: string, sessionId: string, domainId: string, since?: string, focusRunId?: string): void
   /** Create and bind a native Session for a Work that has none; resolves the real binding facts. */
   onBindSession(context: WorkContext): Promise<{ sessionId: string; domainId: string } | { needsDomain: true }>
   onReload(): Promise<void>
@@ -2349,7 +2405,12 @@ function WorkDetail({ api, data, workId, initialRunId, projectName, onBack, onOp
   const [notice, setNotice] = useState('')
   const [context, setContext] = useState<WorkContext | null>(null)
   const [contextError, setContextError] = useState<HostAccessState | null>(null)
+  /** 绑定会话 id 镜像：主运行选择优先匹配绑定会话对应的 run（loadRuns 回调不随 context 换身份）。 */
+  const boundSessionRef = useRef<string | null>(null)
+  boundSessionRef.current = context?.binding?.sessionId ?? null
   const [runs, setRuns] = useState<Page<RunSummary>>({ total: 0, items: [] })
+  /** CR-01：宽候选运行（loadRuns 的 limit:100 结果）——主运行可能不在显示页(RUN_PAGE=10)内。 */
+  const [selectionItems, setSelectionItems] = useState<RunSummary[]>([])
   const [runsOffset, setRunsOffset] = useState(0)
   const [runsError, setRunsError] = useState('')
   const [runsLoading, setRunsLoading] = useState(false)
@@ -2391,35 +2452,47 @@ function WorkDetail({ api, data, workId, initialRunId, projectName, onBack, onOp
     setRunsLoading(true)
     setRunsError('')
     try {
-      const page = await api.workRuns(workId, { offset, limit: RUN_PAGE })
+      const [page, selection] = await Promise.all([
+        api.workRuns(workId, { offset, limit: RUN_PAGE }),
+        // CR-04：主运行可能排在显示页(RUN_PAGE=10)之外——单独取宽候选页(≤100)并传绑定会话偏好。
+        api.workRuns(workId, { offset: 0, limit: 100 }).catch(() => null),
+      ])
       setRuns(page)
       setRunsOffset(offset)
+      const candidates = selection?.items ?? page.items
+      setSelectionItems(candidates)
       setSelectedRunId((previous) => {
-        if (previous && page.items.some((run) => run.runId === previous)) return previous
-        if (initialRunId && page.items.some((run) => run.runId === initialRunId)) return initialRunId
-        return page.items[0]?.runId ?? null
+        if (previous && (page.items.some((run) => run.runId === previous) || candidates.some((run) => run.runId === previous))) return previous
+        // 明确的 ?run= 深链才保留该 run；否则默认主运行（lead → 绑定会话 run → 最新）。
+        if (initialRunId && (page.items.some((run) => run.runId === initialRunId) || candidates.some((run) => run.runId === initialRunId))) return initialRunId
+        return pickMainRunId(candidates, { preferredSessionId: boundSessionRef.current }) ?? page.items[0]?.runId ?? null
       })
     } catch (reason) {
-      setRunsError(errorText(reason))
+      setRunsError(errorDetail(reason))
     } finally {
       setRunsLoading(false)
     }
   }, [api, workId, initialRunId])
 
+  // 成果读取按最近一次请求的 runId 守卫（W-06）：切换运行后慢的旧响应不得覆盖新运行的列表。
+  const artifactsRunRef = useRef<string | null>(null)
   const loadArtifacts = useCallback(async (runId: string) => {
+    artifactsRunRef.current = runId
     setArtifactsError(null)
     setArtifactsLoading(true)
     try {
       const result = await api.runArtifacts(runId)
+      if (artifactsRunRef.current !== runId) return
       setArtifacts(result.items)
       setArtifactsOffset(0)
     } catch (reason) {
       // A refused (403/404) read renders the server's own refusal with no rows at all — never a
       // cached list or a fabricated one.
+      if (artifactsRunRef.current !== runId) return
       setArtifacts([])
       setArtifactsError(accessStateFrom(reason))
     } finally {
-      setArtifactsLoading(false)
+      if (artifactsRunRef.current === runId) setArtifactsLoading(false)
     }
   }, [api])
 
@@ -2486,12 +2559,18 @@ function WorkDetail({ api, data, workId, initialRunId, projectName, onBack, onOp
     if (selectedRunId) {
       void loadArtifacts(selectedRunId)
     } else {
+      // 无选中运行时作废在途读取（W-06），防止它晚到后写回状态。
+      artifactsRunRef.current = null
       setArtifacts([])
     }
   }, [selectedRunId, loadArtifacts])
   useEffect(() => { heading.current?.focus() }, [])
 
-  const selectedRun = runs.items.find((run) => run.runId === selectedRunId) ?? null
+  // CR-01：先查宽候选列表（lead 主运行可能不在显示页），再回落显示页；否则选中宽页里的 run 时
+  // 状态/操作/ReviewPanel/结果/活动问题轮询会因 selectedRun=null 全部失效。
+  const selectedRun = selectionItems.find((run) => run.runId === selectedRunId)
+    ?? runs.items.find((run) => run.runId === selectedRunId)
+    ?? null
   selectedRunRevisionRef.current = selectedRun?.snapshot?.revision
   const artifactWindow = pageWindow(artifacts.length, artifactsOffset, ARTIFACT_PAGE)
   const visibleArtifacts = artifacts.slice(artifactWindow.offset, artifactWindow.offset + ARTIFACT_PAGE)
@@ -2499,7 +2578,10 @@ function WorkDetail({ api, data, workId, initialRunId, projectName, onBack, onOp
   const boundSessionId = context?.binding?.sessionId ?? context?.sessionId ?? null
   const listingTypes = decl?.listingTypes ?? []
   const resultViews = decl?.resultViews ?? []
-  const activeRun = runs.items.find((run) => {
+  const activeRun = selectionItems.find((run) => {
+    const state = run.snapshot?.state
+    return state === 'QUEUED' || state === 'STARTING' || state === 'RUNNING'
+  }) ?? runs.items.find((run) => {
     const state = run.snapshot?.state
     return state === 'QUEUED' || state === 'STARTING' || state === 'RUNNING'
   }) ?? null
@@ -2610,6 +2692,13 @@ function WorkDetail({ api, data, workId, initialRunId, projectName, onBack, onOp
     setSelectedRunId(runId)
     await loadRuns(0)
     setInteractionToken((value) => value + 1)
+    // A page launch enters that run's conversation target: when the Work is bound, the console
+    // opens focused on the new run (deep-linkable `#/work/<id>?run=<runId>`). Unbound or archived
+    // Works stay on this detail page, where the run is still selected in history.
+    const binding = context?.binding
+    if (binding && context?.work.state !== 'ARCHIVED') {
+      onOpenSession(workId, binding.sessionId, binding.domainId, binding.createdAt, runId)
+    }
   }
 
   const archive = async () => {
@@ -2653,7 +2742,7 @@ function WorkDetail({ api, data, workId, initialRunId, projectName, onBack, onOp
         </header>
         <p className="ec-wb-status" role="status" aria-live="polite">{notice}{archiveNotice ? ` ${archiveNotice}` : ''}</p>
 
-        {contextError ? <ErrorBox message={`无法读取工作上下文：${contextError.message}`} {...(accessRetryable(contextError) ? { onRetry: () => void loadContext() } : {})} /> : null}
+        {contextError ? <ErrorBox message={`无法读取工作上下文：${contextError.message}`} technical={contextError.detail} {...(accessRetryable(contextError) ? { onRetry: () => void loadContext() } : {})} /> : null}
         {declError ? <p className="ec-wb-muted" role="status">发布声明读取失败：{declError}。场景与结果视图暂不可选；不显示缓存的旧声明。</p> : null}
 
         <div className="ec-wb-detail">
@@ -2770,7 +2859,7 @@ function WorkDetail({ api, data, workId, initialRunId, projectName, onBack, onOp
             </section>
 
             {selectedRun
-              ? <ReviewPanel api={api} run={selectedRun} onChanged={() => { void loadRuns(runsOffset); void onReload() }} />
+              ? <ReviewPanel key={selectedRun.runId} api={api} run={selectedRun} onChanged={() => { void loadRuns(runsOffset); void onReload() }} />
               : null}
 
             {selectedRun
@@ -2832,7 +2921,7 @@ function WorkDetail({ api, data, workId, initialRunId, projectName, onBack, onOp
                 : (
                   <>
                     <p className="ec-wb-muted">已封存 {artifactSummary.sealed} 项，未封存 {artifactSummary.unsealed} 项，共 {formatBytes(artifactSummary.bytes)}。</p>
-                    {artifactsError ? <ErrorBox message={`无法读取成果：${artifactsError.message}`} {...(accessRetryable(artifactsError) ? { onRetry: () => void loadArtifacts(selectedRun.runId) } : {})} /> : null}
+                    {artifactsError ? <ErrorBox message={`无法读取成果：${artifactsError.message}`} technical={artifactsError.detail} {...(accessRetryable(artifactsError) ? { onRetry: () => void loadArtifacts(selectedRun.runId) } : {})} /> : null}
                     {notice ? <p className="ec-wb-muted" role="status">{notice}</p> : null}
                     {downloadRecord
                       ? <p className="ec-wb-muted" role="status" data-testid="download-evidence">下载记录：{downloadEvidenceLine(downloadRecord, formatTime(downloadRecord.verifiedAt))}</p>
@@ -2916,7 +3005,8 @@ const REVIEW_STATE_LABELS: Record<DeliveryPackageItem['manifest']['review'] exte
  * and reception are recorded separately, withdrawal demands a reason and supersession is an
  * explicit choice of the replacing package — the UI never merges those facts for the operator.
  */
-function DeliveryPackagesCard({ api, workId, runs, workArchived }: {
+/** 导出仅供定向回归测试（W-07 审计抽屉竞态）使用；运行台内部仍按内部组件引用。 */
+export function DeliveryPackagesCard({ api, workId, runs, workArchived }: {
   api: WorkbenchApi
   workId: string
   runs: Page<RunSummary>
@@ -2933,6 +3023,9 @@ function DeliveryPackagesCard({ api, workId, runs, workArchived }: {
   const [actionTarget, setActionTarget] = useState('')
   // W-P2c: per-package audit drawer. Lazily fetched via auditExport({target: packageId}).
   const [auditPkg, setAuditPkg] = useState<string | null>(null)
+  // 审计导出核对当前展开的包号（W-07）：切换包后晚到的过期响应不得写入。
+  const auditPkgRef = useRef<string | null>(null)
+  auditPkgRef.current = auditPkg
   const [auditEntries, setAuditEntries] = useState<AuditEntryItem[]>([])
   const [auditHead, setAuditHead] = useState('')
   const [auditError, setAuditError] = useState('')
@@ -3049,9 +3142,15 @@ function DeliveryPackagesCard({ api, workId, runs, workArchived }: {
                     <button type="button" className="ec-wb-link" onClick={() => {
                       if (auditPkg === pkg.packageId) { setAuditPkg(null); return }
                       setAuditPkg(pkg.packageId); setAuditEntries([]); setAuditHead(''); setAuditError(''); setAuditLoading(true)
-                      void api.auditExport({ target: pkg.packageId, limit: 200 }).then((r) => {
+                      const target = pkg.packageId
+                      void api.auditExport({ target, limit: 200 }).then((r) => {
+                        // 只写入仍处于展开状态的这个包的响应（W-07），慢响应晚到不覆盖后选的包。
+                        if (auditPkgRef.current !== target) return
                         setAuditEntries(r.entries); setAuditHead(r.headDigest); setAuditLoading(false)
-                      }).catch((reason) => { setAuditError(errorText(reason)); setAuditLoading(false) })
+                      }).catch((reason) => {
+                        if (auditPkgRef.current !== target) return
+                        setAuditError(errorText(reason)); setAuditLoading(false)
+                      })
                     }}>{t('audit.title')}</button>
                     {actionable(pkg)
                       ? (
@@ -3398,7 +3497,17 @@ const CONSOLE_REFRESH_MS = 15_000
  */
 type SessionProviderComponent = WorkbenchPageProps['SessionProvider']
 
-function WorkConsole({ api, workId, title, modelLabel, models, onReload, initialRunId, onFocusRun, SessionProvider, sessionSlot, workSessionId, retainSessionById, retainWorkSession, adoptWorkReference, workEpoch, releaseRunReference, railPanelOpen, onRailPanelToggle, children }: {
+/** The center's run conversation presentation mode (projection or read-only fallback). */
+interface RunConversationMode {
+  runId: string
+  /** Run has no associated session: read-only record fallback, no composer. */
+  readOnly: boolean
+  /** Anchored run projected from the run record (executes in an execution domain). */
+  projected: boolean
+  anchor: RunAnchor | null
+}
+
+function WorkConsole({ api, workId, title, modelLabel, models, onReload, initialRunId, initialRunExplicit, onFocusRun, SessionProvider, sessionSlot, workSessionId, isHostHomeSession, retainSessionById, retainWorkSession, adoptWorkReference, workEpoch, releaseRunReference, railPanelOpen, onRailPanelToggle, children }: {
   api: WorkbenchApi
   workId: string
   title: string
@@ -3408,8 +3517,11 @@ function WorkConsole({ api, workId, title, modelLabel, models, onReload, initial
   onReload(): Promise<void>
   /** Run to focus on open — a refresh restore re-enters the run the employee had selected. */
   initialRunId?: string
+  /** 复验修复：initialRunId 是否来自用户明确选择（新建运行/详情点选某 run）；false 表示它只是
+   *  hash/sessionStorage 恢复坐标——非主运行的恢复 ?run= 不再当作页面主状态。 */
+  initialRunExplicit?: boolean
   /** The employee's focused run, mirrored to the persisted view coordinate for refresh survival. */
-  onFocusRun?(runId: string | null): void
+  onFocusRun?(runId: string | null, explicit?: boolean): void
   /** The framework SessionProvider target: the center's one native conversation stream rebinds
    *  to whichever session the rail selection names — 会话对话 shows the Work session, a 运行
    *  row shows that run's own native conversation. Exactly one stream is mounted at all times. */
@@ -3418,6 +3530,9 @@ function WorkConsole({ api, workId, title, modelLabel, models, onReload, initial
   sessionSlot: ReactNode
   /** The Work's own bound session id — the center returns here when the selection is 会话对话. */
   workSessionId: string
+  /** Whether a session id belongs to the CURRENT host home: only such an anchor may be retained;
+   *  an anchor from another home is shown as the run projection instead of a failed cross-home retain. */
+  isHostHomeSession(sessionId: string): boolean
   /** Retain any known session id (catalog-race tolerant) as the active single-slot reference. */
   retainSessionById(sessionId: string): Promise<SessionReference>
   /** Synchronous direct retain, used ONLY for the Work's own session on the way back: it cannot
@@ -3447,18 +3562,37 @@ function WorkConsole({ api, workId, title, modelLabel, models, onReload, initial
 }) {
   const [context, setContext] = useState<WorkContext | null>(null)
   const [runs, setRuns] = useState<RunSummary[]>([])
+  /** 主运行/自动关联决策用的更宽运行列表（最多 100 条；显示列表仍按 runsLimit 分页）。 */
+  const [selectionRuns, setSelectionRuns] = useState<RunSummary[]>([])
   const [runsTotal, setRunsTotal] = useState(0)
-  const [selectedRunId, setSelectedRunId] = useState<string | null>(initialRunId ?? null)
+  // 复验修复：初始选择由 runs 加载后的主运行决策决定（不再预置 initialRunId——旧版本自动关联
+  // 写下的子运行 ?run= 曾把失败子步骤当整页主状态）。
+  const [selectedRunId, setSelectedRunId] = useState<string | null>(null)
+  const [runsLoaded, setRunsLoaded] = useState(false)
+  /** 中心会话容器：原生会话（children）的显示层脱敏挂在这里（上游渲染无法改数据层）。 */
+  const threadRef = useRef<HTMLDivElement | null>(null)
   // 2026-11-23 定调：右边有会话历史，点击切换，中间 chat 就要显示对应历史数据。中心永远只有
   // 一个原生会话流，但流绑定哪个会话跟随右栏选择：会话对话 → Work 自己的会话；运行行 → 该运行
   // result.sessionId 的原生会话。runView 持有该交换的单槽引用；epoch 不匹配即撤回（引用已被
   // 页面级交换释放，渲染它会直接抛错）。
   const [runView, setRunView] = useState<{ runId: string; epoch: number; reference: SessionReference } | null>(null)
-  // D16: when a run's native session cannot be mounted (no result.sessionId / unknown / another
-  // home / released reference) this holds the honest, stable reason. The center keeps the Work
-  // chat and shows this notice; the run's transcript stays in the rail. Never a fabricated chat.
+  // D16: a legacy run whose native session cannot be mounted (unknown / released reference) keeps
+  // the honest, stable reason and stays on the Work chat. Anchored runs are shown as the run
+  // conversation projection instead and never land here.
   const [runUnavailable, setRunUnavailable] = useState<RunSessionUnavailable | null>(null)
+  // The run conversation projection mode: `projected` for an anchored run (cross-domain note),
+  // `readOnly` when the run has no associated session (read-only record fallback).
+  const [runMode, setRunMode] = useState<RunConversationMode | null>(null)
+  const openRunIdRef = useRef<string | null>(null)
+  // 打开工作时自动关联活动运行的一次性标记（workId 变化即重置）：已自动关联过、或用户已主动
+  // 关闭过运行视图（closeRunView 记入）后，后续轮询/刷新不再把选中强行拉回活动运行。
+  const autoLinkedWorkRef = useRef<string | null>(null)
+  const workIdRef = useRef(workId)
+  workIdRef.current = workId
+  const hostHomeRef = useRef(isHostHomeSession)
+  hostHomeRef.current = isHostHomeSession
   const [viewError, setViewError] = useState('')
+  const [viewErrorTechnical, setViewErrorTechnical] = useState('')
   const [viewBusy, setViewBusy] = useState(false)
   const [artifacts, setArtifacts] = useState<ArtifactItem[]>([])
   const [error, setError] = useState('')
@@ -3519,34 +3653,58 @@ function WorkConsole({ api, workId, title, modelLabel, models, onReload, initial
     }
   }, [adoptWorkReference, retainWorkSession, workSessionId])
 
-  // An async swap INTO a run's native conversation. retainSessionById is catalog-race tolerant;
-  // from its resolution to the commit there is no await, so the single-slot release inside the
-  // retain and this batched commit never land in different paints (a released reference throws
-  // the moment SessionProvider's renderer reads it). A run without a result.sessionId — unknown,
-  // or a session the host cannot resolve — stays on the Work chat with an honest rail error.
-  const openRunView = useCallback(async (run: RunSummary): Promise<void> => {
+  // An async swap INTO a run's conversation target (`{ kind: 'run', workId, runId }`). The
+  // association decides the presentation from the run detail:
+  //  - anchored runs are always a run conversation projection; ONLY an anchor whose session belongs
+  //    to the current host home is retained — a cross-home anchor is never retained;
+  //  - a run with no associated session falls back to the read-only record projection (the stable
+  //    missing-session code stays internal and is never surfaced);
+  //  - a legacy bound run (result.sessionId without anchor) keeps the native-session retain path.
+  const openRunView = useCallback(async (run: { runId: string }, options?: { explicit?: boolean }): Promise<void> => {
+    openRunIdRef.current = run.runId
     setSelectedRunId(run.runId)
-    onFocusRun?.(run.runId)
+    // CR-01：explicit 透传给父层——控制台内点击运行历史/新建运行/续跑为显式选择（true），
+    // 恢复坐标/自动关联为 false；父层据此决定回传的 initialRunExplicit。
+    onFocusRun?.(run.runId, options?.explicit === true)
     const current = runViewRef.current
     if (current && current.runId === run.runId && current.epoch === workEpochRef.current) return
     const seq = ++swapSeqRef.current
     setViewError('')
     setRunUnavailable(null)
+    setRunMode(null)
     setViewBusy(true)
     // Switching to a different run withdraws the old run view NOW: the selection is already B, so
     // a center showing A is wrong even while B loads or fails.
     if (current && current.epoch === workEpochRef.current && current.runId !== run.runId) withdrawRunView()
     try {
       const detail = await api.runDetail(run.runId)
-      // The Host is authoritative: a run with no recorded session id has no native conversation to
-      // show. Report it honestly and keep the Work chat — never retain or substitute another session.
-      const association = associationFromRunDetail(detail)
+      const association = associationFromRunDetail(detail, {
+        hostHome: { workSessionId, isHostHome: hostHomeRef.current },
+      })
+      if (swapSeqRef.current !== seq) return
       if (association.status === 'unavailable') {
-        if (swapSeqRef.current !== seq) return
-        withdrawRunView()
+        // No associated session: read-only fallback of the run record; the missing code stays internal.
+        setRunMode({ runId: run.runId, readOnly: true, projected: false, anchor: null })
         setViewBusy(false)
-        setRunUnavailable(association)
-        setViewError(association.reason)
+        return
+      }
+      if (association.status === 'projected') {
+        setRunMode({ runId: run.runId, readOnly: false, projected: true, anchor: association.anchor })
+        if (!association.retainable) {
+          // Cross-home / unknown home: never retain; the run projection is the whole view.
+          setViewBusy(false)
+          return
+        }
+        try {
+          const reference = await retainSessionById(association.sessionId)
+          if (swapSeqRef.current !== seq) { releaseRunReference(reference); return }
+          setRunView({ runId: run.runId, epoch: workEpochRef.current, reference })
+        } catch (reason) {
+          if (swapSeqRef.current !== seq) return
+          // Same-home retain failed: keep the projected conversation and surface the stable reason.
+          setViewError(classifyRunSessionFailure(errorDetail(reason)).reason)
+        }
+        setViewBusy(false)
         return
       }
       const sessionId = association.sessionId
@@ -3559,13 +3717,14 @@ function WorkConsole({ api, workId, title, modelLabel, models, onReload, initial
       if (swapSeqRef.current !== seq) return
       withdrawRunView()
       setViewBusy(false)
-      // A failed retain (unknown / cross-home / released / other) is classified into a stable
-      // reason; no unrelated session is adopted and no transcript is fabricated.
-      const failure = classifyRunSessionFailure(errorText(reason))
+      // A failed legacy retain (unknown / cross-home / released / other) is classified into a
+      // stable reason; no unrelated session is adopted and no transcript is fabricated.
+      const failure = classifyRunSessionFailure(errorDetail(reason))
       setRunUnavailable(failure)
       setViewError(failure.reason)
+      setViewErrorTechnical(failure.technical ?? '')
     }
-  }, [api, onFocusRun, releaseRunReference, retainSessionById, withdrawRunView])
+  }, [api, onFocusRun, releaseRunReference, retainSessionById, withdrawRunView, workSessionId])
 
   // The way back is a SYNCHRONOUS swap: re-retain the Work session on the single slot (which
   // releases the run reference), adopt the returned fresh reference into the page state (the
@@ -3577,16 +3736,20 @@ function WorkConsole({ api, workId, title, modelLabel, models, onReload, initial
     // F05: invalidate every in-flight open. Without this bump an open request that resolves AFTER
     // the user returned to the conversation would still commit its run view.
     swapSeqRef.current += 1
+    // 用户主动回到工作对话即视为放弃自动关联：后续轮询/刷新不得把选中拉回活动运行。
+    autoLinkedWorkRef.current = workIdRef.current
+    openRunIdRef.current = null
     setViewBusy(false)
     setViewError('')
     setRunUnavailable(null)
+    setRunMode(null)
     const current = runViewRef.current
     if (!current || current.epoch !== workEpochRef.current) {
       // Nothing live to tear down — a stale epoch means the page already re-retained some
       // session; this is a pure selection reset.
       setRunView(null)
       setSelectedRunId(null)
-      onFocusRun?.(null)
+      onFocusRun?.(null, false)
       return true
     }
     try {
@@ -3594,7 +3757,7 @@ function WorkConsole({ api, workId, title, modelLabel, models, onReload, initial
       adoptWorkReference(reference)
       setRunView(null)
       setSelectedRunId(null)
-      onFocusRun?.(null)
+      onFocusRun?.(null, false)
       return true
     } catch (reason) {
       setViewError(errorText(reason))
@@ -3609,27 +3772,96 @@ function WorkConsole({ api, workId, title, modelLabel, models, onReload, initial
   }, [runView, workEpoch])
   // The view the center renders: only a run view under its own epoch may mount the run session.
   const runViewLive = runView !== null && runView.epoch === workEpoch
+  // The run conversation projection is ready when the selected run has resolved its mode.
+  const runTargetReady = selectedRunId !== null && runMode !== null && runMode.runId === selectedRunId
+  // The center's conversation target: the Work chat or one run's conversation projection.
+  const conversationTarget: ConversationTarget = runViewLive && runView
+    ? runConversationTarget(workId, runView.runId)
+    : runTargetReady && selectedRunId
+      ? runConversationTarget(workId, selectedRunId)
+      : workConversationTarget(workId)
+
+  // 2026-12-22 复验修复：原生会话由上游 conversation.content 渲染，无法在数据层过滤 Worker prompt。
+  // 对中心会话容器挂显示层掩码（本机路径/Run·Plan 哈希），切换视图时重挂、卸载时断开。
+  useEffect(() => {
+    const node = threadRef.current
+    if (!node) return undefined
+    return startSessionTextMask(node)
+  }, [runViewLive, runTargetReady, runMode, selectedRunId])
+
+  // Deep-link / refresh / back-forward restore of `#/work/<id>?run=<runId>` opens that run's
+  // conversation target; returning to the Work coordinate (no run) goes back to the live chat.
+  // Internal opens already record openRunIdRef, so this only reacts to an external coordinate.
+  useEffect(() => {
+    if (!runsLoaded) return
+    const decision = decideInitialRun({ initialRunId, initialRunExplicit, runs: selectionRuns, preferredSessionId: workSessionId })
+    if (decision.kind === 'none') {
+      if (openRunIdRef.current !== null) closeRunView()
+      return
+    }
+    if (decision.kind === 'fallback-main') {
+      // 非主运行的恢复坐标回落主运行；同时清掉父层 focusRunId，避免 mirror 继续把旧子运行
+      // 写进 hash/sessionStorage（CR-02：下一次 F5 不再重复回落）。
+      setSelectedRunId(decision.runId)
+      onFocusRun?.(null, false)
+      return
+    }
+    if (openRunIdRef.current === decision.runId) return
+    void openRunView({ runId: decision.runId }, { explicit: initialRunExplicit === true })
+  }, [runsLoaded, selectionRuns, workSessionId, initialRunId, initialRunExplicit, openRunView, closeRunView, onFocusRun])
+
+  // Page launch / follow-up chat creation enters that run's conversation target (and refreshes the
+  // durable rail facts so the new run is listed and selected).
+  const enterRunConversation = useCallback((runId: string): void => {
+    // 新建运行/续跑都是用户的显式选择（CR-01）：显式标记随 onFocusRun 回传父层。
+    void openRunView({ runId }, { explicit: true })
+    setToken((value) => value + 1)
+    void onReload()
+  }, [openRunView, onReload])
 
   const load = useCallback(async () => {
     try {
-      const [resolved, page] = await Promise.all([
+      const [resolved, page, selection] = await Promise.all([
         api.workContext(workId),
         api.workRuns(workId, { offset: 0, limit: runsLimit }),
+        // 主运行可能排在显示页之外（多次重试的失败子运行更新）：单独取更宽一页做选择依据。
+        api.workRuns(workId, { offset: 0, limit: 100 }).catch(() => null),
       ])
       setContext(resolved)
       setRuns(page.items)
+      setSelectionRuns(selection?.items ?? page.items)
       setRunsTotal(page.total)
+      setRunsLoaded(true)
       setError('')
       setLastLoadedAt(Date.now())
-      setSelectedRunId((previous) => previous && page.items.some((run) => run.runId === previous)
+      // CR-01：保留判断同时看显示页与宽候选页——lead 主运行可能只在 selectionRuns(limit 100) 里，
+      // 旧逻辑只看 page.items 会在下一次 load 时把已选主运行清成 null。
+      const keepItems = selection?.items ?? page.items
+      setSelectedRunId((previous) => (previous && (
+        page.items.some((run) => run.runId === previous)
+        || keepItems.some((run) => run.runId === previous)
+      )
         ? previous
-        : null)
+        : null))
     } catch (reason) {
-      setError(errorText(reason))
+      setError(errorDetail(reason))
     }
   }, [api, workId, runsLimit])
 
   useEffect(() => { void load() }, [load, token])
+  // 2026-12-22 方向纠正（用户明确要求）：进入工作会话默认显示原生 chat 会话页
+  // （children = Work 绑定会话的 SessionProvider + workbench.session 槽），中心不再被运行投影
+  // 替换。自动关联只在右栏/顶栏选中「主运行」（lead 优先）——运行状态、停止、重试、查看成果
+  // 因而可达；用户显式点击运行记录/运行历史/深链 ?run= 才 openRunView 打开该运行的投影/记录。
+  useEffect(() => {
+    const consumed = autoLinkedWorkRef.current === workId || openRunIdRef.current !== null
+    // 优先 lead 主运行，其次绑定会话对应的 run（workSessionId），最后才按 createdAt 最新——
+    // 失败子运行（如 integrate）不再因为更新而被选为整页主状态。
+    const pick = pickAutoLinkRunId(selectionRuns, selectedRunId, consumed, workSessionId)
+    if (pick === null) return
+    autoLinkedWorkRef.current = workId
+    setSelectedRunId(pick)
+  }, [selectionRuns, selectedRunId, workId, workSessionId])
   // 模型目录对齐：desk 视图（工作台三列）挂载时刷新一次 shell bootstrap，让发起运行的下拉
   // 读当前平台模型目录（设置页重登记路由后旧页仍持旧 displayName 的对齐缺口）。mount-only。
   const reloadedModelsRef = useRef(false)
@@ -3680,7 +3912,7 @@ function WorkConsole({ api, workId, title, modelLabel, models, onReload, initial
       } catch (reason) {
         if (!live) return
         setArtifacts([])
-        setArtifactsError(errorText(reason))
+        setArtifactsError(errorDetail(reason))
       } finally {
         if (live) setArtifactsLoading(false)
       }
@@ -3714,10 +3946,15 @@ function WorkConsole({ api, workId, title, modelLabel, models, onReload, initial
     return () => { live = false }
   }, [api, context])
 
-  const selectedRun = runs.find((run) => run.runId === selectedRunId) ?? null
+  // CR-01：先查宽候选页 selectionRuns（lead 主运行可能不在显示页 limit 5 内），再回落显示页。
+  const selectedRun = selectionRuns.find((run) => run.runId === selectedRunId)
+    ?? runs.find((run) => run.runId === selectedRunId)
+    ?? null
   // A run that is executing right now is a fact the employee must see even while they read live
   // chat; recording it on the rail keeps "暂无" from contradicting the run history below it.
-  const activeRun = runs.find((run) => ['QUEUED', 'STARTING', 'RUNNING'].includes(String(run.snapshot?.state))) ?? null
+  const activeRun = selectionRuns.find((run) => ACTIVE_RUN_STATES.includes(String(run.snapshot?.state)))
+    ?? runs.find((run) => ACTIVE_RUN_STATES.includes(String(run.snapshot?.state)))
+    ?? null
   // Inspecting a run record shows that run's own frozen model, resolved to its catalog display name
   // — not the shell default, which only describes future live chat.
   const runModelLabel = selectedRun?.model
@@ -3736,6 +3973,8 @@ function WorkConsole({ api, workId, title, modelLabel, models, onReload, initial
         ? { label: 'AI 对话', tone: 'muted' }
         : { label: '尚无运行记录', tone: 'muted' }
   const summary = summarizeArtifacts(artifacts)
+  // Follow-up chat input continues with the run's frozen model, else the catalog default.
+  const runConversationModel = selectedRun?.model?.selectionId || chosenModel(models?.catalog, models?.preference) || ''
 
   /** 复核/问答/运行任一变化后同时刷新运行事实与登记面板；onReload 同步首页计数。 */
   const refreshAll = useCallback(() => {
@@ -3744,9 +3983,10 @@ function WorkConsole({ api, workId, title, modelLabel, models, onReload, initial
     void onReload()
   }, [onReload])
 
-  // 工作资料临时面板（方案 B）：窄主区下右栏收成面板（几何由 container query 表达）。Escape
-  // 关闭、打开即移入面板、关闭后焦点还给触发按钮；这只改变外壳几何，不改数据拥有者、挂载
-  // 时机或请求语义。宽容器下「工作资料」按钮被 CSS 隐藏，面板不会打开。
+  // 工作资料面板（方案 B，P0 chat-first 2026-12-22 调整）：右栏默认收起（所有宽度都是单列），
+  // 「工作资料」按钮所有宽度可见。窄容器下打开收成临时面板（几何由 container query 表达），
+  // 宽容器下展开为常驻列。Escape 关闭、打开即移入面板、关闭后焦点还给触发按钮；这只改变
+  // 外壳几何，不改数据拥有者、挂载时机或请求语义。
   const railRef = useRef<HTMLElement | null>(null)
   const railDialogOpen = railPanelOpen === true
   useEffect(() => {
@@ -3790,6 +4030,47 @@ function WorkConsole({ api, workId, title, modelLabel, models, onReload, initial
         </div>
         <div className="ec-wb-console-actions">
           <Freshness at={lastLoadedAt} onRefresh={() => setToken((value) => value + 1)} />
+          {/* P0 chat-first（2026-12-22）：可操作状态放首屏——失败/已停止显性重试（CR-02：服务端
+              只允许 FAILED/CANCELLED 重试，UNKNOWN 重试必被拒）、UNKNOWN 给显性「确认已停止」、
+              运行中显性停止、成功给「查看成果」入口；「工作资料」按钮所有宽度可见（右栏默认收起）。 */}
+          {state === 'FAILED' || state === 'CANCELLED'
+            ? (
+              <button type="button" className="ec-wb-button ec-wb-primary" disabled={!selectedRun || !!control.busy}
+                data-testid="console-retry" onClick={() => void control.act('retry')}>
+                {control.busy === 'retry' ? t('action.submitting') : t('runConversation.retryRun')}
+              </button>
+            )
+            : null}
+          {state === 'UNKNOWN'
+            ? (
+              <button type="button" className="ec-wb-button" disabled={!selectedRun || !!control.busy}
+                data-testid="console-reconcile" onClick={() => void control.act('reconcile')}>
+                {control.busy === 'reconcile' ? t('action.confirming') : t('action.confirmStopped')}
+              </button>
+            )
+            : null}
+          {state !== undefined && ACTIVE_RUN_STATES.includes(String(state))
+            ? (
+              <button type="button" className="ec-wb-button" disabled={!selectedRun || !!control.busy}
+                data-testid="console-stop" onClick={() => void control.act('cancel')}>
+                {control.busy === 'cancel' ? t('action.requesting') : t('action.stop')}
+              </button>
+            )
+            : null}
+          {state === 'SUCCEEDED'
+            ? (
+              <button type="button" className="ec-wb-button" data-testid="console-view-results"
+                onClick={() => onRailPanelToggle?.(true)}>
+                {t('console.viewResults')}
+              </button>
+            )
+            : null}
+          {!selectedRun && runs.length === 0 && !archived
+            ? <span className="ec-wb-muted">{t('console.noRunHint')}</span>
+            : null}
+          {/* CR-03：重试/停止的结果与失败必须不依赖右栏展开——内联在头部操作旁， role alert/status。 */}
+          {control.error ? <p className="ec-wb-error-text" role="alert" data-testid="console-control-error">{control.error}</p> : null}
+          {control.notice ? <p className="ec-wb-muted" role="status" data-testid="console-control-notice">{control.notice}</p> : null}
           <button type="button" className="ec-wb-button ec-wb-rail-toggle" aria-expanded={Boolean(railPanelOpen)}
             onClick={() => onRailPanelToggle?.(!railPanelOpen)}>
             {t('rail.materials')}
@@ -3824,31 +4105,51 @@ function WorkConsole({ api, workId, title, modelLabel, models, onReload, initial
       {/* data-desk-rail（方案 B）：宽容器恒为列布局（CSS 忽略该值）；窄容器 open/closed 把右栏
           收成「工作资料」临时面板。面板态只改外壳几何——中心仍是原生会话，数据拥有者不变。 */}
       <div className="ec-wb-console-body" data-desk-rail={railPanelOpen ? 'open' : 'closed'}>
-        {/* 2026-11-23 定调：中心永远只有一个原生会话流，但流绑定哪个会话跟随右栏运行历史的选择
-            ——会话对话渲染 Work 会话（children），运行行渲染该运行自己的原生会话（同一 sessionSlot
-            换绑）。两个分支共用同一个 thread 容器与同一份几何，交换只换内容不换布局；任何时刻
-            只挂载一个 SessionProvider，抄本/事件/知识依据仍然只在右栏。 */}
+        {/* 2026-12-22 方向纠正：中心默认就是 Work 绑定会话的原生 chat 页面（children：对话/轨迹
+            tabs、消息流、工具状态、底部 composer——与历史会话页同一套上游会话 UI）。运行总览
+            已移到右栏（默认收起的一行摘要），不再挡在原生会话上方；只有用户显式打开某运行
+            记录/深链 ?run= 时，中心才切到该运行的投影/记录视图（同一 thread 容器、同一份几何）。 */}
         <div className="ec-wb-console-center">
-          {/* WB-01：选中运行后，中心会话流上方给出六段只读总览（目标/计划/决策理由/工具证据/
-              缺口/停止原因）；它不替代原生会话，只把已记录事实聚合到同一屏。 */}
-          {selectedRun ? <RunOverviewPanel api={api} workId={workId} token={token} /> : null}
           {runUnavailable && !runViewLive
             ? (
               <div className="ec-wb-run-unavailable" role="alert" data-reason={runUnavailable.code}>
                 <strong>{t(RUN_SESSION_UNAVAILABLE_TITLE_KEY)}</strong>
                 <span className="ec-wb-muted">{t(runUnavailable.reasonKey as any)}</span>
+                {runUnavailable.technical
+                  ? (
+                    // CR-02：兜底原因的原文（已脱敏）只在默认关闭的技术详情里。
+                    <details className="ec-wb-chat-tech">
+                      <summary>{t('runConversation.technicalDetails')}</summary>
+                      <pre>{runUnavailable.technical}</pre>
+                    </details>
+                  )
+                  : null}
                 <small className="ec-wb-muted">中心已回到本工作的对话；该运行的记录仍可在右侧查看。</small>
               </div>
             )
             : null}
-          <div className="ec-wb-console-thread" data-run-view={runViewLive && runView ? runView.runId : undefined}>
-            {runViewLive && runView
+          <div className="ec-wb-console-thread" data-run-view={runViewLive && runView ? runView.runId : undefined} data-conversation-target={conversationTargetKey(conversationTarget)} ref={threadRef}>
+            {runTargetReady && runMode && selectedRunId
               ? (
-                <SessionProvider key={`run:${runView.runId}`} session={runView.reference}>
-                  {sessionSlot}
-                </SessionProvider>
+                <RunConversationView
+                  api={api}
+                  workId={workId}
+                  runId={selectedRunId}
+                  readOnly={runMode.readOnly}
+                  projected={runMode.projected}
+                  modelSelectionId={runConversationModel}
+                  token={token}
+                  onContinued={(runId) => { enterRunConversation(runId) }}
+                  onRetry={state === 'FAILED' ? () => void control.act('retry') : undefined}
+                />
               )
-              : children}
+              : runViewLive && runView
+                ? (
+                  <SessionProvider key={`run:${runView.runId}`} session={runView.reference}>
+                    {sessionSlot}
+                  </SessionProvider>
+                )
+                : children}
           </div>
         </div>
         <aside className="ec-wb-console-rail" aria-label={t('rail.materials')} ref={railRef} tabIndex={railDialogOpen ? -1 : undefined}>
@@ -3882,7 +4183,7 @@ function WorkConsole({ api, workId, title, modelLabel, models, onReload, initial
               ? (
                 <div className="ec-wb-form-actions">
                   <button type="button" className="ec-wb-button"
-                    onClick={() => { void openRunView(activeRun) }}>
+                    onClick={() => { void openRunView(activeRun, { explicit: true }) }}>
                     查看运行记录
                   </button>
                 </div>
@@ -3902,9 +4203,11 @@ function WorkConsole({ api, workId, title, modelLabel, models, onReload, initial
                 </div>
               )
               : null}
-            {control.error ? <p className="ec-wb-error-text" role="alert">{control.error}</p> : null}
-            {control.notice ? <p className="ec-wb-muted" role="status">{control.notice}</p> : null}
             </section>
+
+            {/* WB-01：运行总览从中心移到右栏——默认收起只给一行任务摘要，展开才见六段；
+                原生会话流（中心）不再被任务书/总览挤压。 */}
+            <RunOverviewPanel api={api} workId={workId} token={token} />
 
             {/* 运行记录只在右栏（2026-11-23：中心永远只有一个原生会话流）：选中运行的对话抄本、
                 事件日志与知识依据都在这里，中心不叠加任何运行视图。 */}
@@ -3918,6 +4221,11 @@ function WorkConsole({ api, workId, title, modelLabel, models, onReload, initial
                     <RunTranscript api={api} runId={selectedRun.runId} token={token} onRetryError={() => setToken((current) => current + 1)} />
                   </section>
                   <RunEvents api={api} runId={selectedRun.runId} token={token} />
+                  {/* EL-11/13-r2：终稿回执与协作摘要侧栏 + 授权纠错入口统一由真实
+                      GET /api/runs/:id/collab-view 驱动（api.ts runCollabView）：collabEnabled 关
+                      只显示诊断提示；仅 known && canCorrect 才挂纠错写入口；403 撤权即时收起。
+                      无权/请求失败/未知/切换一律不挂写操作，不得回退开放；原生会话中心流不叠加。 */}
+                  <WorkReceiptPanel api={api} workId={workId} runId={selectedRun.runId} token={token} />
                   <KnowledgeBasisCard api={api} runId={selectedRun.runId} />
                   <KnowledgeCitationsCard api={api} runId={selectedRun.runId} />
                   <ModelRouteCard api={api} runId={selectedRun.runId} />
@@ -3956,7 +4264,7 @@ function WorkConsole({ api, workId, title, modelLabel, models, onReload, initial
             <h2 className="ec-wb-rail-group-title" id="ec-wb-rail-pending">{t('rail.pending')}</h2>
             {/* W5 纵向切片——复核在右栏完成：面板先读复核记录携带的目标清单，决定随清单提交。 */}
             {selectedRun
-              ? <ReviewPanel api={api} run={selectedRun} onChanged={refreshAll} />
+              ? <ReviewPanel key={selectedRun.runId} api={api} run={selectedRun} onChanged={refreshAll} />
               : null}
 
             {/* W5——问答回复在右栏完成；答复登记不当作引擎接收，未知不自动重投。 */}
@@ -3994,7 +4302,7 @@ function WorkConsole({ api, workId, title, modelLabel, models, onReload, initial
                     listingTypes={decl?.listingTypes ?? []}
                     activeRunId={activeRun?.runId ?? null}
                     initialText={draftSeed}
-                    onCreated={(runId) => { closeRunView(); setSelectedRunId(runId); onFocusRun?.(null); refreshAll() }}
+                    onCreated={(runId) => { enterRunConversation(runId) }}
                   />
                 </>
               )
@@ -4074,7 +4382,21 @@ function WorkConsole({ api, workId, title, modelLabel, models, onReload, initial
             </summary>
             {/* 诚实反馈就地显示：打开运行会话失败（会话未知/无原生会话）不吞掉，也不假装已切换。 */}
             {viewBusy ? <p className="ec-wb-muted" role="status">{t('runHistory.opening')}</p> : null}
-            {viewError ? <p className="ec-wb-error-text" role="alert">{t(RUN_SESSION_UNAVAILABLE_TITLE_KEY)}：{viewError}。{t('runHistory.unavailableHint')}</p> : null}
+            {viewError
+              ? (
+                <p className="ec-wb-error-text" role="alert">
+                  {t(RUN_SESSION_UNAVAILABLE_TITLE_KEY)}：{viewError}。{t('runHistory.unavailableHint')}
+                  {viewErrorTechnical
+                    ? (
+                      <details className="ec-wb-chat-tech">
+                        <summary>{t('runConversation.technicalDetails')}</summary>
+                        <pre>{viewErrorTechnical}</pre>
+                      </details>
+                    )
+                    : null}
+                </p>
+              )
+              : null}
             <button type="button" className="ec-wb-run-row" aria-current={selectedRunId === null}
               onClick={() => { closeRunView() }}>
               <span className="ec-wb-run-dot" data-tone={selectedRunId === null ? 'ok' : 'muted'} aria-hidden="true" />
@@ -4088,7 +4410,7 @@ function WorkConsole({ api, workId, title, modelLabel, models, onReload, initial
               : runs.map((run) => (
                 <button type="button" className="ec-wb-run-row" key={run.runId}
                   aria-current={run.runId === selectedRunId}
-                  onClick={() => { void openRunView(run) }}>
+                  onClick={() => { void openRunView(run, { explicit: true }) }}>
                   <span className="ec-wb-run-dot" data-tone={runTone(run.snapshot?.state)} aria-hidden="true" />
                   <span className="ec-wb-row-main">
                     <strong>{t('runHistory.runPrefix')} {run.runId.slice(0, 8)}</strong>
@@ -4125,7 +4447,7 @@ function WorkConsole({ api, workId, title, modelLabel, models, onReload, initial
                     preference={models?.preference}
                     hasWorkspace={!!context?.workspace && !archived}
                     activeRunId={activeRun?.runId ?? null}
-onCreated={(runId) => { closeRunView(); setSelectedRunId(runId); onFocusRun?.(null); refreshAll() }}
+                    onCreated={(runId) => { enterRunConversation(runId) }}
                   />
                   <RunInputsCard api={api} runId={selectedRun?.runId ?? null} refreshToken={token} />
                 </>
@@ -4254,7 +4576,7 @@ function ProjectsPage({ api, data, onReload, selectedProjectId, onSelect }: {
       setSpaces((await api.projectWorkspaces(id)).items)
     } catch (reason) {
       setSpaces(null)
-      setSpacesError(errorText(reason))
+      setSpacesError(errorDetail(reason))
     }
   }, [api])
 
@@ -4736,12 +5058,16 @@ function SettingsPage({ api, data, onReload }: {
   // means "never granted" — it does not mean "not required".
   const approvals = new Map((data.models?.approvals ?? []).map((item) => [item.selectionId, item]))
   const quota = data.quotas
+  // QA-02（2026-12-22）：评审失败不再弹原生对话框报原始错误——内联 role="alert"，用户语言
+  // 为主，原始 message 收进默认关闭的「技术详情」，不阻塞页面。
+  const [reviewError, setReviewError] = useState('')
   const acceptReviewCandidate = async (row: KnowledgeReviewRow) => {
     try {
       await api.acceptKnowledgeCandidate(row.candidateId, row.revision)
+      setReviewError('')
       await onReload()
     } catch (reason) {
-      window.alert(reason instanceof Error ? reason.message : String(reason))
+      setReviewError(reason instanceof Error ? reason.message : String(reason))
     }
   }
   return (
@@ -4749,6 +5075,17 @@ function SettingsPage({ api, data, onReload }: {
       <header className="ec-wb-page-head">
         <div><h1>{t('settings.title')}</h1><p className="ec-wb-muted">{t('settings.subtitle')}</p></div>
       </header>
+      {reviewError
+        ? (
+          <div role="alert" className="ec-wb-error-text" data-testid="settings-review-error">
+            <p>{t('settings.reviewFailed')}</p>
+            <details>
+              <summary>{t('runConversation.technicalDetails')}</summary>
+              <pre>{reviewError}</pre>
+            </details>
+          </div>
+        )
+        : null}
       <div className="ec-wb-home-grid">
         <div className="ec-wb-stack">
           <section className="ec-wb-card" aria-labelledby="ec-wb-identity">
@@ -4767,6 +5104,8 @@ function SettingsPage({ api, data, onReload }: {
             </dl>
             <p className="ec-wb-muted">{t('settings.identityBadge')}</p>
           </section>
+          {/* AUT-09 全局停止控制面：从每页 shell 收进设置页；shell 侧只留激活时的紧凑横幅。 */}
+          <GlobalStopPanel api={api} />
           {/* WB-08 / I18-02：执行环境与区域驻留均为只读事实；控制面未提供对应端点时如实降级。 */}
           <ExecutionEnvironmentFactsCard api={api} />
           <RegionResidencyCard api={api} pluginId={data.apps[0]?.appId} />
@@ -4924,12 +5263,29 @@ export function WorkbenchPage({ SessionProvider, retainSession, releaseSession, 
   const [networkHint, setNetworkHint] = useState('')
   const [detailWork, setDetailWork] = useState<WorkbenchItem | null>(null)
   const [focusRunId, setFocusRunId] = useState<string | undefined>(undefined)
+  const [focusRunExplicit, setFocusRunExplicit] = useState(false)
   const [compact, setCompact] = useState(readCompact)
   const [expert, setExpert] = useState(readExpert)
   const [creating, setCreating] = useState(false)
   const [startAppKey, setStartAppKey] = useState('')
   const [selectedProjectId, setSelectedProjectId] = useState('')
-  const [page, setPage] = useState<WorkbenchView>('works')
+  // 刷新恢复坐标一次性读取（hash 优先、sessionStorage 兜底）；必须在 page 初始化之前，
+  // 键控页坐标才不会被先用 'works' 渲染一帧（CR-01：mirror 曾抢先写 #/works 并清坐标）。
+  const savedViewRef = useRef<PersistedView | null | undefined>(undefined)
+  if (savedViewRef.current === undefined) {
+    const fromHash = hashToView(globalThis.location?.hash ?? '')
+    savedViewRef.current = fromHash ?? readPersistedView()
+    // 复验修复：hash 坐标永远优先——同步覆盖 sessionStorage，旧的 detail 坐标不得在后续读取
+    // 或恢复竞态里反客为主（F5 #/work/<id> 必须回到原生会话页）。
+    if (fromHash) writePersistedView(fromHash)
+  }
+  const [page, setPage] = useState<WorkbenchView>(() => initialPageFromView(savedViewRef.current))
+  // 只有需要异步服务端解析的坐标（会话/历史会话/详情）才进入「正在恢复上次视图」壳；键控页
+  // （如 #/works、#/audit）由上面的同步初始化直接落页——不再因宿主面板选择/网络等待停在恢复提示。
+  const [restoring, setRestoring] = useState(() => {
+    const saved = savedViewRef.current
+    return saved != null && Boolean(saved.sessionWorkId || saved.detailWorkId || saved.historySessionId)
+  })
   const [sessionWork, setSessionWork] = useState<SessionWorkEntry | null>(null)
   const [historySession, setHistorySession] = useState<{ sessionId: string; title: string; reference: SessionReference } | null>(null)
 
@@ -5057,18 +5413,36 @@ export function WorkbenchPage({ SessionProvider, retainSession, releaseSession, 
    *  the catalog itself until it lists the session (then retain cannot fail on identity) or the
    *  deadline passes and the session is genuinely unknown. */
   const retainKnownSession = useCallback(async (sessionId: string): Promise<SessionReference> => {
-    const deadline = Date.now() + 5000
+    // 复验修复：冷启动/宿主重启后目录或会话未就绪（F5 #/work/<id> 恢复失败）。重试策略：
+    // - 明确的权限/不存在拒绝（PlatformApiError 401/403/404）立即失败；
+    // - 其余宿主 retain 失败（unknown session / not found / 未加载 / 任何非鉴权错误）每 300ms 重试
+    //   并刷新会话目录，直到 20s 截止；不再用目录快照 ids 或措辞白名单提前判死。
+    const deadline = Date.now() + 20000
+    let logged = false
     for (;;) {
       try {
         return retainSession(sessionId)
       } catch (reason) {
-        if (!errorText(reason).includes('unknown session')) throw reason
-        if (sessionList.getSnapshot().ids.some((id) => id === sessionId) || Date.now() >= deadline) throw reason
-        await refreshSessionList()
-        await new Promise((resolve) => { setTimeout(resolve, 200) })
+        const terminalAccess = reason instanceof PlatformApiError
+          && (reason.status === 401 || reason.status === 403 || reason.status === 404)
+        if (terminalAccess) throw reason
+        if (!logged) {
+          logged = true
+          console.warn(`[platform-workbench] retain ${sessionId} 暂不可用（${isSessionRetainRace(errorDetail(reason)) ? 'catalog-race' : 'transient'}），重试中：${redactLocalPaths(errorDetail(reason))}`)
+        }
+        if (Date.now() >= deadline) throw reason
+        try { await refreshSessionList() } catch { /* refresh 失败也继续重试直到截止 */ }
+        await new Promise((resolve) => { setTimeout(resolve, 300) })
       }
     }
-  }, [retainSession, refreshSessionList, sessionList])
+  }, [retainSession, refreshSessionList])
+
+  /** Only a session owned by THIS host home (the Work's bound session or a catalog session) may be
+   *  retained for a run anchor; another home's session is shown as the run projection instead. */
+  const isHostHomeSession = useCallback((sessionId: string): boolean => {
+    if (sessionWork && sessionWork.sessionId === sessionId) return true
+    return sessionList.getSnapshot().ids.some((id) => id === sessionId)
+  }, [sessionList, sessionWork])
 
   /** The single slot releases the previous reference on every retain, so the Work's stored
    *  reference goes stale as soon as a run view swaps in. Every way back re-retains the Work
@@ -5106,14 +5480,18 @@ export function WorkbenchPage({ SessionProvider, retainSession, releaseSession, 
     setHistorySession(null)
     setDetailWork(null)
     setFocusRunId(undefined)
+    setFocusRunExplicit(false)
     closeCreate()
   }
   const invalidateRestore = () => {
     preserveRestore.current = false
+    // CR-02：终态恢复失败（unavailable/无 domain 等）提前结束启动恢复重试循环——
+    // 推进 gate epoch，让 stillWaiting() 变 false（否则会多跑 2 轮并重复 notice）。
+    gateRef.current.begin()
     clearInvalidView()
     resetView()
   }
-  const openWork = useCallback(async (workId: string, options?: { focusRunId?: string; silent?: boolean }) => {
+  const openWork = useCallback(async (workId: string, options?: { focusRunId?: string; silent?: boolean }): Promise<boolean> => {
     const silent = options?.silent === true
     preserveRestore.current = silent
     const intent = gateRef.current.begin()
@@ -5123,7 +5501,7 @@ export function WorkbenchPage({ SessionProvider, retainSession, releaseSession, 
     setNotice('')
     try {
       const context = await api.workContext(workId)
-      if (!intent.current()) return
+      if (!intent.current()) { preserveRestore.current = false; return false }
       const sessionId = context.binding?.sessionId ?? context.sessionId
       const decision = restoreDecision({
         silent,
@@ -5135,7 +5513,7 @@ export function WorkbenchPage({ SessionProvider, retainSession, releaseSession, 
       if (decision.open === 'unavailable') {
         setNotice({ copy: 'restore.unavailable' })
         invalidateRestore()
-        return
+        return false
       }
       if (decision.open === 'detail') {
         // 历史只读入口（W5/R4）：归档工作不再挂载原生会话——打开即只读详情页，记录与成果照常
@@ -5150,7 +5528,7 @@ export function WorkbenchPage({ SessionProvider, retainSession, releaseSession, 
             appVersion: context.app.appVersion,
             state: 'ARCHIVED',
           }, options?.focusRunId)
-          return
+          return true
         }
         // An explicit click on an unbound Work opens the detail page, which explains the binding
         // step before anything is created (a restore never reaches here — see above). The notice
@@ -5164,32 +5542,35 @@ export function WorkbenchPage({ SessionProvider, retainSession, releaseSession, 
           appVersion: context.app.appVersion,
           state: context.work.state,
         })
-        return
+        return true
       }
-      if (!sessionId) return // restoreDecision routed every session-less case above; type guard only.
+      if (!sessionId) return false // restoreDecision routed every session-less case above; type guard only.
       if (!context.binding?.domainId) {
         setNotice({ copy: 'restore.domain' })
         if (silent) invalidateRestore()
-        return
+        return false
       }
       const reference = await retainKnownSession(sessionId)
       if (!intent.current()) {
         // The intent expired while retaining: release only this navigation's own reference.
         releaseSession(reference)
-        return
+        preserveRestore.current = false
+        return false
       }
       preserveRestore.current = false
       watchWorkSession({ workId, domainId: context.binding.domainId, sessionId, since: context.binding.createdAt })
       setDetailWork(null)
       setFocusRunId(options?.focusRunId)
+      setFocusRunExplicit(!silent && options?.focusRunId !== undefined)
       commitWorkSession({
         workId, title: context.work.title, sessionId, reference,
         application: applicationFromWork(context.app),
       })
+      return true
     } catch (reason) {
       const access = accessStateFrom(reason)
-      console.error(`[platform-workbench] open work failed: ${access.message}`)
-      if (!intent.current()) return
+      console.error(`[platform-workbench] open work failed: ${redactLocalPaths(errorDetail(reason))}`)
+      if (!intent.current()) { preserveRestore.current = false; return false }
       if (silent) {
         // A restore that no longer resolves is shown honestly instead of silently swallowed: the
         // employee learns why the saved view did not come back, and the stale coordinate is dropped.
@@ -5207,8 +5588,10 @@ export function WorkbenchPage({ SessionProvider, retainSession, releaseSession, 
           }))
           resetView()
         }
+        return false
       } else {
         setNotice(`无法打开工作：${access.message}`)
+        return false
       }
     } finally {
       if (intent.current()) setOpening('')
@@ -5221,7 +5604,7 @@ export function WorkbenchPage({ SessionProvider, retainSession, releaseSession, 
   // 当时的对象，`load()` 刷新后的目录也不会更新它；历史会话 → 详情 → 进入对话、或从陈旧详情页
   // 进入时，发布给输入框的「当前会话所属应用」就跟不上真实工作，导致入口按别的应用显隐。现在
   // 改为回读控制面这一刻的工作上下文（`GET /api/works/:id/context` 是权威来源），不再拼装。
-  const openBoundSession = useCallback(async (workId: string, sessionId: string, domainId: string, since?: string) => {
+  const openBoundSession = useCallback(async (workId: string, sessionId: string, domainId: string, since?: string, focusRunId?: string) => {
     const intent = gateRef.current.begin()
     setNotice('')
     try {
@@ -5250,6 +5633,11 @@ export function WorkbenchPage({ SessionProvider, retainSession, releaseSession, 
         console.error(`[platform-workbench] work context for session ${sessionId} failed: ${errorText(reason)}`)
       }
       commitWorkSession({ workId, title, sessionId, reference, application })
+      // 2026-12-22 复验修复：进入工作会话一律重置 focusRunId——只有明确的 runId（新建运行/用户
+      // 点选某 run）才保留；从详情「进入工作会话」不再把旧深链 ?run=（如失败子步骤）带进控制台，
+      // 控制台 auto-link 因而会选中 lead 主运行。
+      setFocusRunId(focusRunId)
+      setFocusRunExplicit(focusRunId !== undefined)
     } catch (reason) {
       if (intent.current()) setNotice(`无法打开会话：${errorText(reason)}`)
     }
@@ -5290,6 +5678,7 @@ export function WorkbenchPage({ SessionProvider, retainSession, releaseSession, 
       setSessionWork(null)
       setDetailWork(null)
       setFocusRunId(undefined)
+      setFocusRunExplicit(false)
       preserveRestore.current = false
       setHistorySession({ sessionId, title, reference })
       closeCreate()
@@ -5352,11 +5741,16 @@ export function WorkbenchPage({ SessionProvider, retainSession, releaseSession, 
   const selectPage = (next: WorkbenchView) => {
     gateRef.current.begin()
     preserveRestore.current = false
+    // 2026-12-22 复验修复：显式导航立刻结束在途恢复——恢复不得在点击后把旧坐标（detail/session）
+    // 填回，mirror 也不再被 restoring 挡住（hash 与 sessionStorage 同步回目标页）。
+    savedViewRef.current = null
+    setRestoring(false)
     setPage(next)
     setSessionWork(null)
     setHistorySession(null)
     setDetailWork(null)
     setFocusRunId(undefined)
+    setFocusRunExplicit(false)
     closeCreate()
     // 换页关掉桌面临时面板（手机上也不与宿主全局抽屉叠开）。
     setDeskPanel(null)
@@ -5374,6 +5768,7 @@ export function WorkbenchPage({ SessionProvider, retainSession, releaseSession, 
     setSessionWork(null)
     setHistorySession(null)
     setFocusRunId(runId)
+    setFocusRunExplicit(false)
     setDetailWork(work)
     closeCreate()
   }
@@ -5434,9 +5829,6 @@ export function WorkbenchPage({ SessionProvider, retainSession, releaseSession, 
   // coordinate is read once at boot, re-applied, and mirrored to sessionStorage on every change
   // afterwards. Ids only: titles and references re-derive from the platform; a coordinate that no
   // longer resolves falls back to the works page.
-  const savedViewRef = useRef<PersistedView | null | undefined>(undefined)
-  if (savedViewRef.current === undefined) savedViewRef.current = hashToView(globalThis.location?.hash ?? '') ?? readPersistedView()
-  const [restoring, setRestoring] = useState(() => savedViewRef.current != null)
   // E4-6 command palette: Ctrl/⌘+K from any view, including embedded sessions.
   const [paletteOpen, setPaletteOpen] = useState(false)
   useEffect(() => {
@@ -5463,22 +5855,21 @@ export function WorkbenchPage({ SessionProvider, retainSession, releaseSession, 
     } else if (view.page && WORKBENCH_VIEWS.includes(view.page as WorkbenchView)) selectPage(view.page as WorkbenchView)
   }
 
-  // Keyed-page restores are synchronous and apply before the first paint. Everything deeper
-  // (session retain may need one catalog refresh on a cold boot, detail needs a server resolve)
-  // settles behind the `restoring` shell — the mount-time mirror must not fire while it does, or
-  // it would clear the very coordinate it is about to restore.
+  // Keyed-page restores are synchronous and applied by the useState initializer above, so the
+  // very first mirror pass already sees the restored page (CR-01: no transient #/works write).
+  // Deeper targets (session retain may need one catalog refresh on a cold boot, detail needs a
+  // server resolve) settle behind the `restoring` shell — the mount-time mirror must not fire
+  // while it does, or it would clear the very coordinate it is about to restore.
   useLayoutEffect(() => {
-    const saved = savedViewRef.current
-    if (!saved || restoring) return
-    if (!saved.sessionWorkId && !saved.detailWorkId && !saved.historySessionId
-      && saved.page && saved.page !== 'works' && WORKBENCH_VIEWS.includes(saved.page as WorkbenchView)) {
-      setPage(saved.page as WorkbenchView)
-    }
+    if (restoring) return
+    savedViewRef.current = null
   }, [])
 
   useEffect(() => {
     if (!restoring) return
-    const saved = savedViewRef.current
+    // 复验修复：恢复开始前再读一次当前 hash——URL 坐标优先于启动时缓存的 savedViewRef，
+    // 消除「先读到旧 sessionStorage detail」的恢复竞态。
+    const saved = hashToView(globalThis.location?.hash ?? '') ?? savedViewRef.current
     const finish = () => { savedViewRef.current = null; setRestoring(false) }
     if (!saved) { finish(); return }
     const stillWaiting = gateRef.current.checkpoint()
@@ -5490,7 +5881,20 @@ export function WorkbenchPage({ SessionProvider, retainSession, releaseSession, 
         await platformSelected
         if (!stillWaiting()) return
         if (sessionWorkId) {
-          await openWork(sessionWorkId, { focusRunId, silent: true })
+          // 重启后宿主会话目录尚未收录绑定会话：先刷新一次目录；openWork 返回 false 时自动重试
+          //（最多 3 次、间隔 2.5s），避免单次瞬态失败就把 F5 深链落回「我的工作」。
+          try { await refreshSessionList() } catch { /* 目录刷新失败由重试循环兜底 */ }
+          if (!stillWaiting()) return
+          let restored = false
+          for (let attempt = 0; attempt < 3 && !restored; attempt += 1) {
+            if (!stillWaiting()) return
+            restored = await openWork(sessionWorkId, { focusRunId, silent: true })
+            if (!restored && attempt < 2) {
+              // CR-02：终态失效（invalidateRestore 推进 epoch）后不再白等 2.5s；先查再睡。
+              if (!stillWaiting()) return
+              await new Promise((resolve) => { setTimeout(resolve, 2500) })
+            }
+          }
         } else if (historySessionId) {
           await openHistorySession(historySessionId, historySessionTitle ?? '历史会话', true)
         } else if (detailWorkId) {
@@ -5659,9 +6063,11 @@ export function WorkbenchPage({ SessionProvider, retainSession, releaseSession, 
     const crumbPrimary = crumbWorkItem
       ? (data?.projects ?? []).find((project) => project.projectId === crumbWorkItem.projectId)?.name ?? crumbWorkItem.projectId
       : navLabel(page, preferences.locale)
+    // 2026-12-22 复验修复：只有真正的详情视图才标「工作详情」；我的工作首页的预览摘要按页面
+    // 标题呈现，不再让返回工作列表的用户误以为仍停在详情页。
     const crumbSecondary = crumbWork
       ? t('desk.crumbSession', preferences.locale)
-      : detailWork || (options.desk && page === 'works' && previewWork)
+      : detailWork
         ? t('desk.crumbDetail', preferences.locale)
         : navLabel(page, preferences.locale)
     const topbar = (
@@ -5762,7 +6168,7 @@ export function WorkbenchPage({ SessionProvider, retainSession, releaseSession, 
             {deskIndexNode}
           </section>
           <main id="ec-wb-content" className={options.session ? 'ec-wb-main ec-wb-main-session' : 'ec-wb-main'}>
-            <GlobalStopPanel api={api} />
+            <GlobalStopBanner api={api} token={`${page}:${options.session ? 'session' : 'page'}`} onOpenSettings={() => selectPage('settings')} />
             {networkHint || noticeText ? <p className="ec-wb-status" role="status" aria-live="polite">{networkHint || noticeText}</p> : null}
             {children}
           </main>
@@ -5782,7 +6188,7 @@ export function WorkbenchPage({ SessionProvider, retainSession, releaseSession, 
         {topbar}
         <div className="ec-wb-shell">
           <main id="ec-wb-content" className={options.session ? 'ec-wb-main ec-wb-main-session' : 'ec-wb-main'}>
-            <GlobalStopPanel api={api} />
+            <GlobalStopBanner api={api} token={`${page}:${options.session ? 'session' : 'page'}`} onOpenSettings={() => selectPage('settings')} />
             {networkHint || noticeText ? <p className="ec-wb-status" role="status" aria-live="polite">{networkHint || noticeText}</p> : null}
             {children}
           </main>
@@ -5828,10 +6234,12 @@ export function WorkbenchPage({ SessionProvider, retainSession, releaseSession, 
         models={data.models}
         onReload={load}
         {...(focusRunId ? { initialRunId: focusRunId } : {})}
-        onFocusRun={(runId) => setFocusRunId(runId ?? undefined)}
+        initialRunExplicit={focusRunExplicit}
+        onFocusRun={(runId, explicit) => { setFocusRunId(runId ?? undefined); setFocusRunExplicit(explicit === true) }}
         SessionProvider={SessionProvider}
         sessionSlot={renderSlot('workbench.session', {})}
         workSessionId={sessionWork.sessionId}
+        isHostHomeSession={isHostHomeSession}
         retainSessionById={retainKnownSession}
         retainWorkSession={retainSession}
         adoptWorkReference={adoptWorkReference}

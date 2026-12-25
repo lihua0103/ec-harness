@@ -8,6 +8,8 @@ import { VizError } from './errors.js';
 import {
   columnOf,
   datasetOf,
+  isCssColor,
+  isCssFontSize,
   orderedItems,
   pageDigest,
   type Bundle,
@@ -107,13 +109,26 @@ function position(item: RenderItem): string {
   return `left:${left}%;top:${item.y * 36}px;width:${width}%;height:${item.h * 36}px`;
 }
 
+/** R-01 修复：divider 样式值白名单兜底（校验层之外的纵深防御），违规值安全回退默认值并整体转义。 */
+function cssColor(value: unknown, fallback: string): string {
+  return escapeHtml(isCssColor(value) ? String(value).trim() : fallback);
+}
+
+function cssFontSize(value: unknown, fallback: number): string {
+  return escapeHtml(isCssFontSize(value) ? String(value) : String(fallback));
+}
+
+function cssAlign(value: unknown): string {
+  return escapeHtml(value === 'center' || value === 'right' ? value : 'left');
+}
+
 function dividerHtml(item: RenderItem): string {
   const style = item.style ?? {};
-  const title = `color:${style.titleColor ?? '#24485a'};font-size:${style.titleSize ?? 14}px;font-weight:600`;
-  const sub = `color:${style.subTitleColor ?? '#536d78'};font-size:${style.subTitleSize ?? 11}px`;
+  const title = `color:${cssColor(style.titleColor, '#24485a')};font-size:${cssFontSize(style.titleSize, 14)}px;font-weight:600`;
+  const sub = `color:${cssColor(style.subTitleColor, '#536d78')};font-size:${cssFontSize(style.subTitleSize, 11)}px`;
   const subtitle = style.subTitle ? `<span class="viz-divider-sub" style="${sub}">${escapeHtml(style.subTitle)}</span>` : '';
   const line = style.showLine === false ? 'border-bottom:0' : '';
-  const align = style.align ?? 'left';
+  const align = cssAlign(style.align);
   return `<div class="viz-divider" style="${position(item)};${line};text-align:${align}">
   <span style="${title}">${escapeHtml(item.title)}</span>${subtitle}
 </div>`;

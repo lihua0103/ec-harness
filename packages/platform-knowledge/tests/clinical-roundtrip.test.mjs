@@ -166,7 +166,7 @@ for (const [pluginId, scenario, roleId, before, after] of examples) {
     service.setClinicalReviewAuthority(request => {
       assert.ok(Object.isFrozen(request) && Object.isFrozen(request.clinical));
       assert.deepEqual(request, {
-        ...context, actorId: reviewer.actorId, roleId, runId: evidence.runId, correctionId: evidence.correctionId,
+        ...context, actorId: reviewer.actorId, roleId, scenario, runId: evidence.runId, correctionId: evidence.correctionId,
         artifactRef: evidence.artifactRef, artifactDigest: evidence.artifactDigest, clinical: change.clinical,
       });
       return { source: 'synthetic-posts', capturedAt: '2020-01-01T00:00:00Z', expiresAt: '2099-01-01T00:00:00Z' };

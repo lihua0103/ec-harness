@@ -148,8 +148,16 @@ export function issueLedgerSave(
     conn.prepare('INSERT INTO issue_ledgers(app_id,ledger,revision,updated_at) VALUES(?,?,?,?)')
       .run(appId, document, nextRevision, now);
   } else {
-    conn.prepare('UPDATE issue_ledgers SET ledger=?, revision=?, updated_at=? WHERE app_id=?')
-      .run(document, nextRevision, now, appId);
+    // 条件更新带 revision 护栏：并发写已推进修订号时本写零命中、显式报 stale（C-14）。
+    const result = conn
+      .prepare('UPDATE issue_ledgers SET ledger=?, revision=?, updated_at=? WHERE app_id=? AND revision=?')
+      .run(document, nextRevision, now, appId, currentRevision);
+    if (Number(result.changes) !== 1) {
+      throw new PlatformError(
+        'ISSUE_LEDGER_REVISION_STALE',
+        `台账 ${appId} 修订号不符：期望 ${String(expectedRevision)}，实际已推进`,
+      );
+    }
   }
   return nextRevision;
 }
@@ -164,9 +172,11 @@ const requireText = (value: unknown, field: string): string => {
   return value.trim();
 };
 
-/** 读栅栏单行；没有行返回 undefined（库从未装过栅栏）。 */
-const readFence = (conn: PgConnection): RecoveryFenceState | undefined => {
-  const row = conn.prepare('SELECT * FROM recovery_fence WHERE fence_id=1').get();
+/** 读栅栏单行；没有行返回 undefined（库从未装过栅栏）。forUpdate 为 true 时带行锁（仅安装路径用）。 */
+const readFence = (conn: PgConnection, forUpdate = false): RecoveryFenceState | undefined => {
+  const row = conn
+    .prepare(`SELECT * FROM recovery_fence WHERE fence_id=1${forUpdate ? ' FOR UPDATE' : ''}`)
+    .get();
   if (row === undefined) return undefined;
   return {
     installedEpoch: Number(row.installed_epoch),
@@ -240,7 +250,8 @@ function recordFence(conn: PgConnection, input: FenceInstallInput, report: Fence
   conn.prepare(
     `INSERT INTO recovery_fence(fence_id,installed_epoch,phase,installed_at,actor,reason) VALUES(1,?,'SERVING',?,?,?)
      ON CONFLICT(fence_id) DO UPDATE SET installed_epoch=excluded.installed_epoch, phase=excluded.phase,
-       installed_at=excluded.installed_at, actor=excluded.actor, reason=excluded.reason`,
+       installed_at=excluded.installed_at, actor=excluded.actor, reason=excluded.reason
+     WHERE recovery_fence.installed_epoch < excluded.installed_epoch`,
   ).run(input.authorityEpoch, input.now, input.actor, input.reason ?? null);
   const detail = JSON.stringify({
     kind: report.kind,
@@ -266,28 +277,30 @@ export function recoveryEpochCurrent(conn: PgConnection): number {
  *  副作用：可能改写 outbox_messages / spawn_permits / 两张栅栏表。 */
 export function recoveryFenceInstall(conn: PgConnection, input: FenceInstallInput): FenceInstallReport {
   const authorityEpoch = input?.authorityEpoch;
-  const installed = readFence(conn);
-  const kind = planFenceTransition(installed?.installedEpoch, authorityEpoch);
-  if (kind === 'REGRESSED') {
-    throw new PlatformError(
-      'RECOVERY_EPOCH_REGRESSED',
-      `authority epoch ${String(authorityEpoch)} behind installed epoch ${String(installed?.installedEpoch)}`,
-    );
-  }
-  const actor = requireText(input?.actor, 'actor');
-  const now = requireText(input?.now, 'now');
-  const reason = input.reason === undefined ? undefined : requireText(input.reason, 'reason');
-  if (kind === 'NORMAL') return idleReport(installed ? installed.installedEpoch : null, authorityEpoch);
-  const report: FenceInstallReport = {
-    kind: kind === 'FIRST_ADOPTION' ? 'FIRST_ADOPTION' : 'RECOVERY',
-    fromEpoch: installed ? installed.installedEpoch : null,
-    toEpoch: authorityEpoch,
-    outbox: { stamped: 0, superseded: 0 },
-    permits: { stamped: 0, superseded: 0 },
-    openLaunches: { stamped: 0, supersededLaunchIds: [] },
-    supersededRunIds: [],
-  };
+  // 全路径入事务（嵌套调用时退化为保存点）：栅栏行 FOR UPDATE 行锁串行化并发安装，
+  // 读到的栅栏与最终写入之间不再有事务外窗口；UPSERT 另带「只前进」代次条件兜底（C-16）。
   return conn.transaction(() => {
+    const installed = readFence(conn, true);
+    const kind = planFenceTransition(installed?.installedEpoch, authorityEpoch);
+    if (kind === 'REGRESSED') {
+      throw new PlatformError(
+        'RECOVERY_EPOCH_REGRESSED',
+        `authority epoch ${String(authorityEpoch)} behind installed epoch ${String(installed?.installedEpoch)}`,
+      );
+    }
+    const actor = requireText(input?.actor, 'actor');
+    const now = requireText(input?.now, 'now');
+    const reason = input.reason === undefined ? undefined : requireText(input.reason, 'reason');
+    if (kind === 'NORMAL') return idleReport(installed ? installed.installedEpoch : null, authorityEpoch);
+    const report: FenceInstallReport = {
+      kind: kind === 'FIRST_ADOPTION' ? 'FIRST_ADOPTION' : 'RECOVERY',
+      fromEpoch: installed ? installed.installedEpoch : null,
+      toEpoch: authorityEpoch,
+      outbox: { stamped: 0, superseded: 0 },
+      permits: { stamped: 0, superseded: 0 },
+      openLaunches: { stamped: 0, supersededLaunchIds: [] },
+      supersededRunIds: [],
+    };
     const outcome = kind === 'RECOVERY'
       ? supersedeStaleRows(conn, authorityEpoch, now)
       : stampInFlightRows(conn, authorityEpoch);

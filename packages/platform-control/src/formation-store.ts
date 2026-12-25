@@ -376,6 +376,35 @@ export function formationStepUpdate(db: PgConnection, formationId: string, stepI
   return Number(result.changes) === 1;
 }
 
+/** K10/CR04：带期望旧态/activeRunId/attempts 的步骤补丁 CAS（协作续作重开用）。仅当存储现值
+ *  state、active_run_id（期望无 active 时 IS NULL）、attempts 三项全部匹配才更新，原子一条 UPDATE；
+ *  返回是否命中并改写一行。不自带事务。副作用：至多改一行。 */
+export function formationStepCas(
+  db: PgConnection,
+  formationId: string,
+  stepId: string,
+  patch: FormationStepPatch,
+  expected: { state: FormationStepState; activeRunId?: string; attempts: number },
+): boolean {
+  const values: Array<string | number | null> = [];
+  const sets: string[] = [];
+  for (const entry of PATCH_COLUMNS) {
+    const value = patch[entry.key];
+    if (value === undefined) continue;
+    sets.push(`${entry.column}=?`);
+    values.push(value);
+  }
+  sets.push('updated_at=?');
+  values.push(patch.updatedAt);
+  const activeSql = expected.activeRunId === undefined ? 'active_run_id IS NULL' : 'active_run_id=?';
+  const activeArgs = expected.activeRunId === undefined ? [] : [expected.activeRunId];
+  const result = db.prepare(
+    `UPDATE formation_steps SET ${sets.join(',')}
+      WHERE formation_id=? AND step_id=? AND state=? AND attempts=? AND ${activeSql}`,
+  ).run(...values, formationId, stepId, expected.state, expected.attempts, ...activeArgs);
+  return Number(result.changes) === 1;
+}
+
 /** 某队形的全部步骤，按 position 升序（同位次按 step_id 稳定排序）；没有返回空数组。只读。 */
 export function formationStepsList(db: PgConnection, formationId: string): FormationStepRecord[] {
   const rows = db.prepare('SELECT * FROM formation_steps WHERE formation_id=? ORDER BY position, step_id')

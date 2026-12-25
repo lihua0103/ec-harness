@@ -31,12 +31,25 @@ import { createInterface } from 'node:readline';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { ExecutionPlan } from '@ec-clinical/platform-runtime';
+import { extractClinicalRoleJudgments } from '@ec-clinical/platform-knowledge';
 import type { InputCommit, RunRecord } from './store.js';
 import { PlatformError, WorkerNotStartedError, asWorkerNotStartedRefusal, isWorkerLaunchUncertain } from './registry.js';
 import { logger } from './observability.js';
+import { schedulerProgressV2Enabled } from './scheduling/progress-lease.js';
+import { progressOwnerOf } from './scheduling/progress-dispatch.js';
+import {
+  childProgressHeartbeatMs,
+  createChildProgressLifecycle,
+  type ChildProgressLifecycle,
+} from './scheduling/progress-child.js';
 import { verifyInstalledArtifacts } from './artifact-verify.js';
 import { knowledgeBindingArtifact } from './knowledge-binding.js';
 import { isKnowledgeReviewRun, KNOWLEDGE_REVIEW_PATCH_FILE, KNOWLEDGE_REVIEW_PATCH_YAML } from './scenarios/knowledge-review.js';
+import {
+  isKnowledgeCurationRun,
+  KNOWLEDGE_CURATION_PATCH_FILE,
+  KNOWLEDGE_CURATION_PATCH_YAML,
+} from './scenarios/knowledge-curation.js';
 import {
   DOMAIN_CONTROL_FILE,
   PosixProcessGroupSupervisor,
@@ -58,6 +71,8 @@ import { workerModelSnapshot } from './model-use-policy.js';
 import { executionDirectoryOf, outputDirectoryOf } from './projects.js';
 import {
   assertWorkerReleaseEnvelope,
+  createChildReleaseBinding,
+  loadWorkerGuidanceEvidence,
   promptWasConsumed,
   WorkerLaunchGuard,
   observeWithin,
@@ -237,6 +252,15 @@ const inside = (root: string, target: string): boolean => {
 
 const delay = (ms: number): Promise<void> => new Promise((resolveDelay) => setTimeout(resolveDelay, ms));
 
+/** 目标 §6 回退提取：与 worker.ts 同口径。解析器对超过 40k 字符的文本直接放弃，此时用末尾
+ *  40k 切片重试；解析失败的原始字符串原样返回，交由控制面拒绝。 */
+function extractClinicalRoleJudgmentsFromText(text: string | undefined): ReturnType<typeof extractClinicalRoleJudgments> {
+  if (typeof text !== 'string') return undefined;
+  const direct = extractClinicalRoleJudgments(text);
+  if (direct !== undefined) return direct;
+  return text.length > 40_000 ? extractClinicalRoleJudgments(text.slice(-40_000)) : undefined;
+}
+
 export class ChildProcessWorkerExecutor implements RunExecutor {
   readonly kind = 'dsh-child-process';
   readonly requiresModelSnapshot = true;
@@ -410,13 +434,15 @@ export class ChildProcessWorkerExecutor implements RunExecutor {
     onActivity?: (activity: RunActivity) => void;
   }, controller: AbortController, lifecycle: { processStarted: boolean }): Promise<RunLaunch> {
     model = workerModelSnapshot(run.model, model, this.production || process.env.NODE_ENV === 'production');
-    // C2: declared-endpoint allowlist — refuse before anything runs when a patch declares a host
+    // C2/C-27: declared-endpoint allowlist — refuse before anything runs when a patch declares a host
     // outside the deployment's egress allowlist. A declaration check at spawn, not a firewall.
     // Runs INSIDE the provable-refusal window: no target exists yet, so a refusal is terminal.
-    if (this.config.egressAllowlist?.length) {
-      const patchTexts = await Promise.all((this.config.patches ?? []).map((patchPath) => readFile(patchPath, 'utf8')));
-      assertEgressAllowlist(patchTexts, this.config.egressAllowlist);
-    }
+    // fail-closed 无条件校验（C-27）：allowlist 未配置（空）即拒绝任何已声明出网主机——
+    // 「忘了配」不再等于「没有任何限制」；没有声明主机时 assertEgressAllowlist 直接通过。
+    const deploymentPatchTexts = await Promise.all(
+      (this.config.patches ?? []).map((patchPath) => readFile(patchPath, 'utf8')),
+    );
+    assertEgressAllowlist(deploymentPatchTexts, this.config.egressAllowlist ?? []);
     // v1/v2 plans pin the exact approved bundle. v3 plans carry the bundle digest as environment
     // metadata only — the byte gate for them is the per-plugin installed-artifact verification
     // immediately below, so unrelated plugin rebuilds cannot strand this plan.
@@ -452,9 +478,12 @@ export class ChildProcessWorkerExecutor implements RunExecutor {
     // before any input is consumed. Structural failures keep their D08 code; a byte/envelope
     // divergence is reported as WORKER_ENVELOPE_MISMATCH by the shared helper (digest math is never
     // re-implemented here).
-    await assertWorkerReleaseEnvelope(this.config);
+    const verifiedReleaseEnvelope = await assertWorkerReleaseEnvelope(this.config);
     const resolvedLaunchId = launchId ?? `worker-${run.runId}-${randomUUID()}`;
     const resolvedFencing = fencingToken ?? run.snapshot.fencingToken + 1;
+    // EL-06 M7/M8b：进度会话延后到真实 child spawn 确认（且 residual 探测通过）后才建，避免
+    // STARTING/残留拒派时留下孤儿认领；V2 关闭为 no-op（零写）。不传活对象进子进程/不写 job 文件。
+    let progressHandle: ChildProgressLifecycle | undefined;
 
     // D15: pre-dispatch process-tree residue probe. A leftover launch for this run (a prior crash/
     // cancel that never proved exit) means we must NOT start a second writer. Decision-1 R1–R3:
@@ -516,7 +545,9 @@ export class ChildProcessWorkerExecutor implements RunExecutor {
     const jobDir = join(runHome, 'platform-jobs', resolvedLaunchId);
     await mkdir(jobDir, { recursive: true });
     const jobPath = join(jobDir, 'job.json');
-    const prompt = workerPrompt(run, plan, workspace, inputs);
+    // EL-07/J5（QA02）：child 入口与 in-process 同源消费权威 deploymentPath 指引证据；缺证据严格拒。
+    const guidanceEvidence = await loadWorkerGuidanceEvidence(plan, this.config);
+    const prompt = workerPrompt(run, plan, workspace, inputs, guidanceEvidence);
     // (i) Run 知识绑定随单投递（child-process 模式同款）：绑定文件 + per-run patch 进 job 目录，
     // worker 宿主快照解析器本地未命中（worker-home 存储分离）时读文件还原，与对话路径同源。
     const harnessPatches = [...(this.config.patches ?? [])];
@@ -533,11 +564,31 @@ export class ChildProcessWorkerExecutor implements RunExecutor {
       await writeFile(reviewPatchPath, KNOWLEDGE_REVIEW_PATCH_YAML, { mode: 0o600 });
       harnessPatches.push(reviewPatchPath);
     }
+    // 系统知识沉淀派发腿（child-process 同款）：curation Run 随单投递 reviewTools patch 进 job 目录。
+    if (isKnowledgeCurationRun(run)) {
+      const curationPatchPath = join(jobDir, KNOWLEDGE_CURATION_PATCH_FILE);
+      await writeFile(curationPatchPath, KNOWLEDGE_CURATION_PATCH_YAML, { mode: 0o600 });
+      harnessPatches.push(curationPatchPath);
+    }
+    // EL-07/J6（CR04）：父侧核验后的同代封套/入口绑定随 job 下发；child 启动 harness 前按真实字节复核。
+    const releaseBinding = verifiedReleaseEnvelope === undefined
+      ? undefined
+      : await createChildReleaseBinding(this.config, verifiedReleaseEnvelope, {
+          runId: run.runId,
+          launchId: resolvedLaunchId,
+          appId: plan.appId,
+          appVersion: plan.appVersion,
+        });
     await writeFile(jobPath, JSON.stringify({
       runId: run.runId,
+      appId: plan.appId,
+      appVersion: plan.appVersion,
       prompt,
       cwd,
       workspace,
+      // 明确透传受信部署路径（job 配置值），不放宽环境白名单。
+      ...(this.config.deploymentPath !== undefined ? { deploymentPath: this.config.deploymentPath } : {}),
+      ...(releaseBinding !== undefined ? { releaseBinding } : {}),
       harness: {
         profile: this.config.profile,
         dshHome: runHome,
@@ -656,6 +707,7 @@ export class ChildProcessWorkerExecutor implements RunExecutor {
     let invalidDescendantEvidence = false;
     const toolCallNames = new Map<string, string>();
     const collect = (notification: WorkerNotification): void => {
+      progressHandle?.onActivity(notification);
       for (const activity of sessionActivities(notification, toolCallNames)) onActivity?.(activity);
       if (notification.method !== 'subagent.started' && notification.method !== 'subagent.finished') return;
       const { parentSessionId: parent, childSessionId: childId } = notification.params;
@@ -778,17 +830,50 @@ export class ChildProcessWorkerExecutor implements RunExecutor {
       await started;
     } catch (error) {
       this.active.delete(resolvedLaunchId);
+      progressHandle?.onExit({ ok: false, contributions: 0 });
       throw error;
     }
     // The OS confirmed a live target: from here on an error is an uncertain launch, never "not started".
     lifecycle.processStarted = true;
     if (pid <= 0) throw new PlatformError('WORKER_SPAWN_FAILED', 'no pid');
+    if (schedulerProgressV2Enabled(process.env)) {
+      try {
+        const orgId = typeof run.knowledge?.orgId === 'string' ? run.knowledge.orgId.trim() : '';
+        const projectId = typeof run.workspace?.projectId === 'string' ? run.workspace.projectId.trim() : '';
+        const runScope = orgId !== '' && projectId !== '' ? { tenantId: orgId, projectId } : undefined;
+        const bridge = this.config.schedulerProgress;
+        progressHandle = createChildProgressLifecycle({
+          env: process.env,
+          jobId: run.runId,
+          attemptKey: resolvedLaunchId,
+          owner: progressOwnerOf('worker', resolvedLaunchId),
+          ...(bridge !== undefined ? { bridge } : {}),
+          ...(runScope !== undefined ? { scope: runScope } : {}),
+          onLeaseLost: () => { controller.abort(); },
+        });
+      } catch (error) {
+        // 启用而缺端口/scope：先真实停止已启动 child，再上抛（全路径不留未释放会话/孤儿进程）。
+        controller.abort();
+        await stop().catch(() => false);
+        throw error;
+      }
+    }
     if (controller.signal.aborted) void stop();
     try { onStarted?.(); } catch { /* projection only */ }
     const timer = this.config.timeoutMs && this.config.timeoutMs > 0
       ? setTimeout(() => { timedOut = true; void stop(); }, this.config.timeoutMs)
       : undefined;
     timer?.unref?.();
+    // 控制进程心跳（只续租保活；lease 丢失即中止子进程，终态按 CAS 拒不再写）。
+    const progressTimer = progressHandle?.enabled
+      ? setInterval(() => {
+          if (!progressHandle!.heartbeat()) {
+            controller.abort();
+            void stop();
+          }
+        }, childProgressHeartbeatMs(this.config.schedulerProgress?.leaseTtlMs))
+      : undefined;
+    progressTimer?.unref?.();
 
     const outcome: Promise<RunOutcome> = (async () => {
       const NO_EXIT: unique symbol = Symbol('no-exit');
@@ -867,7 +952,9 @@ export class ChildProcessWorkerExecutor implements RunExecutor {
       }
       const distinct = [...new Map(modelSelections.map((item) =>
         [`${item.provider}\u0000${item.model}\u0000${item.reasoningEffort ?? ''}`, item])).values()];
-      const manifest = await readWorkerManifest(workspace, finalResponse);
+      const manifest = await readWorkerManifest(workspace, finalResponse, cwd);
+      // 无 manifest 时按目标 §6 从最终回复回退提取角色判断（与 worker.ts 无 manifest 分支同口径）。
+      const manifestlessJudgments = manifest ? undefined : extractClinicalRoleJudgmentsFromText(finalResponse);
       const base: RunOutcome = manifest
         ? {
             status: manifest.status,
@@ -883,6 +970,7 @@ export class ChildProcessWorkerExecutor implements RunExecutor {
             finalResponse,
             sessionId: result.sessionId,
             artifacts: [],
+            ...(manifestlessJudgments !== undefined ? { clinicalRoleJudgments: manifestlessJudgments } : {}),
             finishReason,
           };
       return {
@@ -895,6 +983,16 @@ export class ChildProcessWorkerExecutor implements RunExecutor {
       };
     })();
 
+    if (progressHandle !== undefined) {
+      void outcome.then((finished) => {
+        progressHandle?.onExit({
+          ok: finished.status === 'succeeded',
+          contributions: Array.isArray(finished.artifacts) ? finished.artifacts.length : 0,
+        });
+      }, () => progressHandle?.onExit({ ok: false, contributions: 0 }))
+        .catch(() => undefined)
+        .finally(() => { if (progressTimer !== undefined) clearInterval(progressTimer); });
+    }
     return {
       launchId: resolvedLaunchId,
       fencingToken: resolvedFencing,

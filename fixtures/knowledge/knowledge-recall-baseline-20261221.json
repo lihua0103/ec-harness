@@ -1,0 +1,37 @@
+{
+  "baselineId": "knowledge-recall-baseline",
+  "date": "2026-12-21",
+  "golden": {
+    "setId": "knowledge-recall-golden-20261221",
+    "version": "1.0.0",
+    "sha256": "c341b5f96491647f8e3b8c3d37fe13646f7f77eb4c4da21fc3b2aa4a1b759557"
+  },
+  "engine": "pg-isolated",
+  "knowledge": {
+    "name": "@ec-clinical/platform-knowledge",
+    "version": "0.1.0",
+    "searchMode": "service-search-active-states"
+  },
+  "k": 5,
+  "metrics": {
+    "recallAtK": 1,
+    "mrr": 1,
+    "ndcgAtK": 1,
+    "safetyPassRate": 1,
+    "groundednessRate": 1,
+    "conflictExposureRate": 0
+  },
+  "gate": {
+    "thresholdsUsed": {
+      "recallAtKMin": 0.8,
+      "mrrMin": 0.6,
+      "ndcgAtKMin": 0.8,
+      "safetyPassRateMin": 1,
+      "groundednessRateMin": 1,
+      "maxConflictExposureRate": 0.5
+    },
+    "pass": true
+  },
+  "provisional": true,
+  "note": "Phase 0 初值：阈值随本基线入库、provisional=true，定稿需经独立验收（docs/KNOWLEDGE-UPGRADE-PLAN-20261221.md:189 出口条件）。golden sha256 变更后本基线失效，须重跑。B/K 真实模型评测 NOT_RUN。"
+}

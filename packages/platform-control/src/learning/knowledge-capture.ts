@@ -9,6 +9,7 @@
  *  service.ts 只保留同签名转发入口（外部调用点与测试探针不受迁移影响）。
  */
 import { executionRoleOf } from '../execution-role.js';
+import { clinicalRoleContextOf } from '../clinical-role-context.js';
 import { lockReviewRun } from '../review/clinical-review.js';
 import { correctionEvidence, splitCorrection } from './correction-evidence.js';
 import { randomUUID } from 'node:crypto';
@@ -35,7 +36,10 @@ const KNOWLEDGE_CAPTURE_RETRY_BASE_MS = 60 * 1000;
  *  （如 KNW-06 预算闸的 BUDGET_EXCEEDED），泵只认确切拒绝码，不透传下游任意文本。 */
 export type KnowledgeCaptureSink = (input: {
   event: KnowledgeCaptureEvent;
-  context: { pluginId: string; projectId?: string; orgId?: string; region?: string };
+  context: {
+    pluginId: string; projectId?: string; orgId?: string; region?: string;
+    roleId?: string; scenario?: string; roleVersion?: string;
+  };
 }) => { outcome?: string; reason?: string } | void | Promise<{ outcome?: string; reason?: string } | void>;
 
 /** 知识捕获/学习域依赖面：service 装配时注入；可变依赖一律访问器，其余为只读引用。 */
@@ -379,6 +383,9 @@ export function createKnowledgeCapture(deps: KnowledgeCaptureDeps) {
             ...(payload.projectId !== undefined ? { projectId: payload.projectId } : {}),
             ...(bound?.orgId !== undefined ? { orgId: bound.orgId } : {}),
             ...(bound?.region !== undefined ? { region: bound.region } : {}),
+            // 人工纠正事件自带 clinical 语义（含岗位与引用），保持既有上下文形状不变；
+            // 其余学习信号（终态/复核/决定）补临床岗位上下文，供知识侧开立角色个案。
+            ...(payload.semantics?.clinical === undefined ? clinicalRoleContextOf(origin) : {}),
           };
         });
         const outcome = await Promise.resolve(sink({ event: payload, context }));
@@ -485,6 +492,13 @@ export function createKnowledgeCapture(deps: KnowledgeCaptureDeps) {
     recordCandidateProvenanceRegistered,
     recordHumanCorrection,
     previewHumanCorrections,
+    /** EL-11：暴露既有纠错作用域授权（结构化目标：绑定+岗位授权，同事务），供临床纠错 v1 路由复用。 */
+    authorizeClinicalCorrection(principal: Principal, runId: string): { runId: string; projectId?: string } {
+      return correctionTransaction(principal, () => {
+        const { run, projectId } = correctionTarget(runId, principal, true);
+        return { runId: run.runId, ...(projectId !== undefined ? { projectId } : {}) };
+      });
+    },
     drainKnowledgeValidation,
     drainKnowledgeCaptureOutbox,
     replayKnowledgeCaptureDeadLetters,

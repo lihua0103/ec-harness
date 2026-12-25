@@ -4,8 +4,8 @@
     "repoRoot": "D:/project/company/ec-clinical-dsh",
     "upstream": "skipped",
     "skipUpstream": true,
-    "startedAt": "2026-12-18T00:32:41.484Z",
-    "finishedAt": "2026-12-18T00:33:19.757Z",
+    "startedAt": "2026-12-21T16:33:35.740Z",
+    "finishedAt": "2026-12-21T16:33:36.336Z",
     "nodeVersion": "v24.23.0",
     "platform": "win32-x64",
     "upstreamOutputsDigestPolicy": "declared-only"
@@ -25,216 +25,21 @@
       "id": "build:packages/platform-control",
       "command": "D:\\package\\Nvm\\nodejs\\node.exe D:\\package\\Nvm\\nodejs\\node_modules\\npm\\bin\\npm-cli.js run build",
       "cwd": "packages/platform-control",
-      "status": "ok",
-      "exitCode": 0,
-      "durationMs": 1710,
-      "outputTail": "> @ec-clinical/platform-control@0.1.0 build\n> node build.mjs\nPlatform control bundle built.\nnpm warn Unknown user config \"auto-install-peers\". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.\nnpm warn Unknown user config \"strict-peer-dependencies\". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.\nnpm warn Unknown user config \"prefer-frozen-lockfile\". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.",
+      "status": "failed",
+      "exitCode": 1,
+      "durationMs": 465,
+      "outputTail": "> @ec-clinical/platform-control@0.1.0 build\n> node build.mjs\nnpm warn Unknown user config \"auto-install-peers\". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.\nnpm warn Unknown user config \"strict-peer-dependencies\". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.\nnpm warn Unknown user config \"prefer-frozen-lockfile\". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.\n'node' �����ڲ����ⲿ���Ҳ���ǿ����еĳ���\n���������ļ���",
       "outputs": [
         {
           "dir": "lib",
-          "digest": "db11db24974ada415c951fdffe7f84e9281eab7276d4d1d64900e8754154693f"
-        }
-      ]
-    },
-    {
-      "id": "build:packages/platform-identity",
-      "command": "D:\\package\\Nvm\\nodejs\\node.exe D:\\package\\Nvm\\nodejs\\node_modules\\npm\\bin\\npm-cli.js run build",
-      "cwd": "packages/platform-identity",
-      "status": "ok",
-      "exitCode": 0,
-      "durationMs": 3484,
-      "outputTail": "> @ec-clinical/platform-identity@0.1.0 build\n> node build.mjs\nPlatform identity bundle built.\nnpm warn Unknown user config \"auto-install-peers\". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.\nnpm warn Unknown user config \"strict-peer-dependencies\". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.\nnpm warn Unknown user config \"prefer-frozen-lockfile\". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.",
-      "outputs": [
-        {
-          "dir": "lib",
-          "digest": "be2bdac643dfab881706b50ea5222246cc0f7f55987a79288f3aed3573071e9f"
-        }
-      ]
-    },
-    {
-      "id": "build:packages/platform-knowledge",
-      "command": "D:\\package\\Nvm\\nodejs\\node.exe D:\\package\\Nvm\\nodejs\\node_modules\\npm\\bin\\npm-cli.js run build",
-      "cwd": "packages/platform-knowledge",
-      "status": "ok",
-      "exitCode": 0,
-      "durationMs": 9715,
-      "outputTail": "> @ec-clinical/platform-knowledge@0.1.0 build\n> node build.mjs\nPlatform knowledge bundle built.\nnpm warn Unknown user config \"auto-install-peers\". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.\nnpm warn Unknown user config \"strict-peer-dependencies\". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.\nnpm warn Unknown user config \"prefer-frozen-lockfile\". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.",
-      "outputs": [
-        {
-          "dir": "lib",
-          "digest": "9ace2d1d61e6f41951833ffcda169d174002e395153371994fb299ad7059cfb4"
-        }
-      ]
-    },
-    {
-      "id": "build:packages/platform-runtime",
-      "command": "D:\\package\\Nvm\\nodejs\\node.exe D:\\package\\Nvm\\nodejs\\node_modules\\npm\\bin\\npm-cli.js run build",
-      "cwd": "packages/platform-runtime",
-      "status": "ok",
-      "exitCode": 0,
-      "durationMs": 4394,
-      "outputTail": "> @ec-clinical/platform-runtime@0.1.0 build\n> node build.mjs\nPlatform runtime bundle built.\nnpm warn Unknown user config \"auto-install-peers\". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.\nnpm warn Unknown user config \"strict-peer-dependencies\". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.\nnpm warn Unknown user config \"prefer-frozen-lockfile\". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.",
-      "outputs": [
-        {
-          "dir": "lib",
-          "digest": "168091985df9c69b0f61af1e6aac0283ce387f218ae4220e3b4a2f4864be1c5a"
-        }
-      ]
-    },
-    {
-      "id": "build:packages/platform-viz",
-      "command": "D:\\package\\Nvm\\nodejs\\node.exe D:\\package\\Nvm\\nodejs\\node_modules\\npm\\bin\\npm-cli.js run build",
-      "cwd": "packages/platform-viz",
-      "status": "ok",
-      "exitCode": 0,
-      "durationMs": 3973,
-      "outputTail": "> @ec-clinical/platform-viz@0.1.0 build\n> tsc -p tsconfig.build.json\nnpm warn Unknown user config \"auto-install-peers\". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.\nnpm warn Unknown user config \"strict-peer-dependencies\". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.\nnpm warn Unknown user config \"prefer-frozen-lockfile\". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.",
-      "outputs": [
-        {
-          "dir": "lib",
-          "digest": "2cd00d39077c73000306e514c7ff9387890badb6472b547bfd5cf631c360d662"
-        }
-      ]
-    },
-    {
-      "id": "build:packages/platform-workbench",
-      "command": "D:\\package\\Nvm\\nodejs\\node.exe D:\\package\\Nvm\\nodejs\\node_modules\\npm\\bin\\npm-cli.js run build",
-      "cwd": "packages/platform-workbench",
-      "status": "ok",
-      "exitCode": 0,
-      "durationMs": 1278,
-      "outputTail": "> @ec-clinical/platform-workbench@0.1.0 build\n> node build.mjs\nEnterprise workbench bundle built.\nnpm warn Unknown user config \"auto-install-peers\". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.\nnpm warn Unknown user config \"strict-peer-dependencies\". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.\nnpm warn Unknown user config \"prefer-frozen-lockfile\". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.",
-      "outputs": [
-        {
-          "dir": "lib",
-          "digest": "adea60f6a9489c15c4bcf1adf5c1b741de6b95830506b09890af1b366a9b1f65"
-        }
-      ]
-    },
-    {
-      "id": "build:packages/platform-workbook",
-      "command": "D:\\package\\Nvm\\nodejs\\node.exe D:\\package\\Nvm\\nodejs\\node_modules\\npm\\bin\\npm-cli.js run build",
-      "cwd": "packages/platform-workbook",
-      "status": "ok",
-      "exitCode": 0,
-      "durationMs": 2473,
-      "outputTail": "> @ec-clinical/platform-workbook@0.1.0 build\n> tsc -p tsconfig.build.json\nnpm warn Unknown user config \"auto-install-peers\". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.\nnpm warn Unknown user config \"strict-peer-dependencies\". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.\nnpm warn Unknown user config \"prefer-frozen-lockfile\". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.",
-      "outputs": [
-        {
-          "dir": "lib",
-          "digest": "af1b53f0286768d9bc8c3bd66e986d5f6a6cabee9e74c8b3e6d727d5f96a9cf1"
-        }
-      ]
-    },
-    {
-      "id": "build:packages/plugin-client-common",
-      "command": "D:\\package\\Nvm\\nodejs\\node.exe D:\\package\\Nvm\\nodejs\\node_modules\\npm\\bin\\npm-cli.js run build",
-      "cwd": "packages/plugin-client-common",
-      "status": "ok",
-      "exitCode": 0,
-      "durationMs": 2363,
-      "outputTail": "> @ec-clinical/plugin-client-common@0.1.0 build\n> node build.mjs\nPlugin client common bundle built.\nnpm warn Unknown user config \"auto-install-peers\". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.\nnpm warn Unknown user config \"strict-peer-dependencies\". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.\nnpm warn Unknown user config \"prefer-frozen-lockfile\". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.",
-      "outputs": [
-        {
-          "dir": "lib",
-          "digest": "88ae99dbf67d4edbb4eff8fd730f1e6cdc0621d4cb8b644e99f212fcee5b0cf2"
-        }
-      ]
-    },
-    {
-      "id": "build:plugins/dm-dvp",
-      "command": "D:\\package\\Nvm\\nodejs\\node.exe D:\\package\\Nvm\\nodejs\\node_modules\\npm\\bin\\npm-cli.js run build",
-      "cwd": "plugins/dm-dvp",
-      "status": "ok",
-      "exitCode": 0,
-      "durationMs": 1200,
-      "outputTail": "> @ec-clinical/dsh-dm-dvp@0.3.31 build\n> node build.mjs\nDM DVP host/client bundle built.\nnpm warn Unknown user config \"auto-install-peers\". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.\nnpm warn Unknown user config \"strict-peer-dependencies\". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.\nnpm warn Unknown user config \"prefer-frozen-lockfile\". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.",
-      "outputs": [
-        {
-          "dir": "lib",
-          "digest": "b22bca86ab28823538499757340b6a3cb3753504065945c50d25a78122feb87c"
-        }
-      ]
-    },
-    {
-      "id": "build:plugins/dm-listing",
-      "command": "D:\\package\\Nvm\\nodejs\\node.exe D:\\package\\Nvm\\nodejs\\node_modules\\npm\\bin\\npm-cli.js run build",
-      "cwd": "plugins/dm-listing",
-      "status": "ok",
-      "exitCode": 0,
-      "durationMs": 1240,
-      "outputTail": "> @ec-clinical/dsh-dm-listing@0.2.12 build\n> node build.mjs\nDM Listing host/client bundle built.\nnpm warn Unknown user config \"auto-install-peers\". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.\nnpm warn Unknown user config \"strict-peer-dependencies\". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.\nnpm warn Unknown user config \"prefer-frozen-lockfile\". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.",
-      "outputs": [
-        {
-          "dir": "lib",
-          "digest": "ea9ee757e2a7977106cae8d6177312123eb8f137b74fc09e9341b883517dd953"
-        }
-      ]
-    },
-    {
-      "id": "build:plugins/dm-participants",
-      "command": "D:\\package\\Nvm\\nodejs\\node.exe D:\\package\\Nvm\\nodejs\\node_modules\\npm\\bin\\npm-cli.js run build",
-      "cwd": "plugins/dm-participants",
-      "status": "ok",
-      "exitCode": 0,
-      "durationMs": 1180,
-      "outputTail": "> @ec-clinical/dsh-dm-participants@0.1.10 build\n> node build.mjs\nDM PARTICIPANTS host bundle built.\nnpm warn Unknown user config \"auto-install-peers\". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.\nnpm warn Unknown user config \"strict-peer-dependencies\". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.\nnpm warn Unknown user config \"prefer-frozen-lockfile\". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.",
-      "outputs": [
-        {
-          "dir": "lib",
-          "digest": "bf60e62c9c0a51b750c151f5703f9ffc644dab71015225ebfb1d52fc9c4ade01"
-        }
-      ]
-    },
-    {
-      "id": "build:plugins/dm-viz",
-      "command": "D:\\package\\Nvm\\nodejs\\node.exe D:\\package\\Nvm\\nodejs\\node_modules\\npm\\bin\\npm-cli.js run build",
-      "cwd": "plugins/dm-viz",
-      "status": "ok",
-      "exitCode": 0,
-      "durationMs": 1185,
-      "outputTail": "> @ec-clinical/dsh-dm-viz@0.1.10 build\n> node build.mjs\nDM VIZ host bundle built.\nnpm warn Unknown user config \"auto-install-peers\". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.\nnpm warn Unknown user config \"strict-peer-dependencies\". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.\nnpm warn Unknown user config \"prefer-frozen-lockfile\". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.",
-      "outputs": [
-        {
-          "dir": "lib",
-          "digest": "ee09f2d6eb853b53272884a31ff039b5d8fcfc20db7917d43a26cc980fadab33"
-        }
-      ]
-    },
-    {
-      "id": "build:plugins/edc-build",
-      "command": "D:\\package\\Nvm\\nodejs\\node.exe D:\\package\\Nvm\\nodejs\\node_modules\\npm\\bin\\npm-cli.js run build",
-      "cwd": "plugins/edc-build",
-      "status": "ok",
-      "exitCode": 0,
-      "durationMs": 1317,
-      "outputTail": "> @ec-clinical/dsh-edc-build@0.1.0 build\n> node build.mjs\nEDC Build host bundle built.\nnpm warn Unknown user config \"auto-install-peers\". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.\nnpm warn Unknown user config \"strict-peer-dependencies\". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.\nnpm warn Unknown user config \"prefer-frozen-lockfile\". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.",
-      "outputs": [
-        {
-          "dir": "lib",
-          "digest": "082f2ed038f408def94348eb2eb1f9534c988fd60abaf6ecdb5c5f6eaef8b031"
-        }
-      ]
-    },
-    {
-      "id": "build:apps/enterprise-workbench",
-      "command": "D:\\package\\Nvm\\nodejs\\node.exe D:\\package\\Nvm\\nodejs\\node_modules\\npm\\bin\\npm-cli.js run build",
-      "cwd": "apps/enterprise-workbench",
-      "status": "ok",
-      "exitCode": 0,
-      "durationMs": 1991,
-      "outputTail": "✔ a rejected fetch reaches onError and the queue still completes (0.8267ms)\n✔ run states are labelled with honest tone and terminal semantics (1.4147ms)\n✔ run ordering prefers newest creation and finds the active attempt (15.379ms)\n✔ preference resolution never invents an available model (0.5526ms)\n✔ model descriptions expose route and selection source without guessing (0.243ms)\n✔ executor, notice and action rules keep queued work honest (0.4128ms)\n✔ unknown and finalizing runs never offer unsafe input or retry (0.1869ms)\n✔ supporting labels remain readable (12.0902ms)\nℹ tests 16\nℹ suites 0\nℹ pass 16\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 434.134\nEnterprise workbench verification passed.\nnpm warn Unknown user config \"auto-install-peers\". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.\nnpm warn Unknown user config \"strict-peer-dependencies\". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.\nnpm warn Unknown user config \"prefer-frozen-lockfile\". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.",
-      "outputs": [
-        {
-          "dir": "src",
-          "digest": "cfbbeca2aac7bf840ee27c34d38b48f25b4acecf33d7c4ca1a7ee3595c5157e0"
+          "digest": "57606d5c5cad69d0f55118699e939f60b0625eb3fd814ea822e968c2d1ab5609"
         }
       ]
     }
   ],
   "summary": {
-    "total": 16,
-    "failed": 0,
+    "total": 3,
+    "failed": 1,
     "skipped": 2
   }
 }

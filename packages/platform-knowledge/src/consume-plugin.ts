@@ -25,7 +25,10 @@ function unavailable(): never { throw new Error('KNOWLEDGE_RUN_BINDING_UNAVAILAB
 
 export function openClinicalConsumer(
   config: KnowledgeConsumeConfig, path: string, scopes: readonly KnowledgeScopeDeclaration[],
-  authority?: PinnedCitationAuthority, access: Pick<KnowledgeAccess, 'readPinned'> = new HttpKnowledgeAccess(config.baseUrl, config.token),
+  authority?: PinnedCitationAuthority,
+  access: Pick<KnowledgeAccess, 'readPinned'>
+    & Partial<Pick<KnowledgeAccess, 'recordFeedback' | 'retrievalCalls'>> =
+    new HttpKnowledgeAccess(config.baseUrl, config.token),
 ) {
   const pluginId = config.knowledgePluginId;
   if (!pluginId) return unavailable();
@@ -44,12 +47,24 @@ export function openClinicalConsumer(
     if (context.pluginId !== pluginId || !context.projectId ||
         context.orgId !== principal.orgId || context.region !== principal.region) return unavailable();
     const allowed = scopes.filter(scope => scope.pluginId === pluginId);
-    if (scopes.length && !allowed.length) return unavailable();
+    // K-20：scopes 为空 = 未声明任何作用域，作用域校验不得 fail-open——直接不可用（fail-closed）。
+    if (!allowed.length) return unavailable();
     for (const grant of allowed) deriveContext(grant, context);
     return fixed;
   };
   try { check(); } catch { return unavailable(); }
 
+  /** KNW-23 消费面只读检索调用账（绑定-only，提升以便 reader 与 retrievalContext 共享）：
+   *  仅本绑定 runId；绑定失效/文件被改 → check() 失败关闭；通道未装配/形状非法显式报错。 */
+  const boundRetrievalCalls = async (expectedRun: string): Promise<unknown> => {
+    check();
+    if (expectedRun !== runId) throw new Error('KNOWLEDGE_RETRIEVAL_CALLS_FORBIDDEN');
+    const readCalls = (access as { retrievalCalls?: unknown }).retrievalCalls;
+    if (typeof readCalls !== 'function') throw new Error('KNOWLEDGE_RETRIEVAL_CHANNEL_UNAVAILABLE');
+    const items = await readCalls.call(access, expectedRun);
+    if (!Array.isArray(items)) throw new Error('KNOWLEDGE_RETRIEVAL_CALLS_UNAVAILABLE');
+    return items;
+  };
   const observed = new Map<string, KnowledgeRef>();
   async function search(request: KnowledgeContext, expectedRun: string, options: SearchOptions = {}) {
     try {
@@ -87,7 +102,53 @@ export function openClinicalConsumer(
   }
   const reader = Object.freeze({
     mode: 'PINNED_SERVICE' as const, pluginId,
+    /** REV-DSH r7-C7 CR01：暴露来自已校验 worker 绑定文件的真实 runId（open 时由 parseRunBindingFile 验证，
+     *  非请求自授、非 callId 推断）；每次读取重验绑定文件未被改动/失效，失效时按 getter 合同返回空串
+     *  （fail-closed，插件据此拒绝跨 run/无 run 对齐）。 */
+    get runId(): string {
+      try {
+        check();
+        return runId;
+      } catch {
+        return '';
+      }
+    },
     search(..._args: unknown[]): never { throw new Error('KNOWLEDGE_CONSUME_LIVE_LIBRARY_DISABLED'); },
+    /** Phase 0 反馈账（消费面）：插件回执经既定 HTTP 反馈路由落账，租户由服务端按连接凭据盖章。
+     *  只接受绑定插件与绑定 Run 的反馈；访问实现未装配 recordFeedback 时显式报
+     *  KNOWLEDGE_FEEDBACK_CHANNEL_UNAVAILABLE（调用方留痕），不静默吞。 */
+    recordFeedback(
+      context: { pluginId: string; projectId?: string },
+      principal: { actorId: string; kind: 'service' },
+      input: { knowledgeId: string; revision: number; kind: 'RETRIEVED' | 'USED'; runId: string },
+    ) {
+      const writeFeedback = (access as { recordFeedback?: unknown }).recordFeedback;
+      if (typeof writeFeedback !== 'function') throw new Error('KNOWLEDGE_FEEDBACK_CHANNEL_UNAVAILABLE');
+      if (context.pluginId !== pluginId) throw new Error('KNOWLEDGE_SCOPE_ESCALATION');
+      if (input.runId !== runId) throw new Error('KNOWLEDGE_RUN_BINDING_UNAVAILABLE');
+      return writeFeedback.call(access, principal, input);
+    },
+    /** KNW-23 消费面只读检索调用账（A01-01 r8）：仅本绑定 runId，不开放任意 id 查询；
+     *  绑定失效/文件被改 → check() 失败关闭（KNOWLEDGE_RUN_BINDING_UNAVAILABLE）；账通道未装配
+     *  或返回形状非法显式报错，供插件写簿/应写清单门禁核实「本 Run 已检索」，不静默降级。 */
+    retrievalCalls: boundRetrievalCalls,
+    /** A01-01 r8 裁决：consume 显式声明检索上下文——身份取 reader.runId getter 同款
+     *  fail-closed 语义（每次重验绑定，失效返回空串，由插件门禁按 UNVERIFIED 拒绝）；
+     *  账读取复用绑定-only retrievalCalls，读取异常拒绝，绝不静默降级为非 Run。 */
+    retrievalContext() {
+      let current: string;
+      try {
+        check();
+        current = runId;
+      } catch {
+        current = '';
+      }
+      return {
+        status: 'BOUND' as const,
+        runId: current,
+        retrievalCalls: (expectedRun: string) => boundRetrievalCalls(expectedRun),
+      };
+    },
     async searchPinnedForRun(request: KnowledgeContext, expectedRun: string, options: SearchOptions) {
       const { bind: _bind, ...page } = await search(request, expectedRun, options);
       remember(page.items);

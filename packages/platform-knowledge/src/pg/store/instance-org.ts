@@ -21,7 +21,8 @@ export function resolveInstanceOrg(conn: PgKnowledgeConn, configured: string | u
       AND current_setting('row_security')='on' AS eligible`);
     if (!access?.eligible || !configured) throw invalid();
     const rows = conn.query('SELECT store_kind,schema_version FROM public.store_identity');
-    if (rows.length !== 1 || rows[0].store_kind !== 'platform-knowledge' || Number(rows[0].schema_version) !== 21)
+    // 版本钉死与 pg/schema-ladder.sql 末尾抬版同步（v24 embedding 地基迁移后为 24）。
+    if (rows.length !== 1 || rows[0].store_kind !== 'platform-knowledge' || Number(rows[0].schema_version) !== 24)
       throw invalid();
   }
   const [state] = conn.query(`SELECT c.relrowsecurity AS secured,
@@ -42,7 +43,7 @@ export function resolveInstanceOrg(conn: PgKnowledgeConn, configured: string | u
     LEFT JOIN pg_catalog.pg_class c ON c.oid=to_regclass(pg_catalog.format('public.%I',l.table_name))
     LEFT JOIN pg_catalog.pg_constraint k ON k.conrelid=c.oid AND k.conname='knowledge_instance_org_check' AND k.contype='c'
     WHERE l.store_kind='knowledge' AND l.rls_enabled`, [configured]);
-  if (Number(evidence?.total) !== 28 || Number(evidence.checked) !== 28 || evidence.events !== true || evidence.decisions !== true) throw invalid();
+  if (Number(evidence?.total) !== 29 || Number(evidence.checked) !== 29 || evidence.events !== true || evidence.decisions !== true) throw invalid();
   const [identity] = conn.query(`SELECT
       (SELECT value FROM knowledge_audit_meta WHERE key='authority_schema_version') AS version,
       (SELECT value FROM knowledge_audit_meta WHERE key='authority_id') AS id`);

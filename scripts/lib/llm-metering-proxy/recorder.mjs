@@ -10,13 +10,25 @@ export function createNdjsonRecorder(filePath) {
   mkdirSync(dirname(filePath), { recursive: true });
   const stream = createWriteStream(filePath, { flags: 'a' });
   let closed = false;
+  let failed = null;
+  // S-08：落盘流必须挂 error 监听——磁盘满/权限/目录被删等写失败原来会以未捕获的 'error'
+  // 事件崩掉整个代理进程。这里降级为「停止记录 + stderr 显式告警」，转发不受影响；
+  // 计量缺口通过 stderr 暴露，不静默吞掉。
+  stream.on('error', (err) => {
+    if (failed) return;
+    failed = err;
+    console.error(`[llm-metering-proxy] 计量落盘失败，已停止记录（转发不受影响）：${err?.code ?? ''} ${err?.message ?? err}`);
+  });
   const write = (record) => {
-    if (closed) return;
+    if (closed || failed) return;
     stream.write(`${JSON.stringify(record)}\n`);
   };
   const close = () => {
     if (closed) return Promise.resolve();
     closed = true;
+    // 落盘流已失败（S-08）：不能再调 stream.end（destroyed 流会抛 ERR_STREAM_DESTROYED），
+    // 以原始错误显式拒绝，不吞错。
+    if (failed) return Promise.reject(failed);
     return new Promise((resolve, reject) => {
       stream.end((err) => (err ? reject(err) : resolve()));
     });

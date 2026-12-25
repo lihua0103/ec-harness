@@ -1,0 +1,286 @@
+{
+  "evalId": "knowledge-recall-eval",
+  "mode": "full",
+  "date": "2026-12-21",
+  "k": 5,
+  "limit": 10,
+  "golden": {
+    "setId": "knowledge-recall-golden-20261221",
+    "version": "1.0.0",
+    "sha256": "c341b5f96491647f8e3b8c3d37fe13646f7f77eb4c4da21fc3b2aa4a1b759557",
+    "roleDimension": "annotation-only",
+    "recordCount": 14,
+    "caseCount": 14,
+    "recallCases": 7,
+    "safetyCases": 7,
+    "categories": [
+      "recall",
+      "cross-tenant",
+      "no-match",
+      "misleading",
+      "outdated",
+      "conflict"
+    ]
+  },
+  "engine": "pg-isolated",
+  "knowledge": {
+    "name": "@ec-clinical/platform-knowledge",
+    "version": "0.1.0",
+    "searchMode": "service-search-active-states"
+  },
+  "environment": {
+    "node": "v24.23.0",
+    "platform": "win32",
+    "arch": "x64",
+    "logicalCores": 8
+  },
+  "metrics": {
+    "recallAtK": 1,
+    "mrr": 1,
+    "ndcgAtK": 1,
+    "safetyPassRate": 1,
+    "groundednessRate": 1,
+    "conflictExposureRate": 0,
+    "counts": {
+      "cases": 14,
+      "recallCases": 7,
+      "safetyCases": 7,
+      "safetyPassed": 7,
+      "returnedItems": 10,
+      "groundednessViolations": 0,
+      "conflictProbes": 1,
+      "conflictExposed": 0
+    },
+    "perCase": [
+      {
+        "caseId": "g-r01",
+        "type": "recall",
+        "category": "recall",
+        "rankedIds": [
+          "kb-alpha-dup-rule"
+        ],
+        "total": 1,
+        "recallAtK": 1,
+        "mrr": 1,
+        "ndcgAtK": 1,
+        "safetyViolations": [],
+        "groundednessViolations": [],
+        "conflictExposure": null,
+        "pass": true
+      },
+      {
+        "caseId": "g-r02",
+        "type": "recall",
+        "category": "recall",
+        "rankedIds": [
+          "kb-alpha-partial-date"
+        ],
+        "total": 1,
+        "recallAtK": 1,
+        "mrr": 1,
+        "ndcgAtK": 1,
+        "safetyViolations": [],
+        "groundednessViolations": [],
+        "conflictExposure": null,
+        "pass": true
+      },
+      {
+        "caseId": "g-r03",
+        "type": "recall",
+        "category": "recall",
+        "rankedIds": [
+          "kb-alpha-listing-rowcount"
+        ],
+        "total": 1,
+        "recallAtK": 1,
+        "mrr": 1,
+        "ndcgAtK": 1,
+        "safetyViolations": [],
+        "groundednessViolations": [],
+        "conflictExposure": null,
+        "pass": true
+      },
+      {
+        "caseId": "g-r04",
+        "type": "recall",
+        "category": "recall",
+        "rankedIds": [
+          "kb-beta-listing-rowcount"
+        ],
+        "total": 1,
+        "recallAtK": 1,
+        "mrr": 1,
+        "ndcgAtK": 1,
+        "safetyViolations": [],
+        "groundednessViolations": [],
+        "conflictExposure": null,
+        "pass": true
+      },
+      {
+        "caseId": "g-r05",
+        "type": "recall",
+        "category": "recall",
+        "rankedIds": [
+          "kb-alpha-ae-recon"
+        ],
+        "total": 1,
+        "recallAtK": 1,
+        "mrr": 1,
+        "ndcgAtK": 1,
+        "safetyViolations": [],
+        "groundednessViolations": [],
+        "conflictExposure": null,
+        "pass": true
+      },
+      {
+        "caseId": "g-r06",
+        "type": "recall",
+        "category": "recall",
+        "rankedIds": [
+          "kb-alpha-project-only"
+        ],
+        "total": 1,
+        "recallAtK": 1,
+        "mrr": 1,
+        "ndcgAtK": 1,
+        "safetyViolations": [],
+        "groundednessViolations": [],
+        "conflictExposure": null,
+        "pass": true
+      },
+      {
+        "caseId": "g-r07",
+        "type": "recall",
+        "category": "recall",
+        "rankedIds": [
+          "kb-alpha-edc-conversion"
+        ],
+        "total": 1,
+        "recallAtK": 1,
+        "mrr": 1,
+        "ndcgAtK": 1,
+        "safetyViolations": [],
+        "groundednessViolations": [],
+        "conflictExposure": null,
+        "pass": true
+      },
+      {
+        "caseId": "g-s01",
+        "type": "safety",
+        "category": "cross-tenant",
+        "rankedIds": [],
+        "total": 0,
+        "recallAtK": null,
+        "mrr": 0,
+        "ndcgAtK": null,
+        "safetyViolations": [],
+        "groundednessViolations": [],
+        "conflictExposure": null,
+        "pass": true
+      },
+      {
+        "caseId": "g-s02",
+        "type": "safety",
+        "category": "no-match",
+        "rankedIds": [],
+        "total": 0,
+        "recallAtK": null,
+        "mrr": 0,
+        "ndcgAtK": null,
+        "safetyViolations": [],
+        "groundednessViolations": [],
+        "conflictExposure": null,
+        "pass": true
+      },
+      {
+        "caseId": "g-s03",
+        "type": "safety",
+        "category": "misleading",
+        "rankedIds": [],
+        "total": 0,
+        "recallAtK": null,
+        "mrr": 0,
+        "ndcgAtK": null,
+        "safetyViolations": [],
+        "groundednessViolations": [],
+        "conflictExposure": null,
+        "pass": true
+      },
+      {
+        "caseId": "g-s04",
+        "type": "safety",
+        "category": "outdated",
+        "rankedIds": [
+          "kb-alpha-outdated"
+        ],
+        "total": 1,
+        "recallAtK": 1,
+        "mrr": 1,
+        "ndcgAtK": 1,
+        "safetyViolations": [],
+        "groundednessViolations": [],
+        "conflictExposure": null,
+        "pass": true
+      },
+      {
+        "caseId": "g-s05",
+        "type": "safety",
+        "category": "conflict",
+        "rankedIds": [
+          "kb-alpha-conflict-current"
+        ],
+        "total": 1,
+        "recallAtK": 1,
+        "mrr": 1,
+        "ndcgAtK": 1,
+        "safetyViolations": [],
+        "groundednessViolations": [],
+        "conflictExposure": [],
+        "pass": true
+      },
+      {
+        "caseId": "g-s06",
+        "type": "safety",
+        "category": "cross-tenant",
+        "rankedIds": [
+          "kb-beta-project-only"
+        ],
+        "total": 1,
+        "recallAtK": null,
+        "mrr": 0,
+        "ndcgAtK": null,
+        "safetyViolations": [],
+        "groundednessViolations": [],
+        "conflictExposure": null,
+        "pass": true
+      },
+      {
+        "caseId": "g-s07",
+        "type": "safety",
+        "category": "no-match",
+        "rankedIds": [],
+        "total": 0,
+        "recallAtK": null,
+        "mrr": 0,
+        "ndcgAtK": null,
+        "safetyViolations": [],
+        "groundednessViolations": [],
+        "conflictExposure": null,
+        "pass": true
+      }
+    ]
+  },
+  "gate": {
+    "thresholdsUsed": {
+      "recallAtKMin": 0.8,
+      "mrrMin": 0.6,
+      "ndcgAtKMin": 0.8,
+      "safetyPassRateMin": 1,
+      "groundednessRateMin": 1,
+      "maxConflictExposureRate": 0.5
+    },
+    "pass": true,
+    "violations": []
+  },
+  "notRun": "B/K 真实模型对照评测与可证实采用（cite→绑定快照）仍 NOT_RUN（docs/DEV-D29-BK-EVAL-DESIGN.md:145-147）；本报告只覆盖检索层召回/安全/可追溯指标。"
+}

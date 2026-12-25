@@ -6,6 +6,11 @@
 import type { ClinicalRoleCardV2 } from './card-v2.js';
 import { ROLE_CARD_EDC_BUILDER_V2 } from './role-card-edc-builder.v2.js';
 import { ROLE_CARD_STAT_PROGRAMMER_V2 } from './role-card-stat-programmer.v2.js';
+import { ROLE_CARD_KNOWLEDGE_ENGINEER_V2 } from './role-card-knowledge-engineer.v2.js';
+import { standardsForRole } from '../clinical-standards.js';
+
+const roleStandards = (roleId: string): readonly string[] =>
+  standardsForRole(roleId).map((standard) => standard.id);
 
 const PLATFORM_PROVIDER = {
   pluginId: 'ec-platform-knowledge',
@@ -33,6 +38,7 @@ export const ROLE_CARDS_V2: readonly ClinicalRoleCardV2[] = [
     priority: 100,
     provider: PLATFORM_PROVIDER,
     verification: { status: 'pending' },
+    standards: roleStandards('clinical.pm'),
   },
   {
     id: 'clinical.dm-lead',
@@ -53,6 +59,7 @@ export const ROLE_CARDS_V2: readonly ClinicalRoleCardV2[] = [
     priority: 100,
     provider: PLATFORM_PROVIDER,
     verification: { status: 'pending' },
+    standards: roleStandards('clinical.dm-lead'),
   },
   {
     id: 'clinical.dm',
@@ -73,6 +80,7 @@ export const ROLE_CARDS_V2: readonly ClinicalRoleCardV2[] = [
     priority: 100,
     provider: PLATFORM_PROVIDER,
     verification: { status: 'pending' },
+    standards: roleStandards('clinical.dm'),
   },
   {
     id: 'clinical.dm-programmer',
@@ -93,6 +101,7 @@ export const ROLE_CARDS_V2: readonly ClinicalRoleCardV2[] = [
     priority: 100,
     provider: PLATFORM_PROVIDER,
     verification: { status: 'pending' },
+    standards: roleStandards('clinical.dm-programmer'),
   },
   {
     id: 'clinical.dbd',
@@ -113,6 +122,7 @@ export const ROLE_CARDS_V2: readonly ClinicalRoleCardV2[] = [
     priority: 100,
     provider: PLATFORM_PROVIDER,
     verification: { status: 'pending' },
+    standards: roleStandards('clinical.dbd'),
   },
   {
     id: 'clinical.qc',
@@ -134,6 +144,7 @@ export const ROLE_CARDS_V2: readonly ClinicalRoleCardV2[] = [
     priority: 100,
     provider: PLATFORM_PROVIDER,
     verification: { status: 'pending' },
+    standards: roleStandards('clinical.qc'),
   },
   {
     id: 'clinical.stats',
@@ -154,6 +165,7 @@ export const ROLE_CARDS_V2: readonly ClinicalRoleCardV2[] = [
     priority: 100,
     provider: PLATFORM_PROVIDER,
     verification: { status: 'pending' },
+    standards: roleStandards('clinical.stats'),
   },
   {
     id: 'clinical.medical',
@@ -174,8 +186,11 @@ export const ROLE_CARDS_V2: readonly ClinicalRoleCardV2[] = [
     priority: 100,
     provider: PLATFORM_PROVIDER,
     verification: { status: 'pending' },
+    standards: roleStandards('clinical.medical'),
   },
   // ROL-09 二期角色：统计编程员与 EDC 构建师随 EDC 适配器入册（卡片内容见各自文件）。
   ROLE_CARD_STAT_PROGRAMMER_V2,
   ROLE_CARD_EDC_BUILDER_V2,
+  // 知识库工程师（能力清单 v1）：平台角色，2.0 卡（卡片内容见 role-card-knowledge-engineer.v2.ts）。
+  ROLE_CARD_KNOWLEDGE_ENGINEER_V2,
 ];

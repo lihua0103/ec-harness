@@ -35,10 +35,30 @@ export interface ExtractOptions {
   settleMs?: number;
   /** 无头浏览器窗口尺寸；几何提取必须与验收视口一致。 */
   windowSize?: { width: number; height: number };
-  /** 需要在目标 origin 预先写入的 sessionStorage（例如已登录系统的令牌）。 */
+  /** 需要在目标 origin 预先写入的 sessionStorage（例如已登录系统的令牌）。
+   *  P-23：仅限部署代码使用；工具层不再接受调用方传入（模型可控的 storageJson 已移除）。 */
   storage?: Record<string, string>;
   /** 合作取消：调用前/执行中取消都生效（2026-11-30 收口 §6.2）。 */
   signal?: AbortSignal;
+}
+
+/** P-23：设计稿 URL 只接受部署可信目标——https（CR-05：且主机必须在部署白名单
+ *  DM_DESIGN_ALLOWED_HOSTS 内，逗号分隔精确主机名；未配置即 https 全拒，fail-closed），
+ *  或非生产环境的本机 http；拒绝内嵌凭据与其余协议（含 file:），防 SSRF/本地文件读取。
+ *  executablePath 由调用方（部署配置）决定，工具层不再接受模型传入。 */
+const DESIGN_ALLOWED_HOSTS_ENV = 'DM_DESIGN_ALLOWED_HOSTS';
+function assertDesignUrl(raw: string): void {
+  let url: URL;
+  try { url = new URL(raw); } catch { throw new VizError('DESIGN_URL_INVALID'); }
+  if (url.username || url.password) throw new VizError('DESIGN_URL_NOT_ALLOWED');
+  const loopbackHttp = process.env.NODE_ENV !== 'production' && url.protocol === 'http:'
+    && (url.hostname === '127.0.0.1' || url.hostname === 'localhost');
+  if (loopbackHttp) return;
+  if (url.protocol !== 'https:') throw new VizError('DESIGN_URL_NOT_ALLOWED');
+  // CR-05：https 内网目标也必须由部署显式放行；未配置白名单即全拒，不因 https 放行任意内网主机。
+  const allowlist = (process.env[DESIGN_ALLOWED_HOSTS_ENV] ?? '')
+    .split(',').map((host) => host.trim().toLowerCase()).filter((host) => host.length > 0);
+  if (!allowlist.includes(url.hostname.toLowerCase())) throw new VizError('DESIGN_URL_NOT_ALLOWED');
 }
 
 const PROBE = `(function () {
@@ -194,6 +214,7 @@ export async function launchBrowser(
 export async function extractDesignCharts(options: ExtractOptions): Promise<DesignChart[]> {
   const timeoutMs = options.timeoutMs ?? 30_000;
   const settleMs = options.settleMs ?? 1_200;
+  assertDesignUrl(options.url);
   const { wsUrl, proc } = await launchBrowser(options.executablePath, timeoutMs, options.windowSize, options.signal);
   const socket = new WebSocket(wsUrl);
   try {

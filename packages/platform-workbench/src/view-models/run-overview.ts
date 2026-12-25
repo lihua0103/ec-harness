@@ -128,3 +128,28 @@ export function buildRunOverviewView(input: RunOverviewInput): RunOverviewView {
     missingSections: sections.length - recordedSections,
   };
 }
+
+/** 首屏任务摘要（P0 chat-first）：从内部任务书提取「任务」段的人话摘要。
+ *
+ *  规则：先剥掉【项目】…（projectId=…）前缀，再取【任务】之后到下一个【之前的文字，
+ *  压平空白并截断到约 120 字（省略号收尾）；没有【任务】段时回退为剥前缀后的前 120 字。
+ *  折叠态/默认首屏只允许渲染这个返回值——projectId 与内部约束原文不得出现在首屏。
+ */
+export function goalTaskSummary(goal: unknown, limit = 120): string {
+  if (typeof goal !== 'string') return '';
+  // CR-05：项目前缀的全角/半角括号都兼容。
+  const withoutProject = goal
+    .replace(/【项目】[^【]*?[（(]projectId\s*=\s*[^)）]*[)）]/g, '')
+    .replace(/[（(]projectId\s*=\s*[^)）]*[)）]/g, '');
+  const taskMatch = withoutProject.match(/【任务】([\s\S]*?)(?=【|$)/);
+  // CR-05：【任务】段存在但为空时绝不回退整段任务书（会把【约束】原文带上首屏），
+  // 返回空串，由调用方显示中性「未填写任务」。
+  if (taskMatch) {
+    const taskText = taskMatch[1].replace(/\s+/g, ' ').trim();
+    if (taskText === '') return '';
+    return taskText.length > limit ? `${taskText.slice(0, limit)}…` : taskText;
+  }
+  const flattened = withoutProject.replace(/\s+/g, ' ').trim();
+  if (flattened === '') return '';
+  return flattened.length > limit ? `${flattened.slice(0, limit)}…` : flattened;
+}

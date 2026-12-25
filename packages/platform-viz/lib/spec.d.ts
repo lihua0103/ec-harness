@@ -124,6 +124,12 @@ export interface LayoutIssue {
     i: string;
     detail?: string;
 }
+/** CSS 颜色白名单：#rgb/#rgba 十六进制或 rgb()/rgba() 数字分量，杜绝属性注入。 */
+export declare function isCssColor(value: unknown): boolean;
+/** 字号白名单：有限数字且在合理范围内。 */
+export declare function isCssFontSize(value: unknown): boolean;
+/** R-01 修复：divider.style 全字段白名单校验，违规值整单拒绝（fail-closed）。 */
+export declare function dividerStyleIssues(style: DividerStyle, i: string): LayoutIssue[];
 /** Layout validation collects every issue instead of failing on the first one. */
 export declare function validateLayout(layout: Layout, specs: ChartSpec[]): LayoutIssue[];
 export declare function validateBundle(bundle: Bundle): Bundle;

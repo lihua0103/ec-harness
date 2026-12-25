@@ -43,35 +43,33 @@ export declare class KnowledgeScopeBoundary {
     constructor(service: KnowledgeService, declaration: KnowledgeScopeDeclaration);
     context(request?: ScopeRequest): KnowledgeContext;
     search(request: ScopeRequest, options?: SearchOptions): {
+        degraded?: import("./service.js").HybridDegradedEntry[] | undefined;
+        hybrid?: Record<string, unknown> | undefined;
+        roleFilter?: {} | null | undefined;
+        pendingEvidence?: {} | null | undefined;
+        applicabilityUnknown?: {} | null | undefined;
+        excludedReasons?: {} | null | undefined;
+        items: KnowledgeRecord[];
+        total: number;
+        nextOffset: number | null;
+        resultDigest: string;
+        searchMode: "FTS5_TRIGRAM" | "HYBRID_RRF_PGVECTOR" | "HYBRID_RRF_APP_COSINE";
+        matched: number;
+        ranking: string;
         reason?: "FILTERS_EXCLUDED_ALL" | undefined;
         profileBasis?: {
             revision: number;
             status: "draft" | "confirmed";
             pendingRevision?: number;
         } | undefined;
-        matched: number;
-        ranking: "topics-only";
-        pendingEvidence?: import("./applicability/profile-narrowing.ts").ApplicabilityPending[] | undefined;
-        excludedReasons?: Pick<import("./applicability/profile-narrowing.ts").ApplicabilityExclusion, "knowledgeId" | "revision" | "reason">[] | undefined;
         narrowedOut?: number | undefined;
         truncated?: boolean | undefined;
-        items: (KnowledgeRecord & {
-            revalidationPending?: true;
-        } & {
-            currencyUnknown?: true;
-        } & {
-            sourceCount?: 0;
-            redacted?: true;
-        })[];
-        total: number;
         offset: number;
-        nextOffset: number | null;
-        resultDigest: string;
-        searchMode: "FTS5_TRIGRAM";
     } | {
         reason?: "FILTERS_EXCLUDED_ALL" | "NO_RECORD_IN_SCOPE" | undefined;
         matched: number;
         ranking: "topics-only";
+        roleFilter?: import("./applicability/role-narrowing.ts").RoleFilterMeta | undefined;
         profileBasis?: {
             revision: number;
             status: "draft" | "confirmed";
@@ -82,10 +80,13 @@ export declare class KnowledgeScopeBoundary {
             revision: number;
             fields: string[];
         }[] | undefined;
+        applicabilityUnknown?: Pick<import("./applicability/profile-narrowing.ts").ApplicabilityUnknown, "knowledgeId" | "revision" | "reason">[] | undefined;
         items: (KnowledgeRecord & {
             revalidationPending?: true;
         } & {
             currencyUnknown?: true;
+        } & {
+            applicabilityUnknown?: true;
         } & {
             sourceCount?: 0;
             redacted?: true;
@@ -120,8 +121,11 @@ export declare class KnowledgeScopeBoundary {
             revision: number;
             fields: string[];
         }[] | undefined;
+        applicabilityUnknown?: Pick<import("./applicability/profile-narrowing.ts").ApplicabilityUnknown, "knowledgeId" | "revision" | "reason">[] | undefined;
         items: (KnowledgeRecord & {
             currencyUnknown?: true;
+        } & {
+            applicabilityUnknown?: true;
         } & {
             sourceCount?: 0;
             redacted?: true;
@@ -157,8 +161,11 @@ export declare class KnowledgeScopeBoundary {
             revision: number;
             fields: string[];
         }[] | undefined;
+        applicabilityUnknown?: Pick<import("./applicability/profile-narrowing.ts").ApplicabilityUnknown, "knowledgeId" | "revision" | "reason">[] | undefined;
         items: (KnowledgeRecord & {
             currencyUnknown?: true;
+        } & {
+            applicabilityUnknown?: true;
         } & {
             sourceCount?: 0;
             redacted?: true;

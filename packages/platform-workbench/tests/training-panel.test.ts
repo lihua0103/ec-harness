@@ -11,7 +11,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { build } from 'esbuild'
-import { PlatformApiError, WorkbenchApi as Api } from '../src/api.js'
+import { PlatformApiError, errorDetail, WorkbenchApi as Api } from '../src/api.js'
 import { TRAINING_COPY_KEYS } from '../src/client/training-panel.js'
 import { trainingWriteFailure } from '../src/client/training-write.js'
 import { armBindingOf, armScoreOf, roundFactsOf } from '../src/client/training-rounds-panel.js'
@@ -197,16 +197,19 @@ test('修订号过期与记录缺失按控制面码透出，不被吞成成功',
   )
 })
 
-test('写失败判定：过期修订号单独成态，其他错误原样保留 code 与 detail', () => {
+test('写失败判定：过期修订号单独成态，消息走 QA-01 人话（原文经 errorDetail 仍可诊断）', () => {
   const stale = trainingWriteFailure(new PlatformApiError('TRAINING_REVISION_STALE', 409, '期望 a，当前 b'))
   assert.equal(stale.stale, true)
-  assert.match(stale.message, /TRAINING_REVISION_STALE/)
-  assert.match(stale.message, /期望 a，当前 b/)
+  // QA-01：消息是人话，不再内嵌原始 code/detail。
+  assert.match(stale.message, /已被他人修改/)
+  assert.equal(stale.message.includes('TRAINING_REVISION_STALE'), false)
+  assert.equal(stale.message.includes('期望 a，当前 b'), false)
+  assert.match(errorDetail(new PlatformApiError('TRAINING_REVISION_STALE', 409, '期望 a，当前 b')), /期望 a，当前 b/)
   const conflict = trainingWriteFailure(new PlatformApiError('SOMETHING_ELSE', 409))
   assert.equal(conflict.stale, true, '409 是同一事实的兜底')
   const other = trainingWriteFailure(new PlatformApiError('TRAINING_INPUT_INVALID', 400, 'codeName 必填'))
   assert.equal(other.stale, false)
-  assert.equal(other.message, 'TRAINING_INPUT_INVALID: codeName 必填')
+  assert.equal(other.message, '平台操作未完成，请稍后重试。')
   assert.equal(trainingWriteFailure(new Error('boom')).stale, false)
 })
 

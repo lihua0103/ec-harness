@@ -75,3 +75,31 @@ commit;
 --     where body_bigrams is null or body_chars is null;
 --   update knowledge_chunks set body_bigrams = zh_bigrams(body), body_chars = zh_chars(body)
 --     where body_bigrams is null or body_chars is null;
+
+-- pgvector 主路径条件启用（KNOWLEDGE-UPGRADE-PLAN-20261221 D2）：仅当扩展可用时启用；
+--   pg_available_extensions/pg_extension 均无 vector 时整体跳过（应用层余弦退路，D2），
+--   本文件在无扩展环境重放不失败。扩展在场但安装权限不足时记 NOTICE 并退路兜底（显式留痕，不静默）。
+do $$
+declare vector_ready boolean;
+begin
+  select (exists (select 1 from pg_extension where extname = 'vector')
+       or exists (select 1 from pg_available_extensions where name = 'vector'))
+    into vector_ready;
+  if not vector_ready then
+    raise notice 'pgvector unavailable: keep vector_json/real[] primary storage with app-layer cosine fallback (D2)';
+    return;
+  end if;
+  begin
+    create extension if not exists vector;
+  exception when others then
+    raise notice 'pgvector extension install skipped: % (keep app-layer cosine fallback; lexical path unaffected)', sqlerrm;
+    return;
+  end;
+  -- 通用列不带维度（typmod）：任意 dim 模型均可写；精确距离扫描（<=>）无索引可用。
+  execute 'alter table knowledge_chunk_embeddings add column if not exists vector vector';
+  raise notice 'pgvector column ready (untyped, any dim); enable hnsw index per deployment model dim';
+end $$;
+
+-- HNSW 索引模板（部署时按已选模型 dim 启用；示例为 bge-m3 dim=1024）：hnsw 索引要求列带固定维度，
+--   本文件按任意 dim 通用建列，索引必须由部署侧替换 dim 后显式执行（一次性运维步骤，随 D2 前置三步走）：
+-- create index if not exists kce_vector_hnsw on knowledge_chunk_embeddings using hnsw (vector vector(1024) vector_cosine_ops);

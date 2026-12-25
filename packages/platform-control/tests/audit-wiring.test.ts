@@ -77,28 +77,45 @@ test('操作审计列表：返回 { items, total }，条目只带工作台合同
   assert.deepEqual(Object.keys(body.items[0]).sort(), ['action', 'actor', 'createdAt', 'details', 'sequence', 'target']);
 });
 
-test('completeness：total 含损坏行，corrupted 为数字且按损坏行数计', async (t) => {
+test('completeness：租户下推统计，SQL 口径 corrupted 恒为 0、损坏行交完整性检查点', async (t) => {
   const { store, wiring } = fixture(t);
   // 一条可解析事件 + 一条 document 解析失败的损坏行（走 store 的追加口写原样文本）。
   store.autonomyAuditAppend(autonomyAuditRecordOf(baseEvent));
   store.autonomyAuditAppend({ ...autonomyAuditRecordOf({ ...baseEvent, traceId: 'trace-2' }), eventId: 'broken-1', document: 'not-json' });
 
+  // C-13：齐全率按主体租户下推统计；行落在 tenant-a，主体须同租户。
   const result = await wiring.handle(
     'GET',
     ['api', 'audit', 'completeness'],
     new URL('http://127.0.0.1/api/audit/completeness').searchParams,
-    operator,
+    { ...operator, orgId: 'tenant-a' },
   );
   assert.equal(result?.status, 200);
   const body = result?.body as { total: number; complete: number; ratio: number | null; corrupted?: number };
+  // SQL 聚合口径：损坏行的 basis 列由损坏正文派生为 NULL（basisColumnText 解析失败）→ 要素列
+  // 不齐全，计入 total、不计入 complete，齐全率如实压低（虚增损坏行的 complete 才是弱化统计）；
+  // corrupted 恒 0，行级损坏交完整性检查点逐行校验（audit-integrity 用例覆盖）。
   assert.equal(body.total, 2);
   assert.equal(body.complete, 1);
   assert.equal(body.ratio, 0.5);
-  // 端口直接调用才能看到 corrupted：路由合同只映射 total / complete / ratio。
+  assert.equal(body.corrupted, 0);
+  // 要素列齐全的损坏行（basis 显式落列）不受正文损坏牵连：仍计 complete，文档损坏由完整性检查点负责。
+  store.autonomyAuditAppend({
+    ...autonomyAuditRecordOf({ ...baseEvent, traceId: 'trace-3' }),
+    eventId: 'broken-2',
+    document: 'not-json',
+    basis: '["POLICY_RULE_MATCHED"]',
+  });
+  const intact = wiring.ports.completeness({ traceId: 'trace-3' });
+  assert.equal(intact.total, 1);
+  assert.equal(intact.complete, 1);
+  assert.equal(intact.corrupted, 0);
+  // 端口直接调用：corrupted 仍是数字且 SQL 口径恒 0；不带租户条件时全量统计。
   const stats = wiring.ports.completeness({});
   assert.equal(typeof stats.corrupted, 'number');
-  assert.equal(stats.corrupted, 1);
-  assert.equal(stats.total, 2);
+  assert.equal(stats.corrupted, 0);
+  assert.equal(stats.total, 3);
+  assert.equal(stats.complete, 2);
 });
 
 test('integrity：返回结构完整的五个字段，锚点如实为未确认', async (t) => {
@@ -115,13 +132,16 @@ test('integrity：返回结构完整的五个字段，锚点如实为未确认',
   const body = result?.body as Record<string, unknown>;
   assert.deepEqual(
     Object.keys(body).sort(),
-    ['anchorConfirmed', 'continuous', 'entries', 'firstBrokenSequence', 'headDigest'],
+    ['anchorConfirmed', 'asOf', 'continuous', 'entries', 'firstBrokenSequence', 'headDigest', 'pending', 'verifiedThroughSequence'],
   );
   assert.equal(body.entries, 1);
   assert.equal(body.continuous, true);
   assert.equal(body.anchorConfirmed, false);
   assert.equal(body.firstBrokenSequence, null);
   assert.match(String(body.headDigest), /^[0-9a-f]{64}$/);
+  assert.equal(body.verifiedThroughSequence, 1);
+  assert.equal(body.asOf, '2026-12-10T00:00:00.000Z');
+  assert.equal(body.pending, false);
 });
 
 test('无 audit.read 的主体：四个 op 都抛授权错误，未匹配路径返回 null', async (t) => {

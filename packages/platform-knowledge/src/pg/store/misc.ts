@@ -14,13 +14,23 @@ import { canonical } from '../../schema.js';
 import type { RevalidationRequestRow } from '../../store.js';
 import type { PgKnowledgeConn, PgRow } from './connection.js';
 
-/** 绑定纪元：已落库的最大 bindingEpoch 与 releaseVersion*100000 取大，再 +1；非安全整数报错。 */
+/** 绑定纪元：已落库的最大 bindingEpoch 与 releaseVersion*100000 取大，再 +1；非安全整数报错。
+ *  K-16：快照正文损坏行跳过（不抛、不计入），数值非法（NaN 等）不计入；纪元仍以 binding:%
+ *  快照行自身为持久水位（历史纪元随绑定快照落库，无需额外可写 KV 表——写者角色对
+ *  knowledge_audit_meta 无写权限，任何额外水位表都需要 schema 变更，超出本次范围）。 */
 export function nextBindingEpoch(conn: PgKnowledgeConn, releaseVersion: number): number {
   let max = 0;
   for (const row of conn.query("SELECT body FROM knowledge_snapshots WHERE id LIKE 'binding:%'")) {
-    const parsed = JSON.parse(String(row.body)) as { bindingEpoch?: unknown };
-    if (parsed.bindingEpoch === undefined || parsed.bindingEpoch === null) continue;
-    max = Math.max(max, Number(parsed.bindingEpoch));
+    let parsed: { bindingEpoch?: unknown };
+    try {
+      parsed = JSON.parse(String(row.body)) as { bindingEpoch?: unknown };
+    } catch {
+      continue; // 正文损坏的旧行跳过，不再让单行损坏拖垮整个绑定开案路径。
+    }
+    if (parsed?.bindingEpoch === undefined || parsed?.bindingEpoch === null) continue;
+    const epochValue = Number(parsed.bindingEpoch);
+    if (!Number.isSafeInteger(epochValue)) continue;
+    max = Math.max(max, epochValue);
   }
   const epoch = Math.max(max + 1, releaseVersion * 100000 + 1);
   if (!Number.isSafeInteger(epoch)) throw new Error('KNOWLEDGE_BIND_REQUEST_INVALID');

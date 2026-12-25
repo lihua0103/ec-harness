@@ -6,7 +6,8 @@
  *  STRICT 已去掉（SQLite 专有，PG 不支持）。 */
 
 export const LEARNING_BUDGET_DEFAULT_CAP_PCT = 20;
-export const LEARNING_BUDGET_MAX_CAP_PCT = 100;
+/** K-10：上限与 ADR-0006 D2 的 20% 设计上限对齐（原 100 使“只能调低”落空；租户策略只能调低）。 */
+export const LEARNING_BUDGET_MAX_CAP_PCT = 20;
 
 export interface LearningBudgetSnapshot {
   scopeId: string;

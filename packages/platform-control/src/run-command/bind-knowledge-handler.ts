@@ -26,6 +26,8 @@ const BINDING_UNAVAILABLE = 'RUN_KNOWLEDGE_BINDING_SERVICE_UNAVAILABLE';
 const BINDING_INVALID = 'RUN_KNOWLEDGE_BINDING_INVALID';
 /** 归属核对失败：绑定自带 orgId 与命令租户不符时的失败关闭码。 */
 const BINDING_SCOPE_MISMATCH = 'RUN_KNOWLEDGE_BINDING_SCOPE_MISMATCH';
+/** 命令缺租户（C-48）：入队必须带 tenantId，正文缺失时失败关闭，绝不发起远端绑定调用。 */
+const BINDING_TENANT_MISSING = 'RUN_KNOWLEDGE_BINDING_TENANT_MISSING';
 
 /** 命令正文的封闭形状：schema 与 kind 固定，写回 Run 时按 expectedRevision 做 CAS。
  *  tenantId 由入队侧从可信 principal.orgId 按本地租户规则带入并持久化在正文里；写回时租户
@@ -164,8 +166,13 @@ function parseBindPayload(value: unknown): BindKnowledgePayload {
   return candidate as BindKnowledgePayload;
 }
 
-/** 编码一条绑定命令：正文规范化为 JSON，摘要取其 sha256，版本号随 schema 固定。 */
+/** 编码一条绑定命令：正文规范化为 JSON，摘要取其 sha256，版本号随 schema 固定。
+ *  C-48：入队侧强制 tenantId 必填——缺失即抛 RUN_COMMAND_FORMAT_INVALID，不允许落出
+ *  无租户绑定命令。 */
 export function encodeBindCommand(payload: BindKnowledgePayload): EncodedBindCommand {
+  if (typeof payload.tenantId !== 'string' || payload.tenantId.trim() === '') {
+    throw new PlatformError(FORMAT_INVALID, `${FORMAT_INVALID}: payload tenantId required`);
+  }
   const encoded = canonicalJson(payload);
   return { payload: encoded, payloadDigest: sha256Hex(encoded), payloadVersion: PAYLOAD_VERSION };
 }
@@ -202,6 +209,19 @@ async function settleBinding(
   payload: BindKnowledgePayload,
   authorizationDecisionId: string,
 ): Promise<RunCommandOutcome> {
+  // C-48：租户缺失直接失败关闭（failRun），绝不带着未知归属发起远端绑定调用；
+  // 旧无租户正文由此统一落失败，而不是跳过归属核对后放行。
+  if (payload.tenantId === undefined || payload.tenantId.trim() === '') {
+    ports.failRun(payload.runId, BINDING_TENANT_MISSING, payload.expectedRevision);
+    ports.audit({
+      event: 'RUN_KNOWLEDGE_BINDING_FAILED_CLOSED',
+      messageId: message.messageId,
+      runId: message.runId,
+      code: BINDING_TENANT_MISSING,
+      authorizationDecisionId,
+    });
+    return 'DONE';
+  }
   // 远端调用前的归属校验：请求声明了企业 org 时必须与命令租户一致，不符失败关闭且不发起
   // 远端绑定（以免错误范围产生跨租户绑定）。
   const scopeOrgId = payload.request.scope.orgId;

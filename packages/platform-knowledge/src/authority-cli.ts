@@ -9,12 +9,14 @@
 import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { createKnowledgeServiceServer, installedHttpSecurity, type KnowledgeHttpSecurity } from './http.js';
+import { learningRoleResolverOfRegistry, learningRunAuthorizationOfRegistry, type LearningRoleRequest } from './retrieval/learning-role-resolver.js';
 import { createKnowledgeAuthorityStore } from './authority-store.js';
 import { KnowledgeService } from './service.js';
 import type { RunBindingResolution } from './binding.js';
 import { parseKnowledgeManifest } from './manifest.js';
 import { trustedDigestRef, validateReleasePolicyShape } from './release.js';
 import { lensViewerResolverOf, loadLensViewerDirectory } from './lens/lens-viewer-directory.js';
+import type { NextRoundAuthorityLookup } from './feedback/next-round-authority.js';
 
 export interface KnowledgeAuthorityConfig {
   /** PG 命名空间派生路径（KnowledgeStore 门面命名契约）：显式传入才按该路径派生命名空间；缺省走权威存储工厂（PG 连接串），缺配置启动失败。 */
@@ -37,12 +39,16 @@ export interface KnowledgeAuthorityConfig {
   /** KNW-10 验证镜头查看者名册（可选）：只读 JSON 文件（dsh.lens-viewers/1）路径。配置后，
    *  候选仅可由名册登记的主体（按 actorId 匹配）经验证镜头读取；文件缺失/形状不符启动即失败。 */
   lensViewerDirectoryFile?: string;
+  /** EL-08/CR02：学习面受信岗位来源（可选）：部署/中心下发的 Run 绑定文件路径，其顶层
+   *  role 作为权威岗位；未配置时解析器返回 undefined（自报岗位保持拒绝），不硬编码岗位。 */
+  runBindingFile?: string;
 }
 
 const AUTHORITY_ALLOWED_KEYS = new Set([
   'storePath', 'port', 'host', 'token', 'templateTenant',
   'enforceReleasePolicy', 'releasePolicy', 'releasePolicyFile', 'releasePolicyDigest', 'auditAnchorFile',
   'lensViewerDirectoryFile',
+  'runBindingFile',
 ]);
 const LOOPBACK_HOSTS = new Set(['127.0.0.1', '::1', 'localhost']);
 const ENV_NAME_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/;
@@ -140,6 +146,11 @@ export function validateAuthorityConfig(value: unknown): Required<Pick<Knowledge
     && (typeof lensViewerDirectoryFile !== 'string' || !lensViewerDirectoryFile.trim() || lensViewerDirectoryFile.length > 1024)) {
     authorityFail('lensViewerDirectoryFile');
   }
+  const runBindingFile = record.runBindingFile;
+  if (runBindingFile !== undefined
+    && (typeof runBindingFile !== 'string' || !runBindingFile.trim() || runBindingFile.length > 1024)) {
+    authorityFail('runBindingFile');
+  }
   return {
     ...(storePath !== undefined ? { storePath: storePath as string } : {}),
     port: port as number,
@@ -150,6 +161,7 @@ export function validateAuthorityConfig(value: unknown): Required<Pick<Knowledge
     ...(releasePolicy !== undefined ? { releasePolicy: releasePolicy as never } : {}),
     ...(auditAnchorFile !== undefined ? { auditAnchorFile: auditAnchorFile as string } : {}),
     ...(lensViewerDirectoryFile !== undefined ? { lensViewerDirectoryFile: lensViewerDirectoryFile as string } : {}),
+    ...(runBindingFile !== undefined ? { runBindingFile: runBindingFile as string } : {}),
   };
 }
 
@@ -165,7 +177,9 @@ export async function startKnowledgeAuthority(
   installed?: KnowledgeHttpSecurity & {
     readonly topicVocabulary?: ReadonlySet<string>;
     /** 受信安装代码按 Run 查当前有效的绑定登记，配置文件不可指定。 */
-    readonly resolveRunBinding?: (runId: string) => RunBindingResolution | undefined;
+    readonly resolveRunBinding?: (runId: string, request?: LearningRoleRequest) => RunBindingResolution | undefined;
+    /** DE-08：下一轮验证回执独立服务端只读查证端口；仅受信安装代码可注入，配置文件不可指定。 */
+    readonly nextRoundAuthority?: NextRoundAuthorityLookup;
   },
 ): Promise<KnowledgeAuthorityHandle> {
   const validated = validateAuthorityConfig(config);
@@ -181,6 +195,7 @@ export async function startKnowledgeAuthority(
   // 工厂失败（如 AUTHORITY_STORE_PG_REQUIRED）原样上抛，由调用方（CLI 顶层 catch）打印错误码并非零退出。
   const service = new KnowledgeService(createKnowledgeAuthorityStore(
     validated.storePath !== undefined ? { storePath: validated.storePath } : {},
+    installed?.nextRoundAuthority,
   ), {
     topicVocabulary,
     enforceReleasePolicy: validated.enforceReleasePolicy === true,
@@ -188,7 +203,10 @@ export async function startKnowledgeAuthority(
     ...(validated.auditAnchorFile !== undefined ? { auditAnchorSink: new FileAuditAnchorSink(validated.auditAnchorFile) } : {}),
   });
   const resolver = installed?.resolveRunBinding;
-  if (resolver || process.env.NODE_ENV === 'production') service.setRunBindingResolver(resolver ?? (() => undefined));
+  // G6/CR06：生产态必须注入真实绑定解析（缺 registered 即 () => undefined，登记查找失败关闭）；
+  // 同一解析函数同时注入学习面受信岗位工厂（同实例权威登记逐请求取岗）。
+  const production = process.env.NODE_ENV === 'production';
+  if (resolver || production) service.setRunBindingResolver(resolver ?? (() => undefined));
   const witness = service.auditWitnessState();
   if (witness.problem) {
     service.close();
@@ -208,7 +226,20 @@ export async function startKnowledgeAuthority(
   if (validated.lensViewerDirectoryFile !== undefined) {
     service.setLensViewerResolver(lensViewerResolverOf(loadLensViewerDirectory(validated.lensViewerDirectoryFile)));
   }
-  const server = createKnowledgeServiceServer({ service, ...security });
+  // EL-08/CR02 + EL-12 D3 + G6/CR06：学习面受信岗位工厂改用同一实例权威 Run 登记
+  // （installed.resolveRunBinding，生产缺注入即 () => undefined 登记未命中失败关闭），
+  // 按「已认证主体 + 请求 runId」逐请求解析；受信激活上下文查询端口（真实存储查询，失败关闭）。
+  // G10（CR03）：权威登记同时接收实际认证主体请求（resolver 第二参），生产缺注入失败关闭。
+  const learningRegistry = resolver !== undefined
+    ? (runId: string, request?: LearningRoleRequest) => resolver(runId, request)
+    : production ? () => undefined : undefined;
+  const server = createKnowledgeServiceServer({
+    service,
+    resolveTrustedLearningRole: learningRoleResolverOfRegistry(learningRegistry, { production }),
+    authorizeActivationRun: learningRunAuthorizationOfRegistry(learningRegistry, { production }),
+    learningActivationContext: (input) => service.learningActivationContext(input),
+    ...security,
+  });
   await new Promise<void>((resolveListen, rejectListen) => {
     server.once('error', rejectListen);
     server.listen(validated.port, validated.host ?? '127.0.0.1', () => resolveListen());

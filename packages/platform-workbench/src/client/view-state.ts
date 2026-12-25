@@ -27,6 +27,15 @@ export interface PersistedView {
  *  the route store can share it without importing the page component. */
 export type WorkbenchView = 'works' | 'sessions' | 'projects' | 'apps' | 'pending' | 'coverage' | 'training' | 'decisions' | 'audit' | 'facts' | 'spot-checks' | 'settings'
 
+/** CR-01（2026-12-22）：从恢复坐标推导首帧页面——键控页坐标（无 session/detail/history）直接
+ *  返回该页，避免先用 'works' 渲染让 mirror 抢在 setPage 之前写 #/works/清坐标；带异步目标
+ *  或非法页名一律回落 'works'。纯函数，便于单测。 */
+export function initialPageFromView(view: PersistedView | null | undefined): WorkbenchView {
+  if (!view || view.sessionWorkId || view.detailWorkId || view.historySessionId) return 'works'
+  if (view.page && (LINKABLE_PAGES as readonly string[]).includes(view.page)) return view.page as WorkbenchView
+  return 'works'
+}
+
 const VIEW_KEY = 'ec-wb-view'
 
 const isNonEmptyString = (value: unknown): value is string => typeof value === 'string' && value !== ''
@@ -89,6 +98,16 @@ export function viewToHash(view: PersistedView): string {
   return '#/works'
 }
 
+/** Decode one hash segment; a malformed escape (e.g. `%E0%A4%A`) reads as invalid, not a crash.
+ *  W-05：decodeURIComponent 抛 URIError 会发生在渲染期，必须逐段兜底而不是炸整页。 */
+function safeDecodeSegment(segment: string): string | null {
+  try {
+    return decodeURIComponent(segment)
+  } catch {
+    return null
+  }
+}
+
 /** Decode a URL hash back to a coordinate; a malformed or unknown link reads as "no deep link". */
 export function hashToView(hash: string): PersistedView | null {
   if (typeof hash !== 'string' || !hash.startsWith('#/')) return null
@@ -98,9 +117,11 @@ export function hashToView(hash: string): PersistedView | null {
   const view: PersistedView = {}
   const run = query ? new URLSearchParams(query).get('run') : null
   if (run) view.focusRunId = run
-  if (kind === 'work' && id) view.sessionWorkId = decodeURIComponent(id)
-  else if (kind === 'detail' && id) view.detailWorkId = decodeURIComponent(id)
-  else if (kind === 'session' && id) view.historySessionId = decodeURIComponent(id)
+  const decodedId = id === undefined ? null : safeDecodeSegment(id)
+  if (id !== undefined && decodedId === null) return null
+  if (kind === 'work' && id) view.sessionWorkId = decodedId!
+  else if (kind === 'detail' && id) view.detailWorkId = decodedId!
+  else if (kind === 'session' && id) view.historySessionId = decodedId!
   else if (kind && (LINKABLE_PAGES as readonly string[]).includes(kind)) view.page = kind
   else return null
   return Object.keys(view).length > 0 ? view : null

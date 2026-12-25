@@ -11,8 +11,8 @@
  *    扣减走 CAS 乐观锁（见 learning-budget-schema.ts），超预算返回 BUDGET_EXCEEDED。
  */
 import { randomUUID } from 'node:crypto';
-import type { LearningCaseRecord, LearningCaseSourceEvent } from '../learning.js';
-import type { KnowledgeContext } from '../schema.js';
+import type { LearningCaseRecord, LearningCaseSourceEvent, LearningSignalClinicalSemantics } from '../learning.js';
+import { digest, type KnowledgeContext } from '../schema.js';
 import type { KnowledgeStore } from '../store.js';
 import type { LearningBudgetGate } from './learning-budget-schema.js';
 
@@ -40,6 +40,9 @@ export interface LearningSignalPayload {
   projectionVersion: string;
   runId: string;
   inputDigest?: string;
+  /** 投影事件携带的产物引用/摘要；缺省回落 inputDigest 与投影版本号。 */
+  artifactRef?: string;
+  artifactDigest?: string;
   /** 成功轮个案结局种类（ADR-0006 D1）；缺省按信号种类映射。 */
   outcome?: LearningSignalOutcome;
 }
@@ -80,9 +83,48 @@ export type DispatchLearningSignalResult =
   | { opened: false; duplicate: false; reason: 'BUDGET_EXCEEDED' };
 
 const IDENTIFIER = /^[a-zA-Z0-9][a-zA-Z0-9._:/-]*$/;
+const SHA256 = /^[a-f0-9]{64}$/;
+const boundedReference = (value: string): boolean => value.length > 0 && value.length <= 200 && !/[\s\\/]/.test(value);
 
 function checkIdentifier(value: unknown, code: string): asserts value is string {
   if (typeof value !== 'string' || !value || value.length > 160 || !IDENTIFIER.test(value)) throw new Error(code);
+}
+
+/** 临床语义段的产物引用：优先投影产物引用/摘要，缺省取 inputDigest，再缺省取投影版本号摘要。 */
+function signalArtifactRef(payload: LearningSignalPayload): string {
+  const candidate = payload.artifactRef ?? payload.inputDigest;
+  if (candidate !== undefined && SHA256.test(candidate)) return candidate;
+  return digest(candidate ?? payload.projectionVersion);
+}
+
+/** 临床语义段的产物摘要：优先投影产物摘要，缺省取投影版本号；不符引用形态时取摘要。 */
+function signalArtifactDigest(payload: LearningSignalPayload): string {
+  const candidate = payload.artifactDigest ?? payload.projectionVersion;
+  return boundedReference(candidate) ? candidate : digest(candidate);
+}
+
+/** 仅当上下文带临床角色（roleId 以 clinical. 开头）且项目、插件非空时生成临床语义段；
+ *  角色维度不符合解析器形态直接拒绝。 */
+function signalClinicalSemantics(
+  payload: LearningSignalPayload,
+  context: KnowledgeContext,
+  kind: LearningCaseSourceEvent['kind'],
+): { clinical: LearningSignalClinicalSemantics } | undefined {
+  const { roleId, scenario, roleVersion, projectId, pluginId } = context;
+  if (typeof roleId !== 'string' || !roleId.trim() || !roleId.startsWith('clinical.') ||
+      typeof projectId !== 'string' || !projectId.trim() ||
+      typeof pluginId !== 'string' || !pluginId.trim()) return undefined;
+  if (!boundedReference(roleId) || (scenario !== undefined && !boundedReference(scenario)) ||
+      (roleVersion !== undefined && !boundedReference(roleVersion))) throw new Error('LEARNING_SIGNAL_INVALID');
+  const clinical = Object.freeze({
+    roleId,
+    ...(scenario !== undefined ? { scenario } : {}),
+    ...(roleVersion !== undefined ? { roleVersion } : {}),
+    artifactRef: signalArtifactRef(payload),
+    artifactDigest: signalArtifactDigest(payload),
+    clinical: Object.freeze({ kind, runId: payload.runId }),
+  });
+  return { clinical };
 }
 
 /** 按信号种类自动开立个案；去重先行，成功轮再过预算闸（超预算不开立并记原因码）。 */
@@ -118,6 +160,13 @@ export function dispatchLearningSignal(input: DispatchLearningSignalInput): Disp
     runId: payload.runId,
     ...(payload.inputDigest !== undefined ? { inputDigest: payload.inputDigest } : {}),
   };
+  const clinicalSemantics = signalClinicalSemantics(payload, context, sourceEventKind);
+  if (clinicalSemantics !== undefined) {
+    Object.assign(sourceEvent, { semantics: clinicalSemantics });
+    // service.ts 的端口包装以调用方 sourceEvent 覆盖个案来源事件；同步写回同一载荷对象，
+    // 保证临床语义随个案落库（直接调用方不受影响）。
+    if (Object.isExtensible(payload)) Object.assign(payload, { semantics: clinicalSemantics });
+  }
   const record: LearningCaseRecord = {
     caseId: randomUUID(),
     orgId: context.orgId ?? '',

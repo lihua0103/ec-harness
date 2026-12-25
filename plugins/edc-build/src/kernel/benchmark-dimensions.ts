@@ -29,8 +29,9 @@ const SAS_LABEL_FILL_RATE_THRESHOLD = 0.95;
 const FORM_FIELD_DENSITY_MIN = 10;
 const FORM_FIELD_DENSITY_MAX = 12;
 
-/** 结构层原文「FormOID 全大写 CDISC 域式缩写 2-6 字符」→ 判定条件取正则 ^[A-Z]{2,6}$。 */
-const FORM_OID_PATTERN = /^[A-Z]{2,6}$/;
+/** 2026-12-19 依据 9 个真实项目人工 ALS 统计：表单 OID 普遍带序号数字（PR4、VS2、LB10），
+ *  规范为 ^[A-Z][A-Z0-9]{0,7}$（大写字母开头，其后大写字母或数字，总长 ≤8）。 */
+const FORM_OID_PATTERN = /^[A-Z][A-Z0-9]{0,7}$/;
 
 /** 结构层原文「全英文标签」→ 判定条件取 PreText/SASLabel 仅含 ASCII 可打印字符。 */
 const ASCII_LABEL_PATTERN = /^[\x20-\x7E]+$/;
@@ -201,7 +202,8 @@ export const BENCHMARK_DIMENSIONS: readonly BenchmarkDimension[] = [
   {
     id: 'form-oid-format',
     convention: '结构层:FormOID',
-    // 结构层原文「FormOID 全大写 CDISC 域式缩写 2-6 字符」→ 判定条件取正则 ^[A-Z]{2,6}$（全大写字母、长度 2–6）。
+    // 2026-12-19 依据 9 个真实项目人工 ALS 统计：表单 OID 允许序号数字（PR4、VS2、LB10）
+    // → 判定条件取正则 ^[A-Z][A-Z0-9]{0,7}$（大写字母开头，其后大写字母或数字，总长 ≤8）。
     describe: (spec) => {
       const violated = spec.forms.filter((f) => !FORM_OID_PATTERN.test(f.oid)).map((f) => f.oid);
       return violated.length === 0 ? 'all-conform' : `violations:${violated.sort().join(',')}`;

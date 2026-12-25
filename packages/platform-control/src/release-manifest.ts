@@ -9,8 +9,16 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
-import { basename, join, relative } from 'node:path';
-import { createClinicalRoleSnapshot, parseKnowledgeManifest, type ClinicalRoleManifestInput } from '@ec-clinical/platform-knowledge';
+import { basename, isAbsolute, join, relative } from 'node:path';
+import { createClinicalRoleSnapshot, parseClinicalRoleSnapshot, parseKnowledgeManifest, type ClinicalRoleManifestInput } from '@ec-clinical/platform-knowledge';
+import {
+  GUIDANCE_SNAPSHOT_MISMATCH,
+  computeGuidanceDigest,
+  guidanceStrictEnabled,
+  verifyGuidanceChain,
+  type GuidanceDifference,
+  type GuidanceHopName,
+} from '@ec-clinical/platform-runtime';
 import { PlatformError, identifier } from './registry.js';
 import type { AppReleaseDraft } from './store.js';
 
@@ -40,6 +48,297 @@ export function assertClinicalRolesAssembled(
   if (missing.length) {
     throw new PlatformError('DEPLOYMENT_CLINICAL_ROLES_MISSING', missing.join(', '));
   }
+  // J3：草稿快照必须与受信包 manifest 重算出的角色逐项一致，且自身摘要可独立复算；
+  // 任一漂移或畸形都在装配期以 GUIDANCE_SNAPSHOT_MISMATCH 拒绝，不以同值自比放行。
+  const expectedSnapshot = createClinicalRoleSnapshot(roleManifests);
+  const expectedRoles = expectedSnapshot.roles.map(({ id, version, guidance }) => ({ roleId: id, version, guidance }));
+  for (const draft of drafts) {
+    try {
+      parseClinicalRoleSnapshot(draft.clinicalRoles);
+    } catch (error) {
+      throw new PlatformError(GUIDANCE_SNAPSHOT_MISMATCH, `${draft.descriptor.appId}: 快照摘要/结构非法 (${error instanceof Error ? error.message.slice(0, 120) : 'UNKNOWN'})`);
+    }
+    const check = verifyGuidanceChain({
+      manifest: expectedRoles,
+      releaseRoles: draft.clinicalRoles,
+      strict: false,
+      env: {},
+    });
+    const differences = check.differences.filter((item) => item.atHop === 'releaseRoles' || item.atHop === 'manifest');
+    if (differences.length > 0) {
+      const first = differences[0];
+      throw new PlatformError(GUIDANCE_SNAPSHOT_MISMATCH, `${draft.descriptor.appId}: ${first.atHop}:${first.reason} ${first.message}`);
+    }
+  }
+}
+
+/** 受信包内 manifest 来源声明：记录部署期从磁盘读到的包根、身份与原始字节摘要。
+ *  后续跳只用它重新读盘复算，不把 release 文件自报的路径/摘要当作信任根。 */
+export interface TrustedManifestSource {
+  root: string;
+  pluginId: string;
+  pluginVersion: string;
+  manifestSha256: string;
+}
+export interface ClinicalRoleSnapshotDeclaration {
+  version: '1';
+  sources: TrustedManifestSource[];
+  guidanceDigest: string;
+  snapshotDigest: string;
+  clinicalRoles: ReturnType<typeof createClinicalRoleSnapshot>;
+}
+interface SnapshotLike {
+  version: unknown;
+  digest: unknown;
+  roles: readonly { id: string; version: string; guidance?: unknown }[];
+  requirements: unknown;
+}
+const asRecordValue = (value: unknown): Record<string, unknown> | undefined =>
+  value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
+const snapshotFrom = (value: unknown): SnapshotLike | undefined => {
+  const record = asRecordValue(value);
+  if (!record) return undefined;
+  if (Array.isArray(record.roles)) return record as unknown as SnapshotLike;
+  const inner = asRecordValue(record.clinicalRoles);
+  if (inner && Array.isArray(inner.roles)) return inner as unknown as SnapshotLike;
+  return undefined;
+};
+/** 与 platform-knowledge clinicalRoles.ts 同一快照内容摘要定义（sha256(JSON.stringify({version,roles,requirements}))）。 */
+export function snapshotContentDigest(snapshot: { version: unknown; roles: unknown; requirements: unknown }): string {
+  return createHash('sha256')
+    .update(JSON.stringify({ version: snapshot.version, roles: snapshot.roles, requirements: snapshot.requirements }))
+    .digest('hex');
+}
+function readTrustedManifestSource(root: string): { source: TrustedManifestSource; input: ClinicalRoleManifestInput } | null {
+  if (typeof root !== 'string' || !root || !isAbsolute(root)) {
+    throw new PlatformError(GUIDANCE_SNAPSHOT_MISMATCH, `受信包根路径非法：${String(root).slice(0, 200)}`);
+  }
+  const manifestPath = join(root, 'knowledge', 'manifest.json');
+  const packagePath = join(root, 'package.json');
+  if (!existsSync(manifestPath) || !existsSync(packagePath)) return null;
+  let raw: Buffer;
+  let value: unknown;
+  let pkg: { version?: unknown };
+  try {
+    raw = readFileSync(manifestPath);
+    value = JSON.parse(raw.toString('utf8'));
+    pkg = JSON.parse(readFileSync(packagePath, 'utf8')) as { version?: unknown };
+  } catch (error) {
+    throw new PlatformError(GUIDANCE_SNAPSHOT_MISMATCH, `受信包 manifest 不可读：${root} (${error instanceof Error ? error.message.slice(0, 120) : 'UNKNOWN'})`);
+  }
+  const record = asRecordValue(value);
+  if (record && record.clinicalRoles === undefined && record.clinicalRoleRequirements === undefined) return null;
+  const manifest = parseKnowledgeManifest(value);
+  const pluginVersion = identifier(String(pkg.version ?? ''));
+  return {
+    input: { manifest, pluginVersion },
+    source: { root, pluginId: manifest.pluginId, pluginVersion, manifestSha256: sha256Buffer(raw) },
+  };
+}
+
+/** 部署期：从受信包根独立读盘（package.json + knowledge/manifest.json）重算临床角色快照并生成声明。 */
+export function buildClinicalRoleSnapshotDeclaration(packageRoots: readonly string[]): ClinicalRoleSnapshotDeclaration {
+  const inputs: ClinicalRoleManifestInput[] = [];
+  const sources: TrustedManifestSource[] = [];
+  for (const root of packageRoots) {
+    const read = readTrustedManifestSource(root);
+    if (read === null) continue;
+    inputs.push(read.input);
+    sources.push(read.source);
+  }
+  if (inputs.length === 0) throw new PlatformError(GUIDANCE_SNAPSHOT_MISMATCH, '未找到任何声明临床角色的受信包 manifest');
+  const snapshot = createClinicalRoleSnapshot(inputs);
+  const guidanceDigest = computeGuidanceDigest(snapshot.roles.map(({ id, version, guidance }) => ({ roleId: id, version, guidance })));
+  return { version: '1', sources, guidanceDigest, snapshotDigest: snapshot.digest, clinicalRoles: snapshot };
+}
+
+/** 生产逐跳校验：manifest 只能来自受信包磁盘字节（不取待验文件自报摘要），
+ *  各跳经共用 verifyGuidanceChain 比对；仅校验本阶段有真实来源的 hops，缺证据在严格模式拒绝、默认关留痕。 */
+export interface ProductionGuidanceInput {
+  packageRoots?: readonly string[];
+  declaration?: unknown;
+  release?: unknown;
+  plan?: unknown;
+  worker?: unknown;
+  requiredRoles?: unknown;
+  actualRoles?: unknown;
+  hops?: readonly GuidanceHopName[];
+  /** 加载期/边界诊断（坏声明、越界、读失败）：纳入差异集，默认关留痕、严格模式拒绝。 */
+  extraDifferences?: readonly GuidanceDifference[];
+  env?: Readonly<Record<string, string | undefined>>;
+  strict?: boolean;
+}
+export interface ProductionGuidanceResult {
+  ok: boolean;
+  strict: boolean;
+  verified: boolean;
+  digest?: string;
+  differences: readonly GuidanceDifference[];
+  code?: typeof GUIDANCE_SNAPSHOT_MISMATCH;
+  atHop?: GuidanceHopName;
+  details?: GuidanceDifference;
+  sources?: readonly TrustedManifestSource[];
+}
+export function verifyClinicalGuidanceProduction(input: ProductionGuidanceInput): ProductionGuidanceResult {
+  const declared = asRecordValue(input.declaration);
+  const declaredSources = declared && Array.isArray(declared.sources)
+    ? declared.sources.filter((entry): entry is Record<string, unknown> => asRecordValue(entry) !== undefined) as Record<string, unknown>[]
+    : undefined;
+  const roots = input.packageRoots ?? (declaredSources !== undefined ? declaredSources.map((entry) => String(entry.root ?? '')) : undefined);
+  const extras: GuidanceDifference[] = [];
+  let manifestRoles: { roleId: string; version: string; guidance: string }[] | undefined;
+  let sources: TrustedManifestSource[] | undefined;
+  if (roots !== undefined && roots.length > 0) {
+    const declaredByRoot = new Map((declaredSources ?? []).map((entry) => [String(entry.root ?? ''), entry]));
+    const inputs: ClinicalRoleManifestInput[] = [];
+    const actualSources: TrustedManifestSource[] = [];
+    let failed = false;
+    for (const root of roots) {
+      try {
+        const read = readTrustedManifestSource(root);
+        if (read === null) {
+          failed = true;
+          extras.push({ atHop: 'manifest', reason: 'HOP_MISSING', message: `受信包 ${String(root).slice(0, 200)} 缺少 knowledge/manifest.json` });
+          continue;
+        }
+        inputs.push(read.input);
+        actualSources.push(read.source);
+        const expected = declaredByRoot.get(String(root));
+        if (expected && (expected.pluginId !== read.source.pluginId
+          || expected.pluginVersion !== read.source.pluginVersion
+          || expected.manifestSha256 !== read.source.manifestSha256)) {
+          extras.push({
+            atHop: 'manifest',
+            reason: 'ROLE_CHANGED',
+            message: `受信包 ${read.source.pluginId} manifest 字节/版本与部署声明摘要不一致`,
+            expectedDigest: typeof expected.manifestSha256 === 'string' ? expected.manifestSha256 : undefined,
+            actualDigest: read.source.manifestSha256,
+          });
+        }
+      } catch (error) {
+        failed = true;
+        extras.push({
+          atHop: 'manifest',
+          reason: 'HOP_MISSING',
+          message: `受信包 manifest 读取失败：${error instanceof Error ? error.message.slice(0, 160) : 'UNKNOWN'}`,
+        });
+      }
+    }
+    if (!failed && inputs.length > 0) {
+      try {
+        const snapshot = createClinicalRoleSnapshot(inputs);
+        manifestRoles = snapshot.roles.map(({ id, version, guidance }) => ({ roleId: id, version, guidance }));
+        sources = actualSources;
+      } catch (error) {
+        extras.push({
+          atHop: 'manifest',
+          reason: 'ROLE_INVALID',
+          message: `受信包快照重算失败：${error instanceof Error ? error.message.slice(0, 160) : 'UNKNOWN'}`,
+        });
+      }
+    }
+  }
+  const checkSnapshot = (hop: GuidanceHopName, snapshot: SnapshotLike | undefined): void => {
+    if (!snapshot) return;
+    if (typeof snapshot.version !== 'string' || typeof snapshot.digest !== 'string'
+      || !Array.isArray(snapshot.roles) || !Array.isArray(snapshot.requirements)) {
+      extras.push({ atHop: hop, reason: 'ROLE_INVALID', message: `${hop} 快照结构不完整` });
+      return;
+    }
+    const recomputed = snapshotContentDigest(snapshot);
+    if (recomputed !== snapshot.digest) {
+      extras.push({
+        atHop: hop,
+        reason: 'DECLARED_DIGEST_MISMATCH',
+        expectedDigest: recomputed,
+        actualDigest: snapshot.digest,
+        message: `${hop} 声明快照摘要与内容重算不一致`,
+      });
+    }
+  };
+  const declarationSnapshot = snapshotFrom(declared);
+  const releaseSnapshot = snapshotFrom(input.release);
+  const planSnapshot = snapshotFrom(input.plan);
+  checkSnapshot('deploymentRoles', declarationSnapshot);
+  checkSnapshot('releaseRoles', releaseSnapshot);
+  checkSnapshot('planRoles', planSnapshot);
+  if (declared && declarationSnapshot && typeof declared.snapshotDigest === 'string'
+    && declared.snapshotDigest !== declarationSnapshot.digest) {
+    const declaredSnapshotDigest = String(declared.snapshotDigest);
+    extras.push({
+      atHop: 'deploymentRoles',
+      reason: 'DECLARED_DIGEST_MISMATCH',
+      expectedDigest: String(declarationSnapshot.digest),
+      actualDigest: declaredSnapshotDigest,
+      message: 'deploymentRoles 声明的 snapshotDigest 与 clinicalRoles.digest 不一致',
+    });
+  }
+  const deploymentRolesInput = declared === undefined ? undefined : {
+    ...(typeof declared.guidanceDigest === 'string' ? { guidanceDigest: declared.guidanceDigest } : {}),
+    ...(declarationSnapshot ? { roles: declarationSnapshot.roles }
+      : Array.isArray(declared.roles) ? { roles: declared.roles } : {}),
+  };
+  const releaseRolesInput = releaseSnapshot ? { roles: releaseSnapshot.roles }
+    : Array.isArray(input.release) ? { roles: input.release } : undefined;
+  const planRolesInput = planSnapshot ? { roles: planSnapshot.roles }
+    : Array.isArray(input.plan) ? { roles: input.plan } : undefined;
+  const workerRecord = asRecordValue(input.worker);
+  const workerRolesInput = Array.isArray(input.worker) ? { roles: input.worker }
+    : workerRecord && Array.isArray(workerRecord.roles) ? { roles: workerRecord.roles } : undefined;
+  const verify = verifyGuidanceChain({
+    ...(manifestRoles !== undefined ? { manifest: { roles: manifestRoles } } : {}),
+    ...(deploymentRolesInput !== undefined ? { deploymentRoles: deploymentRolesInput } : {}),
+    ...(releaseRolesInput !== undefined ? { releaseRoles: releaseRolesInput } : {}),
+    ...(planRolesInput !== undefined ? { planRoles: planRolesInput } : {}),
+    ...(workerRolesInput !== undefined ? { workerRoles: workerRolesInput } : {}),
+    ...(input.requiredRoles !== undefined ? { requiredRoles: input.requiredRoles } : {}),
+    ...(input.actualRoles !== undefined ? { actualRoles: input.actualRoles } : {}),
+    strict: false,
+    env: {},
+  });
+  const expectedHops = new Set<GuidanceHopName>(input.hops ?? [
+    'manifest', 'deploymentRoles', 'releaseRoles', 'planRoles', 'workerRoles',
+    ...(input.requiredRoles !== undefined || input.actualRoles !== undefined ? ['requiredVsActual' as const] : []),
+  ]);
+  // 加载期明确诊断优先呈现（坏声明/越界/读失败先于泛化 HOP_MISSING），默认关仍完整留痕。
+  const combined = [...(input.extraDifferences ?? []), ...verify.differences, ...extras]
+    .filter((item) => expectedHops.has(item.atHop));
+  let digest: string | undefined;
+  if (manifestRoles !== undefined) {
+    try {
+      digest = computeGuidanceDigest(manifestRoles);
+    } catch {
+      digest = undefined;
+    }
+  }
+  const strict = input.strict ?? guidanceStrictEnabled(input.env ?? process.env);
+  if (combined.length === 0) {
+    return {
+      ok: true, strict, verified: true, differences: [],
+      ...(digest !== undefined ? { digest } : {}),
+      ...(sources !== undefined ? { sources } : {}),
+    };
+  }
+  if (!strict) {
+    return {
+      ok: true, strict: false, verified: false, differences: combined,
+      ...(digest !== undefined ? { digest } : {}),
+      ...(sources !== undefined ? { sources } : {}),
+    };
+  }
+  const first = combined[0];
+  return {
+    ok: false, strict: true, verified: false, code: GUIDANCE_SNAPSHOT_MISMATCH,
+    atHop: first.atHop, details: first, differences: combined,
+  };
+}
+export function requireProductionGuidance(result: ProductionGuidanceResult): ProductionGuidanceResult {
+  if (result.ok) return result;
+  const detail = result.details;
+  throw new PlatformError(
+    GUIDANCE_SNAPSHOT_MISMATCH,
+    detail ? `${detail.atHop}:${detail.reason} ${detail.message}` : GUIDANCE_SNAPSHOT_MISMATCH,
+  );
 }
 
 const sha256Buffer = (data: Buffer | string): string => createHash('sha256').update(data).digest('hex');

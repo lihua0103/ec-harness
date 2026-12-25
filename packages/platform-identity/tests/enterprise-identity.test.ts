@@ -68,10 +68,12 @@ test('IDN-02: a valid trusted assertion verifies and carries tenant and post', (
   assert.equal(result.assertion.subject, 'user-001');
   assert.equal(result.assertion.tenantId, 'tenant-a');
   assert.equal(result.assertion.postId, 'post-operator');
+  assert.equal(result.signatureVerified, false);
   const viaGateway = verifyEnterpriseAssertion({ ...validAssertion, channel: 'gateway', postId: undefined }, verifyOptions);
   if (viaGateway.ok !== true) throw new Error('a gateway assertion must verify');
   assert.equal(viaGateway.assertion.channel, 'gateway');
   assert.equal(viaGateway.assertion.postId, undefined);
+  assert.equal(viaGateway.signatureVerified, false);
 });
 
 test('IDN-02: a missing assertion is refused and never becomes a local identity', () => {

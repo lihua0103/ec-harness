@@ -90,7 +90,7 @@
         "id": "rec-t-08",
         "systemName": "太美"
       },
-      "expect": { "kept": false, "reason": "LEGACY_EMPTY_UNKNOWN" }
+      "expect": { "kept": true, "reason": "EDC_UNKNOWN", "status": "UNKNOWN", "unknownSide": "record" }
     },
     {
       "id": "t-09-project-family-unknown",
@@ -101,7 +101,7 @@
         "systemName": "太美",
         "applicability": ["taimei"]
       },
-      "expect": { "kept": false, "reason": "PROJECT_EDC_UNKNOWN_NON_WILDCARD" }
+      "expect": { "kept": true, "reason": "EDC_UNKNOWN", "status": "UNKNOWN", "unknownSide": "project" }
     },
     {
       "id": "t-10-project-family-unknown-wildcard",

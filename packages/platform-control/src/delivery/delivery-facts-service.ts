@@ -21,7 +21,7 @@ import {
   type QcUatFact,
 } from '@ec-clinical/platform-runtime';
 import { PlatformError } from '../registry.js';
-import type { Principal } from '../policy.js';
+import type { Principal, ResourceScope } from '../policy.js';
 import type { DeliveryPackageState } from '../store.js';
 import {
   deliveryFactHistory,
@@ -29,6 +29,7 @@ import {
   deliveryFactRecord,
   deliveryFactsOf,
   type DeliveryFactDetail,
+  type DeliveryFactRecord,
 } from './delivery-facts-store.js';
 
 /** 本模块使用的授权动作；接线时并入 PlatformAction，本文件不改 policy.ts。 */
@@ -95,12 +96,25 @@ export interface DeliveryFactsWindow {
 const isTerminalPackageState = (state: DeliveryPackageState): boolean =>
   DELIVERY_TERMINAL_STATES.includes(state);
 
+/** 交付包归属引用：存在性适配器返回的最小形状。归属字段由接线层从交付包与 Work 行反查；
+ *  C-02 修复后 appId/projectId/workId 是鉴权资源域，缺了按不可见处理（fail-closed），不猜。 */
+export interface DeliveryFactsPackageRef {
+  packageId: string;
+  state: DeliveryPackageState;
+  appId?: string;
+  workId?: string;
+  projectId?: string;
+}
+
 /** 交付事实服务的依赖：库、交付包存在性、鉴权与时钟，由调用方注入。 */
 export interface DeliveryFactsServiceDeps {
   db: PgConnection;
-  /** 交付包存在性：不存在返回 undefined，带 state 供写入门禁判终态；生产可直接接 PlatformStore.packageGet。 */
-  packageOf(packageId: string): { packageId: string; state: DeliveryPackageState } | undefined;
-  authorize(principal: Principal, action: DeliveryFactsAction): void;
+  /** 交付包存在性：不存在返回 undefined，带 state 供写入门禁判终态，带归属供鉴权判域。 */
+  packageOf(packageId: string): DeliveryFactsPackageRef | undefined;
+  /** 鉴权：单包读写在调用方先按动作、拿到归属后再按资源域各判一次；跨项目列表只判动作。 */
+  authorize(principal: Principal, action: DeliveryFactsAction, resource?: ResourceScope): void;
+  /** 可见项目集合：null 表示部署策略明确允许全域读取；受限时按轴列表按它过滤（fail-closed）。 */
+  visibleProjectIds(principal: Principal): string[] | null;
   now(): string;
 }
 
@@ -232,14 +246,76 @@ function factsOfRows(rows: ReturnType<typeof deliveryFactsOf>): DeliveryFacts {
   return pickDeliveryFacts(raw);
 }
 
-/** 取包并确认可用：不存在抛 DELIVERY_PACKAGE_NOT_FOUND；writable 为 true 时还要求包处于存活状态，
- *  终态（撤回、已替代）抛 DELIVERY_FACT_PACKAGE_NOT_ACTIVE。读路径传 false，终态包的四轴事实照常可读。 */
-function assertPackageUsable(deps: DeliveryFactsServiceDeps, packageId: string, writable: boolean): void {
+/** 取包并确认存在：不存在抛 DELIVERY_PACKAGE_NOT_FOUND；返回归属供鉴权判域。 */
+function packageRefOf(deps: DeliveryFactsServiceDeps, packageId: string): DeliveryFactsPackageRef {
   const record = deps.packageOf(packageId);
   if (record === undefined) throw new PlatformError('DELIVERY_PACKAGE_NOT_FOUND', packageId);
-  if (writable && isTerminalPackageState(record.state)) {
+  return record;
+}
+
+/** 写路径的包状态门禁：终态（撤回、已替代）抛 DELIVERY_FACT_PACKAGE_NOT_ACTIVE；
+ *  读路径不做此检查，终态包的四轴事实照常可读。 */
+function assertPackageActive(packageId: string, record: DeliveryFactsPackageRef): void {
+  if (isTerminalPackageState(record.state)) {
     throw new PlatformError('DELIVERY_FACT_PACKAGE_NOT_ACTIVE', `${packageId} state=${record.state}`);
   }
+}
+
+/** 单包鉴权资源域：包归属里有什么就带什么（不猜项目、不猜应用）。QA-01：项目反查不到
+ *  （Work 行缺失或 projectId 为 NULL）时显式拒绝，不省略字段放行受限主体——与 byAxis
+ *  「归属查无一律不可见」的口径对齐。 */
+const scopeOf = (record: DeliveryFactsPackageRef): ResourceScope => {
+  if (record.projectId === undefined) {
+    throw new PlatformError('DELIVERY_PACKAGE_SCOPE_UNKNOWN', record.packageId);
+  }
+  return {
+    ...(record.appId !== undefined ? { appId: record.appId } : {}),
+    projectId: record.projectId,
+    ...(record.workId !== undefined ? { workId: record.workId } : {}),
+  };
+};
+
+/** 受限项目范围下的全量可见行：按上限页扫全命中集，只保留包归属落在可见项目里的行；
+ *  归属查无（包不存在或项目反查不到）一律视为不可见。fail-closed，不把未知归属放出去。 */
+/** 分轴列表的扫描页数上限（DEV-03）：visibleRowsOf 按 (axis,state) 分页全扫后按交付包归属
+ *  过滤；归属在交付包侧而不在事实行上，store 无按项目过滤的查询能力，过滤无法安全下推 SQL，
+ *  故以页数上限 fail-closed——超过上限显式抛 DELIVERY_FACTS_SCAN_LIMIT，不静默截断、不无限扫描。 */
+export const DELIVERY_FACTS_SCAN_PAGES_MAX = 50;
+
+/** 扫描预算是否超限（DEV-03）：pageIndex 从 0 计，达到上限即拒绝。纯函数，便于测试。 */
+export const deliveryFactsScanBudgetExceeded = (pageIndex: number): boolean =>
+  pageIndex >= DELIVERY_FACTS_SCAN_PAGES_MAX;
+
+function visibleRowsOf(
+  deps: DeliveryFactsServiceDeps,
+  target: DeliveryFactAxis,
+  wanted: string,
+  scope: readonly string[],
+): DeliveryFactRecord[] {
+  const rows: DeliveryFactRecord[] = [];
+  let scanned = 0;
+  // DEV-03b：单次调用内按包 id 缓存归属反查——同一包的多行事实与跨页重复包不再逐行打
+  // packageOf（最坏 50 页 × 200 行 = 1 万次包/Work 反查压到 ≤ 不同包数次）；归属反查结果是
+  // 确定性只读，调用内缓存不改变可见性判定。跨调用批量下推（按 id 集合 IN 查询）需 store
+  // 新增批量合同，属接口变更，不在本批最小改动内（见回报）。
+  const packageOfCache = new Map<string, DeliveryFactsPackageRef | undefined>();
+  const packageOfCached = (packageId: string): DeliveryFactsPackageRef | undefined => {
+    if (!packageOfCache.has(packageId)) packageOfCache.set(packageId, deps.packageOf(packageId));
+    return packageOfCache.get(packageId);
+  };
+  for (let pageIndex = 0; ; pageIndex++) {
+    if (deliveryFactsScanBudgetExceeded(pageIndex)) {
+      throw new PlatformError('DELIVERY_FACTS_SCAN_LIMIT', `axis=${target} scanned=${scanned}`);
+    }
+    const page = deliveryFactPageByAxisState(deps.db, target, wanted, PAGE_LIMIT_MAX, scanned);
+    for (const row of page.items) {
+      const record = packageOfCached(row.packageId);
+      if (record?.projectId !== undefined && scope.includes(record.projectId)) rows.push(row);
+    }
+    if (page.items.length < PAGE_LIMIT_MAX) break;
+    scanned += PAGE_LIMIT_MAX;
+  }
+  return rows;
 }
 
 /** 创建交付事实服务：读走四轴当前值与逐轴历史，写走按轴覆盖加历史追加。 */
@@ -258,7 +334,9 @@ export function createDeliveryFactsService(deps: DeliveryFactsServiceDeps): Deli
   return {
     factsOf(packageId, principal) {
       deps.authorize(principal, 'delivery.facts.read');
-      assertPackageUsable(deps, packageId, false);
+      const record = packageRefOf(deps, packageId);
+      // C-02：拿到包归属后按资源域再判一次——项目白名单与临床授权都认这个域，不带域即放行。
+      deps.authorize(principal, 'delivery.facts.read', scopeOf(record));
       return viewOf(packageId);
     },
 
@@ -267,7 +345,10 @@ export function createDeliveryFactsService(deps: DeliveryFactsServiceDeps): Deli
       const target = axisOf(axis);
       // 先校验取值再看包，非法入参不会被包存在性掩盖，也不会写入任何一行。
       const pending = pendingFact(target, input);
-      assertPackageUsable(deps, packageId, true);
+      const record = packageRefOf(deps, packageId);
+      // C-02：写入前按包归属判资源域，跨项目写入在这里被拒，落库之前不留半行。
+      deps.authorize(principal, 'delivery.facts.record', scopeOf(record));
+      assertPackageActive(packageId, record);
       deliveryFactRecord(deps.db, {
         packageId,
         axis: target,
@@ -285,6 +366,17 @@ export function createDeliveryFactsService(deps: DeliveryFactsServiceDeps): Deli
       // 状态按该轴自己的封闭枚举校验，非法取值报 DELIVERY_FACT_INVALID 而不是返回空页。
       const wanted = stateOf(target, state);
       const { limit, offset } = windowOf(window);
+      const scope = deps.visibleProjectIds(principal);
+      // C-02：受限项目范围下按可见项目过滤（归属取不到的行一律不出现），窗口与总数在可见行上
+      // 重算；部署策略明确全域读取（null）时保持既有直查行为。
+      if (scope !== null) {
+        const rows = visibleRowsOf(deps, target, wanted, scope);
+        return {
+          items: rows.slice(offset, offset + limit)
+            .map((row) => ({ packageId: row.packageId, ...historyView(row) })),
+          total: rows.length,
+        };
+      }
       const page = deliveryFactPageByAxisState(deps.db, target, wanted, limit, offset);
       return {
         items: page.items.map((row) => ({ packageId: row.packageId, ...historyView(row) })),

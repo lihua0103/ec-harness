@@ -9,7 +9,8 @@
  *
  *  解析器是严格子集（写法以仓库真实 patch 文件为准）：顶层 `- id:` 条目列表、可选 `disabled:`
  *  布尔、`config:` 下内嵌 map；值只支持双引号字符串（JSON 转义）、true/false、数字、`[a, b]`
- *  流式数组、block 列表（元素为标量）与整行 `#` 注释、空行。遇到锚点 `&`/别名 `*`、多行标量
+ *  流式数组、block 列表（元素为标量或映射，模型路由 patch 的 models 形状）与整行 `#` 注释、
+ *  空行。遇到锚点 `&`/别名 `*`、多行标量
  *  `|`/`>`、单引号、流式 map `{}`、tab、行内注释等子集外语法一律抛错——绝不猜测，宁可不派发
  *  （失败关闭）；空文件（无任何条目）同样拒绝，与 upstream parsePatchList 对非数组输入的拒绝
  *  对齐。 */
@@ -156,21 +157,39 @@ function parseMapping(lines: SourceLine[], index: number, keyIndent: number, dep
   return { value: pairsToMap(pairs, `第 ${lines[index]?.number ?? '?'} 行`), next: i };
 }
 
-/** block 列表：项只允许标量（`- key: value` 映射项在子集外）。 */
+/** block 列表：项允许标量或映射（`- key: value` 后续键与首键内容列对齐，块值走 parseBlockValue；
+ *  模型路由 patch 的 providers.*.models 形状）。流式 `[`/`{` 项仍在子集外。 */
 function parseSequence(lines: SourceLine[], index: number, itemIndent: number, depth: number): { value: PatchConfigValue[]; next: number } {
   if (depth > MAX_DEPTH) throw composeError(`第 ${lines[index]?.number ?? '?'} 行: 嵌套过深`);
   const items: PatchConfigValue[] = [];
   let i = index;
   while (i < lines.length && lines[i].indent === itemIndent && lines[i].text.startsWith('- ')) {
-    const content = lines[i].text.slice(2).trim();
-    if (!content) throw composeError(`第 ${lines[i].number} 行: 列表项为空`);
+    const item = lines[i];
+    const content = item.text.slice(2).trim();
+    if (!content) throw composeError(`第 ${item.number} 行: 列表项为空`);
     if (content.startsWith('[') || content.startsWith('{')) {
-      throw composeError(`第 ${lines[i].number} 行: 子集外语法（列表项不支持嵌套结构）`);
+      throw composeError(`第 ${item.number} 行: 子集外语法（列表项不支持嵌套结构）`);
     }
     if (/^([A-Za-z0-9_.-]+):(?: |$)/.test(content)) {
-      throw composeError(`第 ${lines[i].number} 行: 子集外语法（列表项不支持映射）`);
+      // 映射项：首键在 `- ` 行上，续键缩进对齐首键内容列（itemIndent + 2 + 首键前导空格）。
+      const keyIndent = itemIndent + 2 + (content.length - content.trimStart().length);
+      const pair = splitPair(content, item);
+      const firstPairs: Array<[string, PatchConfigValue]> = [];
+      let next = i + 1;
+      if (pair.rest !== undefined) {
+        firstPairs.push([pair.key, parseInlineValue(pair.rest, `第 ${item.number} 行`)]);
+      } else {
+        // 首键缺值（`- key:`）时块内嵌，与顶层条目首键同形状。
+        const parsed = parseBlockValue(lines, next, keyIndent, depth + 1, pair.key, item);
+        firstPairs.push([pair.key, parsed.value]);
+        next = parsed.next;
+      }
+      const rest = parseMapping(lines, next, keyIndent, depth + 1);
+      items.push(pairsToMap([...firstPairs, ...restPairs(rest.value)], `第 ${item.number} 行`));
+      i = rest.next;
+      continue;
     }
-    items.push(parseInlineValue(content, `第 ${lines[i].number} 行`));
+    items.push(parseInlineValue(content, `第 ${item.number} 行`));
     i++;
   }
   if (i < lines.length && lines[i].indent > itemIndent) {
@@ -298,7 +317,8 @@ function serializeScalar(value: PatchConfigValue, where: string): string {
   throw composeError(`${where}: 序列化不支持嵌套标量位`);
 }
 
-/** 序列化映射（键名字典序）；数组用 block 列表（空数组用流式 `[]`），嵌套映射缩进递进。 */
+/** 序列化映射（键名字典序）；数组用 block 列表（空数组用流式 `[]`），标量项单行、映射项首键
+ *  跟在 `- ` 后、续键对齐首键内容列（与 parseSequence 接受的形状互逆），嵌套映射缩进递进。 */
 function serializeMapping(config: PatchConfig, depth: number, where: string): string[] {
   const pad = '  '.repeat(depth);
   const lines: string[] = [];
@@ -309,7 +329,16 @@ function serializeMapping(config: PatchConfig, depth: number, where: string): st
         continue;
       }
       lines.push(`${pad}${key}:`);
-      for (const item of value) lines.push(`${pad}  - ${serializeScalar(item, `${where} ${key}`)}`);
+      for (const item of value) {
+        if (isPlainObject(item)) {
+          const child = serializeMapping(item, depth + 1, `${where} ${key}[]`);
+          if (child.length === 0) throw composeError(`${where} ${key}: 序列化不支持空映射列表项`);
+          lines.push(`${pad}  - ${child[0].slice(pad.length + 2)}`);
+          for (const line of child.slice(1)) lines.push(`  ${line}`);
+        } else {
+          lines.push(`${pad}  - ${serializeScalar(item, `${where} ${key}`)}`);
+        }
+      }
     } else if (isPlainObject(value)) {
       const child = serializeMapping(value, depth + 1, `${where} ${key}`);
       if (child.length === 0) throw composeError(`${where} ${key}: 序列化不支持空映射`);

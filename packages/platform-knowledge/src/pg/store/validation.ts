@@ -2,7 +2,7 @@
  *  validationOutcomeAppend / validationOutcomes。
  *
  *  从 pg-knowledge-store.ts 逐字搬移，逻辑与 SQL 未改。结局投影幂等键唯一，只追加不改写；
- *  sequence 由本表单列分配（PG 侧非 identity）。
+ *  sequence 由 identity 默认分配（schema 侧 setval 与历史显式值对齐）。
  */
 import { canonical } from '../../schema.js';
 import type { ValidationOutcomeKind, ValidationOutcomeRow, ValidationTaskRow } from '../../store.js';
@@ -91,12 +91,13 @@ export function validationTasks(conn: PgKnowledgeConn, limit = 100): ValidationT
   return conn.query('SELECT * FROM knowledge_validation_tasks ORDER BY created_at LIMIT ?', [limit]).map(decodeValidationTask);
 }
 
-/** 结局投影：幂等键唯一，只追加不改写；sequence 由本表单列分配（PG 侧非 identity）。 */
+/** 结局投影：幂等键唯一，只追加不改写；sequence 由 identity 默认分配（并发安全，无 MAX+1 竞态）。
+ *  冲突只按幂等键吞掉；返回 false 供调用方识别重复，不静默丢行。 */
 export function validationOutcomeAppend(conn: PgKnowledgeConn, value: ValidationOutcomeRow): boolean {
   const changes = conn.execute(
     `INSERT INTO knowledge_validation_outcomes
-     (sequence,idempotency_key,plugin_id,knowledge_id,revision,candidate_digest,kind,receipt_digest,reason,detail,recorded_at)
-     VALUES((SELECT COALESCE(MAX(sequence),0)+1 FROM knowledge_validation_outcomes),?,?,?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING`,
+     (idempotency_key,plugin_id,knowledge_id,revision,candidate_digest,kind,receipt_digest,reason,detail,recorded_at)
+     VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT (idempotency_key) DO NOTHING`,
     [
       value.idempotencyKey, value.pluginId, value.knowledgeId, value.revision, value.candidateDigest, value.kind,
       value.receiptDigest ?? null, value.reason ?? null, canonical(value.detail), value.recordedAt,

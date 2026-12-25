@@ -48,14 +48,15 @@ test('KT-0b 过期 CLAIMED 在一次认领 tick 内回到 PENDING 并被再次�
     assert.equal(store.knowledgeUsageClaim(iso(base, TTL - 1_000), 32, TTL).length, 0);
     assert.deepEqual(store.knowledgeUsageCounts(), { CLAIMED: 1 }, '未过期 CLAIMED 不被回收');
 
-    // 租约过期：同一次 claim 先回收再认领，消息被重新投递。
+    // 租约过期：同一次 claim 先回收再认领，消息被重新投递；新认领换新 token（C-17）。
     const again = store.knowledgeUsageClaim(iso(base, TTL), 32, TTL);
     assert.equal(again.length, 1, '过期 CLAIMED 被回收后立即被重新认领');
     assert.equal(again[0].messageId, 'ku-1');
     assert.equal(again[0].payload, originalBytes, '回收不改变 payload 字节');
     assert.equal(again[0].attempts, 0, '回收不递增 attempts（回收不是失败）');
+    assert.notEqual(again[0].claimToken, first[0].claimToken, '重认领分配新 claim token');
 
-    store.knowledgeUsageComplete('ku-1', iso(base, TTL + 1_000));
+    store.knowledgeUsageComplete('ku-1', again[0].claimToken, iso(base, TTL + 1_000));
     assert.deepEqual(store.knowledgeUsageCounts(), { DONE: 1 });
     // 终态不再被回收。
     assert.equal(store.knowledgeUsageClaim(iso(base, TTL * 10), 32, TTL).length, 0);
@@ -75,10 +76,11 @@ test('KT-0b 回收计数可观测：只动过期 CLAIMED，不动 PENDING/DONE/D
 
     const claimed = store.knowledgeUsageClaim(at, 32, TTL);
     assert.equal(claimed.length, 5);
-    store.knowledgeUsageComplete('ku-done', at);
-    store.knowledgeUsageDeadLetter('ku-dead', 'SYNTHETIC_PERMANENT_FAILURE', at);
+    const tokenOf = (messageId: string): string => claimed.find((row) => row.messageId === messageId)!.claimToken;
+    store.knowledgeUsageComplete('ku-done', tokenOf('ku-done'), at);
+    store.knowledgeUsageDeadLetter('ku-dead', tokenOf('ku-dead'), 'SYNTHETIC_PERMANENT_FAILURE', at);
     // ku-stale / ku-live 保持 CLAIMED（前者将过期，后者租约仍有效）；ku-pending 手工还原成 PENDING。
-    store.knowledgeUsageRetry('ku-pending', 'SYNTHETIC_TRANSIENT', iso(base, TTL * 5), at);
+    store.knowledgeUsageRetry('ku-pending', tokenOf('ku-pending'), 'SYNTHETIC_TRANSIENT', iso(base, TTL * 5), at);
 
     const reclaimed = store.knowledgeUsageReclaimStale(iso(base, 30_000));
     assert.equal(reclaimed, 0, '租约都未过期时回收 0 条');

@@ -5,7 +5,7 @@
 // 「top20 命中植入行」与「中文自然文本的实际召回」。纯合成数据，不读写任何项目库。
 //
 // 用法：node scripts/pg-schema/zh-simple-fts.mjs
-// Env: PGHOST/PGPORT/PGUSER/PGPASSWORD；数据库固定为 eczh_fts（脚本自建）。
+// Env: PGHOST/PGPORT/PGUSER/PGPASSWORD；数据库默认 eczh_fts_probe_<pid>_<ts>（脚本自建，可用 PGDATABASE 覆盖）。
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -15,8 +15,13 @@ const PSQL = process.env.PSQL_BIN ?? 'C:\\Program Files\\PostgreSQL\\18\\bin\\ps
 const HOST = process.env.PGHOST ?? 'localhost';
 const PORT = process.env.PGPORT ?? '5432';
 const USER = process.env.PGUSER ?? 'postgres';
-const DB = 'eczh_fts';
-const PASSWORD = process.env.PGPASSWORD ?? '123456';
+// S-14：库名不再固定，按进程+时间戳隔离，避免并发/重跑互踩与对固定库的 drop；可用 PGDATABASE 覆盖。
+const DB = process.env.PGDATABASE ?? `eczh_fts_probe_${process.pid}_${Date.now()}`;
+const PASSWORD = process.env.PGPASSWORD;
+if (!PASSWORD) {
+  console.error('缺少 PGPASSWORD 环境变量（基准脚本不做默认口令回退）');
+  process.exit(2);
+}
 
 const ROWS = 30000;
 const ROUNDS = 3;
@@ -87,7 +92,7 @@ const esc = (s) => s.replace(/'/g, "''");
 const pset = "\\pset tuples_only on\n\\pset format unaligned\n";
 
 // ---------- 自建独立库（不触碰项目库） ----------
-writeFileSync(join(dir, 'create-db.sql'), 'drop database if exists eczh_fts;\ncreate database eczh_fts;\n', 'utf8');
+writeFileSync(join(dir, 'create-db.sql'), `drop database if exists ${DB};\ncreate database ${DB};\n`, 'utf8');
 runPsql(join(dir, 'create-db.sql'), 'postgres');
 
 // ---------- 语料 ----------

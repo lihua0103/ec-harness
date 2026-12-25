@@ -4,9 +4,51 @@ import { defineTool, type InferValue } from '@deepseek-ai/dsh-tools';
 import type { ToolExecution } from '@deepseek-ai/dsh-tools';
 import type {} from '@deepseek-ai/dsh-skill';
 import type {} from '@deepseek-ai/dsh-user-questions';
-import { readFileSync } from 'node:fs';
+import { readFileSync, realpathSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { assertAllowedWorkspaceRoot } from './path-boundary.js';
 const string_type = { type: 'string' as const };
+import { createHash } from 'node:crypto';
+import {
+  listingRunBindingViolation,
+  listingRunIdOf,
+  listingSessionOf,
+  type ListingRunBinding,
+} from './source-guard.js';
+/** REV-DSH r6-C6 CR01/CR02：服务端实读绑定按「会话对象(WeakMap) × 真实 run(ctx.clinicalKnowledge.runId)」
+ *  有界记录：每会话只保留当前 run 的实读，最多 MAX_RUN_BINDINGS 个版本（超出淘汰最旧）；
+ *  不再使用 callId/rootCallId（宿主 pipeline.js:109 每次调用 rootCallId=callId，不是 run）。
+ *  切换 run / 换 session / 换 sheet / 版本不符 / 缺 run 源一律 fail-closed。 */
+const MAX_BINDING_BUCKETS = 16;
+const MAX_SHEETS_PER_BUCKET = 8;
+interface ListingBindingState {
+  runId: string;
+  /** 版本(实读摘要) → sheetKey → 绑定：同内容不同 sheet 各自成桶、互不覆盖（CR02 r7-C7）。 */
+  bindings: Map<string, Map<string, ListingRunBinding>>;
+}
+const sessionSourceBindings = new WeakMap<object, ListingBindingState>();
+const readSheetBindingsOf = (
+  exec: ToolExecution | undefined,
+  runId: string | null,
+): Map<string, Map<string, ListingRunBinding>> | null => {
+  const session = listingSessionOf(exec);
+  if (!session || !runId) return null;
+  let state = sessionSourceBindings.get(session);
+  if (!state || state.runId !== runId) {
+    state = { runId, bindings: new Map() };
+    sessionSourceBindings.set(session, state);
+  }
+  return state.bindings;
+};
+const existingRunBindingsOf = (
+  exec: ToolExecution | undefined,
+  runId: string | null,
+): Map<string, Map<string, ListingRunBinding>> | undefined => {
+  const session = listingSessionOf(exec);
+  if (!session || !runId) return undefined;
+  const state = sessionSourceBindings.get(session);
+  return state && state.runId === runId ? state.bindings : undefined;
+};
 import { ListingService, type Item } from './service.js';
 import { probeRuntime, type RuntimeSpec } from './runner.js';
 import { clinicalMethods, listingWorkflow, scenario, SCENARIOS, KNOWLEDGE_VERSION, profiles } from './knowledge.js';
@@ -15,6 +57,15 @@ import { scanProject, readProjectWorksheet, readProjectArtifact } from './projec
 import { resolveRuntime, describeDataset } from './datasets.js';
 import { overviewProject, readWorkflowSheet, describeWorkflowDataset } from './workflow.js';
 import { ListingError } from './workbook.js';
+import {
+  listingSourceCaseIntakeViolation,
+  PLUGIN_SOURCE_CASE_GATE_FLAG,
+  pluginSourceCaseGateEnabled,
+  validateListingSourceGuard,
+  type ListingGuardCore,
+  type ListingGuardReference,
+  type ListingSourceCase,
+} from './source-guard.js';
 import { TaskStore } from './storage.js';
 import { manualMethods, MANUAL_METHODS_VERSION, suggestManualColumnRoles } from './manual-methods.js';
 import { scenarioMethodSkill, METHOD_TOPICS, type MethodTopic } from './scenario-methods.js';
@@ -30,6 +81,15 @@ import { isClinicalConsumer, searchPluginPinned } from '@ec-clinical/platform-kn
 
 export const name = 'ec-clinical-dm-listing';
 export const inject = ['tools', 'skills', 'userQuestions', 'clinicalKnowledge'];
+/** P-01：目录读取工具的 directory 由模型给出；入口逐次校验部署白名单（DM_WORKSPACE_ROOTS），
+ *  返回规范化真实路径供下游沿用既有 root 边界检查。无白名单默认拒（fail-closed）。
+ *  用 realpathSync（而非 fs/promises realpath）归一：两者在 Windows 上对同一目录可能分别
+ *  返回长/短（8.3）路径，字符串比对必须与白名单登记口径一致。 */
+const guardedDirectory = async (directory: string): Promise<string> => {
+  const root = realpathSync(resolve(directory));
+  assertAllowedWorkspaceRoot(root);
+  return root;
+};
 /** Reported version follows the shipped package.json; a hardcoded copy drifts on every release. */
 function readPackageVersion(): string {
   try {
@@ -342,27 +402,46 @@ export function apply(ctx: Context): void {
       output,
       async execute(args, exec) {
         exec.signal.throwIfAborted();
-        return run(() => scanProject(args.directory));
+        // P-01：directory 由模型给出，逐次校验部署白名单（DM_WORKSPACE_ROOTS），无白名单默认拒。
+        return run(async () => scanProject(await guardedDirectory(args.directory)));
       },
     }),
   );
   ctx.tools.register(
     defineTool({
       name: 'dm_listing_read_workbook',
-      description: '读取项目内 Excel/工作簿任意 sheet（含 Cover）整表或行窗口，返回坐标、隐藏/合并/公式表达式与警告。',
+      description: '读取项目内 Excel/工作簿任意 sheet（含 Cover）整表或行窗口，返回坐标、隐藏/合并/公式表达式与警告。来源 case 守卫开启（PLUGIN_SOURCE_CASE_GATE）时必须携带可追溯 sourceCaseJson。',
       parameters: {
         directory: { ...string_type, required: true },
         workbookPath: { ...string_type, required: true },
         sheetId: { ...string_type, required: true },
         startRow: { type: 'number' },
         endRow: { type: 'number' },
+        sourceCaseJson: { type: 'string', description: '守卫开启时必填：来源 case JSON（sourceEventId/caseId/sourceVersion/projectScope + sourceDigest）。' },
       },
       output,
       async execute(args, exec) {
         exec.signal.throwIfAborted();
-        return run(() =>
+        // EL-15 守卫（必经）：开启后读取项目工作簿必须携带可追溯来源 case（缺失/篡改 fail-closed）。
+        if (pluginSourceCaseGateEnabled()) {
+          let intakeCase: ListingSourceCase | undefined;
+          try {
+            intakeCase = args.sourceCaseJson ? (JSON.parse(args.sourceCaseJson) as ListingSourceCase) : undefined;
+          } catch {
+            throw new ListingError('SOURCE_CASE_INPUT_INVALID');
+          }
+          const violation = listingSourceCaseIntakeViolation(intakeCase);
+          if (violation !== null) {
+            return {
+              ok: false as const,
+              code: violation,
+              detail: `来源 case 守卫已开启（${PLUGIN_SOURCE_CASE_GATE_FLAG}）：读取项目工作簿必须携带可追溯来源 case；缺失或摘要篡改一律拒绝。`,
+            };
+          }
+        }
+        return run(async () =>
           readProjectWorksheet(
-            args.directory,
+            await guardedDirectory(args.directory),
             args.workbookPath,
             args.sheetId,
             args.startRow !== undefined && args.endRow !== undefined
@@ -381,7 +460,7 @@ export function apply(ctx: Context): void {
       output,
       async execute(args, exec) {
         exec.signal.throwIfAborted();
-        return run(() => readProjectArtifact(args.directory, args.path));
+        return run(async () => readProjectArtifact(await guardedDirectory(args.directory), args.path));
       },
     }),
   );
@@ -419,7 +498,7 @@ export function apply(ctx: Context): void {
       output,
       async execute(args, exec) {
         exec.signal.throwIfAborted();
-        return run(() => overviewProject(args.directory));
+        return run(async () => overviewProject(await guardedDirectory(args.directory)));
       },
     }),
   );
@@ -437,16 +516,107 @@ export function apply(ctx: Context): void {
       },
       output,
       async execute(args, exec) {
-        return run(() =>
-          readWorkflowSheet(
-            args.directory,
+        return run(async () => {
+          const sheet = await readWorkflowSheet(
+            await guardedDirectory(args.directory),
             args.workbookPath,
             args.sheetId,
             args.startRow !== undefined && args.endRow !== undefined
               ? { startRow: args.startRow, endRow: args.endRow }
               : undefined,
-          ),
-        );
+          );
+          // REV-DSH r6-C6 CR01/CR02/CR03：实读原始数据的实际输出即服务端绑定（sha256），按会话×真实 run 有界记录，
+          // 绑定精确 sheetKey；模型自报不作为凭据；宿主缺 session/真实 run 时不建立绑定（后续 check 将 fail-closed）。
+          const dataDigest = createHash('sha256').update(JSON.stringify(sheet ?? null)).digest('hex');
+          const runId = listingRunIdOf(knowledge);
+          const bindings = readSheetBindingsOf(exec, runId);
+          if (bindings && runId) {
+            const sheetKey = `${args.workbookPath}#${args.sheetId}`;
+            let bucket = bindings.get(dataDigest);
+            if (!bucket) {
+              if (bindings.size >= MAX_BINDING_BUCKETS) {
+                const oldestBucket = bindings.keys().next().value;
+                if (oldestBucket !== undefined) bindings.delete(oldestBucket);
+              }
+              bucket = new Map();
+              bindings.set(dataDigest, bucket);
+            }
+            bucket.delete(sheetKey);
+            if (bucket.size >= MAX_SHEETS_PER_BUCKET) {
+              const oldestSheet = bucket.keys().next().value;
+              if (oldestSheet !== undefined) bucket.delete(oldestSheet);
+            }
+            bucket.set(sheetKey, {
+              sourceVersion: dataDigest,
+              dataDigest,
+              sheetKey,
+              runId,
+            });
+          }
+          return sheet;
+        });
+      },
+    }),
+  );
+  ctx.tools.register(
+    defineTool({
+      name: 'dm_listing_source_case_check',
+      description:
+        'Listing 生产来源 case 入口守卫（EL-15）：来源事件/个案编号/来源版本/项目范围 + 服务端摘要必须可追溯，'
+        + '并与独立母本逐项对照（分母按去重键独立重算、去重键、汇总层次、明细行数、字段访视冻结映射）。'
+        + '错版、摘要篡改、口径冲突、分母不一致一律拒绝并给出原因码。'
+        + '开关 PLUGIN_SOURCE_CASE_GATE 默认关：关闭时 fail-closed 拒绝，不影响旧 Listing 路径。',
+      parameters: {
+        sourceCaseJson: { ...string_type, required: true as const, description: '来源 case JSON（含 sourceDigest；可用 buildListingSourceCase 装配）。' },
+        coreJson: { ...string_type, required: true as const, description: 'Listing 用例核心 JSON（分母/去重键/汇总层次/明细行/字段访视映射/spec 版本，含来源追溯字段）。' },
+        referenceJson: { ...string_type, required: true as const, description: '独立母本 JSON（与用例同形状的核对基准）。' },
+        sheetKey: { ...string_type, description: '来源数据所在工作表标识（workbookPath#sheetId）；与 dm_listing_read_sheet 实读绑定逐字核对，缺省或不符一律拒绝（SOURCE_SHEET_MISSING/SOURCE_SHEET_MISMATCH）。' },
+      },
+      output,
+      async execute(args, exec) {
+        exec.signal.throwIfAborted();
+        return run(() => {
+          if (!pluginSourceCaseGateEnabled()) {
+            return {
+              ok: false as const,
+              code: 'PLUGIN_SOURCE_CASE_GATE_OFF',
+              detail: `开关 ${PLUGIN_SOURCE_CASE_GATE_FLAG} 未开启：不执行来源 case 守卫；旧 Listing 路径不受影响。`,
+            };
+          }
+          const parse = (value: string, code: string): unknown => {
+            try {
+              return JSON.parse(value) as unknown;
+            } catch {
+              throw new ListingError(code);
+            }
+          };
+          const sourceCase = parse(args.sourceCaseJson, 'SOURCE_CASE_INPUT_INVALID') as ListingSourceCase;
+          // REV-DSH r6-C6 CR01/CR03：只认同 session、真实 run（ctx.clinicalKnowledge.runId）、同 sheet、同版本的实读绑定；
+          // 宿主 pipeline.js:109 每次调用 callId/rootCallId 不同（不是 run），不参与隔离；缺 run 源一律 fail-closed。
+          const runId = listingRunIdOf(knowledge);
+          const runBindings = existingRunBindingsOf(exec, runId);
+          const bindingViolation = listingRunBindingViolation(sourceCase, runBindings, args.sheetKey, runId);
+          if (bindingViolation !== null) {
+            const detail = bindingViolation === 'SOURCE_RUN_MISSING'
+              ? '宿主未注入真实 run（ctx.clinicalKnowledge.runId 为空）：无法核对实读绑定（fail-closed）。'
+              : bindingViolation === 'SOURCE_SHEET_MISMATCH'
+                ? '来源 case 声明的 sheetKey 与实读绑定不符：sourceVersion 对应的实读数据并非来自该 sheet（sheet 隔离拒绝）。'
+                : bindingViolation === 'SOURCE_SHEET_MISSING'
+                  ? '缺少 sheetKey：必须声明来源数据所在 workbookPath#sheetId，与实读绑定逐字核对。'
+                  : '尚无本 session 本 run 的实读绑定或版本/摘要不符：先用 dm_listing_read_sheet 实读原始数据，再在同一 run 内执行来源 case 守卫（跨 run/换 session/换 sheet/自算摘要一律拒绝）。';
+            return { ok: false as const, code: bindingViolation, detail };
+          }
+          const trusted = runBindings?.get(sourceCase.sourceVersion)?.get(args.sheetKey ?? '');
+          const result = validateListingSourceGuard({
+            sourceCase,
+            trusted,
+            core: parse(args.coreJson, 'SOURCE_CASE_INPUT_INVALID') as ListingGuardCore,
+            reference: parse(args.referenceJson, 'SOURCE_CASE_INPUT_INVALID') as ListingGuardReference,
+          });
+          return result.ok
+            ? { ...result, ok: true as const, notice: '来源 case 可追溯且与独立母本一致（分母独立复核通过）。' }
+            : { ...result, ok: false as const, code: 'SOURCE_CASE_REJECTED' };
+        });
       },
     }),
   );

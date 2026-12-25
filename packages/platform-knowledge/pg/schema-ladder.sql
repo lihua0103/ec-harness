@@ -1,8 +1,8 @@
 \encoding UTF8
--- 知识库 PostgreSQL 版 schema 迁移阶梯（v1..v20）：可重放、幂等。
+-- 知识库 PostgreSQL 版 schema 迁移阶梯（v1..v24）：可重放、幂等。
 -- 用法：PGPASSWORD=... psql -v ON_ERROR_STOP=1 -f identity.sql -f schema-ladder.sql
--- 版本号与 packages/platform-knowledge/src/store.ts:134 SCHEMA_VERSION = 20、
---   store_identity.schema_version（identity.sql 写 20，v20 阶梯同值）对齐；
+-- 版本号与 packages/platform-knowledge/src/store.ts SCHEMA_VERSION（现为 24）、
+--   store_identity.schema_version（identity.sql 写 20，阶梯抬到当前值）对齐；
 --   版本标记只写 schema_migrations 与 store_identity，不使用 user_version。
 --
 -- 如实说明（不要当成逐级历史迁移）：
@@ -409,6 +409,9 @@ begin
           source_event TEXT NOT NULL,
           hypothesis_key TEXT NOT NULL,
           category TEXT,
+          role_id TEXT,
+          scenario TEXT,
+          role_version TEXT,
           status TEXT NOT NULL,
           proposal TEXT,
           created_at TEXT NOT NULL,
@@ -417,6 +420,7 @@ begin
         );
 
   CREATE UNIQUE INDEX IF NOT EXISTS lc_event ON learning_cases(org_id,region,plugin_id,event_id,hypothesis_key);
+  CREATE INDEX IF NOT EXISTS lc_role ON learning_cases(org_id,region,role_id);
 
   -- 学习提案幂等台账（§5：同幂等键同内容→原回执；不同内容→冲突，不用最后写入覆盖）。
         CREATE TABLE IF NOT EXISTS learning_proposals(
@@ -428,9 +432,14 @@ begin
           revision BIGINT NOT NULL,
           content_digest TEXT NOT NULL,
           draft_digest TEXT NOT NULL,
+          role_id TEXT,
+          scenario TEXT,
+          role_version TEXT,
           created_at TEXT NOT NULL,
           PRIMARY KEY(org_id,region,idempotency_key)
         );
+
+  CREATE INDEX IF NOT EXISTS lp_role ON learning_proposals(org_id,region,role_id);
 
   -- 不可变发布清单：行内容一经写入不可改（manifest 内容寻址）。
         CREATE TABLE IF NOT EXISTS knowledge_releases(
@@ -1076,7 +1085,97 @@ CREATE TABLE IF NOT EXISTS learning_case_decisions(
   UNIQUE(case_id,expected_updated_at)
 );
 
--- 版本断言：期望知识库 schema_version = 21；应用层也可在连接后调用 assert_schema_version(21)。
+-- v22（岗位维度）：学习个案/提案补 role_id/scenario/role_version 可空列与 role_id 索引。knowledge_events
+--   不加列：角色可查面在 learning_cases/learning_proposals（带索引），ACCEPT 事件详情 JSON 已随
+--   clinicalReview 留痕 roleId/scenario/roleVersion。放 v22 级外保证已记 v18..v21 的库重放也补齐；
+--   ADD COLUMN / CREATE INDEX 均幂等。旧行 NULL = 未声明岗位维度（升级前个案兼容）。
+ALTER TABLE learning_cases ADD COLUMN IF NOT EXISTS role_id TEXT;
+ALTER TABLE learning_cases ADD COLUMN IF NOT EXISTS scenario TEXT;
+ALTER TABLE learning_cases ADD COLUMN IF NOT EXISTS role_version TEXT;
+ALTER TABLE learning_proposals ADD COLUMN IF NOT EXISTS role_id TEXT;
+ALTER TABLE learning_proposals ADD COLUMN IF NOT EXISTS scenario TEXT;
+ALTER TABLE learning_proposals ADD COLUMN IF NOT EXISTS role_version TEXT;
+CREATE INDEX IF NOT EXISTS lc_role ON learning_cases(org_id,region,role_id);
+CREATE INDEX IF NOT EXISTS lp_role ON learning_proposals(org_id,region,role_id);
+
+do $$
+begin
+  if not exists (select 1 from schema_migrations where version = 22) then
+    insert into schema_migrations(version, name, applied_at) values (22, 'learning-role-dimension', now()::text);
+  end if;
+end $$;
+
+-- v23（CODE-REVIEW-20261221 K-02/K-07/K-10/K-18 收口）：撤回台账/检索调用账补租户列与索引、
+--   knowledge_tags 主键补 region、learning_budget cap CHECK 收紧到 20、验证结局序列 setval 对齐。
+--   放 v22 级外，保证已记 v18..v22 的库重放也补齐；ADD COLUMN / CREATE INDEX / 按约束定义判定后
+--   重建均幂等；旧行按既有回填口径处理，连跑两遍 exit 0。
+do $$
+begin
+  if not exists (select 1 from schema_migrations where version = 23) then
+    insert into schema_migrations(version, name, applied_at) values (23, 'code-review-20261221-tenant-schema', now()::text);
+  end if;
+end $$;
+
+-- K-02：撤回台账补租户列（'' 空串口径，与 knowledge_releases 一致）；存量行按所属发布回填归属。
+ALTER TABLE knowledge_release_withdrawals ADD COLUMN IF NOT EXISTS org_id TEXT NOT NULL DEFAULT '';
+
+ALTER TABLE knowledge_release_withdrawals ADD COLUMN IF NOT EXISTS region TEXT NOT NULL DEFAULT '';
+
+UPDATE knowledge_release_withdrawals w SET org_id = r.org_id, region = r.region
+  FROM knowledge_releases r WHERE w.release_id = r.release_id AND w.org_id = '' AND w.region = '';
+
+CREATE INDEX IF NOT EXISTS krw_tenant ON knowledge_release_withdrawals(org_id,region,knowledge_id,revision);
+
+-- K-07：检索调用账补租户列与索引（按 (org_id,region,run_id) 精确归属读取，防跨租户按 run_id 读账）。
+ALTER TABLE knowledge_retrieval_calls ADD COLUMN IF NOT EXISTS org_id TEXT NOT NULL DEFAULT '';
+
+ALTER TABLE knowledge_retrieval_calls ADD COLUMN IF NOT EXISTS region TEXT NOT NULL DEFAULT '';
+
+CREATE INDEX IF NOT EXISTS krc_tenant ON knowledge_retrieval_calls(org_id,region,run_id);
+
+-- K-18：knowledge_tags 主键补 region——只在现有主键不含 region 时重建（幂等）。
+do $$
+declare pk_name text;
+begin
+  select c.conname into pk_name from pg_constraint c
+    where c.conrelid = 'public.knowledge_tags'::regclass and c.contype = 'p';
+  if pk_name is not null and not exists (
+    select 1 from pg_constraint c
+      where c.conrelid = 'public.knowledge_tags'::regclass and c.contype = 'p' and pg_get_constraintdef(c.oid) like '%region%'
+  ) then
+    execute format('alter table public.knowledge_tags drop constraint %I', pk_name);
+    pk_name := null;
+  end if;
+  if pk_name is null then
+    alter table public.knowledge_tags add primary key(org_id, region, id, revision, facet, value);
+  end if;
+end $$;
+
+-- K-10：cap_pct 设计上限 20%（SQLite 口 LEARNING_BUDGET_MAX_CAP_PCT=20，只能调低）——
+--   先按约束定义（含 100）判定并删旧 CHECK，超限存量行钳到 20（否则收紧 CHECK 无法通过），再加新 CHECK。
+do $$
+declare ck_name text;
+begin
+  select c.conname into ck_name from pg_constraint c
+    where c.conrelid = 'public.learning_budget'::regclass and c.contype = 'c'
+      and pg_get_constraintdef(c.oid) like '%cap_pct%' and pg_get_constraintdef(c.oid) like '%100%';
+  if ck_name is not null then
+    execute format('alter table public.learning_budget drop constraint %I', ck_name);
+  end if;
+end $$;
+
+UPDATE learning_budget SET cap_pct = 20 WHERE cap_pct > 20;
+
+ALTER TABLE learning_budget DROP CONSTRAINT IF EXISTS learning_budget_cap_pct_check;
+
+ALTER TABLE learning_budget ADD CONSTRAINT learning_budget_cap_pct_check CHECK(cap_pct > 0 AND cap_pct <= 20);
+
+-- K-04 收口配套：验证结局 sequence 已改 identity 默认分配；历史显式 MAX+1 写入会把序列落在
+--   已用值之前，统一 setval 对齐到现有最大值（幂等，重放结果一致）。
+SELECT setval(pg_get_serial_sequence('knowledge_validation_outcomes','sequence'),
+  COALESCE((SELECT MAX(sequence) FROM knowledge_validation_outcomes), 0) + 1, false);
+
+-- 版本断言：期望知识库 schema_version = 23；应用层也可在连接后调用 assert_schema_version(23)。
 create or replace function assert_schema_version(supported integer) returns void
   language plpgsql as $$
 declare current_version integer;
@@ -1090,8 +1189,214 @@ begin
   end if;
 end $$;
 
--- v21 阶梯把库标识抬到 21（identity.sql 先写 20，按「identity.sql → schema-ladder.sql」顺序执行后为 21）。
-update store_identity set schema_version = 21 where store_kind = 'platform-knowledge' and schema_version < 21;
+-- v24（KNOWLEDGE-UPGRADE-PLAN-20261221 Phase 1，D2/D5）：embedding 存储地基。纯加法迁移：
+--   新表/新列只增不改，词法通路（bigram/chars/trgm 索引）不动；放 v23 级外，保证已记 v18..v23 的库
+--   重放也补齐；CREATE TABLE/INDEX/ADD COLUMN IF NOT EXISTS 幂等，连跑两遍 exit 0。
+--   pgvector 列不在此处建（依赖扩展可用性）：由 search-indexes.sql 末尾 DO 块条件补列/补索引，
+--   无扩展环境走主存 vector_json/real[] 的应用层余弦退路（D2），阶梯重放不失败。
+do $$
+begin
+  if not exists (select 1 from schema_migrations where version = 24) then
+    insert into schema_migrations(version, name, applied_at) values (24, 'knowledge-embedding-foundation', now()::text);
+  end if;
+end $$;
+
+ALTER TABLE knowledge_chunks ADD COLUMN IF NOT EXISTS context_text TEXT;
+
+CREATE TABLE IF NOT EXISTS knowledge_chunk_embeddings(
+        chunk_id BIGINT NOT NULL,
+        org_id TEXT NOT NULL DEFAULT '',
+        region TEXT NOT NULL DEFAULT '',
+        knowledge_id TEXT NOT NULL,
+        revision BIGINT NOT NULL,
+        model_id TEXT NOT NULL,
+        dim INTEGER NOT NULL CHECK (dim > 0),
+        model_version TEXT NOT NULL,
+        content_sha256 TEXT NOT NULL,
+        context_text TEXT NOT NULL,
+        vector_json TEXT NOT NULL,
+        vector_real REAL[] NOT NULL,
+        embedded_at TEXT NOT NULL,
+        PRIMARY KEY(org_id, region, chunk_id, model_id, model_version),
+        CONSTRAINT kce_vector_shape_chk CHECK (cardinality(vector_real) = dim)
+      );
+
+CREATE UNIQUE INDEX IF NOT EXISTS kce_content ON knowledge_chunk_embeddings(org_id,region,chunk_id,model_id,model_version,content_sha256);
+
+CREATE INDEX IF NOT EXISTS kce_knowledge ON knowledge_chunk_embeddings(org_id,region,knowledge_id,revision);
+
+CREATE TABLE IF NOT EXISTS knowledge_backfill_progress(
+        task TEXT PRIMARY KEY,
+        last_id BIGINT NOT NULL DEFAULT 0,
+        done BIGINT NOT NULL DEFAULT 0,
+        failed BIGINT NOT NULL DEFAULT 0,
+        status TEXT NOT NULL DEFAULT 'running' CHECK (status IN ('running','degraded','done','failed')),
+        updated_at TEXT NOT NULL
+      );
+
+-- EL-09/EL-10（REV-DSH r2-H）级外追加块：决策证据/下一轮回执/反馈收件箱/经验模式四表，expand-only。
+--   库标识保持 24（instance-org.ts 生产版本钉死同步调整前不抬版）；语句与 pg/migrations/
+--   el-09-decision-evidence.sql、el-10-experience-pattern.sql 逐字一致，IF NOT EXISTS 幂等可重放，
+--   已记 v18..v24 的库重放同样补齐；bootstrap.applySchemaIfMissing 对门面库应用同一对迁移文件。
+
+-- DecisionEvidence 追加账：幂等键唯一；撤回/纠错追加新记录并引用被纠错记录，不原地改不删。
+create table if not exists knowledge_decision_evidence (
+  schema_version            text not null check (schema_version = 'decision-evidence/v1'),
+  evidence_id               text primary key,
+  idempotency_key           text not null,
+  run_id                    text not null,
+  project_id                text not null,
+  scenario_id               text not null,
+  role_id                   text not null,
+  target_object_type        text not null check (target_object_type in ('artifact','field','rule','case')),
+  target_business_object_id text not null,
+  target_version            text not null,
+  target_revision           bigint not null check (target_revision >= 1),
+  target_sha256             text not null check (target_sha256 ~ '^[0-9a-f]{64}$'),
+  target_visit_id           text,
+  target_form_id            text,
+  target_field_name         text,
+  knowledge_entry_id        text not null,
+  knowledge_revision        bigint not null check (knowledge_revision >= 1),
+  knowledge_content_digest  text not null check (knowledge_content_digest ~ '^[0-9a-f]{64}$'),
+  knowledge_scope           text not null check (knowledge_scope in ('shared','plugin','project')),
+  decision                  text not null check (decision in ('ADOPTED','REJECTED','DEFERRED','NOT_USED')),
+  reason_code               text not null check (reason_code in (
+                              'APPLICABLE','CONDITION_MISMATCH','PROJECT_SPECIFIC','OUT_OF_SCOPE',
+                              'WRONG_VERSION','CONFLICT','INSUFFICIENT_EVIDENCE','OTHER')),
+  rationale                 text not null check (char_length(rationale) between 1 and 2000),
+  next_round_planned_round_id text not null,
+  next_round_criterion_id   text not null,
+  next_round_status         text not null check (next_round_status in ('PENDING','PASSED','FAILED','NOT_RUN')),
+  usage_events              jsonb not null default '[]'::jsonb,
+  correction_id             text,
+  retracts_evidence_id      text,
+  observed_at               text not null,
+  source_event_id           text not null,
+  state                     text not null check (state in ('ACTIVE','RETRACTED')),
+  created_at                timestamptz not null default now()
+);
+
+create unique index if not exists knowledge_decision_evidence_idempotency_key_idx
+  on knowledge_decision_evidence (idempotency_key);
+create index if not exists knowledge_decision_evidence_project_run_idx
+  on knowledge_decision_evidence (project_id, run_id);
+create index if not exists knowledge_decision_evidence_target_idx
+  on knowledge_decision_evidence (project_id, target_visit_id, target_form_id, target_field_name);
+create index if not exists knowledge_decision_evidence_artifact_idx
+  on knowledge_decision_evidence (target_business_object_id, target_version, target_revision, target_sha256);
+create index if not exists knowledge_decision_evidence_knowledge_idx
+  on knowledge_decision_evidence (knowledge_entry_id, knowledge_revision);
+create index if not exists knowledge_decision_evidence_retracts_idx
+  on knowledge_decision_evidence (retracts_evidence_id) where retracts_evidence_id is not null;
+
+-- EL-09 scope（DE04/CR01-03）：原始可信域列，expand-only 幂等；旧行保持 NULL 未绑定、不回填。
+alter table knowledge_decision_evidence add column if not exists org_id text;
+alter table knowledge_decision_evidence add column if not exists region_id text;
+
+-- 下一轮验证回执：与 evidence 的 (planned_round_id, criterion_id) 一一对应；重复回执同内容幂等返回、
+-- 异内容拒绝（IDEMPOTENCY_KEY_REUSED），不覆盖既有回执。效果只在决策记录 + 回执齐备时可查。
+create table if not exists knowledge_decision_receipt (
+  evidence_id      text not null references knowledge_decision_evidence(evidence_id),
+  planned_round_id text not null,
+  criterion_id     text not null,
+  outcome          text not null check (outcome in ('IMPROVED','NOT_IMPROVED','INCONCLUSIVE')),
+  receipt_id       text primary key,
+  observed_at      text not null,
+  created_at       timestamptz not null default now(),
+  unique (evidence_id, planned_round_id, criterion_id)
+);
+
+-- EL-09 scope（DE04/CR01-03）：回执原始可信域列，expand-only 幂等；旧行保持 NULL 未绑定、不可背书。
+alter table knowledge_decision_receipt add column if not exists org_id text;
+alter table knowledge_decision_receipt add column if not exists region_id text;
+
+-- 反馈收件箱：跨服务 outbox 投递先去重落收件箱再应用；重复投递直接确认不重放。
+create table if not exists feedback_inbox (
+  event_id        text primary key,
+  idempotency_key text not null,
+  source_service  text not null,
+  project_id      text,
+  payload_digest  text not null check (payload_digest ~ '^[0-9a-f]{64}$'),
+  state           text not null check (state in ('RECEIVED','APPLIED','REJECTED')),
+  error_code      text,
+  received_at     timestamptz not null default now(),
+  applied_at      timestamptz
+);
+
+create unique index if not exists feedback_inbox_idempotency_key_idx
+  on feedback_inbox (idempotency_key);
+create index if not exists feedback_inbox_state_idx
+  on feedback_inbox (state, received_at);
+
+-- EL-11/L3：纠错事实（PC clinical_corrections outbox 经 feedback_inbox 同事务落账；expand-only 可重放）。
+-- 最小化留存：只存脱敏元数据与证据摘要（scope 为脱敏字段条件，无前后值正文、无患者/业务明文）。
+-- effect 恒 NOT_PROVEN：纠错只证明操作发生，不意味着已采用，不产生决策回执。
+create table if not exists knowledge_correction_facts (
+  correction_message_id     text primary key,
+  idempotency_key           text not null,
+  run_id                    text not null,
+  project_id                text not null,
+  target_object_type        text not null check (target_object_type = 'artifact'),
+  target_business_object_id text not null,
+  target_version            text not null,
+  target_revision           bigint not null check (target_revision >= 1),
+  target_sha256             text not null check (target_sha256 ~ '^[0-9a-f]{64}$'),
+  scope                     jsonb not null default '{}'::jsonb,
+  reason_code               text not null,
+  evidence_digest           text not null,
+  operator_ref              text not null,
+  confirmed_at              text not null,
+  effect                    text not null check (effect = 'NOT_PROVEN'),
+  created_at                timestamptz not null default now()
+);
+
+create unique index if not exists knowledge_correction_facts_idempotency_key_idx
+  on knowledge_correction_facts (idempotency_key);
+create index if not exists knowledge_correction_facts_project_run_idx
+  on knowledge_correction_facts (project_id, run_id);
+create index if not exists knowledge_correction_facts_target_idx
+  on knowledge_correction_facts (target_business_object_id, target_version, target_revision, target_sha256);
+
+-- ExperiencePattern v1：主键 (pattern_id, revision)；旧版记录不进本表，只读展示走契约 toLegacyView。
+create table if not exists knowledge_experience_patterns (
+  schema_version       text not null check (schema_version = 'experience-pattern/v1'),
+  pattern_id           text not null,
+  revision             bigint not null check (revision >= 1),
+  source_case_ids      jsonb not null,
+  scope_org_id         text not null,
+  scope_region_id      text not null,
+  scope_project_id     text not null,
+  scope_shared         boolean not null,
+  scope_scene_id       text not null,
+  role_scope           jsonb not null,
+  risk_level           text not null check (risk_level in ('LOW','MEDIUM','HIGH')),
+  condition            jsonb not null,
+  why                  text not null check (char_length(why) between 1 and 2000),
+  how                  text not null check (char_length(how) between 1 and 2000),
+  counterexamples      jsonb not null,
+  invalid_when         jsonb not null,
+  valid_from           text not null,
+  expires_at           text not null,
+  evidence_refs        jsonb not null,
+  conflicts_with       jsonb not null default '[]'::jsonb,
+  correction_mapping   jsonb not null,
+  validation_strategy  text not null check (char_length(validation_strategy) between 1 and 1000),
+  limitations          jsonb not null,
+  synthetic_cases      jsonb not null,
+  status               text not null check (status in ('CANDIDATE','ACTIVE','REVOKED','SUPERSEDED','CONFLICT')),
+  legacy               boolean not null default false,
+  created_at           timestamptz not null default now(),
+  primary key (pattern_id, revision)
+);
+
+create index if not exists knowledge_experience_patterns_status_idx
+  on knowledge_experience_patterns (status, scope_scene_id);
+create index if not exists knowledge_experience_patterns_scope_idx
+  on knowledge_experience_patterns (scope_org_id, scope_region_id, scope_project_id);
+
+-- v21..v24 阶梯把库标识抬到 24（identity.sql 先写 20，按「identity.sql → schema-ladder.sql」顺序执行后为 24）。
+update store_identity set schema_version = 24 where store_kind = 'platform-knowledge' and schema_version < 24;
 
 do $$
 declare current_version integer;
@@ -1100,8 +1405,8 @@ begin
   if current_version is null then
     raise exception 'PLATFORM_STORE_IDENTITY_MISSING';
   end if;
-  if current_version <> 21 then
-    raise exception 'PLATFORM_KNOWLEDGE_SCHEMA_VERSION_MISMATCH expected=21 actual=%', current_version;
+  if current_version <> 24 then
+    raise exception 'PLATFORM_KNOWLEDGE_SCHEMA_VERSION_MISMATCH expected=24 actual=%', current_version;
   end if;
 end $$;
 

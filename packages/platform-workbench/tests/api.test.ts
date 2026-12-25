@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { PlatformApiError, WorkbenchApi as Api } from '../src/api.js';
+import { API_TIMEOUT_CODE, DEFAULT_API_TIMEOUT_MS, PlatformApiError, SLOW_API_TIMEOUT_MS, WorkbenchApi as Api } from '../src/api.js';
 
 const fakeFetch = (handler: (url: string, init?: unknown) => { status: number; body: unknown }) =>
   (async (url: string, init?: unknown) => {
@@ -490,4 +490,66 @@ test('a model-route failure without x-sync-reason keeps the bare code', async ()
     () => api.saveModelRoute({ provider: 'p', displayName: 'P', models: [{ id: 'm' }] }),
     (error: unknown) => error instanceof PlatformApiError && error.code === 'MODEL_ROUTE_FAILED' && error.message === 'MODEL_ROUTE_FAILED',
   );
+});
+
+/** 永不自行返回的 fetch：只响应传入的 abort signal，模拟上游卡住。 */
+const hangingFetch = () => (async (_url: string, init?: { signal?: AbortSignal }) => {
+  return await new Promise<never>((_resolve, reject) => {
+    const fail = () => reject(init?.signal?.reason ?? new DOMException('aborted', 'AbortError'));
+    if (init?.signal?.aborted) fail();
+    else init?.signal?.addEventListener('abort', fail);
+  });
+}) as never;
+
+test('a hanging request times out with its own code instead of pending forever', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const api = new Api('', hangingFetch());
+  const pending = assert.rejects(
+    () => api.bootstrap(),
+    (error: unknown) => error instanceof PlatformApiError
+      && error.code === API_TIMEOUT_CODE
+      && error.status === 504
+      && /timeout after \d+ms/.test(error.message),
+  );
+  t.mock.timers.tick(DEFAULT_API_TIMEOUT_MS);
+  await pending;
+});
+
+test('a caller abort keeps its own abort error and is not reported as a timeout', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const controller = new AbortController();
+  const api = new Api('', hangingFetch());
+  const pending = assert.rejects(
+    () => api.bootstrap(controller.signal),
+    (error: unknown) => !(error instanceof PlatformApiError) && (error as Error).name === 'AbortError',
+  );
+  controller.abort(new DOMException('caller stopped', 'AbortError'));
+  await pending;
+  // 计时器已在 finally 清掉：推进到超时之后不会产生第二次失败或未捕获异常。
+  t.mock.timers.tick(DEFAULT_API_TIMEOUT_MS * 2);
+});
+
+test('audit integrity uses the longer aggregate timeout', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const api = new Api('', hangingFetch());
+  let settled = false;
+  const guard = assert.rejects(
+    () => api.auditIntegrity(),
+    (error: unknown) => error instanceof PlatformApiError && error.code === API_TIMEOUT_CODE && error.status === 504,
+  );
+  const tracked = guard.then(() => { settled = true; }, () => { settled = true; });
+  t.mock.timers.tick(DEFAULT_API_TIMEOUT_MS);
+  await Promise.resolve();
+  assert.equal(settled, false, 'integrity must not time out at the normal default');
+  t.mock.timers.tick(SLOW_API_TIMEOUT_MS - DEFAULT_API_TIMEOUT_MS);
+  await tracked;
+  await guard;
+  assert.equal(settled, true);
+});
+
+test('a successful call clears its timeout so later timers do nothing', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const api = new Api('', fakeFetch(() => ({ status: 200, body: { ok: true } })));
+  assert.deepEqual(await api.bootstrap(), { ok: true });
+  assert.doesNotThrow(() => t.mock.timers.tick(DEFAULT_API_TIMEOUT_MS * 2));
 });

@@ -38,6 +38,9 @@ export interface FormationPortsDeps {
   dispatchStepRun(runId: string, principal: Principal): Promise<void>;
   /** 取步骤 Run 的终态结果；Run 不存在或未到终态返回 undefined。 */
   runResultOf(runId: string): StepRunResult | undefined;
+  /** K13/K15/K16：协作修订计划复核门禁（可选）；undefined=无修订计划兼容，false=缺 wiring/缺计划或
+   *  物化未完成/目标不符暂缓；抛出（含服务层审计写失败）由内核整批上抛且本批零创建，不吞错。 */
+  reviewReadyOf?(formationId: string, stepId: string): boolean | undefined;
   now(): string;
 }
 
@@ -78,5 +81,8 @@ export const createFormationPorts = (
     return deps.dispatchStepRun(runId, options.principal);
   },
   runResultOf: (runId) => deps.runResultOf(runId),
+  ...(deps.reviewReadyOf === undefined
+    ? {}
+    : { reviewReadyOf: (formationId: string, stepId: string) => deps.reviewReadyOf?.(formationId, stepId) }),
   now: () => deps.now(),
 });

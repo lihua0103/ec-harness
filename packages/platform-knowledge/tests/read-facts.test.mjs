@@ -138,12 +138,11 @@ test('coverageFacts：租户两行规则 + pluginIds 过滤 + validators 来自�
     const all = env.service.coverageFacts(principal);
     const ids = () => new Set(all.facts.map((fact) => fact.knowledgeId));
     assert.equal(ids().has('k-card'), true);
-    assert.equal(ids().has('k-legacy'), true);
+    // K-14：k-legacy 无租户归属（capture 时未带 orgId/region），归 '' 命名空间，不再对租户主体可见。
+    assert.equal(ids().has('k-legacy'), false);
     assert.equal(ids().has('k-foreign'), false);
     assert.deepEqual([...new Set(all.facts.filter((fact) => fact.knowledgeId === 'k-card').map((fact) => fact.state))], ['ACTIVE']);
-    assert.equal(all.facts.length, 8);
     assert.equal(all.skipped, 1);
-    assert.deepEqual(all.facts.find((fact) => fact.knowledgeId === 'k-legacy').validators, ['suite-x']);
     assert.deepEqual(all.facts.find((fact) => fact.knowledgeId === 'k-card').validators, []);
     const excluded = env.service.coverageFacts(principal, { pluginIds: ['other-plugin'] });
     assert.deepEqual(excluded.facts, []);

@@ -9,6 +9,7 @@ import { join } from 'node:path';
 import { PlatformControlService, type RunExecutor } from '../src/service.js';
 import { PlatformStore } from '../src/store.js';
 import { PlatformError } from '../src/registry.js';
+import { createClinicalRoleSnapshot, type ClinicalRoleManifestInput } from '@ec-clinical/platform-knowledge';
 import {
   createScenarioRegistry,
   loadBuiltinScenarios,
@@ -74,13 +75,30 @@ interface Ctx {
 
 const probe = (s: PlatformControlService) => s as unknown as { store: PlatformStore };
 
-const setup = async (): Promise<Ctx> => {
+/** ROL-05 夹具：应用 release 自带一份只含 role-a@2.0.0 的临床角色快照（快照经 createClinicalRoleSnapshot
+ *  产出，登记边界照常摘要复算）；role-b 不在快照里，用来断言「解析不到就不注入」。 */
+const clinicalRolesSnapshot = () => createClinicalRoleSnapshot([{
+  pluginVersion: '1.0.0',
+  manifest: {
+    pluginId: 'ec.dvp-knowledge',
+    agent: { version: '1' },
+    clinicalRoles: [{
+      id: 'role-a', version: '2.0.0', topics: ['review'], capabilities: [], priority: 100,
+      guidance: 'Review the step inputs and record findings with locations and evidence.',
+    }],
+  } as unknown as ClinicalRoleManifestInput['manifest'],
+}]);
+
+const setup = async (options: { withClinicalRoles?: boolean } = {}): Promise<Ctx> => {
   const root = await mkdtemp(join(tmpdir(), 'platform-formation-step-'));
   const service = new PlatformControlService(join(root, 'control.sqlite'), new NoopExecutor(), undefined, {
     scenarios: scenarioRegistry(),
     requireArtifacts: false,
   });
-  service.registerApp(withDescriptor(draft('ec.dvp'), { defaultScenario: 'dvp.produce' }), operator);
+  const baseDraft = options.withClinicalRoles
+    ? { ...draft('ec.dvp'), clinicalRoles: clinicalRolesSnapshot() }
+    : draft('ec.dvp');
+  service.registerApp(withDescriptor(baseDraft, { defaultScenario: 'dvp.produce' }), operator);
   service.setDefaultRelease('ec.dvp', '1.0.0', { expectedRevision: null }, operator);
   const work = service.createWork({ projectId: 'SYN-001', appId: 'ec.dvp', appVersion: '1.0.0', title: '队形步骤' }, operator);
   const store = probe(service).store;
@@ -188,6 +206,31 @@ test('队形步骤 Run：不同步骤并行创建、输入/outbox/审计齐全�
       () => ctx.service.createWorkRun(ctx.workId, {}, operator),
       isPlatformError('WORK_ACTIVE_RUN_EXISTS'),
     );
+  } finally {
+    await teardown(ctx);
+  }
+});
+
+test('队形步骤 Run 自带本岗选角：快照有该岗位时冻结 id@version，没有时不注入', async () => {
+  const ctx = await setup({ withClinicalRoles: true });
+  const stepRequest = (stepId: string, roleId: string) => ({
+    formationId: 'form-1', workId: ctx.workId, planId: 'plan-f1', stepId, roleId, attempt: 1,
+  });
+  const stepOptions = { initiator: operator, goal: '合成工作的总目标' };
+  try {
+    const runA = ctx.service.createFormationStepRun(stepRequest('step-a', 'role-a'), stepOptions);
+    const runB = ctx.service.createFormationStepRun(stepRequest('step-b', 'role-b'), stepOptions);
+    // 快照里有 role-a@2.0.0：clinicalRoleSelection 精确携带该岗位的声明版本。
+    assert.deepEqual(ctx.service.getRun(runA, operator).clinicalRoleSelection, {
+      roles: [{ id: 'role-a', version: '2.0.0' }],
+    });
+    // role-b 不在快照里：不注入，保留既有缺省行为。
+    assert.equal(ctx.service.getRun(runB, operator).clinicalRoleSelection, undefined);
+    // 选角声明审计照常落库（sources 为空——不是调用方主题式声明）。
+    const declared = ctx.service.audit(0, 100, operator).items
+      .filter((entry) => entry.action === 'RUN_CLINICAL_ROLE_SELECTION_DECLARED');
+    assert.equal(declared.length, 1);
+    assert.deepEqual(declared[0].target, runA);
   } finally {
     await teardown(ctx);
   }

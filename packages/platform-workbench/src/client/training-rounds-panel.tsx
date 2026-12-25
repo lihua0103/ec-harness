@@ -860,7 +860,8 @@ export function RoundConsole({ api, project, locale, onProjectChanged }: {
                 <>
                   <RoundGateLines locale={locale} advance={advance} close={close} />
                   <RoundActions api={api} round={selected} locale={locale} onChanged={refresh} />
-                  <ArmPanel api={api} round={selected} locale={locale} onChanged={refresh} />
+                  {/* key 随轮次重挂载（W-13）：换轮清空绑定草稿与评分行的本地残留。 */}
+                  <ArmPanel key={selected.roundId} api={api} round={selected} locale={locale} onChanged={refresh} />
                 </>
               )}
           </>

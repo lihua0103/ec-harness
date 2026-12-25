@@ -85,7 +85,8 @@ export function outboxDispatchExists(conn: PgConnection, runId: string): boolean
  *  - 已有绑定：bindId 与 bindDigest 都相同 → 派发消息缺失才补入并返回 SAME；否则 CONFLICT；
  *  - 没有绑定：按读到的修订号条件更新（run_id 与 revision 都匹配才写）——写 knowledge、
  *    修订号加一、updated_at 置 now，再补入派发消息返回 APPLIED；条件不命中（并发改了
- *    修订号）返回 CONFLICT 且零写入。
+ *    修订号）抛 RUN_KNOWLEDGE_BINDING_CAS_MISS 且零写入，
+ *    由调用方事务回滚、processor 有限退避重试（超限 DEAD 关闭）；异绑定 CONFLICT 语义不变。
  *  副作用：至多一次 runs 行更新与一次派发消息入队（经 enqueueDispatch）。 */
 export function runApplyKnowledgeBinding(
   conn: PgConnection,
@@ -115,7 +116,11 @@ export function runApplyKnowledgeBinding(
   const updated = conn
     .prepare('UPDATE runs SET body=?, revision=?, updated_at=? WHERE run_id=? AND revision=?')
     .run(canonical(next), nextRevision, now, runId, currentRevision);
-  if (Number(updated.changes) !== 1) return 'CONFLICT';
+  if (Number(updated.changes) !== 1) {
+    // A01-G r7：UPDATE 修订竞争=CAS 落空，不是异绑定事实；绑定尚未写回，绝不能按
+    // CONFLICT 固化为已完成——抛错使整个事务回滚（零写入），交 processor 有限退避重试，超限由 DEAD 关闭。
+    throw new Error('RUN_KNOWLEDGE_BINDING_CAS_MISS');
+  }
   enqueueDispatch();
   return 'APPLIED';
 }

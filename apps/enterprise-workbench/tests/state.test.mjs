@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  activeRun, appLabel, barrierLabel, canAppend, canCancel, canRetry, describeModel, executorLabel, formatTime,
-  inputStatusLabel, isTerminal, latestRun, modelEntries, resolvePreference, runNotice, runStateLabel, sortRuns,
+  activeRun, appLabel, artifactDownloadHref, barrierLabel, canAppend, canCancel, canRetry, describeModel, executorLabel, formatTime,
+  inputStatusLabel, isTerminal, latestRun, modelEntries, optionLabel, resolvePreference, runNotice, runStateLabel, sortRuns,
 } from '../src/state.mjs';
 
 const catalog = {
@@ -97,4 +97,22 @@ test('supporting labels remain readable', () => {
   assert.equal(inputStatusLabel('other'), '未记录');
   assert.equal(formatTime('not-a-date'), '时间未记录');
   assert.match(formatTime('2026-11-11T00:00:00.000Z'), /2026/);
+});
+
+test('question option labels accept bare strings as well as {label} objects (W-11)', () => {
+  assert.equal(optionLabel('A'), 'A');
+  assert.equal(optionLabel({ label: 'B' }), 'B');
+  assert.equal(optionLabel({ label: 'B', description: 'd' }), 'B');
+  assert.equal(optionLabel({}), '');
+  assert.equal(optionLabel(undefined), '');
+});
+
+test('artifact download links refuse dot segments and encode each path segment (W-10)', () => {
+  assert.equal(artifactDownloadHref('r 1', 'out/report final.csv'), '/api/runs/r%201/artifacts/out/report%20final.csv/download');
+  assert.equal(artifactDownloadHref('r1', 'a/../../b.csv'), null);
+  assert.equal(artifactDownloadHref('r1', '../secrets'), null);
+  assert.equal(artifactDownloadHref('r1', 'a/./b.csv'), null);
+  assert.equal(artifactDownloadHref('r1', '..'), null);
+  assert.equal(artifactDownloadHref('r1', '.'), null);
+  assert.equal(artifactDownloadHref('r1', ''), null);
 });

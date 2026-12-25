@@ -1,3 +1,4 @@
+import { type AlsSheetCell } from '@ec-clinical/platform-workbook';
 import type { ColumnType, Dataset } from './spec.js';
 export interface GridOptions {
     id: string;
@@ -19,6 +20,12 @@ export interface ImportOptions {
     columnTypes?: Record<string, ColumnType>;
     maxRows?: number;
 }
+interface CellGrid {
+    rows: string[][];
+    firstRow: number;
+    formulaCells: number;
+}
+export declare function gridFromCells(cells: AlsSheetCell[]): CellGrid;
 export declare function importWorkbookSheet(options: ImportOptions): Promise<{
     dataset: Dataset;
     sheet: {
@@ -27,3 +34,4 @@ export declare function importWorkbookSheet(options: ImportOptions): Promise<{
     };
     warnings: string[];
 }>;
+export {};

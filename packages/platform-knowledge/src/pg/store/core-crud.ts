@@ -8,6 +8,7 @@ import { canonical, digest, normalizeDraft } from '../../schema.js';
 import { sameApplicabilityBoundary } from '../../applicability/boundary.js';
 import type { FeedbackRecord } from '../../feedback.js';
 import type { PgKnowledgeConn, PgRow } from './connection.js';
+import { feedbackTenantKey } from './tenant.js';
 import { event } from './audit-chain.js';
 
 const TAG_FACETS = ['scenarios', 'edc', 'topics'] as const;
@@ -56,7 +57,9 @@ export function get(
   conn: PgKnowledgeConn,
   id: string,
   revision?: number,
-  namespace?: { orgId: string; region: string },
+  // 契约与 KnowledgeStoreLike.get（service.ts）一致：命名空间对象整体可选，字段逐个可选；
+  // 某字段未提供（undefined）时该字段不加过滤（见下方 orgClause/regionClause 下推实现）。
+  namespace?: { orgId?: string; region?: string },
 ): KnowledgeRecord | undefined {
   // v21（STG-08）：命名空间过滤下推进 SQL——同名同修订跨租户各自成行后，LIMIT 1 不得跨命名空间截流
   //   （否则另一租户的行会被先取走、过滤后误判不存在）。逐字段下推（与 listByStates 同口径）：
@@ -124,12 +127,14 @@ export function listByStates(
       args.push(page.after.knowledgeId, page.after.knowledgeId, page.after.revision);
     }
   } else {
+    // K-14：带租户上下文时精确匹配（COALESCE 归一，与 get() 同口径）；NULL/'' 旧行归入 ''
+    // 命名空间，只对无租户上下文可见，不再对所有租户 fail-open；旧行归属由显式迁移完成。
     if (tenant?.orgId !== undefined) {
-      clauses.push("AND (r.org_id=? OR r.org_id IS NULL OR r.org_id='')");
+      clauses.push("AND COALESCE(r.org_id,'')=?");
       args.push(tenant.orgId);
     }
     if (tenant?.region !== undefined) {
-      clauses.push("AND (r.region=? OR r.region IS NULL OR r.region='')");
+      clauses.push("AND COALESCE(r.region,'')=?");
       args.push(tenant.region);
     }
   }
@@ -143,21 +148,28 @@ export function listByStates(
     .map(decode);
 }
 
-/** 反馈清单（store.ts feedbackList 同契约）：按 recorded_at DESC,feedback_id DESC 分页，带总数。 */
+/** 反馈清单（store.ts feedbackList 同契约）：按 recorded_at DESC,feedback_id DESC 分页，带总数。
+ *  K-05：带命名空间时按 org_id/region 精确过滤（knowledge_feedback 行键是上下文 '' 口径），
+ *  跨租户同 knowledge_id 的反馈不再互见；未提供时保持旧全局口径。 */
 export function feedbackList(
   conn: PgKnowledgeConn,
   knowledgeId: string,
-  options: { revision?: number; offset?: number; limit?: number } = {},
+  options: { revision?: number; offset?: number; limit?: number; namespace?: { orgId: string; region: string } } = {},
 ): { items: FeedbackRecord[]; total: number } {
-  const { revision, offset = 0, limit = 50 } = options;
+  const { revision, offset = 0, limit = 50, namespace } = options;
+  // CR-02（CODE-REVIEW-20261221）：反馈行键是 '' 口径，入参强制经 feedbackTenantKey 归一——
+  // 传 'default' 与 '' 命中同一批行；未提供 namespace 时保持旧全局口径。
+  const tenant = namespace ? feedbackTenantKey(namespace) : undefined;
+  const tenantClause = tenant ? ' AND org_id=? AND region=?' : '';
+  const tenantArgs = tenant ? [tenant.orgId, tenant.region] : [];
   const total = Number(
     (revision === undefined
-      ? conn.query('SELECT COUNT(*) AS total FROM knowledge_feedback WHERE knowledge_id=?', [knowledgeId])[0]?.total ?? 0
-      : conn.query('SELECT COUNT(*) AS total FROM knowledge_feedback WHERE knowledge_id=? AND revision=?', [knowledgeId, revision])[0]?.total ?? 0),
+      ? conn.query(`SELECT COUNT(*) AS total FROM knowledge_feedback WHERE knowledge_id=?${tenantClause}`, [knowledgeId, ...tenantArgs])[0]?.total ?? 0
+      : conn.query(`SELECT COUNT(*) AS total FROM knowledge_feedback WHERE knowledge_id=? AND revision=?${tenantClause}`, [knowledgeId, revision, ...tenantArgs])[0]?.total ?? 0),
   );
   const rows = revision === undefined
-    ? conn.query('SELECT * FROM knowledge_feedback WHERE knowledge_id=? ORDER BY recorded_at DESC, feedback_id DESC LIMIT ? OFFSET ?', [knowledgeId, limit, offset])
-    : conn.query('SELECT * FROM knowledge_feedback WHERE knowledge_id=? AND revision=? ORDER BY recorded_at DESC, feedback_id DESC LIMIT ? OFFSET ?', [knowledgeId, revision, limit, offset]);
+    ? conn.query(`SELECT * FROM knowledge_feedback WHERE knowledge_id=?${tenantClause} ORDER BY recorded_at DESC, feedback_id DESC LIMIT ? OFFSET ?`, [knowledgeId, ...tenantArgs, limit, offset])
+    : conn.query(`SELECT * FROM knowledge_feedback WHERE knowledge_id=? AND revision=?${tenantClause} ORDER BY recorded_at DESC, feedback_id DESC LIMIT ? OFFSET ?`, [knowledgeId, revision, ...tenantArgs, limit, offset]);
   return { items: rows.map((row) => decodeFeedback(row)), total };
 }
 
@@ -166,7 +178,16 @@ export function insert(conn: PgKnowledgeConn, value: KnowledgeDraft, expectedRev
   // v21/STG-08 读口径（PG 迁移前旧 SQLite 口）：「既有修订」按租户命名空间取，跨租户同名 ID
   // 各自成行、互不命中；归属不明（NULL/''）的旧行不猜测归属，只在同命名空间口径下参与比较。
   const namespace = { orgId: body.orgId ?? '', region: body.region ?? '' };
-  const previous = get(conn, body.knowledgeId, undefined, namespace);
+  const readLatest = () => get(conn, body.knowledgeId, undefined, namespace);
+  let previous = readLatest();
+  if (previous) {
+    // KG5-TX r3：统一「修订行 → hold 行」锁序——capture 与 setRevisionHold / setState / review
+    // 同序串行：先 FOR UPDATE 锁 CAS 目标修订行（expectedRevision；≤0 等异常预期回退锁当前读到行，
+    // 随后必被下方 CAS 拒绝），等锁返回后重读最新已提交版本，READ COMMITTED 旧快照不参与比较；
+    // 目标行不存在（预期落空）时锁空转，仍由 CAS 拒绝，不会带锁写入。
+    lockRevisionRow(conn, body.knowledgeId, expectedRevision >= 1 ? expectedRevision : previous.revision, namespace);
+    previous = readLatest();
+  }
   if (previous?.orgId !== undefined && body.orgId !== undefined && previous.orgId !== body.orgId)
     throw new Error('KNOWLEDGE_TENANT_CONFLICT');
   if ((previous?.revision ?? 0) !== expectedRevision) throw new Error('KNOWLEDGE_REVISION_STALE');
@@ -181,6 +202,11 @@ export function insert(conn: PgKnowledgeConn, value: KnowledgeDraft, expectedRev
   if (previous && !sameApplicabilityBoundary(previous, body)) throw new Error('KNOWLEDGE_VARIANT_REQUIRES_NEW_ID');
   const hash = digest(body);
   if (previous?.contentDigest === hash) return previous;
+  // KG5-TX r3：行锁后判定隔离——已暂挂（held=true）的当前 CANDIDATE 拒绝在其上 capture 新修订
+  // （暂挂不得由 capture 穿透）；上方同摘要幂等重放无副作用不受影响。与 setState 一致仅约束
+  // CANDIDATE：ACTIVE/终态修订残留的旧标记不拦截 capture（其解除走 setRevisionHold 恢复路径）。
+  if (previous && previous.state === 'CANDIDATE' && revisionHeld(conn, body.knowledgeId, previous.revision, namespace))
+    throw new Error('KNOWLEDGE_REVISION_HELD');
   const revision = expectedRevision + 1;
   const createdAt = new Date().toISOString();
   conn.execute(
@@ -213,10 +239,33 @@ function writeNamespace(conn: PgKnowledgeConn, id: string, revision: number, nam
   return { orgId: String(rows[0].org_id ?? ''), region: String(rows[0].region ?? '') };
 }
 
+/** KG5 r1 AC3 行锁：与 review.ts 同款——事务内先锁目标修订行，再做状态/隔离判定；
+ *  使「读前态 → hold 判定 → CAS 写」在同一把行锁下原子完成。 */
+export function lockRevisionRow(conn: PgKnowledgeConn, id: string, revision: number, tenant: Namespace): void {
+  conn.query(
+    "SELECT revision FROM knowledge_revisions WHERE id=? AND revision=? AND COALESCE(org_id,'')=? AND COALESCE(region,'')=? FOR UPDATE",
+    [id, revision, tenant.orgId, tenant.region],
+  );
+}
+
+/** KG5 r1 AC3 隔离读：精确租户 + 修订的 hold 行；无行或 held=false = 未隔离。
+ *  表缺失原样抛错（fail-closed，与 inventory 同口径：不可用 ≠ 未隔离）。 */
+export function revisionHeld(conn: PgKnowledgeConn, id: string, revision: number, tenant: Namespace): boolean {
+  const rows = conn.query(
+    'SELECT held FROM knowledge_revision_holds WHERE org_id=? AND region=? AND knowledge_id=? AND revision=?',
+    [tenant.orgId, tenant.region, id, revision],
+  );
+  return rows.length > 0 && rows[0].held === true;
+}
+
 export function setState(conn: PgKnowledgeConn, id: string, revision: number, state: State, details: unknown, namespace?: Namespace): void {
   const tenant = writeNamespace(conn, id, revision, namespace);
+  lockRevisionRow(conn, id, revision, tenant);
   const record = get(conn, id, revision, tenant);
   if (!record) throw new Error('KNOWLEDGE_NOT_FOUND');
+  // KG5 r1 AC3：隔离中的 CANDIDATE 冻结——行锁后拒绝该修订的一切状态迁移（先解除 hold 才可激活/处置）。
+  // 仅 CANDIDATE 受 hold 约束：现有 ACTIVE 与终态行即使残留 hold 行也不受影响（ACTIVE 不可改口径）。
+  if (record.state === 'CANDIDATE' && revisionHeld(conn, id, revision, tenant)) throw new Error('KNOWLEDGE_REVISION_HELD');
   const updated = conn.execute(
     "UPDATE knowledge_revisions SET state=? WHERE id=? AND revision=? AND COALESCE(org_id,'')=? AND COALESCE(region,'')=? AND state=?",
     [state, id, revision, tenant.orgId, tenant.region, record.state],

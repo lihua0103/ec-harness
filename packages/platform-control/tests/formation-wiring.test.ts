@@ -1,5 +1,5 @@
 /** 队形接线用例：显式入口（start/get）、调度泵（pump）、步骤 Run 终态结算、活动约束与 HTTP 面。
- *  开关默认关闭：关闭时显式入口与泵都零操作，普通 Run 路径照常；打开后按应用默认场景生成计划，
+ *  测试默认关闭，配置层默认开启：关闭时显式入口与泵都零操作，普通 Run 路径照常；打开后按应用默认场景生成计划，
  *  泵放行就绪步骤并以稳定 runId（fs-…）建 Run，终态结算推进队形。 */
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -93,7 +93,7 @@ const setup = async (options: { enabled?: boolean } = {}): Promise<Ctx> => {
     { projectId: 'SYN-001', appId: 'ec.dvp', appVersion: '1.0.0', title: '队形接线', goal: '合成队形工作的总目标' },
     operator,
   );
-  if (options.enabled) service.setFormationEnabled(true);
+  service.setFormationEnabled(options.enabled === true);
   return { root, service, store: probe(service), executor, workId: work.workId };
 };
 

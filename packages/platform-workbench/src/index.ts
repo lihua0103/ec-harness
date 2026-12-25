@@ -61,6 +61,18 @@ export function allowedMethodsFor(pathname: string): string {
 /** Hard cap for one enterprise request body; the control plane enforces its own limit too. */
 export const MAX_PROXY_BODY = 1024 * 1024
 
+/** 控制面代理等待上游响应头的默认超时（毫秒）。 */
+export const DEFAULT_UPSTREAM_TIMEOUT_MS = 30_000
+
+/** 解析可配置的上游超时（毫秒）：未配置或非法值回落默认值，不因配置缺失无限等待。 */
+export function upstreamTimeoutMs(
+  raw: string | undefined = process.env.PLATFORM_WORKBENCH_UPSTREAM_TIMEOUT_MS,
+): number {
+  if (raw === undefined || raw.trim() === '') return DEFAULT_UPSTREAM_TIMEOUT_MS
+  const parsed = Number(raw)
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : DEFAULT_UPSTREAM_TIMEOUT_MS
+}
+
 const target = (): URL | null => {
   const raw = process.env.PLATFORM_WORKBENCH_CONTROL_URL
   if (!raw) return null
@@ -81,7 +93,7 @@ export function modelAuthorizationUrl(configured: URL): URL {
 
 /** H01-03：宿主写模型路由前的授权预检请求（GET 控制面 /api/models/authorization）。
  *  无管理权主体 → 控制面 403；宿主据此在零写入前拒绝。
- *  身份头随调用方转发（不伪造主体），路径按控制面根路径拼接（不含代理前缀）。 */
+ *  只转发调用方自己的凭据（authorization/cookie），路径按控制面根路径拼接（不含代理前缀）。 */
 async function proxyFetch(configured: URL, url: URL, headers: Record<string, string>): Promise<{ ok: boolean; status: number }> {
   try {
     const response = await fetch(url, { method: 'GET', headers: { accept: 'application/json', ...headers } })
@@ -91,10 +103,13 @@ async function proxyFetch(configured: URL, url: URL, headers: Record<string, str
   }
 }
 
-/** 只转发控制面识别身份所需的头；不把请求正文相关头或任意头带过去。 */
-function controlIdentityHeaders(req: IncomingMessage): Record<string, string> {
+/** 只转发控制面识别身份所需的头；不把请求正文相关头或任意头带过去。
+ *  W-01：`x-dsh-*` 一律不从入站请求复制——那是客户端可伪造的主体断言；身份只来自
+ *  凭据本身（authorization/cookie）经控制面鉴权器核实（控制面也把这类头按可伪造剥离，
+ *  见 platform-control 的 stripExternalPrincipalHeaders）。导出仅为单元测试。 */
+export function controlIdentityHeaders(req: IncomingMessage): Record<string, string> {
   const out: Record<string, string> = {}
-  for (const name of ['authorization', 'cookie', 'x-dsh-subject', 'x-dsh-org', 'x-dsh-region']) {
+  for (const name of ['authorization', 'cookie']) {
     const value = req.headers[name]
     if (typeof value === 'string' && value) out[name] = value
   }
@@ -330,9 +345,31 @@ export function apply(ctx: Context): void {
         }
       }
       const abort = new AbortController();
-      const onClose = (): void => { if (!res.writableFinished) abort.abort(); };
+      let clientAborted = false;
+      const onClose = (): void => {
+        if (!res.writableFinished) {
+          clientAborted = true;
+          abort.abort();
+        }
+      };
       res.on('close', onClose);
-      if (res.destroyed) abort.abort();
+      if (res.destroyed) {
+        clientAborted = true;
+        abort.abort();
+      }
+      // 上游超时只覆盖「连上并收到响应头」这段：响应开始流式回传后由客户端断开负责取消。
+      // 控制面过载期间不做 GET 自动重试：失败一次就如实回传，是否重试由调用方决定。
+      let upstreamTimedOut = false;
+      let timeoutTimer: ReturnType<typeof setTimeout> | undefined = setTimeout(() => {
+        upstreamTimedOut = true;
+        abort.abort();
+      }, upstreamTimeoutMs());
+      const clearUpstreamTimer = (): void => {
+        if (timeoutTimer !== undefined) {
+          clearTimeout(timeoutTimer);
+          timeoutTimer = undefined;
+        }
+      };
       try {
         const upstream = await fetch(upstreamUrl(configured, targetUrl.pathname, targetUrl.search), {
           method,
@@ -340,6 +377,7 @@ export function apply(ctx: Context): void {
           ...(body === undefined ? {} : { body: new Uint8Array(body) }),
           signal: abort.signal,
         });
+        clearUpstreamTimer();
         const headers = forwardedResponseHeaders(upstream.headers);
         res.writeHead(upstream.status, Object.fromEntries(headers.entries()));
         if (upstream.body === null) {
@@ -365,9 +403,16 @@ export function apply(ctx: Context): void {
           }
         }
       } catch {
-        if (!res.headersSent && !res.destroyed) reply(502, 'CONTROL_PLANE_UNREACHABLE');
-        else res.destroy();
+        clearUpstreamTimer();
+        if (clientAborted) {
+          // 客户端自己先断开：保留取消语义，不再往已断开的连接写错误响应。
+          if (!res.destroyed) res.destroy();
+        } else if (!res.headersSent && !res.destroyed) {
+          if (upstreamTimedOut) reply(504, 'UPSTREAM_TIMEOUT');
+          else reply(502, 'CONTROL_PLANE_UNREACHABLE');
+        } else res.destroy();
       } finally {
+        clearUpstreamTimer();
         res.off('close', onClose);
       }
     },

@@ -67,6 +67,19 @@ const matchesPattern = (key: string, patterns: readonly string[]): boolean => {
   return patterns.some((pattern) => lowered.includes(pattern));
 };
 
+/** 数组元素逐项净化：对象走 stripKeys、嵌套数组继续递归，其余原样保留（路径约定沿用父路径）。 */
+const stripArrayItems = (
+  items: readonly unknown[],
+  patterns: readonly string[],
+  path: string,
+  removed: string[],
+): unknown[] =>
+  items.map((item) => {
+    if (isJsonObject(item)) return stripKeys(item, patterns, path, removed);
+    if (Array.isArray(item)) return stripArrayItems(item, patterns, path, removed);
+    return item;
+  });
+
 /** 递归剔除命中 patterns 的键，返回净化副本并把被删键路径记入 removed。 */
 const stripKeys = (
   value: VisibilityRecord,
@@ -82,9 +95,8 @@ const stripKeys = (
       continue;
     }
     if (isJsonObject(raw)) output[key] = stripKeys(raw, patterns, path, removed);
-    else if (Array.isArray(raw)) {
-      output[key] = raw.map((item) => (isJsonObject(item) ? stripKeys(item, patterns, path, removed) : item));
-    } else output[key] = raw;
+    else if (Array.isArray(raw)) output[key] = stripArrayItems(raw, patterns, path, removed);
+    else output[key] = raw;
   }
   return output;
 };

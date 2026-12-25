@@ -3,6 +3,7 @@ export { ROLE_DICTIONARY_V1 } from './role-dictionary.v1.js';
 export { ROLE_CARDS_V2 } from './role-cards.v2.js';
 export { ROLE_CARD_STAT_PROGRAMMER_V2 } from './role-card-stat-programmer.v2.js';
 export { ROLE_CARD_EDC_BUILDER_V2 } from './role-card-edc-builder.v2.js';
+export { ROLE_CARD_KNOWLEDGE_ENGINEER_V2 } from './role-card-knowledge-engineer.v2.js';
 export {
   parseRoleDictionary,
   loadRoleDictionary,

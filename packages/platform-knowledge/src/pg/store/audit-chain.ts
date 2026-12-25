@@ -1,5 +1,6 @@
 /** 审计链按 ADR-0007 D7 保持 TEXT 原字节。写前持有库内事务锁，唯一约束兜底。 */
 import { appendHighWater, auditHighWater, hasPrevHashIndex, lockAuditChain } from './audit-meta.js';
+import { normalizeTenantKey } from './tenant.js';
 import { assertInstanceAuditContext } from './instance-org.js';
 import { canonical } from '../../schema.js';
 import { AUDIT_GENESIS, auditEventHash } from '../audit-hash.js';
@@ -50,9 +51,10 @@ export function event(conn: PgKnowledgeConn, anchorState: AnchorState, id: strin
           : conn.query('SELECT org_id,region FROM knowledge_revisions WHERE id=? AND revision=? LIMIT 2', [id, revision]);
         if (tenants.length > 1 || (namespace && !tenants.length)) throw new Error('KNOWLEDGE_NOT_FOUND');
         const tenantRow = tenants[0];
-        const orgId = tenantRow?.org_id === null || tenantRow?.org_id === undefined ? 'default' : String(tenantRow.org_id);
+        // K-13：缺省租户键统一走 normalizeTenantKey（''/NULL → 'default'），与读取侧共用同一函数。
+        const orgId = normalizeTenantKey(tenantRow?.org_id as string | null | undefined);
         if (conn.instanceOrgId !== undefined && conn.instanceOrgId !== orgId) throw new Error('KNOWLEDGE_SCOPE_ESCALATION');
-        const region = tenantRow?.region === null || tenantRow?.region === undefined ? 'default' : String(tenantRow.region);
+        const region = normalizeTenantKey(tenantRow?.region as string | null | undefined);
         const duplicate = conn.query('SELECT 1 AS d FROM knowledge_events WHERE org_id=? AND region=? AND id=? AND revision=? AND operation=? AND details=? LIMIT 1', [
           orgId, region, id, revision, operation, encoded,
         ]);

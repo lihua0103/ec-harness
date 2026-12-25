@@ -24,9 +24,9 @@ function cardTokens(value, max) {
   if (!Array.isArray(value) || !value.length || value.length > max) return void 0;
   const out = [];
   for (const item of value) {
-    const token = cardToken(item);
-    if (!token || out.includes(token)) return void 0;
-    out.push(token);
+    const token4 = cardToken(item);
+    if (!token4 || out.includes(token4)) return void 0;
+    out.push(token4);
   }
   return out;
 }
@@ -42,29 +42,29 @@ function cardPages(value) {
 }
 function parseCardMeta(value) {
   if (value === null) return null;
-  const invalid = () => {
+  const invalid4 = () => {
     throw new Error(KNOWLEDGE_CARD_META_INVALID);
   };
-  if (!exact(value, CARD_META_KEYS)) return invalid();
+  if (!exact(value, CARD_META_KEYS)) return invalid4();
   const meta = value;
-  if (!CARD_SCENARIO_FAMILIES.includes(meta.scenarioFamily)) invalid();
+  if (!CARD_SCENARIO_FAMILIES.includes(meta.scenarioFamily)) invalid4();
   const appliesTo = meta.appliesTo;
-  if (!exact(appliesTo, ["pageSet", "edcFamilies"])) invalid();
+  if (!exact(appliesTo, ["pageSet", "edcFamilies"])) invalid4();
   const applies = appliesTo;
   const pageSet = cardPages(applies.pageSet);
   const edcFamilies = cardTokens(applies.edcFamilies, 16);
-  if (!pageSet || !edcFamilies) invalid();
+  if (!pageSet || !edcFamilies) invalid4();
   const rawSlots = meta.evidenceSlots;
-  if (!Array.isArray(rawSlots) || !rawSlots.length || rawSlots.length > 16) invalid();
+  if (!Array.isArray(rawSlots) || !rawSlots.length || rawSlots.length > 16) invalid4();
   const slots = [];
   for (const raw of rawSlots) {
-    if (!exactWithOptional(raw, ["slot", "sourcePriority", "requiredWhen"], ["onMissing"])) invalid();
+    if (!exactWithOptional(raw, ["slot", "sourcePriority", "requiredWhen"], ["onMissing"])) invalid4();
     const entry = raw;
     const slot = cardToken(entry.slot);
     const sourcePriority = cardTokens(entry.sourcePriority, 16);
     const requiredWhen = cardToken(entry.requiredWhen);
-    if (!slot || !sourcePriority || !requiredWhen || slots.some((held) => held.slot === slot)) invalid();
-    if (entry.onMissing !== void 0 && !CARD_SLOT_MISSING_BEHAVIORS.includes(entry.onMissing)) invalid();
+    if (!slot || !sourcePriority || !requiredWhen || slots.some((held) => held.slot === slot)) invalid4();
+    if (entry.onMissing !== void 0 && !CARD_SLOT_MISSING_BEHAVIORS.includes(entry.onMissing)) invalid4();
     slots.push(Object.freeze({
       slot,
       sourcePriority: Object.freeze(sourcePriority),
@@ -73,26 +73,26 @@ function parseCardMeta(value) {
     }));
   }
   const rawTriage = meta.triage;
-  if (!Array.isArray(rawTriage) || !rawTriage.length || rawTriage.length > 16) invalid();
+  if (!Array.isArray(rawTriage) || !rawTriage.length || rawTriage.length > 16) invalid4();
   const triage = [];
   for (const raw of rawTriage) {
-    if (!exactWithOptional(raw, ["page", "rule"], ["when"])) invalid();
+    if (!exactWithOptional(raw, ["page", "rule"], ["when"])) invalid4();
     const entry = raw;
     const page = typeof entry.page === "string" && CARD_PAGES.includes(entry.page) ? entry.page : void 0;
     const rule = cardToken(entry.rule);
     const when = entry.when === void 0 ? void 0 : cardToken(entry.when);
-    if (!page || !rule || entry.when !== void 0 && !when || triage.some((held) => held.page === page && held.rule === rule)) invalid();
+    if (!page || !rule || entry.when !== void 0 && !when || triage.some((held) => held.page === page && held.rule === rule)) invalid4();
     triage.push(Object.freeze({ page, rule, ...when !== void 0 ? { when } : {} }));
   }
   const rawConflicts = meta.conflictsWith;
-  if (!Array.isArray(rawConflicts) || rawConflicts.length > 16) invalid();
+  if (!Array.isArray(rawConflicts) || rawConflicts.length > 16) invalid4();
   const conflictsWith = [];
   for (const raw of rawConflicts) {
-    if (!exact(raw, ["knowledgeId", "relation"])) invalid();
+    if (!exact(raw, ["knowledgeId", "relation"])) invalid4();
     const entry = raw;
     const knowledgeId = typeof entry.knowledgeId === "string" && CARD_ID.test(entry.knowledgeId) ? entry.knowledgeId : void 0;
-    if (!knowledgeId || !CARD_CONFLICT_RELATIONS.includes(entry.relation)) invalid();
-    if (conflictsWith.some((held) => held.knowledgeId === knowledgeId)) invalid();
+    if (!knowledgeId || !CARD_CONFLICT_RELATIONS.includes(entry.relation)) invalid4();
+    if (conflictsWith.some((held) => held.knowledgeId === knowledgeId)) invalid4();
     conflictsWith.push(Object.freeze({ knowledgeId, relation: entry.relation }));
   }
   return Object.freeze({
@@ -383,6 +383,13 @@ function normalizeDraft(value) {
       throw new Error("KNOWLEDGE_LIST_INVALID");
     result[key] = [...new Set(list)];
   }
+  if (value.roles !== void 0) {
+    const roles = value.roles;
+    if (!Array.isArray(roles) || roles.length > 32 || roles.some((r) => typeof r !== "string" || !r || r.length > 160 || !/^[a-zA-Z0-9][a-zA-Z0-9._:/-]*$/.test(r)))
+      throw new Error("KNOWLEDGE_ROLES_INVALID");
+    const unique = [...new Set(roles)].sort();
+    if (unique.length) result.roles = unique;
+  }
   if (value.claims !== void 0) {
     const claims = value.claims;
     if (!Array.isArray(claims) || claims.length > 64 || claims.some((c) => typeof c !== "string" || !c.trim() || c.length > 512))
@@ -413,7 +420,7 @@ function normalizeDraft(value) {
 }
 
 // src/pg/pg-knowledge-store.ts
-import { randomUUID as randomUUID5 } from "node:crypto";
+import { randomUUID as randomUUID7 } from "node:crypto";
 import { MessageChannel, Worker, receiveMessageOnPort } from "node:worker_threads";
 
 // src/profile/project-profile.ts
@@ -696,10 +703,353 @@ function toPgPlaceholders(sql) {
   return out;
 }
 
+// src/pg/bootstrap.ts
+import { createHash as createHash3 } from "node:crypto";
+import { existsSync as existsSync2, readFileSync } from "node:fs";
+import { dirname as dirname2, join as join2 } from "node:path";
+import { fileURLToPath as fileURLToPath2 } from "node:url";
+
+// src/pg/ensure-learning-role-columns.ts
+var ROLE_COLUMNS = [
+  {
+    table: "learning_cases",
+    columns: [
+      { name: "role_id", ddl: "ALTER TABLE learning_cases ADD COLUMN IF NOT EXISTS role_id TEXT;" },
+      { name: "scenario", ddl: "ALTER TABLE learning_cases ADD COLUMN IF NOT EXISTS scenario TEXT;" },
+      { name: "role_version", ddl: "ALTER TABLE learning_cases ADD COLUMN IF NOT EXISTS role_version TEXT;" }
+    ]
+  },
+  {
+    table: "learning_proposals",
+    columns: [
+      { name: "role_id", ddl: "ALTER TABLE learning_proposals ADD COLUMN IF NOT EXISTS role_id TEXT;" },
+      { name: "scenario", ddl: "ALTER TABLE learning_proposals ADD COLUMN IF NOT EXISTS scenario TEXT;" },
+      { name: "role_version", ddl: "ALTER TABLE learning_proposals ADD COLUMN IF NOT EXISTS role_version TEXT;" }
+    ]
+  }
+];
+var ROLE_INDEXES = [
+  { table: "learning_cases", index: "lc_role", ddl: "CREATE INDEX IF NOT EXISTS lc_role ON learning_cases(org_id,region,role_id);" },
+  { table: "learning_proposals", index: "lp_role", ddl: "CREATE INDEX IF NOT EXISTS lp_role ON learning_proposals(org_id,region,role_id);" }
+];
+var LEARNING_ROLE_COLUMN_STATEMENTS = ROLE_COLUMNS.flatMap(({ columns }) => columns.map((c) => c.ddl));
+var LEARNING_ROLE_INDEX_STATEMENTS = ROLE_INDEXES.map((item) => item.ddl);
+function queryRows(bridge, sql, params = []) {
+  return bridge.call("query", { sql, params }).rows;
+}
+function fail2(table, target, error) {
+  const detail = error instanceof Error ? error.message : String(error);
+  const wrapped = new Error(`KNOWLEDGE_PG_ENSURE_FAILED:${table}:${target}: ${detail}`);
+  wrapped.code = "KNOWLEDGE_PG_ENSURE_FAILED";
+  wrapped.cause = error;
+  throw wrapped;
+}
+function ensureLearningRoleColumns(bridge) {
+  for (const { table, columns } of ROLE_COLUMNS) {
+    let existing;
+    try {
+      existing = queryRows(
+        bridge,
+        "SELECT column_name FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = $1",
+        [table]
+      ).map((row) => String(row.column_name));
+    } catch (error) {
+      fail2(table, "inspect-columns", error);
+    }
+    if (existing.length === 0) continue;
+    for (const column of columns) {
+      if (existing.includes(column.name)) continue;
+      try {
+        bridge.call("sql", { sql: column.ddl });
+      } catch (error) {
+        fail2(table, column.name, error);
+      }
+    }
+  }
+  for (const { table, index, ddl } of ROLE_INDEXES) {
+    try {
+      const tables = queryRows(
+        bridge,
+        "SELECT 1 AS present FROM information_schema.tables WHERE table_schema = current_schema() AND table_name = $1",
+        [table]
+      );
+      if (tables.length === 0) continue;
+      const found = queryRows(
+        bridge,
+        "SELECT 1 AS present FROM pg_indexes WHERE schemaname = current_schema() AND indexname = $1",
+        [index]
+      );
+      if (found.length > 0) continue;
+      bridge.call("sql", { sql: ddl });
+    } catch (error) {
+      fail2(table, index, error);
+    }
+  }
+}
+
+// src/pg/store-target.ts
+import { createHash as createHash2, randomUUID } from "node:crypto";
+import { isAbsolute, resolve } from "node:path";
+var DB_MAP_ENV = "KNOWLEDGE_PG_DB_MAP";
+var KNOWLEDGE_PG_DATABASE_PREFIX = "ecpknw_";
+var STABLE_DATABASE_PATTERN = /^ecpknw_[0-9a-f]{24}$/;
+var DATABASE_NAME_PATTERN = /^[a-z][a-z0-9_]{0,62}$/;
+function resolveKnowledgePgBase(env = process.env) {
+  const base = env.KNOWLEDGE_PG_URL ?? env.EC_CLINICAL_PG_URL ?? env.DATABASE_URL;
+  if (!base) throw new Error("KNOWLEDGE_PG_URL_REQUIRED");
+  return base;
+}
+function readKnowledgePgDbMap(env = process.env) {
+  let parsed;
+  try {
+    parsed = JSON.parse(env[DB_MAP_ENV] ?? "{}");
+  } catch {
+    throw new Error("KNOWLEDGE_PG_DB_MAP_INVALID_JSON");
+  }
+  const map = {};
+  for (const [key, value] of Object.entries(parsed)) if (typeof value === "string") map[key] = value;
+  return map;
+}
+function isValidKnowledgePgDatabaseName(database) {
+  return DATABASE_NAME_PATTERN.test(database);
+}
+function isStableKnowledgePgDatabase(database) {
+  return STABLE_DATABASE_PATTERN.test(database);
+}
+function stableKnowledgePgDatabase(absolutePath) {
+  const hash = createHash2("sha256").update(absolutePath).digest("hex");
+  return `${KNOWLEDGE_PG_DATABASE_PREFIX}${hash.slice(0, 24)}`;
+}
+function legacyKnowledgePgCandidatePrefix(stableDatabase) {
+  const sha8 = stableDatabase.slice(KNOWLEDGE_PG_DATABASE_PREFIX.length, KNOWLEDGE_PG_DATABASE_PREFIX.length + 8);
+  return `${KNOWLEDGE_PG_DATABASE_PREFIX}${sha8}_`;
+}
+function isLegacyKnowledgePgCandidate(stableDatabase, name) {
+  return new RegExp(`^${legacyKnowledgePgCandidatePrefix(stableDatabase)}\\d+$`).test(name);
+}
+function resolveKnowledgePgDatabaseName(path2, env = process.env) {
+  if (path2 === ":memory:" || path2.endsWith(":memory:")) {
+    return `${KNOWLEDGE_PG_DATABASE_PREFIX}mem_${randomUUID().slice(0, 8)}`;
+  }
+  const absolute = isAbsolute(path2) ? path2 : resolve(path2);
+  const mapped = readKnowledgePgDbMap(env)[absolute];
+  if (mapped !== void 0) {
+    if (!isValidKnowledgePgDatabaseName(mapped)) throw new Error("KNOWLEDGE_PG_DB_MAP_INVALID_NAME");
+    return mapped;
+  }
+  return stableKnowledgePgDatabase(absolute);
+}
+function withKnowledgePgDatabase(connectionString, database) {
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(connectionString)) {
+    const url = new URL(connectionString);
+    url.pathname = `/${database}`;
+    return url.toString();
+  }
+  if (/\bdbname\s*=/i.test(connectionString)) {
+    return connectionString.replace(/(\bdbname\s*=)\s*(?:'[^']*'|\S+)/i, (_match, lead) => `${lead}${database}`);
+  }
+  return `${connectionString.trim()} dbname=${database}`;
+}
+
+// src/pg/bootstrap.ts
+var TEMPLATE_PREFIX = "ecknw_tmpl_";
+var TEMPLATE_LOCK_KEY = 735710001;
+var SCHEMA_APPLY_LOCK_SQL = "SELECT pg_advisory_lock(hashtextextended(current_schema() || ':knowledge-schema-apply', 0))";
+var SCHEMA_APPLY_UNLOCK_SQL = "SELECT pg_advisory_unlock(hashtextextended(current_schema() || ':knowledge-schema-apply', 0))";
+var CLONE_RETRIES = 6;
+var CLONE_BACKOFF_CAP_MS = 3200;
+function syncSleep(ms) {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+function deriveKnowledgePgDatabase(path2) {
+  return resolveKnowledgePgDatabaseName(path2);
+}
+function pgPackageRoot() {
+  let dir = dirname2(fileURLToPath2(import.meta.url));
+  for (; ; ) {
+    if (existsSync2(join2(dir, "package.json"))) return dir;
+    const parent = dirname2(dir);
+    if (parent === dir) throw new Error("KNOWLEDGE_PG_SCHEMA_NOT_FOUND");
+    dir = parent;
+  }
+}
+function pgSchemaPath() {
+  return join2(pgPackageRoot(), "pg", "knowledge-schema.sql");
+}
+function pgSearchIndexPath() {
+  return join2(pgPackageRoot(), "pg", "search-indexes.sql");
+}
+function pgAssetBytesPath() {
+  return join2(pgPackageRoot(), "pg", "asset-bytes.sql");
+}
+function pgEl09DecisionEvidencePath() {
+  return join2(pgPackageRoot(), "pg", "migrations", "el-09-decision-evidence.sql");
+}
+function pgEl10ExperiencePatternPath() {
+  return join2(pgPackageRoot(), "pg", "migrations", "el-10-experience-pattern.sql");
+}
+function pgSchemaDigest() {
+  const hash = createHash3("sha256").update(readFileSync(pgSchemaPath()));
+  hash.update("\n--search-indexes\n").update(readFileSync(pgSearchIndexPath()));
+  hash.update("\n--asset-bytes\n").update(readFileSync(pgAssetBytesPath()));
+  hash.update("\n--el-09-decision-evidence\n").update(readFileSync(pgEl09DecisionEvidencePath()));
+  hash.update("\n--el-10-experience-pattern\n").update(readFileSync(pgEl10ExperiencePatternPath()));
+  return hash.digest("hex").slice(0, 8);
+}
+function databaseExists(admin, database) {
+  return admin.call("query", {
+    // 直连 worker 桥不经主类的 toPgPlaceholders：占位符按 PG 原生 $1 写。
+    sql: "SELECT 1 AS present FROM pg_database WHERE datname=$1",
+    params: [database]
+  }).rows.length > 0;
+}
+var REQUIRED_EXISTING_TABLES = ["knowledge_audit_meta", "knowledge_revisions", "knowledge_events"];
+var IDENTITY_COMPAT_MAX_VERSION = 24;
+function validateExistingSchema(pgPath, target) {
+  const bridge = new PgWorkerBridge(pgPath, target);
+  try {
+    const probe = bridge.call("query", {
+      sql: `SELECT ${REQUIRED_EXISTING_TABLES.map((name) => `to_regclass('${name}') AS ${name}`).join(", ")}, to_regclass('store_identity') AS store_identity`
+    }).rows;
+    const present = probe[0];
+    if (!present || REQUIRED_EXISTING_TABLES.some((name) => present[name] === null || present[name] === void 0)) {
+      throw new Error("KNOWLEDGE_PG_SCHEMA_MISSING");
+    }
+    const index = bridge.call("query", {
+      sql: "SELECT 1 AS present FROM pg_indexes WHERE schemaname=current_schema() AND indexname='knowledge_events_prev_hash'"
+    }).rows;
+    if (index.length === 0) throw new Error("KNOWLEDGE_PG_SCHEMA_MISSING");
+    if (present.store_identity === null || present.store_identity === void 0) return;
+    const identity = bridge.call("query", {
+      sql: "SELECT schema_version FROM store_identity WHERE store_kind='platform-knowledge'"
+    }).rows;
+    const version = identity[0]?.schema_version;
+    if (typeof version !== "number" || !Number.isInteger(version) || version > IDENTITY_COMPAT_MAX_VERSION) {
+      throw new Error("KNOWLEDGE_PG_IDENTITY_INCOMPATIBLE");
+    }
+  } finally {
+    bridge.close();
+  }
+}
+function assertExistingCoreStructure(bridge) {
+  const probe = bridge.call("query", {
+    sql: "SELECT to_regclass('knowledge_revisions') AS knowledge_revisions, to_regclass('knowledge_audit_meta') AS knowledge_audit_meta"
+  }).rows[0];
+  if (!probe || probe.knowledge_revisions === null || probe.knowledge_revisions === void 0 || probe.knowledge_audit_meta === null || probe.knowledge_audit_meta === void 0) {
+    throw new Error("KNOWLEDGE_PG_SCHEMA_MISSING");
+  }
+}
+function applySchemaIfMissing(bridge) {
+  bridge.call("sql", { sql: SCHEMA_APPLY_LOCK_SQL });
+  try {
+    ensureLearningRoleColumns(bridge);
+    bridge.call("sql", { sql: stripPsqlMeta(readFileSync(pgSchemaPath(), "utf8")) });
+    bridge.call("sql", { sql: stripPsqlMeta(readFileSync(pgSearchIndexPath(), "utf8")) });
+    bridge.call("sql", { sql: stripPsqlMeta(readFileSync(pgAssetBytesPath(), "utf8")) });
+    bridge.call("sql", { sql: stripPsqlMeta(readFileSync(pgEl09DecisionEvidencePath(), "utf8")) });
+    bridge.call("sql", { sql: stripPsqlMeta(readFileSync(pgEl10ExperiencePatternPath(), "utf8")) });
+  } finally {
+    try {
+      bridge.call("sql", { sql: "ROLLBACK" });
+    } catch {
+    }
+    try {
+      bridge.call("sql", { sql: SCHEMA_APPLY_UNLOCK_SQL });
+    } catch {
+    }
+  }
+}
+function stripPsqlMeta(sql) {
+  return sql.split("\n").filter((line) => !line.trimStart().startsWith("\\")).join("\n");
+}
+function ensureTemplateDatabase(admin, pgPath, base) {
+  const template = `${TEMPLATE_PREFIX}${pgSchemaDigest()}`;
+  admin.call("sql", { sql: `SELECT pg_advisory_lock(${TEMPLATE_LOCK_KEY})` });
+  try {
+    if (!databaseExists(admin, template)) {
+      admin.call("sql", { sql: `CREATE DATABASE "${template}"` });
+    }
+    const loader = new PgWorkerBridge(pgPath, withKnowledgePgDatabase(base, template));
+    try {
+      applySchemaIfMissing(loader);
+    } finally {
+      loader.close();
+    }
+  } finally {
+    admin.call("sql", { sql: `SELECT pg_advisory_unlock(${TEMPLATE_LOCK_KEY})` });
+  }
+  return template;
+}
+function cloneFromTemplate(admin, database, template) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      admin.call("sql", { sql: `CREATE DATABASE "${database}" TEMPLATE "${template}"` });
+      return;
+    } catch (error) {
+      const code = error.code;
+      const retriable = code === "55006" || code === "55004";
+      if (attempt >= CLONE_RETRIES || !retriable) throw error;
+      syncSleep(Math.min(200 * 2 ** attempt, CLONE_BACKOFF_CAP_MS));
+    }
+  }
+}
+var ensuredDatabases = /* @__PURE__ */ new Set();
+function ensureCacheKey(base, database) {
+  return createHash3("sha256").update(`${base}
+${database}`).digest("hex");
+}
+function ensurePgKnowledgeDatabase(database) {
+  const pgPath = resolvePgModulePath();
+  const base = resolveKnowledgePgBase();
+  const target = withKnowledgePgDatabase(base, database);
+  const cacheKey = ensureCacheKey(base, database);
+  if (ensuredDatabases.has(cacheKey)) return target;
+  const mappedNames = new Set(Object.values(readKnowledgePgDbMap()));
+  const admin = new PgWorkerBridge(pgPath, withKnowledgePgDatabase(base, "postgres"));
+  try {
+    if (databaseExists(admin, database)) {
+      const bootstrapping = new PgWorkerBridge(pgPath, target);
+      try {
+        assertExistingCoreStructure(bootstrapping);
+        applySchemaIfMissing(bootstrapping);
+      } finally {
+        bootstrapping.close();
+      }
+      validateExistingSchema(pgPath, target);
+      ensuredDatabases.add(cacheKey);
+      return target;
+    }
+    if (process.env.NODE_ENV === "production") throw new Error("KNOWLEDGE_CONFIG_INVALID:instanceOrg");
+    if (mappedNames.has(database)) {
+      throw new Error("KNOWLEDGE_PG_MAP_TARGET_MISSING");
+    }
+    if (isStableKnowledgePgDatabase(database)) {
+      const rows = admin.call("query", {
+        sql: "SELECT datname FROM pg_database WHERE datname LIKE $1",
+        params: [`${legacyKnowledgePgCandidatePrefix(database)}%`]
+      }).rows;
+      const legacy = rows.map((row) => String(row.datname)).find((name) => isLegacyKnowledgePgCandidate(database, name));
+      if (legacy !== void 0) throw new Error("KNOWLEDGE_PG_LEGACY_DATABASE_PRESENT");
+    }
+    const template = ensureTemplateDatabase(admin, pgPath, base);
+    cloneFromTemplate(admin, database, template);
+  } finally {
+    admin.close();
+  }
+  const bridge = new PgWorkerBridge(pgPath, target);
+  try {
+    applySchemaIfMissing(bridge);
+  } finally {
+    bridge.close();
+  }
+  ensuredDatabases.add(cacheKey);
+  return target;
+}
+
 // src/pg/store/instance-org.ts
 var AUTHORITY_STORE_SCHEMA_VERSION = "1";
 function resolveInstanceOrg(conn, configured) {
-  const invalid = () => new Error("KNOWLEDGE_CONFIG_INVALID:instanceOrg");
+  const invalid4 = () => new Error("KNOWLEDGE_CONFIG_INVALID:instanceOrg");
   const production = process.env.NODE_ENV === "production";
   if (production) {
     const [access] = conn.query(`SELECT current_schema()='public'
@@ -711,21 +1061,21 @@ function resolveInstanceOrg(conn, configured) {
                       AND (rolsuper OR rolbypassrls))
       AND pg_catalog.pg_has_role(current_user, 'ec_knowledge_writer', 'USAGE')
       AND current_setting('row_security')='on' AS eligible`);
-    if (!access?.eligible || !configured) throw invalid();
+    if (!access?.eligible || !configured) throw invalid4();
     const rows = conn.query("SELECT store_kind,schema_version FROM public.store_identity");
-    if (rows.length !== 1 || rows[0].store_kind !== "platform-knowledge" || Number(rows[0].schema_version) !== 21)
-      throw invalid();
+    if (rows.length !== 1 || rows[0].store_kind !== "platform-knowledge" || Number(rows[0].schema_version) !== 24)
+      throw invalid4();
   }
   const [state] = conn.query(`SELECT c.relrowsecurity AS secured,
       (SELECT value FROM knowledge_audit_meta WHERE key='audit_instance_org_id') AS pinned,
       nullif(current_setting('app.org_id', true),'') AS current_org
     FROM pg_catalog.pg_class c WHERE c.oid=to_regclass('knowledge_events')`);
   if (!production && state?.secured === false && state.pinned === null && configured === void 0) return void 0;
-  if (state?.secured !== true || !configured || configured !== state.pinned || state.current_org !== null && state.current_org !== configured) throw invalid();
+  if (state?.secured !== true || !configured || configured !== state.pinned || state.current_org !== null && state.current_org !== configured) throw invalid4();
   try {
     identifier(configured);
   } catch {
-    throw invalid();
+    throw invalid4();
   }
   const [evidence] = conn.query(`SELECT count(*) AS total,
       bool_or(l.table_name='knowledge_events' AND c.oid=to_regclass('knowledge_events')) AS events,
@@ -737,7 +1087,7 @@ function resolveInstanceOrg(conn, configured) {
     LEFT JOIN pg_catalog.pg_class c ON c.oid=to_regclass(pg_catalog.format('public.%I',l.table_name))
     LEFT JOIN pg_catalog.pg_constraint k ON k.conrelid=c.oid AND k.conname='knowledge_instance_org_check' AND k.contype='c'
     WHERE l.store_kind='knowledge' AND l.rls_enabled`, [configured]);
-  if (Number(evidence?.total) !== 28 || Number(evidence.checked) !== 28 || evidence.events !== true || evidence.decisions !== true) throw invalid();
+  if (Number(evidence?.total) !== 29 || Number(evidence.checked) !== 29 || evidence.events !== true || evidence.decisions !== true) throw invalid4();
   const [identity] = conn.query(`SELECT
       (SELECT value FROM knowledge_audit_meta WHERE key='authority_schema_version') AS version,
       (SELECT value FROM knowledge_audit_meta WHERE key='authority_id') AS id`);
@@ -799,15 +1149,30 @@ function hasPrevHashIndex(conn) {
   ).length > 0;
 }
 
+// src/pg/store/tenant.ts
+var LEGACY_TENANT_KEY = "default";
+function normalizeTenantKey(value) {
+  return value === null || value === void 0 || value === "" ? LEGACY_TENANT_KEY : String(value);
+}
+function normalizeNamespace(namespace) {
+  return { orgId: normalizeTenantKey(namespace?.orgId), region: normalizeTenantKey(namespace?.region) };
+}
+function feedbackTenantKey(namespace) {
+  return {
+    orgId: namespace.orgId === LEGACY_TENANT_KEY ? "" : String(namespace.orgId),
+    region: namespace.region === LEGACY_TENANT_KEY ? "" : String(namespace.region)
+  };
+}
+
 // src/pg/audit-hash.ts
-import { createHash as createHash2 } from "node:crypto";
-var AUDIT_GENESIS = createHash2("sha256").update("knowledge-audit-genesis-v12").digest("hex");
+import { createHash as createHash4 } from "node:crypto";
+var AUDIT_GENESIS = createHash4("sha256").update("knowledge-audit-genesis-v12").digest("hex");
 function auditEventHash(prevHash, id, revision, operation, details, createdAt) {
-  return createHash2("sha256").update(`${prevHash}|${id}|${revision}|${operation}|${details}|${createdAt}`).digest("hex");
+  return createHash4("sha256").update(`${prevHash}|${id}|${revision}|${operation}|${details}|${createdAt}`).digest("hex");
 }
 
 // src/pg/store/anchors.ts
-import { randomUUID } from "node:crypto";
+import { randomUUID as randomUUID2 } from "node:crypto";
 var ANCHOR_FAULT_CODES = /* @__PURE__ */ new Set([
   "KNOWLEDGE_AUDIT_ANCHOR_FILE_UNREADABLE",
   "KNOWLEDGE_AUDIT_ANCHOR_FILE_BROKEN",
@@ -850,7 +1215,7 @@ function peekAuditStoreId(conn, state) {
 function auditStoreId(conn, state) {
   let id = peekAuditStoreId(conn, state);
   if (id === null) {
-    conn.execute("INSERT INTO knowledge_audit_meta(key,value) VALUES('audit_store_id',?) ON CONFLICT(key) DO NOTHING", [randomUUID()]);
+    conn.execute("INSERT INTO knowledge_audit_meta(key,value) VALUES('audit_store_id',?) ON CONFLICT(key) DO NOTHING", [randomUUID2()]);
     id = peekAuditStoreId(conn, state);
   }
   if (!id) throw new Error("KNOWLEDGE_AUDIT_META_INVALID");
@@ -1073,9 +1438,9 @@ function event(conn, anchorState, id, revision, operation, details, namespace) {
         const tenants = namespace ? conn.query("SELECT org_id,region FROM knowledge_revisions WHERE id=? AND revision=? AND COALESCE(org_id,'')=? AND COALESCE(region,'')=?", [id, revision, namespace.orgId, namespace.region]) : conn.query("SELECT org_id,region FROM knowledge_revisions WHERE id=? AND revision=? LIMIT 2", [id, revision]);
         if (tenants.length > 1 || namespace && !tenants.length) throw new Error("KNOWLEDGE_NOT_FOUND");
         const tenantRow = tenants[0];
-        const orgId = tenantRow?.org_id === null || tenantRow?.org_id === void 0 ? "default" : String(tenantRow.org_id);
+        const orgId = normalizeTenantKey(tenantRow?.org_id);
         if (conn.instanceOrgId !== void 0 && conn.instanceOrgId !== orgId) throw new Error("KNOWLEDGE_SCOPE_ESCALATION");
-        const region = tenantRow?.region === null || tenantRow?.region === void 0 ? "default" : String(tenantRow.region);
+        const region = normalizeTenantKey(tenantRow?.region);
         const duplicate = conn.query("SELECT 1 AS d FROM knowledge_events WHERE org_id=? AND region=? AND id=? AND revision=? AND operation=? AND details=? LIMIT 1", [
           orgId,
           region,
@@ -1336,11 +1701,11 @@ function listByStates(conn, states, tenant, limit = 500, page) {
     }
   } else {
     if (tenant?.orgId !== void 0) {
-      clauses.push("AND (r.org_id=? OR r.org_id IS NULL OR r.org_id='')");
+      clauses.push("AND COALESCE(r.org_id,'')=?");
       args.push(tenant.orgId);
     }
     if (tenant?.region !== void 0) {
-      clauses.push("AND (r.region=? OR r.region IS NULL OR r.region='')");
+      clauses.push("AND COALESCE(r.region,'')=?");
       args.push(tenant.region);
     }
   }
@@ -1352,11 +1717,14 @@ function listByStates(conn, states, tenant, limit = 500, page) {
   ).map(decode);
 }
 function feedbackList(conn, knowledgeId, options = {}) {
-  const { revision, offset = 0, limit = 50 } = options;
+  const { revision, offset = 0, limit = 50, namespace } = options;
+  const tenant = namespace ? feedbackTenantKey(namespace) : void 0;
+  const tenantClause = tenant ? " AND org_id=? AND region=?" : "";
+  const tenantArgs = tenant ? [tenant.orgId, tenant.region] : [];
   const total = Number(
-    revision === void 0 ? conn.query("SELECT COUNT(*) AS total FROM knowledge_feedback WHERE knowledge_id=?", [knowledgeId])[0]?.total ?? 0 : conn.query("SELECT COUNT(*) AS total FROM knowledge_feedback WHERE knowledge_id=? AND revision=?", [knowledgeId, revision])[0]?.total ?? 0
+    revision === void 0 ? conn.query(`SELECT COUNT(*) AS total FROM knowledge_feedback WHERE knowledge_id=?${tenantClause}`, [knowledgeId, ...tenantArgs])[0]?.total ?? 0 : conn.query(`SELECT COUNT(*) AS total FROM knowledge_feedback WHERE knowledge_id=? AND revision=?${tenantClause}`, [knowledgeId, revision, ...tenantArgs])[0]?.total ?? 0
   );
-  const rows = revision === void 0 ? conn.query("SELECT * FROM knowledge_feedback WHERE knowledge_id=? ORDER BY recorded_at DESC, feedback_id DESC LIMIT ? OFFSET ?", [knowledgeId, limit, offset]) : conn.query("SELECT * FROM knowledge_feedback WHERE knowledge_id=? AND revision=? ORDER BY recorded_at DESC, feedback_id DESC LIMIT ? OFFSET ?", [knowledgeId, revision, limit, offset]);
+  const rows = revision === void 0 ? conn.query(`SELECT * FROM knowledge_feedback WHERE knowledge_id=?${tenantClause} ORDER BY recorded_at DESC, feedback_id DESC LIMIT ? OFFSET ?`, [knowledgeId, ...tenantArgs, limit, offset]) : conn.query(`SELECT * FROM knowledge_feedback WHERE knowledge_id=? AND revision=?${tenantClause} ORDER BY recorded_at DESC, feedback_id DESC LIMIT ? OFFSET ?`, [knowledgeId, revision, ...tenantArgs, limit, offset]);
   return { items: rows.map((row) => decodeFeedback(row)), total };
 }
 function insert(conn, value, expectedRevision) {
@@ -1564,8 +1932,8 @@ function validationTasks(conn, limit = 100) {
 function validationOutcomeAppend(conn, value) {
   const changes = conn.execute(
     `INSERT INTO knowledge_validation_outcomes
-     (sequence,idempotency_key,plugin_id,knowledge_id,revision,candidate_digest,kind,receipt_digest,reason,detail,recorded_at)
-     VALUES((SELECT COALESCE(MAX(sequence),0)+1 FROM knowledge_validation_outcomes),?,?,?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING`,
+     (idempotency_key,plugin_id,knowledge_id,revision,candidate_digest,kind,receipt_digest,reason,detail,recorded_at)
+     VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT (idempotency_key) DO NOTHING`,
     [
       value.idempotencyKey,
       value.pluginId,
@@ -1599,7 +1967,7 @@ function validationOutcomes(conn, knowledgeId, revision) {
 }
 
 // src/pg/store/release.ts
-import { randomUUID as randomUUID2 } from "node:crypto";
+import { randomUUID as randomUUID3 } from "node:crypto";
 function decodeRelease(row) {
   return {
     releaseId: String(row.release_id),
@@ -1643,6 +2011,7 @@ function releaseGet(conn, releaseId, includeWithdrawals = false) {
        WHERE EXISTS (
          SELECT 1 FROM knowledge_release_withdrawals w
           WHERE w.knowledge_id = e.item->>'knowledgeId' AND w.revision = (e.item->>'revision')::bigint
+            AND w.org_id = r.org_id AND w.region = r.region
        )
     ), '[]'::jsonb)::text AS withdrawn_entries
     FROM knowledge_releases r WHERE r.release_id=?` : "SELECT * FROM knowledge_releases WHERE release_id=?";
@@ -1718,15 +2087,18 @@ function releaseWithdraw(conn, releaseId, entries, reason, code = "OTHER") {
     });
     for (const entry of entries) {
       conn.execute(
-        "INSERT INTO knowledge_release_withdrawals(release_id,knowledge_id,revision,reason,code,withdrawn_at) VALUES(?,?,?,?,?,?) ON CONFLICT DO NOTHING",
-        [releaseId, entry.knowledgeId, entry.revision, reason, code, withdrawnAt]
+        "INSERT INTO knowledge_release_withdrawals(release_id,org_id,region,knowledge_id,revision,reason,code,withdrawn_at) VALUES(?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING",
+        [releaseId, orgId, region, entry.knowledgeId, entry.revision, reason, code, withdrawnAt]
       );
-      const maxRev = conn.query("SELECT MAX(revision) AS rev FROM knowledge_revisions WHERE id=?", [entry.knowledgeId])[0];
+      const maxRev = conn.query(
+        "SELECT MAX(revision) AS rev FROM knowledge_revisions WHERE id=? AND COALESCE(org_id,'')=? AND COALESCE(region,'')=?",
+        [entry.knowledgeId, orgId, region]
+      )[0];
       const watermark = maxRev?.rev === null || maxRev?.rev === void 0 ? entry.revision : Number(maxRev.rev);
       conn.execute(
         "INSERT INTO knowledge_release_tombstones(tombstone_id,release_id,org_id,region,audience,knowledge_id,revision,watermark,recipients,in_flight_blocks,cache_invalidated,reason,code,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING",
         [
-          randomUUID2(),
+          randomUUID3(),
           releaseId,
           orgId,
           region,
@@ -1766,11 +2138,10 @@ function decodeReleaseTombstone(row) {
 function releaseTombstones(conn, releaseId) {
   return (releaseId === void 0 ? conn.query("SELECT * FROM knowledge_release_tombstones ORDER BY created_at DESC,tombstone_id", []) : conn.query("SELECT * FROM knowledge_release_tombstones WHERE release_id=? ORDER BY tombstone_id", [releaseId])).map(decodeReleaseTombstone);
 }
-function releaseWithdrawal(conn, knowledgeId, revision) {
-  const row = conn.query("SELECT release_id,reason,code FROM knowledge_release_withdrawals WHERE knowledge_id=? AND revision=? LIMIT 1", [
-    knowledgeId,
-    revision
-  ])[0];
+function releaseWithdrawal(conn, knowledgeId, revision, tenant) {
+  const sql = tenant === void 0 ? "SELECT release_id,reason,code FROM knowledge_release_withdrawals WHERE knowledge_id=? AND revision=? LIMIT 1" : "SELECT release_id,reason,code FROM knowledge_release_withdrawals WHERE knowledge_id=? AND revision=? AND org_id=? AND region=? LIMIT 1";
+  const args = tenant === void 0 ? [knowledgeId, revision] : [knowledgeId, revision, tenant.orgId ?? "", tenant.region ?? ""];
+  const row = conn.query(sql, args)[0];
   return row ? { releaseId: String(row.release_id), reason: String(row.reason), code: row.code === null ? "OTHER" : String(row.code) } : void 0;
 }
 function decodeImpactIndex(row) {
@@ -1857,6 +2228,9 @@ function validationBinding(record) {
 }
 
 // src/pg/store/citations.ts
+function revisionTenantClause(alias, tenant) {
+  return `AND EXISTS (SELECT 1 FROM knowledge_revisions kr WHERE kr.id=${alias}.knowledge_id AND kr.revision=${alias}.revision AND COALESCE(kr.org_id,'')=? AND COALESCE(kr.region,'')=?)`;
+}
 function decodeReceipt(row) {
   return {
     receiptDigest: String(row.receipt_digest),
@@ -1895,8 +2269,8 @@ function recordCitation(conn, value, tenant = {}) {
   const changes = conn.execute(
     "INSERT INTO knowledge_citations(org_id,region,run_id,snapshot_digest,knowledge_id,revision,digest,cited_by,cited_at) VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING",
     [
-      tenant.orgId ?? "default",
-      tenant.region ?? "default",
+      normalizeTenantKey(tenant.orgId),
+      normalizeTenantKey(tenant.region),
       value.runId,
       value.snapshotDigest,
       value.knowledgeId,
@@ -1913,11 +2287,11 @@ function citationsForRun(conn, runId, tenant = {}) {
   const args = [runId];
   if (tenant.orgId !== void 0) {
     clauses.push("org_id=?");
-    args.push(tenant.orgId);
+    args.push(normalizeTenantKey(tenant.orgId));
   }
   if (tenant.region !== void 0) {
     clauses.push("region=?");
-    args.push(tenant.region);
+    args.push(normalizeTenantKey(tenant.region));
   }
   return conn.query(`SELECT * FROM knowledge_citations WHERE ${clauses.join(" AND ")} ORDER BY knowledge_id,revision`, args).map((row) => ({
     runId: String(row.run_id),
@@ -1937,13 +2311,16 @@ function validation(conn, id, record, body) {
     [id, record.knowledgeId, record.revision, record.contentDigest, canonical(evidence)]
   );
 }
-function validationsFor(conn, knowledgeId, revision) {
+function validationsFor(conn, knowledgeId, revision, namespace) {
+  const tenantClause = namespace ? revisionTenantClause("v", namespace) : "";
+  const tenantArgs = namespace ? [namespace.orgId, namespace.region] : [];
   return conn.query(`SELECT v.id, v.body, v.candidate_digest, r.applied_at
     FROM knowledge_validations v LEFT JOIN knowledge_receipts r ON r.receipt_digest=v.id
     AND r.knowledge_id=v.knowledge_id AND r.revision=v.revision
-    WHERE v.knowledge_id=? AND v.revision=? ORDER BY v.id`, [
+    WHERE v.knowledge_id=? AND v.revision=? ${tenantClause} ORDER BY v.id`, [
     knowledgeId,
-    revision
+    revision,
+    ...tenantArgs
   ]).map((row) => {
     let body = {};
     try {
@@ -1977,8 +2354,10 @@ function validationsFor(conn, knowledgeId, revision) {
     };
   });
 }
-function receiptsFor(conn, knowledgeId, revision) {
-  const rows = revision === void 0 ? conn.query("SELECT * FROM knowledge_receipts WHERE knowledge_id=? ORDER BY applied_at", [knowledgeId]) : conn.query("SELECT * FROM knowledge_receipts WHERE knowledge_id=? AND revision=? ORDER BY applied_at", [knowledgeId, revision]);
+function receiptsFor(conn, knowledgeId, revision, namespace) {
+  const tenantClause = namespace ? revisionTenantClause("k", namespace) : "";
+  const tenantArgs = namespace ? [namespace.orgId, namespace.region] : [];
+  const rows = revision === void 0 ? conn.query(`SELECT * FROM knowledge_receipts k WHERE k.knowledge_id=? ${tenantClause} ORDER BY k.applied_at`, [knowledgeId, ...tenantArgs]) : conn.query(`SELECT * FROM knowledge_receipts k WHERE k.knowledge_id=? AND k.revision=? ${tenantClause} ORDER BY k.applied_at`, [knowledgeId, revision, ...tenantArgs]);
   return rows.map(decodeReceipt);
 }
 function validationRequest(conn, requestId) {
@@ -2169,10 +2548,151 @@ function searchChunksLike(conn, terms, offset, limit, docPrefixes) {
   const total = rows.length > 0 ? Number(rows[0].total_count) : Number(conn.query(`SELECT COUNT(*) AS total FROM knowledge_chunks c ${where}`, all)[0]?.total ?? 0);
   return { items: rows.map(stripCount), total };
 }
+function pgvectorAvailable(conn) {
+  return conn.query("SELECT 1 AS ok FROM pg_extension WHERE extname='vector'").length > 0;
+}
+function parseVector(json, dim, chunkId) {
+  let parsed;
+  try {
+    parsed = JSON.parse(json);
+  } catch {
+    throw new Error(`KNOWLEDGE_EMBEDDING_VECTOR_CORRUPT:chunk=${chunkId}`);
+  }
+  if (!Array.isArray(parsed) || parsed.length !== dim || parsed.some((v) => typeof v !== "number" || !Number.isFinite(v)))
+    throw new Error(`KNOWLEDGE_EMBEDDING_VECTOR_CORRUPT:chunk=${chunkId}`);
+  return parsed;
+}
+function mapEmbeddingRow(row) {
+  const dim = Number(row.dim);
+  return {
+    chunkId: Number(row.chunk_id),
+    orgId: String(row.org_id ?? ""),
+    region: String(row.region ?? ""),
+    knowledgeId: String(row.knowledge_id ?? ""),
+    revision: Number(row.revision ?? 0),
+    modelId: String(row.model_id),
+    dim,
+    modelVersion: String(row.model_version),
+    contentSha256: String(row.content_sha256),
+    contextText: String(row.context_text ?? ""),
+    vector: parseVector(String(row.vector_json), dim, Number(row.chunk_id))
+  };
+}
+function loadChunkEmbeddings(conn, filters) {
+  return conn.query(
+    `SELECT chunk_id, org_id, region, knowledge_id, revision, model_id, dim, model_version,
+              content_sha256, context_text, vector_json
+       FROM knowledge_chunk_embeddings
+       WHERE org_id=? AND region=? AND model_id=? AND model_version=? AND knowledge_id<>''
+       ORDER BY chunk_id LIMIT ?`,
+    [filters.orgId, filters.region, filters.modelId, filters.modelVersion, filters.candidateCap]
+  ).map(mapEmbeddingRow);
+}
+function searchChunkEmbeddingsPgvector(conn, queryVector, filters) {
+  return conn.query(
+    `SELECT chunk_id, org_id, region, knowledge_id, revision, model_id, dim, model_version,
+              content_sha256, context_text, vector_json
+       FROM knowledge_chunk_embeddings
+       WHERE org_id=? AND region=? AND model_id=? AND model_version=? AND knowledge_id<>'' AND vector IS NOT NULL
+       ORDER BY vector <=> ?::vector LIMIT ?`,
+    [filters.orgId, filters.region, filters.modelId, filters.modelVersion, `[${queryVector.join(",")}]`, filters.topK]
+  ).map(mapEmbeddingRow);
+}
+function upsertChunkEmbeddings(conn, rows) {
+  if (rows.length === 0) return { written: 0 };
+  return conn.transaction(() => {
+    let written = 0;
+    for (const row of rows) {
+      conn.execute(
+        `INSERT INTO knowledge_chunk_embeddings
+           (chunk_id, org_id, region, knowledge_id, revision, model_id, dim, model_version,
+            content_sha256, context_text, vector_json, vector_real, embedded_at)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)
+         ON CONFLICT (org_id, region, chunk_id, model_id, model_version) DO UPDATE SET
+           knowledge_id=excluded.knowledge_id, revision=excluded.revision, dim=excluded.dim,
+           content_sha256=excluded.content_sha256, context_text=excluded.context_text,
+           vector_json=excluded.vector_json, vector_real=excluded.vector_real, embedded_at=excluded.embedded_at`,
+        [
+          row.chunkId,
+          row.orgId,
+          row.region,
+          row.knowledgeId,
+          row.revision,
+          row.modelId,
+          row.dim,
+          row.modelVersion,
+          row.contentSha256,
+          row.contextText,
+          JSON.stringify(row.vector),
+          [...row.vector],
+          (/* @__PURE__ */ new Date()).toISOString()
+        ]
+      );
+      written += 1;
+    }
+    return { written };
+  });
+}
+function upsertKnowledgeRecordEmbeddings(conn, rows) {
+  if (rows.length === 0) return { written: 0 };
+  return conn.transaction(() => {
+    let written = 0;
+    for (const row of rows) {
+      const existing = conn.query(
+        `SELECT chunk_id FROM knowledge_chunk_embeddings
+         WHERE org_id=? AND region=? AND knowledge_id=? AND revision=? AND model_id=? AND model_version=?
+         LIMIT 1`,
+        [row.orgId, row.region, row.knowledgeId, row.revision, row.modelId, row.modelVersion]
+      )[0];
+      let chunkId;
+      if (existing !== void 0) {
+        chunkId = Number(existing.chunk_id);
+      } else {
+        const maxRow = conn.query("SELECT COALESCE(MAX(chunk_id),0) AS max FROM knowledge_chunk_embeddings")[0];
+        chunkId = 1 + Number(maxRow ? maxRow.max : 0);
+      }
+      conn.execute(
+        `INSERT INTO knowledge_chunk_embeddings
+           (chunk_id, org_id, region, knowledge_id, revision, model_id, dim, model_version,
+            content_sha256, context_text, vector_json, vector_real, embedded_at)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)
+         ON CONFLICT (org_id, region, chunk_id, model_id, model_version) DO UPDATE SET
+           knowledge_id=excluded.knowledge_id, revision=excluded.revision, dim=excluded.dim,
+           content_sha256=excluded.content_sha256, context_text=excluded.context_text,
+           vector_json=excluded.vector_json, vector_real=excluded.vector_real, embedded_at=excluded.embedded_at`,
+        [
+          chunkId,
+          row.orgId,
+          row.region,
+          row.knowledgeId,
+          row.revision,
+          row.modelId,
+          row.dim,
+          row.modelVersion,
+          row.contentSha256,
+          row.text,
+          JSON.stringify(row.vector),
+          [...row.vector],
+          (/* @__PURE__ */ new Date()).toISOString()
+        ]
+      );
+      written += 1;
+    }
+    return { written };
+  });
+}
+function docChunksForEmbedding(conn, docPath) {
+  return conn.query("SELECT chunk_id, body, context_text FROM knowledge_chunks WHERE doc_path=? ORDER BY chunk_id", [docPath]).map((row) => {
+    const body = String(row.body ?? "");
+    const contextText = row.context_text === null || row.context_text === void 0 ? null : String(row.context_text);
+    return { chunkId: Number(row.chunk_id), body, contextText, embeddingText: contextText !== null && contextText !== "" ? contextText : body };
+  });
+}
 
 // src/pg/store/events.ts
 function recentEvents(conn, id, offset, limit, namespace) {
-  const rows = namespace ? conn.query("SELECT * FROM knowledge_events WHERE id=? AND org_id=? AND region=? ORDER BY sequence DESC LIMIT ? OFFSET ?", [id, namespace.orgId, namespace.region, limit, offset]) : conn.query("SELECT * FROM knowledge_events WHERE id=? ORDER BY sequence DESC LIMIT ? OFFSET ?", [id, limit, offset]);
+  const tenant = namespace ? normalizeNamespace(namespace) : void 0;
+  const rows = tenant ? conn.query("SELECT * FROM knowledge_events WHERE id=? AND org_id=? AND region=? ORDER BY sequence DESC LIMIT ? OFFSET ?", [id, tenant.orgId, tenant.region, limit, offset]) : conn.query("SELECT * FROM knowledge_events WHERE id=? ORDER BY sequence DESC LIMIT ? OFFSET ?", [id, limit, offset]);
   return rows.map((row) => ({
     sequence: Number(row.sequence),
     id: String(row.id),
@@ -2182,12 +2702,12 @@ function recentEvents(conn, id, offset, limit, namespace) {
     createdAt: String(row.created_at)
   }));
 }
-function feedbackCounts(conn, knowledgeId, revision) {
+function feedbackCounts(conn, knowledgeId, revision, namespace) {
   const counts = { RETRIEVED: 0, USED: 0, VALIDATED: 0, CORRECTED: 0 };
-  for (const row of conn.query("SELECT kind, COUNT(*) AS total FROM knowledge_feedback WHERE knowledge_id=? AND revision=? GROUP BY kind", [
-    knowledgeId,
-    revision
-  ])) {
+  const tenant = namespace ? feedbackTenantKey(namespace) : void 0;
+  const tenantClause = tenant ? " AND org_id=? AND region=?" : "";
+  const args = tenant ? [knowledgeId, revision, tenant.orgId, tenant.region] : [knowledgeId, revision];
+  for (const row of conn.query(`SELECT kind, COUNT(*) AS total FROM knowledge_feedback WHERE knowledge_id=? AND revision=?${tenantClause} GROUP BY kind`, args)) {
     const kind = String(row.kind);
     if (kind in counts) counts[kind] = Number(row.total);
   }
@@ -2245,8 +2765,9 @@ function learningCaseGet(conn, caseId) {
   return row ? decodeCase(row) : void 0;
 }
 function learningCaseInsert(conn, record) {
+  const clinical = record.sourceEvent.semantics?.clinical;
   conn.execute(
-    "INSERT INTO learning_cases(case_id,org_id,region,plugin_id,project_id,event_id,source_event,hypothesis_key,category,status,proposal,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+    "INSERT INTO learning_cases(case_id,org_id,region,plugin_id,project_id,event_id,source_event,hypothesis_key,category,status,proposal,created_at,updated_at,role_id,scenario,role_version) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
     [
       record.caseId,
       record.orgId,
@@ -2260,7 +2781,10 @@ function learningCaseInsert(conn, record) {
       record.status,
       record.proposal ? canonical(record.proposal) : null,
       record.createdAt,
-      record.updatedAt
+      record.updatedAt,
+      clinical?.roleId ?? null,
+      clinical?.scenario ?? null,
+      clinical?.roleVersion ?? null
     ]
   );
 }
@@ -2360,6 +2884,24 @@ function learningCasesList(conn, tenant, pluginId, options = {}) {
   );
   return rows.map(decodeCase);
 }
+function learningCasesByRun(conn, tenant, pluginId, runId, options = {}) {
+  if (typeof runId !== "string" || !runId.trim()) throw new Error("LEARNING_RUN_ID_INVALID");
+  const clauses = ["org_id=?", "region=?", "plugin_id=?", "starts_with(event_id, ?)"];
+  const args = [tenant.orgId ?? "", tenant.region ?? "", pluginId, `learning-fresh:${runId}:`];
+  if (options.projectId !== void 0) {
+    clauses.push("project_id=?");
+    args.push(options.projectId);
+  }
+  if (options.status !== void 0) {
+    clauses.push("status=?");
+    args.push(options.status);
+  }
+  const rows = conn.query(
+    `SELECT * FROM learning_cases WHERE ${clauses.join(" AND ")} ORDER BY created_at DESC, case_id LIMIT 200`,
+    args
+  );
+  return rows.map(decodeCase);
+}
 function learningProposalGet(conn, tenant, idempotencyKey) {
   const row = conn.query(
     "SELECT * FROM learning_proposals WHERE org_id=? AND region=? AND idempotency_key=?",
@@ -2376,7 +2918,7 @@ function learningProposalGet(conn, tenant, idempotencyKey) {
 }
 function learningProposalInsert(conn, input) {
   conn.execute(
-    "INSERT INTO learning_proposals(org_id,region,idempotency_key,case_id,knowledge_id,revision,content_digest,draft_digest,created_at) VALUES(?,?,?,?,?,?,?,?,?)",
+    "INSERT INTO learning_proposals(org_id,region,idempotency_key,case_id,knowledge_id,revision,content_digest,draft_digest,created_at,role_id,scenario,role_version) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
     [
       input.orgId ?? "",
       input.region ?? "",
@@ -2386,19 +2928,29 @@ function learningProposalInsert(conn, input) {
       input.revision,
       input.contentDigest,
       input.draftDigest,
-      (/* @__PURE__ */ new Date()).toISOString()
+      (/* @__PURE__ */ new Date()).toISOString(),
+      input.roleId ?? null,
+      input.scenario ?? null,
+      input.roleVersion ?? null
     ]
   );
 }
 
 // src/pg/store/misc.ts
-import { createHash as createHash3 } from "node:crypto";
+import { createHash as createHash5 } from "node:crypto";
 function nextBindingEpoch(conn, releaseVersion) {
   let max = 0;
   for (const row of conn.query("SELECT body FROM knowledge_snapshots WHERE id LIKE 'binding:%'")) {
-    const parsed = JSON.parse(String(row.body));
-    if (parsed.bindingEpoch === void 0 || parsed.bindingEpoch === null) continue;
-    max = Math.max(max, Number(parsed.bindingEpoch));
+    let parsed;
+    try {
+      parsed = JSON.parse(String(row.body));
+    } catch {
+      continue;
+    }
+    if (parsed?.bindingEpoch === void 0 || parsed?.bindingEpoch === null) continue;
+    const epochValue = Number(parsed.bindingEpoch);
+    if (!Number.isSafeInteger(epochValue)) continue;
+    max = Math.max(max, epochValue);
   }
   const epoch = Math.max(max + 1, releaseVersion * 1e5 + 1);
   if (!Number.isSafeInteger(epoch)) throw new Error("KNOWLEDGE_BIND_REQUEST_INVALID");
@@ -2507,7 +3059,7 @@ function toLicenseRecord(row) {
   };
 }
 function licenseIdOf(document) {
-  return createHash3("sha256").update(document).digest("hex");
+  return createHash5("sha256").update(document).digest("hex");
 }
 function consumption(conn) {
   return {
@@ -2728,8 +3280,8 @@ function profileForRetrieval(conn, projectId, asOf) {
   };
 }
 function scoped(conn, pluginId, projectId, tenant) {
-  const orgClause = tenant?.orgId !== void 0 ? "AND (r.org_id=? OR r.org_id IS NULL)" : "";
-  const regionClause = tenant?.region !== void 0 ? "AND (r.region=? OR r.region IS NULL)" : "";
+  const orgClause = tenant?.orgId !== void 0 ? "AND COALESCE(r.org_id,'')=?" : "";
+  const regionClause = tenant?.region !== void 0 ? "AND COALESCE(r.region,'')=?" : "";
   const args = [pluginId, pluginId, projectId ?? ""];
   if (tenant?.orgId !== void 0) args.push(tenant.orgId);
   if (tenant?.region !== void 0) args.push(tenant.region);
@@ -2751,7 +3303,7 @@ function ftsPage(conn, match, states, pluginId, projectId, facets, offset, limit
     return `(${predicate.sql})`;
   });
   args.push(...stateList, pluginId, pluginId, projectId ?? "");
-  const tenantClause = (tenant?.orgId !== void 0 ? " AND (r.org_id=? OR r.org_id IS NULL)" : "") + (tenant?.region !== void 0 ? " AND (r.region=? OR r.region IS NULL)" : "");
+  const tenantClause = (tenant?.orgId !== void 0 ? " AND COALESCE(r.org_id,'')=?" : "") + (tenant?.region !== void 0 ? " AND COALESCE(r.region,'')=?" : "");
   if (tenant?.orgId !== void 0) args.push(tenant.orgId);
   if (tenant?.region !== void 0) args.push(tenant.region);
   const statePlaceholders = stateList.map(() => "?").join(",");
@@ -2761,14 +3313,14 @@ function ftsPage(conn, match, states, pluginId, projectId, facets, offset, limit
     if (!values?.length) continue;
     const inList = values.map(() => "?").join(",");
     facetClauses.push(
-      `AND (NOT EXISTS(SELECT 1 FROM knowledge_tags t WHERE t.id=r.id AND t.revision=r.revision AND t.facet='${facet}')
-        OR EXISTS(SELECT 1 FROM knowledge_tags t WHERE t.id=r.id AND t.revision=r.revision AND t.facet='${facet}' AND t.value IN (${inList})))`
+      `AND (NOT EXISTS(SELECT 1 FROM knowledge_tags t WHERE t.id=r.id AND t.revision=r.revision AND t.facet='${facet}' AND t.org_id=COALESCE(r.org_id,'default') AND t.region=COALESCE(r.region,'default'))
+        OR EXISTS(SELECT 1 FROM knowledge_tags t WHERE t.id=r.id AND t.revision=r.revision AND t.facet='${facet}' AND t.org_id=COALESCE(r.org_id,'default') AND t.region=COALESCE(r.region,'default') AND t.value IN (${inList})))`
     );
     args.push(...values);
   }
   const refRows = conn.query(
     `WITH matched AS (
-      SELECT r.id AS id, r.revision AS revision
+      SELECT r.id AS id, r.revision AS revision, r.org_id AS org_id, r.region AS region
       FROM knowledge_revisions r
       WHERE ${predicates.join(" AND ")} AND r.state IN (${statePlaceholders}) AND (
         r.scope='shared' OR (r.plugin_id=? AND r.scope='plugin')
@@ -2776,9 +3328,10 @@ function ftsPage(conn, match, states, pluginId, projectId, facets, offset, limit
       ${facetClauses.join("\n")}
     ),
     newest AS (SELECT id, MAX(revision) AS revision FROM matched GROUP BY id)
-    SELECT r.id AS id, r.revision AS revision, r.digest AS digest, r.state AS state
+    SELECT r.id AS id, r.revision AS revision, r.digest AS digest, r.state AS state, r.org_id AS org_id, r.region AS region
     FROM matched x JOIN newest n ON x.id=n.id AND x.revision=n.revision
     JOIN knowledge_revisions r ON r.id=x.id AND r.revision=n.revision
+      AND r.org_id IS NOT DISTINCT FROM x.org_id AND r.region IS NOT DISTINCT FROM x.region
     ORDER BY CASE r.scope WHEN 'project' THEN 0 WHEN 'plugin' THEN 1 ELSE 2 END, char_length(r.body), r.id`,
     args
   );
@@ -2786,18 +3339,57 @@ function ftsPage(conn, match, states, pluginId, projectId, facets, offset, limit
     id: String(row.id),
     revision: Number(row.revision),
     digest: String(row.digest),
-    state: String(row.state)
+    state: String(row.state),
+    tenant: `${row.org_id ?? ""}\0${row.region ?? ""}\0`
   }));
   const page = refs.slice(offset, offset + limit);
   let items = [];
   if (page.length > 0) {
     const placeholders = page.map(() => "(?,?)").join(",");
     const bodyArgs = page.flatMap((ref) => [ref.id, ref.revision]);
-    const bodyRows = conn.query(`SELECT * FROM knowledge_revisions WHERE (id, revision) IN (${placeholders})`, bodyArgs);
-    const byRef = new Map(bodyRows.map((row) => [`${String(row.id)}:${Number(row.revision)}`, decode2(row)]));
-    items = page.map((ref) => byRef.get(`${ref.id}:${ref.revision}`)).filter((record) => record !== void 0);
+    const bodyTenantClause = (tenant?.orgId !== void 0 ? " AND COALESCE(org_id,'')=?" : "") + (tenant?.region !== void 0 ? " AND COALESCE(region,'')=?" : "");
+    if (tenant?.orgId !== void 0) bodyArgs.push(tenant.orgId);
+    if (tenant?.region !== void 0) bodyArgs.push(tenant.region);
+    const bodyRows = conn.query(
+      `SELECT * FROM knowledge_revisions WHERE (id, revision) IN (${placeholders})${bodyTenantClause}`,
+      bodyArgs
+    );
+    const byRef = new Map(
+      bodyRows.map((row) => [`${row.org_id ?? ""}\0${row.region ?? ""}\0${String(row.id)}:${Number(row.revision)}`, decode2(row)])
+    );
+    items = page.map((ref) => byRef.get(`${ref.tenant}${ref.id}:${ref.revision}`)).filter((record) => record !== void 0);
   }
-  return { items, total: refs.length, refs };
+  return {
+    items,
+    total: refs.length,
+    refs: refs.map(({ id, revision, digest: digest2, state }) => ({ id, revision, digest: digest2, state }))
+  };
+}
+function recordsForEmbeddingRefs(conn, refs, options) {
+  const stateList = [...new Set(options.states)];
+  if (refs.length === 0 || stateList.length === 0) return [];
+  const args = [];
+  const tupleClauses = refs.map((ref) => {
+    args.push(ref.knowledgeId, ref.revision, ref.orgId, ref.region);
+    return "(r.id=? AND r.revision=? AND r.org_id IS NOT DISTINCT FROM ? AND r.region IS NOT DISTINCT FROM ?)";
+  });
+  args.push(...stateList, options.pluginId, options.pluginId, options.projectId ?? "");
+  if (options.orgId !== void 0) args.push(options.orgId);
+  if (options.region !== void 0) args.push(options.region);
+  const tenantClause = (options.orgId !== void 0 ? " AND COALESCE(r.org_id,'')=?" : "") + (options.region !== void 0 ? " AND COALESCE(r.region,'')=?" : "");
+  const statePlaceholders = stateList.map(() => "?").join(",");
+  const rows = conn.query(
+    `SELECT r.* FROM knowledge_revisions r WHERE (${tupleClauses.join(" OR ")})
+     AND r.state IN (${statePlaceholders}) AND (r.scope='shared' OR (r.plugin_id=? AND r.scope='plugin')
+     OR (r.plugin_id=? AND r.project_id=? AND r.scope='project'))${tenantClause}`,
+    args
+  );
+  const byKey = /* @__PURE__ */ new Map();
+  for (const row of rows) {
+    const record = decode2(row);
+    byKey.set(`${record.knowledgeId}@${record.revision}`, record);
+  }
+  return refs.map((ref) => byKey.get(`${ref.knowledgeId}@${ref.revision}`)).filter((record) => record !== void 0);
 }
 
 // src/pg/store/seeds.ts
@@ -3033,8 +3625,8 @@ function assetVersionRow(conn, tenant, pluginId, predicate, value) {
     pinned: Number(row.pinned) === 1
   };
 }
-function templateByDigest(conn, tenant, pluginId, sha256) {
-  return assetVersionRow(conn, tenant, pluginId, "v.asset_id=?", sha256);
+function templateByDigest(conn, tenant, pluginId, sha2562) {
+  return assetVersionRow(conn, tenant, pluginId, "v.asset_id=?", sha2562);
 }
 function templateGetVersion(conn, tenant, pluginId, version) {
   return assetVersionRow(conn, tenant, pluginId, "v.version=?", version);
@@ -3232,7 +3824,7 @@ function buildUsageFact(input) {
 
 // src/learning/learning-budget-schema.ts
 var LEARNING_BUDGET_DEFAULT_CAP_PCT = 20;
-var LEARNING_BUDGET_MAX_CAP_PCT = 100;
+var LEARNING_BUDGET_MAX_CAP_PCT = 20;
 
 // src/pg/store/usage-facts.ts
 var USAGE_FACT_KINDS2 = /* @__PURE__ */ new Set([
@@ -3341,14 +3933,11 @@ function learningBudgetGate(conn, options) {
       return changes === 1;
     },
     releaseSucceeded() {
-      const row = current();
-      if (row.succeededCases <= 0) return;
-      conn.execute("UPDATE learning_budget SET succeeded_cases=?, updated_at=? WHERE scope_id=? AND succeeded_cases=?", [
-        row.succeededCases - 1,
-        now(),
-        scopeId,
-        row.succeededCases
-      ]);
+      const changes = conn.execute(
+        "UPDATE learning_budget SET succeeded_cases=succeeded_cases-1, updated_at=? WHERE scope_id=? AND succeeded_cases>0",
+        [now(), scopeId]
+      );
+      if (changes !== 1) throw new Error("LEARNING_BUDGET_RELEASE_FAILED");
     },
     snapshot() {
       return current();
@@ -3356,17 +3945,1405 @@ function learningBudgetGate(conn, options) {
   };
 }
 
+// src/pg/store/decision-evidence.ts
+import { randomUUID as randomUUID4 } from "node:crypto";
+
+// src/feedback/decision-evidence-v1.ts
+var DECISION_EVIDENCE_SCHEMA_VERSION = "decision-evidence/v1";
+var DECISION_EVIDENCE_INVALID = "DECISION_EVIDENCE_INVALID";
+var IDEMPOTENCY_KEY_REUSED = "IDEMPOTENCY_KEY_REUSED";
+var DECISION_RATIONALE_MAX = 2e3;
+var DECISION_OBJECT_TYPES = ["artifact", "field", "rule", "case"];
+var DECISION_VALUES = ["ADOPTED", "REJECTED", "DEFERRED", "NOT_USED"];
+var DECISION_REASON_CODES = [
+  "APPLICABLE",
+  "CONDITION_MISMATCH",
+  "PROJECT_SPECIFIC",
+  "OUT_OF_SCOPE",
+  "WRONG_VERSION",
+  "CONFLICT",
+  "INSUFFICIENT_EVIDENCE",
+  "OTHER"
+];
+var DECISION_USAGE_KINDS = ["RETRIEVED", "USED"];
+var DECISION_KNOWLEDGE_SCOPES = ["shared", "plugin", "project"];
+var DECISION_NEXT_ROUND_STATUSES = ["PENDING", "PASSED", "FAILED", "NOT_RUN"];
+var DECISION_STATES = ["ACTIVE", "RETRACTED"];
+var NEXT_ROUND_OUTCOMES = ["IMPROVED", "NOT_IMPROVED", "INCONCLUSIVE"];
+var TOKEN = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,159}$/;
+var VERSION_TOKEN = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,79}$/;
+var SHA256 = /^[a-f0-9]{64}$/i;
+var ISO_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})$/;
+var ABSOLUTE_PATH = /(?:^|[\s"'`(])(?:[A-Za-z]:\\|\/(?:home|users|var|tmp|etc|opt|mnt|root)\/)/i;
+var CONTROL_CHARS = /[\u0000-\u0008\u000b\u000c\u000e-\u001f]/;
+function invalid() {
+  throw new Error(DECISION_EVIDENCE_INVALID);
+}
+function isPlain(value) {
+  return !!value && typeof value === "object" && !Array.isArray(value) && Object.getPrototypeOf(value) === Object.prototype;
+}
+function exactKeys(value, required2, optional2 = []) {
+  const own = Reflect.ownKeys(value);
+  const allowed = /* @__PURE__ */ new Set([...required2, ...optional2]);
+  const descriptors = Object.getOwnPropertyDescriptors(value);
+  for (const key of own) {
+    if (typeof key !== "string" || !allowed.has(key)) return false;
+    const descriptor = descriptors[key];
+    if (!descriptor || !("value" in descriptor) || descriptor.value === void 0) return false;
+  }
+  return required2.every((key) => descriptors[key] !== void 0);
+}
+function token(value, max) {
+  if (typeof value !== "string") return false;
+  if (max !== void 0 && value.length > max) return false;
+  return TOKEN.test(value);
+}
+function versionToken(value) {
+  return typeof value === "string" && VERSION_TOKEN.test(value);
+}
+function sha256(value) {
+  return typeof value === "string" && SHA256.test(value);
+}
+function positiveInteger(value) {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 1;
+}
+function timestamp(value) {
+  return typeof value === "string" && value.length <= 40 && ISO_TIME.test(value) && !Number.isNaN(Date.parse(value));
+}
+function nowMs(value) {
+  if (value === void 0) return Date.now();
+  const parsed = value instanceof Date ? value.getTime() : typeof value === "string" ? Date.parse(value) : NaN;
+  if (!Number.isFinite(parsed)) invalid();
+  return parsed;
+}
+function safeFreeText(value, max) {
+  if (typeof value !== "string") invalid();
+  const trimmed = value.trim();
+  if (!trimmed || trimmed.length > max) invalid();
+  if (CONTROL_CHARS.test(trimmed) || /\d{12,}/.test(trimmed) || ABSOLUTE_PATH.test(trimmed)) invalid();
+  return trimmed;
+}
+function parseTarget(value) {
+  if (!isPlain(value)) invalid();
+  if (!exactKeys(
+    value,
+    ["objectType", "businessObjectId", "version", "revision", "sha256"],
+    ["visitId", "formId", "fieldName"]
+  )) invalid();
+  if (!DECISION_OBJECT_TYPES.includes(value.objectType)) invalid();
+  if (!token(value.businessObjectId) || !versionToken(value.version) || !positiveInteger(value.revision) || !sha256(value.sha256))
+    invalid();
+  for (const key of ["visitId", "formId", "fieldName"]) {
+    if (value[key] !== void 0 && !token(value[key])) invalid();
+  }
+  return freeze({
+    objectType: value.objectType,
+    businessObjectId: value.businessObjectId,
+    version: value.version,
+    revision: value.revision,
+    sha256: value.sha256.toLowerCase(),
+    ...value.visitId !== void 0 ? { visitId: value.visitId } : {},
+    ...value.formId !== void 0 ? { formId: value.formId } : {},
+    ...value.fieldName !== void 0 ? { fieldName: value.fieldName } : {}
+  });
+}
+function parseKnowledgeRef(value) {
+  if (!isPlain(value) || !exactKeys(value, ["entryId", "revision", "contentDigest", "scope"])) invalid();
+  if (!token(value.entryId) || !positiveInteger(value.revision) || !sha256(value.contentDigest)) invalid();
+  if (!DECISION_KNOWLEDGE_SCOPES.includes(value.scope)) invalid();
+  return freeze({
+    entryId: value.entryId,
+    revision: value.revision,
+    contentDigest: value.contentDigest.toLowerCase(),
+    scope: value.scope
+  });
+}
+function parseNextRoundCheck(value) {
+  if (!isPlain(value) || !exactKeys(value, ["plannedRoundId", "criterionId", "status"])) invalid();
+  if (!token(value.plannedRoundId) || !token(value.criterionId)) invalid();
+  if (!DECISION_NEXT_ROUND_STATUSES.includes(value.status)) invalid();
+  return freeze({
+    plannedRoundId: value.plannedRoundId,
+    criterionId: value.criterionId,
+    status: value.status
+  });
+}
+function parseUsageEvents(value) {
+  if (!Array.isArray(value) || value.length > 64) invalid();
+  const out = [];
+  for (const raw of value) {
+    if (!isPlain(raw) || !exactKeys(raw, ["kind", "eventId", "runId"])) invalid();
+    if (!DECISION_USAGE_KINDS.includes(raw.kind)) invalid();
+    if (!token(raw.eventId) || !token(raw.runId)) invalid();
+    out.push(freeze({ kind: raw.kind, eventId: raw.eventId, runId: raw.runId }));
+  }
+  return Object.freeze(out);
+}
+function resolveRationaleLimit(options) {
+  const limit = options.maxRationaleLength ?? DECISION_RATIONALE_MAX;
+  if (!Number.isSafeInteger(limit) || limit < 1 || limit > DECISION_RATIONALE_MAX) invalid();
+  return limit;
+}
+function resolveTrustedRole(options) {
+  if (!isPlain(options)) invalid();
+  if (!token(options.trustedRole)) invalid();
+  if (options.trustedProjectId !== void 0 && !token(options.trustedProjectId)) invalid();
+  if (options.trustedRegion !== void 0 && !token(options.trustedRegion)) invalid();
+  return {
+    trustedRole: options.trustedRole,
+    ...options.trustedProjectId !== void 0 ? { trustedProjectId: options.trustedProjectId } : {},
+    ...options.trustedRegion !== void 0 ? { trustedRegion: options.trustedRegion } : {}
+  };
+}
+var REQUIRED_KEYS = [
+  "schemaVersion",
+  "evidenceId",
+  "idempotencyKey",
+  "runId",
+  "projectId",
+  "scenarioId",
+  "target",
+  "knowledgeRef",
+  "decision",
+  "reasonCode",
+  "rationale",
+  "nextRoundCheck",
+  "usageEvents",
+  "observedAt",
+  "sourceEventId",
+  "state"
+];
+function validateDecisionEvidence(input, options) {
+  if (!isPlain(options)) invalid();
+  const trusted = resolveTrustedRole(options);
+  const limit = resolveRationaleLimit(options);
+  const clock = nowMs(options.now);
+  if (!isPlain(input) || !exactKeys(input, REQUIRED_KEYS, ["correctionId"])) invalid();
+  const raw = input;
+  if (raw.schemaVersion !== DECISION_EVIDENCE_SCHEMA_VERSION) invalid();
+  if (!token(raw.evidenceId) || !token(raw.idempotencyKey)) invalid();
+  if (!token(raw.runId) || !token(raw.projectId) || !token(raw.scenarioId)) invalid();
+  if (trusted.trustedProjectId !== void 0 && trusted.trustedProjectId !== raw.projectId) invalid();
+  const target = parseTarget(raw.target);
+  const knowledgeRef = parseKnowledgeRef(raw.knowledgeRef);
+  if (!DECISION_VALUES.includes(raw.decision)) invalid();
+  if (!DECISION_REASON_CODES.includes(raw.reasonCode)) invalid();
+  const rationale = safeFreeText(raw.rationale, limit);
+  const nextRoundCheck = parseNextRoundCheck(raw.nextRoundCheck);
+  const usageEvents = parseUsageEvents(raw.usageEvents);
+  if (raw.correctionId !== void 0 && !token(raw.correctionId)) invalid();
+  if (!timestamp(raw.observedAt)) invalid();
+  if (Date.parse(raw.observedAt) > clock) invalid();
+  if (!token(raw.sourceEventId)) invalid();
+  if (!DECISION_STATES.includes(raw.state)) invalid();
+  return freeze({
+    schemaVersion: DECISION_EVIDENCE_SCHEMA_VERSION,
+    evidenceId: raw.evidenceId,
+    idempotencyKey: raw.idempotencyKey,
+    runId: raw.runId,
+    projectId: raw.projectId,
+    scenarioId: raw.scenarioId,
+    roleId: trusted.trustedRole,
+    target,
+    knowledgeRef,
+    decision: raw.decision,
+    reasonCode: raw.reasonCode,
+    rationale,
+    nextRoundCheck,
+    usageEvents,
+    ...raw.correctionId !== void 0 ? { correctionId: raw.correctionId } : {},
+    observedAt: raw.observedAt,
+    sourceEventId: raw.sourceEventId,
+    state: raw.state
+  });
+}
+function freeze(value) {
+  if (value && typeof value === "object") {
+    Object.values(value).forEach(freeze);
+    Object.freeze(value);
+  }
+  return value;
+}
+function contentFingerprint(record) {
+  const { evidenceId: _evidenceId, ...rest } = record;
+  return JSON.stringify(rest);
+}
+function parseReceipt(value) {
+  if (!isPlain(value) || !exactKeys(value, ["evidenceId", "plannedRoundId", "criterionId", "outcome", "receiptId", "observedAt"]))
+    invalid();
+  if (!token(value.evidenceId) || !token(value.plannedRoundId) || !token(value.criterionId) || !token(value.receiptId))
+    invalid();
+  if (!NEXT_ROUND_OUTCOMES.includes(value.outcome)) invalid();
+  if (!timestamp(value.observedAt)) invalid();
+  return freeze({
+    evidenceId: value.evidenceId,
+    plannedRoundId: value.plannedRoundId,
+    criterionId: value.criterionId,
+    outcome: value.outcome,
+    receiptId: value.receiptId,
+    observedAt: value.observedAt
+  });
+}
+function decisionEvidenceV1Enabled(env = process.env) {
+  const value = env.DECISION_EVIDENCE_V1;
+  return value === "1" || value === "true";
+}
+
+// src/feedback/feedback-inbox.ts
+import { createHash as createHash6 } from "node:crypto";
+var FEEDBACK_INBOX_INVALID = "FEEDBACK_INBOX_INVALID";
+var INBOX_PAYLOAD_CONFLICT = "INBOX_PAYLOAD_CONFLICT";
+var TOKEN2 = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,159}$/;
+var CANONICAL_MAX = 65536;
+function invalid2() {
+  throw new Error(FEEDBACK_INBOX_INVALID);
+}
+function isPlain2(value) {
+  return !!value && typeof value === "object" && !Array.isArray(value) && Object.getPrototypeOf(value) === Object.prototype;
+}
+function token2(value) {
+  return typeof value === "string" && TOKEN2.test(value);
+}
+function canonical2(value) {
+  if (value === void 0 || typeof value === "function" || typeof value === "symbol" || typeof value === "bigint")
+    invalid2();
+  if (value === null || typeof value !== "object") return JSON.stringify(value) ?? invalid2();
+  if (Array.isArray(value)) return `[${value.map(canonical2).join(",")}]`;
+  if (!isPlain2(value)) invalid2();
+  const keys = Object.keys(value).sort();
+  return `{${keys.map((key) => `${JSON.stringify(key)}:${canonical2(value[key])}`).join(",")}}`;
+}
+function inboxPayloadDigest(payload) {
+  const text = canonical2(payload);
+  if (text.length > CANONICAL_MAX) invalid2();
+  return createHash6("sha256").update(text).digest("hex");
+}
+function parseFeedbackInboxDelivery(value) {
+  if (!isPlain2(value)) invalid2();
+  const own = Reflect.ownKeys(value);
+  const allowed = /* @__PURE__ */ new Set(["eventId", "idempotencyKey", "sourceService", "projectId", "payload"]);
+  if (own.some((key) => typeof key !== "string" || !allowed.has(key))) invalid2();
+  if (!token2(value.eventId) || !token2(value.idempotencyKey) || !token2(value.sourceService)) invalid2();
+  if (value.projectId !== void 0 && !token2(value.projectId)) invalid2();
+  const payload = value.payload;
+  if (payload === void 0) invalid2();
+  return {
+    eventId: value.eventId,
+    idempotencyKey: value.idempotencyKey,
+    sourceService: value.sourceService,
+    ...value.projectId !== void 0 ? { projectId: value.projectId } : {},
+    payloadDigest: inboxPayloadDigest(payload),
+    payload
+  };
+}
+function decideInboxDelivery(parsed, existing) {
+  if (existing === void 0) {
+    return { action: "APPLY", duplicate: false, reason: "NEW", payloadDigest: parsed.payloadDigest };
+  }
+  if (existing.payloadDigest !== parsed.payloadDigest) {
+    return {
+      action: "REJECT",
+      duplicate: false,
+      reason: "PAYLOAD_CONFLICT",
+      payloadDigest: parsed.payloadDigest,
+      errorCode: INBOX_PAYLOAD_CONFLICT
+    };
+  }
+  if (existing.state === "APPLIED") {
+    return { action: "CONFIRM", duplicate: true, reason: "REDELIVERY", payloadDigest: parsed.payloadDigest };
+  }
+  if (existing.state === "REJECTED") {
+    return {
+      action: "REJECT",
+      duplicate: false,
+      reason: "REDELIVERY",
+      payloadDigest: parsed.payloadDigest,
+      ...existing.errorCode ? { errorCode: existing.errorCode } : {}
+    };
+  }
+  return { action: "APPLY", duplicate: true, reason: "REDELIVERY", payloadDigest: parsed.payloadDigest };
+}
+
+// src/feedback/correction-delivery.ts
+var CORRECTION_FACT_INVALID = "CORRECTION_FACT_INVALID";
+var CorrectionDeterministicRejection = class extends Error {
+  deterministicRejection = true;
+  code;
+  constructor(code) {
+    super(code);
+    this.name = "CorrectionDeterministicRejection";
+    this.code = code;
+  }
+};
+function isCorrectionDeterministicRejection(value) {
+  return value instanceof CorrectionDeterministicRejection && value.deterministicRejection === true && typeof value.code === "string";
+}
+var isNonEmptyString = (value) => typeof value === "string" && value.trim() !== "";
+var isPlain3 = (value) => !!value && typeof value === "object" && !Array.isArray(value);
+var FACT_KEYS = [
+  "schemaVersion",
+  "outboxMessageId",
+  "state",
+  "note",
+  "idempotencyKey",
+  "runId",
+  "projectId",
+  "target",
+  "scope",
+  "reasonCode",
+  "evidenceDigest",
+  "operatorRef",
+  "confirmedAt",
+  "effect"
+];
+function parseCorrectionFact(payload) {
+  const invalid4 = () => {
+    throw new CorrectionDeterministicRejection(CORRECTION_FACT_INVALID);
+  };
+  if (!isPlain3(payload)) throw new CorrectionDeterministicRejection(CORRECTION_FACT_INVALID);
+  const keys = Object.keys(payload);
+  if (keys.some((key) => !FACT_KEYS.includes(key))) invalid4();
+  const text = (key) => {
+    const value = payload[key];
+    if (!isNonEmptyString(value)) throw new CorrectionDeterministicRejection(CORRECTION_FACT_INVALID);
+    return value;
+  };
+  if (text("schemaVersion") !== "decision-evidence/v1") invalid4();
+  if (text("state") !== "PENDING_DELIVERY") invalid4();
+  if (payload.effect !== void 0 && payload.effect !== "NOT_PROVEN") invalid4();
+  const targetRaw = payload.target;
+  if (!isPlain3(targetRaw)) throw new CorrectionDeterministicRejection(CORRECTION_FACT_INVALID);
+  if (!isPlain3(payload.scope)) throw new CorrectionDeterministicRejection(CORRECTION_FACT_INVALID);
+  if (Object.keys(targetRaw).some((key) => !["objectType", "businessObjectId", "version", "revision", "sha256"].includes(key)))
+    invalid4();
+  const targetText = (key) => {
+    const value = targetRaw[key];
+    if (!isNonEmptyString(value)) throw new CorrectionDeterministicRejection(CORRECTION_FACT_INVALID);
+    return value;
+  };
+  if (targetText("objectType") !== "artifact") invalid4();
+  const revision = targetRaw.revision;
+  if (typeof revision !== "number" || !Number.isSafeInteger(revision) || revision < 1)
+    throw new CorrectionDeterministicRejection(CORRECTION_FACT_INVALID);
+  return {
+    correctionMessageId: text("outboxMessageId"),
+    idempotencyKey: text("idempotencyKey"),
+    runId: text("runId"),
+    projectId: text("projectId"),
+    target: {
+      objectType: targetText("objectType"),
+      businessObjectId: targetText("businessObjectId"),
+      version: targetText("version"),
+      revision,
+      sha256: targetText("sha256")
+    },
+    scope: payload.scope,
+    reasonCode: text("reasonCode"),
+    evidenceDigest: text("evidenceDigest"),
+    operatorRef: text("operatorRef"),
+    confirmedAt: text("confirmedAt"),
+    effect: "NOT_PROVEN"
+  };
+}
+var RECORD_KEYS = [
+  "correctionMessageId",
+  "idempotencyKey",
+  "runId",
+  "projectId",
+  "target",
+  "scope",
+  "reasonCode",
+  "evidenceDigest",
+  "operatorRef",
+  "confirmedAt",
+  "effect"
+];
+function normalizeCorrectionFact(input) {
+  if (isPlain3(input) && "correctionMessageId" in input) {
+    const keys = Object.keys(input);
+    if (keys.some((key) => !RECORD_KEYS.includes(key)))
+      throw new CorrectionDeterministicRejection(CORRECTION_FACT_INVALID);
+    if (input.effect !== void 0 && input.effect !== "NOT_PROVEN")
+      throw new CorrectionDeterministicRejection(CORRECTION_FACT_INVALID);
+    return parseCorrectionFact({
+      schemaVersion: "decision-evidence/v1",
+      outboxMessageId: input.correctionMessageId,
+      state: "PENDING_DELIVERY",
+      idempotencyKey: input.idempotencyKey,
+      runId: input.runId,
+      projectId: input.projectId,
+      target: input.target,
+      scope: input.scope,
+      reasonCode: input.reasonCode,
+      evidenceDigest: input.evidenceDigest,
+      operatorRef: input.operatorRef,
+      confirmedAt: input.confirmedAt
+    });
+  }
+  return parseCorrectionFact(input);
+}
+
+// src/pg/store/correction-facts.ts
+var CORRECTION_FACT_CONFLICT = "CORRECTION_FACT_CONFLICT";
+var COLUMNS = `correction_message_id, idempotency_key, run_id, project_id, target_object_type,
+  target_business_object_id, target_version, target_revision, target_sha256, scope, reason_code,
+  evidence_digest, operator_ref, confirmed_at, effect`;
+function stableJson(value) {
+  if (value === null || typeof value !== "object") return JSON.stringify(value) ?? "null";
+  if (Array.isArray(value)) {
+    return `[${value.map((item) => item === void 0 || typeof item === "function" || typeof item === "symbol" ? "null" : stableJson(item)).join(",")}]`;
+  }
+  const record = value;
+  const keys = Object.keys(record).filter((key) => record[key] !== void 0).sort();
+  return `{${keys.map((key) => `${JSON.stringify(key)}:${stableJson(record[key])}`).join(",")}}`;
+}
+function factParams(fact) {
+  return [
+    fact.correctionMessageId,
+    fact.idempotencyKey,
+    fact.runId,
+    fact.projectId,
+    fact.target.objectType,
+    fact.target.businessObjectId,
+    fact.target.version,
+    fact.target.revision,
+    fact.target.sha256,
+    stableJson(fact.scope),
+    fact.reasonCode,
+    fact.evidenceDigest,
+    fact.operatorRef,
+    fact.confirmedAt,
+    fact.effect
+  ];
+}
+function contentFingerprint2(fact) {
+  return stableJson({
+    correctionMessageId: fact.correctionMessageId,
+    idempotencyKey: fact.idempotencyKey,
+    runId: fact.runId,
+    projectId: fact.projectId,
+    target: {
+      objectType: fact.target.objectType,
+      businessObjectId: fact.target.businessObjectId,
+      version: fact.target.version,
+      revision: fact.target.revision,
+      sha256: fact.target.sha256
+    },
+    scope: fact.scope,
+    reasonCode: fact.reasonCode,
+    evidenceDigest: fact.evidenceDigest,
+    operatorRef: fact.operatorRef,
+    confirmedAt: fact.confirmedAt,
+    effect: fact.effect
+  });
+}
+function rowToFact(row) {
+  const scope = typeof row.scope === "string" ? JSON.parse(row.scope) : row.scope && typeof row.scope === "object" ? row.scope : {};
+  return {
+    correctionMessageId: String(row.correction_message_id),
+    idempotencyKey: String(row.idempotency_key),
+    runId: String(row.run_id),
+    projectId: String(row.project_id),
+    target: {
+      objectType: String(row.target_object_type),
+      businessObjectId: String(row.target_business_object_id),
+      version: String(row.target_version),
+      revision: Number(row.target_revision),
+      sha256: String(row.target_sha256)
+    },
+    scope,
+    reasonCode: String(row.reason_code),
+    evidenceDigest: String(row.evidence_digest),
+    operatorRef: String(row.operator_ref),
+    confirmedAt: String(row.confirmed_at),
+    effect: "NOT_PROVEN"
+  };
+}
+function recordCorrectionFact(conn, input) {
+  const fact = normalizeCorrectionFact(input);
+  const existing = conn.query(
+    "SELECT * FROM knowledge_correction_facts WHERE correction_message_id = ? OR idempotency_key = ? FOR UPDATE",
+    [fact.correctionMessageId, fact.idempotencyKey]
+  );
+  for (const row of existing) {
+    const held = rowToFact(row);
+    if (contentFingerprint2(held) !== contentFingerprint2(fact))
+      throw new CorrectionDeterministicRejection(CORRECTION_FACT_CONFLICT);
+  }
+  if (existing.length > 0) {
+    const held = rowToFact(existing[0]);
+    return { record: held, duplicate: true };
+  }
+  conn.execute(
+    `INSERT INTO knowledge_correction_facts(${COLUMNS}) VALUES(${COLUMNS.split(",").map(() => "?").join(",")})`,
+    factParams(fact)
+  );
+  return { record: fact, duplicate: false };
+}
+function verifyCorrectionFact(conn, input) {
+  const fact = normalizeCorrectionFact(input);
+  const rows = conn.query(
+    "SELECT * FROM knowledge_correction_facts WHERE correction_message_id = ? OR idempotency_key = ?",
+    [fact.correctionMessageId, fact.idempotencyKey]
+  );
+  if (rows.length === 0) return { verified: false, reason: "MISSING" };
+  const expected = contentFingerprint2(fact);
+  for (const row of rows) {
+    const held = rowToFact(row);
+    if (contentFingerprint2(held) === expected) return { verified: true, record: held };
+  }
+  return { verified: false, reason: "CONTENT_MISMATCH" };
+}
+
+// src/pg/store/decision-evidence.ts
+function invalid3() {
+  throw new Error(DECISION_EVIDENCE_INVALID);
+}
+function isPlain4(value) {
+  return !!value && typeof value === "object" && !Array.isArray(value) && Object.getPrototypeOf(value) === Object.prototype;
+}
+function asString(value) {
+  return typeof value === "string" ? value : String(value);
+}
+function asNumber(value) {
+  const parsed = typeof value === "number" ? value : Number(value);
+  if (!Number.isSafeInteger(parsed)) invalid3();
+  return parsed;
+}
+function asList(value) {
+  if (typeof value === "string") {
+    try {
+      return JSON.parse(value);
+    } catch {
+      return invalid3();
+    }
+  }
+  return Array.isArray(value) ? value : invalid3();
+}
+function rowToRecord2(row) {
+  const target = {
+    objectType: asString(row.target_object_type),
+    businessObjectId: asString(row.target_business_object_id),
+    version: asString(row.target_version),
+    revision: asNumber(row.target_revision),
+    sha256: asString(row.target_sha256),
+    ...row.target_visit_id !== null && row.target_visit_id !== void 0 ? { visitId: asString(row.target_visit_id) } : {},
+    ...row.target_form_id !== null && row.target_form_id !== void 0 ? { formId: asString(row.target_form_id) } : {},
+    ...row.target_field_name !== null && row.target_field_name !== void 0 ? { fieldName: asString(row.target_field_name) } : {}
+  };
+  const knowledgeRef = {
+    entryId: asString(row.knowledge_entry_id),
+    revision: asNumber(row.knowledge_revision),
+    contentDigest: asString(row.knowledge_content_digest),
+    scope: asString(row.knowledge_scope)
+  };
+  const usageEvents = asList(row.usage_events).map((raw) => {
+    const item = isPlain4(raw) ? raw : invalid3();
+    return { kind: asString(item.kind), eventId: asString(item.eventId), runId: asString(item.runId) };
+  });
+  return {
+    schemaVersion: asString(row.schema_version),
+    evidenceId: asString(row.evidence_id),
+    idempotencyKey: asString(row.idempotency_key),
+    runId: asString(row.run_id),
+    projectId: asString(row.project_id),
+    scenarioId: asString(row.scenario_id),
+    roleId: asString(row.role_id),
+    target,
+    knowledgeRef,
+    decision: asString(row.decision),
+    reasonCode: asString(row.reason_code),
+    rationale: asString(row.rationale),
+    nextRoundCheck: {
+      plannedRoundId: asString(row.next_round_planned_round_id),
+      criterionId: asString(row.next_round_criterion_id),
+      status: asString(row.next_round_status)
+    },
+    usageEvents,
+    ...row.correction_id !== null && row.correction_id !== void 0 ? { correctionId: asString(row.correction_id) } : {},
+    observedAt: asString(row.observed_at),
+    sourceEventId: asString(row.source_event_id),
+    state: asString(row.state)
+  };
+}
+var FILTER_COLUMNS = {
+  projectId: "project_id",
+  runId: "run_id",
+  roleId: "role_id",
+  objectType: "target_object_type",
+  businessObjectId: "target_business_object_id",
+  version: "target_version",
+  revision: "target_revision",
+  sha256: "target_sha256",
+  visitId: "target_visit_id",
+  formId: "target_form_id",
+  fieldName: "target_field_name",
+  decision: "decision",
+  state: "state",
+  knowledgeEntryId: "knowledge_entry_id"
+};
+function filterWhere(filter) {
+  const clauses = [];
+  const params = [];
+  for (const [key, column] of Object.entries(FILTER_COLUMNS)) {
+    const value = filter[key];
+    if (value === void 0) continue;
+    clauses.push(`${column} = ?`);
+    params.push(key === "sha256" ? asString(value).toLowerCase() : value);
+  }
+  return { clause: clauses.length ? ` WHERE ${clauses.join(" AND ")}` : "", params };
+}
+var EVIDENCE_COLUMNS = `schema_version, evidence_id, idempotency_key, run_id, project_id, scenario_id, role_id,
+  target_object_type, target_business_object_id, target_version, target_revision, target_sha256,
+  target_visit_id, target_form_id, target_field_name, knowledge_entry_id, knowledge_revision,
+  knowledge_content_digest, knowledge_scope, decision, reason_code, rationale,
+  next_round_planned_round_id, next_round_criterion_id, next_round_status, usage_events,
+  correction_id, retracts_evidence_id, observed_at, source_event_id, state`;
+function evidenceParams(record, retractsEvidenceId) {
+  return [
+    record.schemaVersion,
+    record.evidenceId,
+    record.idempotencyKey,
+    record.runId,
+    record.projectId,
+    record.scenarioId,
+    record.roleId,
+    record.target.objectType,
+    record.target.businessObjectId,
+    record.target.version,
+    record.target.revision,
+    record.target.sha256,
+    record.target.visitId ?? null,
+    record.target.formId ?? null,
+    record.target.fieldName ?? null,
+    record.knowledgeRef.entryId,
+    record.knowledgeRef.revision,
+    record.knowledgeRef.contentDigest,
+    record.knowledgeRef.scope,
+    record.decision,
+    record.reasonCode,
+    record.rationale,
+    record.nextRoundCheck.plannedRoundId,
+    record.nextRoundCheck.criterionId,
+    record.nextRoundCheck.status,
+    JSON.stringify(record.usageEvents),
+    record.correctionId ?? null,
+    retractsEvidenceId ?? null,
+    record.observedAt,
+    record.sourceEventId,
+    record.state
+  ];
+}
+function storeRecord(conn, record, retractsEvidenceId) {
+  const existing = conn.query(
+    "SELECT * FROM knowledge_decision_evidence WHERE idempotency_key = ? FOR UPDATE",
+    [record.idempotencyKey]
+  )[0];
+  if (existing !== void 0 && existing !== null) {
+    const held = rowToRecord2(existing);
+    if (held.projectId !== record.projectId || held.roleId !== record.roleId) invalid3();
+    if (contentFingerprint(held) !== contentFingerprint(record))
+      throw new CorrectionDeterministicRejection(IDEMPOTENCY_KEY_REUSED);
+    return { record: held, duplicate: true };
+  }
+  if (conn.query("SELECT 1 AS present FROM knowledge_decision_evidence WHERE evidence_id = ?", [record.evidenceId]).length > 0)
+    invalid3();
+  conn.execute(
+    `INSERT INTO knowledge_decision_evidence(${EVIDENCE_COLUMNS}) VALUES(${EVIDENCE_COLUMNS.split(",").map(() => "?").join(",")})`,
+    evidenceParams(record, retractsEvidenceId)
+  );
+  return { record, duplicate: false };
+}
+function verifyKnowledge(resolver, record) {
+  if (!resolver) return;
+  const authoritative = resolver(record.knowledgeRef.entryId);
+  if (!authoritative) invalid3();
+  if (authoritative.revision !== record.knowledgeRef.revision || authoritative.contentDigest.toLowerCase() !== record.knowledgeRef.contentDigest || authoritative.scope !== record.knowledgeRef.scope) invalid3();
+}
+function verifyArchivedKnowledge(conn, ref, trustedRegion) {
+  const orgId = conn.instanceOrgId ?? "";
+  if (trustedRegion !== void 0) {
+    const rows = conn.query(
+      "SELECT digest, scope FROM knowledge_revisions WHERE id=? AND revision=? AND COALESCE(org_id,'')=? AND COALESCE(region,'')=?",
+      [ref.entryId, ref.revision, orgId, trustedRegion]
+    );
+    if (rows.length > 0) {
+      for (const row of rows) {
+        if (String(row.digest).toLowerCase() !== ref.contentDigest) invalid3();
+        if (String(row.scope) !== ref.scope) invalid3();
+      }
+      return;
+    }
+    const legacyRows = conn.query(
+      "SELECT digest, scope FROM knowledge_revisions WHERE id=? AND revision=? AND COALESCE(org_id,'')=? AND COALESCE(region,'')=''",
+      [ref.entryId, ref.revision, orgId]
+    );
+    if (legacyRows.length !== 1) invalid3();
+    if (String(legacyRows[0].digest).toLowerCase() !== ref.contentDigest) invalid3();
+    if (String(legacyRows[0].scope) !== ref.scope) invalid3();
+    return;
+  }
+  const candidates = conn.query(
+    "SELECT digest, scope FROM knowledge_revisions WHERE id=? AND revision=? AND COALESCE(org_id,'')=?",
+    [ref.entryId, ref.revision, orgId]
+  );
+  if (candidates.length !== 1) invalid3();
+  if (String(candidates[0].digest).toLowerCase() !== ref.contentDigest) invalid3();
+  if (String(candidates[0].scope) !== ref.scope) invalid3();
+}
+function submitEvidence(conn, input, options, resolver) {
+  return conn.transaction(() => {
+    if (!isPlain4(input)) invalid3();
+    const withId = input.evidenceId === void 0 ? { ...input, evidenceId: randomUUID4() } : input;
+    const record = validateDecisionEvidence(withId, options);
+    if (record.state !== "ACTIVE") invalid3();
+    const existing = conn.query(
+      "SELECT * FROM knowledge_decision_evidence WHERE idempotency_key = ? FOR UPDATE",
+      [record.idempotencyKey]
+    )[0];
+    if (existing !== void 0 && existing !== null) {
+      const held = rowToRecord2(existing);
+      if (held.projectId !== record.projectId || held.roleId !== record.roleId) invalid3();
+      if (contentFingerprint(held) !== contentFingerprint(record))
+        throw new CorrectionDeterministicRejection(IDEMPOTENCY_KEY_REUSED);
+      verifyArchivedKnowledge(conn, held.knowledgeRef, options.trustedRegion);
+      return { record: held, duplicate: true };
+    }
+    verifyKnowledge(resolver, record);
+    return storeRecord(conn, record);
+  });
+}
+function retractEvidence(conn, evidenceId, input, options) {
+  return conn.transaction(() => {
+    const originalRow = conn.query("SELECT * FROM knowledge_decision_evidence WHERE evidence_id = ? FOR UPDATE", [evidenceId])[0];
+    if (originalRow === void 0 || originalRow === null) invalid3();
+    const original = rowToRecord2(originalRow);
+    const trustedRole = options.trustedRole;
+    if (typeof trustedRole !== "string" || trustedRole !== original.roleId) invalid3();
+    const trustedProjectId = options.trustedProjectId;
+    if (trustedProjectId !== void 0 && trustedProjectId !== original.projectId) invalid3();
+    if (!isPlain4(input)) invalid3();
+    if (!exactKeys(input, ["idempotencyKey", "sourceEventId", "observedAt"], ["rationale", "correctionId"])) invalid3();
+    const copy = {
+      schemaVersion: original.schemaVersion,
+      evidenceId: randomUUID4(),
+      idempotencyKey: input.idempotencyKey,
+      runId: original.runId,
+      projectId: original.projectId,
+      scenarioId: original.scenarioId,
+      target: original.target,
+      knowledgeRef: original.knowledgeRef,
+      decision: original.decision,
+      reasonCode: original.reasonCode,
+      rationale: input.rationale ?? original.rationale,
+      nextRoundCheck: original.nextRoundCheck,
+      usageEvents: original.usageEvents,
+      ...input.correctionId !== void 0 ? { correctionId: input.correctionId } : original.correctionId !== void 0 ? { correctionId: original.correctionId } : {},
+      observedAt: input.observedAt,
+      sourceEventId: input.sourceEventId,
+      state: "RETRACTED"
+    };
+    const record = validateDecisionEvidence(copy, options);
+    verifyArchivedKnowledge(conn, record.knowledgeRef, options.trustedRegion);
+    return storeRecord(conn, record, evidenceId);
+  });
+}
+function recordNextRoundReceipt(conn, receiptValue) {
+  return conn.transaction(() => {
+    const receipt = parseReceipt(receiptValue);
+    const row = conn.query("SELECT * FROM knowledge_decision_evidence WHERE evidence_id = ? FOR UPDATE", [receipt.evidenceId])[0];
+    if (row === void 0 || row === null) invalid3();
+    const record = rowToRecord2(row);
+    if (record.nextRoundCheck.plannedRoundId !== receipt.plannedRoundId || record.nextRoundCheck.criterionId !== receipt.criterionId) invalid3();
+    if (Date.parse(receipt.observedAt) < Date.parse(record.observedAt)) invalid3();
+    const existing = conn.query(
+      "SELECT outcome, receipt_id, observed_at FROM knowledge_decision_receipt WHERE evidence_id = ? AND planned_round_id = ? AND criterion_id = ? FOR UPDATE",
+      [receipt.evidenceId, receipt.plannedRoundId, receipt.criterionId]
+    )[0];
+    if (existing !== void 0 && existing !== null) {
+      if (asString(existing.outcome) !== receipt.outcome || asString(existing.receipt_id) !== receipt.receiptId || asString(existing.observed_at) !== receipt.observedAt)
+        throw new CorrectionDeterministicRejection(IDEMPOTENCY_KEY_REUSED);
+      return receipt;
+    }
+    conn.execute(
+      "INSERT INTO knowledge_decision_receipt(evidence_id, planned_round_id, criterion_id, outcome, receipt_id, observed_at) VALUES(?,?,?,?,?,?)",
+      [receipt.evidenceId, receipt.plannedRoundId, receipt.criterionId, receipt.outcome, receipt.receiptId, receipt.observedAt]
+    );
+    return receipt;
+  });
+}
+function fetchRecords(conn, filter) {
+  const { clause, params } = filterWhere(filter);
+  return conn.query(`SELECT ${EVIDENCE_COLUMNS} FROM knowledge_decision_evidence${clause} ORDER BY created_at, evidence_id`, params).map(rowToRecord2);
+}
+function effectView(conn, filter = {}) {
+  const retractedIds = new Set(
+    conn.query("SELECT DISTINCT retracts_evidence_id AS id FROM knowledge_decision_evidence WHERE retracts_evidence_id IS NOT NULL").map((row) => asString(row.id))
+  );
+  return fetchRecords(conn, filter).map((record) => {
+    const receiptRow = conn.query(
+      "SELECT outcome, receipt_id, observed_at FROM knowledge_decision_receipt WHERE evidence_id = ? AND planned_round_id = ? AND criterion_id = ?",
+      [record.evidenceId, record.nextRoundCheck.plannedRoundId, record.nextRoundCheck.criterionId]
+    )[0];
+    const receipt = receiptRow === void 0 || receiptRow === null ? null : {
+      evidenceId: record.evidenceId,
+      plannedRoundId: record.nextRoundCheck.plannedRoundId,
+      criterionId: record.nextRoundCheck.criterionId,
+      outcome: asString(receiptRow.outcome),
+      receiptId: asString(receiptRow.receipt_id),
+      observedAt: asString(receiptRow.observed_at)
+    };
+    const isRetracted = retractedIds.has(record.evidenceId) || record.state === "RETRACTED";
+    const improved = !isRetracted && record.decision === "ADOPTED" && receipt !== null && receipt.outcome === "IMPROVED";
+    const notImproved = !isRetracted && record.decision === "ADOPTED" && receipt !== null && receipt.outcome === "NOT_IMPROVED";
+    const effect = improved ? "IMPROVED" : notImproved ? "NOT_IMPROVED" : "NOT_PROVEN";
+    return {
+      evidenceId: record.evidenceId,
+      projectId: record.projectId,
+      runId: record.runId,
+      roleId: record.roleId,
+      decision: record.decision,
+      reasonCode: record.reasonCode,
+      knowledgeRef: record.knowledgeRef,
+      target: record.target,
+      usageEventKinds: Object.freeze(record.usageEvents.map((event2) => event2.kind)),
+      nextRoundCheck: record.nextRoundCheck,
+      receipt,
+      retracted: isRetracted,
+      effect,
+      effectNotProven: !improved && !notImproved,
+      ...record.correctionId !== void 0 ? { correctionId: record.correctionId } : {}
+    };
+  });
+}
+function getEvidence(conn, evidenceId) {
+  const row = conn.query(`SELECT ${EVIDENCE_COLUMNS} FROM knowledge_decision_evidence WHERE evidence_id = ?`, [evidenceId])[0];
+  return row === void 0 || row === null ? void 0 : rowToRecord2(row);
+}
+function queryEvidence(conn, filter = {}) {
+  return fetchRecords(conn, filter);
+}
+var INBOX_PERSISTENT_REJECT_CODES = /* @__PURE__ */ new Set([
+  CORRECTION_FACT_CONFLICT,
+  CORRECTION_FACT_INVALID,
+  IDEMPOTENCY_KEY_REUSED
+]);
+function applyFeedbackInboxDelivery(conn, delivery, apply) {
+  return conn.transaction(() => {
+    const parsed = parseFeedbackInboxDelivery(delivery);
+    const keyRow = conn.query("SELECT event_id FROM feedback_inbox WHERE idempotency_key = ? FOR UPDATE", [parsed.idempotencyKey])[0];
+    if (keyRow !== void 0 && keyRow !== null && asString(keyRow.event_id) !== parsed.eventId) {
+      return {
+        eventId: parsed.eventId,
+        idempotencyKey: parsed.idempotencyKey,
+        payloadDigest: parsed.payloadDigest,
+        duplicate: false,
+        applied: false,
+        state: "REJECTED",
+        errorCode: INBOX_PAYLOAD_CONFLICT
+      };
+    }
+    const existing = conn.query("SELECT payload_digest, state, error_code FROM feedback_inbox WHERE event_id = ? FOR UPDATE", [parsed.eventId])[0];
+    const decision = decideInboxDelivery(
+      parsed,
+      existing === void 0 || existing === null ? void 0 : {
+        eventId: parsed.eventId,
+        payloadDigest: asString(existing.payload_digest),
+        state: asString(existing.state),
+        ...existing.error_code !== null && existing.error_code !== void 0 ? { errorCode: asString(existing.error_code) } : {}
+      }
+    );
+    if (decision.action === "REJECT") {
+      return {
+        eventId: parsed.eventId,
+        idempotencyKey: parsed.idempotencyKey,
+        payloadDigest: parsed.payloadDigest,
+        duplicate: decision.duplicate,
+        applied: false,
+        state: "REJECTED",
+        ...decision.errorCode ? { errorCode: decision.errorCode } : {}
+      };
+    }
+    if (decision.action === "CONFIRM") {
+      return {
+        eventId: parsed.eventId,
+        idempotencyKey: parsed.idempotencyKey,
+        payloadDigest: parsed.payloadDigest,
+        duplicate: true,
+        applied: true,
+        state: "APPLIED"
+      };
+    }
+    if (existing === void 0 || existing === null) {
+      conn.execute(
+        "INSERT INTO feedback_inbox(event_id, idempotency_key, source_service, project_id, payload_digest, state) VALUES(?,?,?,?,?,?)",
+        [parsed.eventId, parsed.idempotencyKey, parsed.sourceService, parsed.projectId ?? null, parsed.payloadDigest, "RECEIVED"]
+      );
+    }
+    try {
+      apply(parsed.payload);
+      conn.execute("UPDATE feedback_inbox SET state = 'APPLIED', applied_at = now(), error_code = NULL WHERE event_id = ?", [parsed.eventId]);
+      return {
+        eventId: parsed.eventId,
+        idempotencyKey: parsed.idempotencyKey,
+        payloadDigest: parsed.payloadDigest,
+        duplicate: decision.duplicate,
+        applied: true,
+        state: "APPLIED"
+      };
+    } catch (error) {
+      if (!isCorrectionDeterministicRejection(error) || !INBOX_PERSISTENT_REJECT_CODES.has(error.code)) throw error;
+      const errorCode = error.code.slice(0, 120);
+      conn.execute("UPDATE feedback_inbox SET state = 'REJECTED', error_code = ? WHERE event_id = ?", [errorCode, parsed.eventId]);
+      return {
+        eventId: parsed.eventId,
+        idempotencyKey: parsed.idempotencyKey,
+        payloadDigest: parsed.payloadDigest,
+        duplicate: decision.duplicate,
+        applied: false,
+        state: "REJECTED",
+        errorCode
+      };
+    }
+  });
+}
+
+// src/experience/pattern-v1.ts
+var EXPERIENCE_PATTERN_SCHEMA_VERSION = "experience-pattern/v1";
+var PATTERN_SCHEMA_UNSUPPORTED = "PATTERN_SCHEMA_UNSUPPORTED";
+var PATTERN_SCHEMA_INVALID = "PATTERN_SCHEMA_INVALID";
+var KNOWLEDGE_CONFLICT_SUSPECTED = "KNOWLEDGE_CONFLICT_SUSPECTED";
+var PATTERN_TEXT_MAX = 2e3;
+var PATTERN_ITEM_TEXT_MAX = 1e3;
+var PATTERN_LIST_MAX = 16;
+var PATTERN_EVIDENCE_MAX = 32;
+var PATTERN_RISK_LEVELS = ["LOW", "MEDIUM", "HIGH"];
+var PATTERN_STATUSES = ["CANDIDATE", "ACTIVE", "REVOKED", "SUPERSEDED", "CONFLICT"];
+var PATTERN_CONDITION_KEYS = ["edc", "version", "visit", "form", "field", "rule"];
+var TOKEN3 = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,159}$/;
+var SHA2562 = /^[a-f0-9]{64}$/i;
+var ISO_TIME2 = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})$/;
+var ABSOLUTE_PATH2 = /(?:^|[\s"'`(])(?:[A-Za-z]:\\|\/(?:home|users|var|tmp|etc|opt|mnt|root)\/)/i;
+var CONTROL_CHARS2 = /[\u0000-\u0008\u000b\u000c\u000e-\u001f]/;
+function schemaInvalid() {
+  throw new Error(PATTERN_SCHEMA_INVALID);
+}
+function isPlain5(value) {
+  return !!value && typeof value === "object" && !Array.isArray(value) && Object.getPrototypeOf(value) === Object.prototype;
+}
+function exactKeys2(value, required2, optional2 = []) {
+  const own = Reflect.ownKeys(value);
+  const allowed = /* @__PURE__ */ new Set([...required2, ...optional2]);
+  const descriptors = Object.getOwnPropertyDescriptors(value);
+  for (const key of own) {
+    if (typeof key !== "string" || !allowed.has(key)) return false;
+    const descriptor = descriptors[key];
+    if (!descriptor || !("value" in descriptor) || descriptor.value === void 0) return false;
+  }
+  return required2.every((key) => descriptors[key] !== void 0);
+}
+function token3(value) {
+  return typeof value === "string" && TOKEN3.test(value);
+}
+function positiveInteger2(value) {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 1;
+}
+function timestamp2(value) {
+  return typeof value === "string" && value.length <= 40 && ISO_TIME2.test(value) && !Number.isNaN(Date.parse(value));
+}
+function boundedText(value, max = PATTERN_ITEM_TEXT_MAX) {
+  if (typeof value !== "string") schemaInvalid();
+  const trimmed = value.trim();
+  if (!trimmed || trimmed.length > max) schemaInvalid();
+  if (CONTROL_CHARS2.test(trimmed) || /\d{12,}/.test(trimmed) || ABSOLUTE_PATH2.test(trimmed)) schemaInvalid();
+  return trimmed;
+}
+function stringList(value, max, required2) {
+  if (!Array.isArray(value) || value.length > max || required2 && value.length === 0) schemaInvalid();
+  return Object.freeze(value.map((item) => boundedText(item)));
+}
+function parseScope(value) {
+  if (!isPlain5(value) || !exactKeys2(value, ["orgId", "regionId", "projectId", "shared", "sceneId", "roleScope"]))
+    schemaInvalid();
+  if (!token3(value.orgId) || !token3(value.regionId) || !token3(value.projectId) || !token3(value.sceneId)) schemaInvalid();
+  if (typeof value.shared !== "boolean") schemaInvalid();
+  const roles = stringList(value.roleScope, PATTERN_LIST_MAX, true);
+  if (roles.some((role) => !token3(role))) schemaInvalid();
+  return Object.freeze({
+    orgId: value.orgId,
+    regionId: value.regionId,
+    projectId: value.projectId,
+    shared: value.shared,
+    sceneId: value.sceneId,
+    roleScope: Object.freeze([...new Set(roles)])
+  });
+}
+function parseCondition(value) {
+  if (!isPlain5(value)) schemaInvalid();
+  const keys = Object.keys(value);
+  if (keys.length === 0 || keys.length > PATTERN_CONDITION_KEYS.length) schemaInvalid();
+  const out = {};
+  for (const key of keys) {
+    if (!PATTERN_CONDITION_KEYS.includes(key)) schemaInvalid();
+    if (!token3(value[key])) schemaInvalid();
+    out[key] = value[key];
+  }
+  return Object.freeze(out);
+}
+function parseEvidenceRefs(value) {
+  if (!Array.isArray(value) || value.length === 0 || value.length > PATTERN_EVIDENCE_MAX) schemaInvalid();
+  const out = [];
+  const seen = /* @__PURE__ */ new Set();
+  for (const raw of value) {
+    if (!isPlain5(raw) || !exactKeys2(raw, ["evidenceId", "digest"])) schemaInvalid();
+    if (!token3(raw.evidenceId) || typeof raw.digest !== "string" || !SHA2562.test(raw.digest)) schemaInvalid();
+    if (seen.has(raw.evidenceId)) schemaInvalid();
+    seen.add(raw.evidenceId);
+    out.push(Object.freeze({ evidenceId: raw.evidenceId, digest: raw.digest.toLowerCase() }));
+  }
+  return Object.freeze(out);
+}
+function parseConflictsWith(value) {
+  if (!Array.isArray(value) || value.length > PATTERN_LIST_MAX) schemaInvalid();
+  const out = [];
+  for (const raw of value) {
+    if (!isPlain5(raw) || !exactKeys2(raw, ["patternId", "revision"])) schemaInvalid();
+    if (!token3(raw.patternId) || !positiveInteger2(raw.revision)) schemaInvalid();
+    if (out.some((held) => held.patternId === raw.patternId && held.revision === raw.revision)) schemaInvalid();
+    out.push(Object.freeze({ patternId: raw.patternId, revision: raw.revision }));
+  }
+  return Object.freeze(out);
+}
+function parseCorrectionMapping(value, evidenceIds) {
+  if (!isPlain5(value) || !exactKeys2(value, ["field", "from", "to", "reasonCode", "evidenceRef"])) schemaInvalid();
+  if (!token3(value.field)) schemaInvalid();
+  const from = boundedText(value.from);
+  const to = boundedText(value.to);
+  if (!DECISION_REASON_CODES.includes(value.reasonCode)) schemaInvalid();
+  if (!token3(value.evidenceRef) || !evidenceIds.has(value.evidenceRef)) schemaInvalid();
+  return Object.freeze({
+    field: value.field,
+    from,
+    to,
+    reasonCode: value.reasonCode,
+    evidenceRef: value.evidenceRef
+  });
+}
+function parseSyntheticCases(value) {
+  if (!Array.isArray(value) || value.length === 0 || value.length > PATTERN_LIST_MAX) schemaInvalid();
+  const out = [];
+  for (const raw of value) {
+    if (!isPlain5(raw) || !exactKeys2(raw, ["input", "expected"])) schemaInvalid();
+    const input = boundedText(raw.input, 1024);
+    const expected = boundedText(raw.expected, 1024);
+    out.push(Object.freeze({ input, expected }));
+  }
+  return Object.freeze(out);
+}
+var REQUIRED_KEYS2 = [
+  "schemaVersion",
+  "patternId",
+  "revision",
+  "sourceCaseIds",
+  "scope",
+  "riskLevel",
+  "condition",
+  "why",
+  "how",
+  "counterexamples",
+  "invalidWhen",
+  "validFrom",
+  "expiresAt",
+  "evidenceRefs",
+  "conflictsWith",
+  "correctionMapping",
+  "validationStrategy",
+  "limitations",
+  "syntheticCases",
+  "status"
+];
+function parseExperiencePatternV1(value) {
+  if (!isPlain5(value)) schemaInvalid();
+  if (value.schemaVersion === void 0) schemaInvalid();
+  if (value.schemaVersion !== EXPERIENCE_PATTERN_SCHEMA_VERSION) throw new Error(PATTERN_SCHEMA_UNSUPPORTED);
+  if (!exactKeys2(value, REQUIRED_KEYS2)) schemaInvalid();
+  if (!token3(value.patternId) || !positiveInteger2(value.revision)) schemaInvalid();
+  const sourceCaseIds = stringList(value.sourceCaseIds, PATTERN_LIST_MAX, true);
+  if (sourceCaseIds.some((id) => !token3(id))) schemaInvalid();
+  const scope = parseScope(value.scope);
+  if (!PATTERN_RISK_LEVELS.includes(value.riskLevel)) schemaInvalid();
+  const condition = parseCondition(value.condition);
+  const why = boundedText(value.why, PATTERN_TEXT_MAX);
+  const how = boundedText(value.how, PATTERN_TEXT_MAX);
+  const counterexamples = stringList(value.counterexamples, PATTERN_LIST_MAX, true);
+  const invalidWhen = stringList(value.invalidWhen, PATTERN_LIST_MAX, true);
+  if (!timestamp2(value.validFrom) || !timestamp2(value.expiresAt)) schemaInvalid();
+  if (Date.parse(value.expiresAt) <= Date.parse(value.validFrom)) schemaInvalid();
+  const evidenceRefs = parseEvidenceRefs(value.evidenceRefs);
+  const conflictsWith = parseConflictsWith(value.conflictsWith);
+  const correctionMapping = parseCorrectionMapping(
+    value.correctionMapping,
+    new Set(evidenceRefs.map((ref) => ref.evidenceId))
+  );
+  const validationStrategy = boundedText(value.validationStrategy);
+  const limitations = stringList(value.limitations, PATTERN_LIST_MAX, true);
+  const syntheticCases = parseSyntheticCases(value.syntheticCases);
+  if (!PATTERN_STATUSES.includes(value.status)) schemaInvalid();
+  return freeze2({
+    schemaVersion: EXPERIENCE_PATTERN_SCHEMA_VERSION,
+    patternId: value.patternId,
+    revision: value.revision,
+    sourceCaseIds: Object.freeze([...new Set(sourceCaseIds)]),
+    scope,
+    riskLevel: value.riskLevel,
+    condition,
+    why,
+    how,
+    counterexamples,
+    invalidWhen,
+    validFrom: value.validFrom,
+    expiresAt: value.expiresAt,
+    evidenceRefs,
+    conflictsWith,
+    correctionMapping,
+    validationStrategy,
+    limitations,
+    syntheticCases,
+    status: value.status
+  });
+}
+function freeze2(value) {
+  if (value && typeof value === "object") {
+    Object.values(value).forEach(freeze2);
+    Object.freeze(value);
+  }
+  return value;
+}
+function conditionOverlap(a, b) {
+  return PATTERN_CONDITION_KEYS.some((key) => a[key] !== void 0 && b[key] !== void 0 && a[key] === b[key]);
+}
+function sameTopic(pattern, active) {
+  if (pattern.scope.sceneId !== active.scope.sceneId) return false;
+  const leftRoles = new Set(pattern.scope.roleScope);
+  if (!active.scope.roleScope.some((role) => leftRoles.has(role))) return false;
+  return conditionOverlap(pattern.condition, active.condition);
+}
+function explicitConflict(pattern, active) {
+  return pattern.conflictsWith.some((ref) => ref.patternId === active.patternId && ref.revision === active.revision) || Array.isArray(active.conflictsWith) && active.conflictsWith.some((ref) => ref && ref.patternId === pattern.patternId && ref.revision === pattern.revision);
+}
+function applyConflictCheck(pattern, activePatterns) {
+  if (!isPlain5(pattern)) schemaInvalid();
+  const against = [];
+  let explicit = false;
+  for (const active of activePatterns) {
+    if (!isPlain5(active) || active.status !== "ACTIVE") continue;
+    if (active.patternId === pattern.patternId && active.revision === pattern.revision) continue;
+    const candidate = active;
+    if (explicitConflict(pattern, candidate)) {
+      explicit = true;
+      against.push(Object.freeze({ patternId: candidate.patternId, revision: candidate.revision }));
+    } else if (isPlain5(candidate.scope) && isPlain5(candidate.condition) && sameTopic(pattern, candidate)) {
+      against.push(Object.freeze({ patternId: candidate.patternId, revision: candidate.revision }));
+    }
+  }
+  if (!against.length) return Object.freeze({ pattern, conflict: false, event: null });
+  const event2 = freeze2({
+    code: KNOWLEDGE_CONFLICT_SUSPECTED,
+    patternId: pattern.patternId,
+    revision: pattern.revision,
+    reason: explicit ? "EXPLICIT" : "SAME_TOPIC",
+    against: Object.freeze(against)
+  });
+  return Object.freeze({
+    pattern: Object.freeze({ ...pattern, status: "CANDIDATE" }),
+    conflict: true,
+    event: event2
+  });
+}
+function clonePlain(value) {
+  if (value === null || typeof value !== "object") {
+    if (typeof value === "function" || typeof value === "symbol" || typeof value === "bigint") schemaInvalid();
+    return value;
+  }
+  if (Array.isArray(value)) return Object.freeze(value.map(clonePlain));
+  if (!isPlain5(value)) schemaInvalid();
+  const out = {};
+  for (const [key, item] of Object.entries(value)) out[key] = clonePlain(item);
+  return Object.freeze(out);
+}
+function toLegacyView(record) {
+  if (!isPlain5(record)) schemaInvalid();
+  return freeze2({
+    legacy: true,
+    readOnly: true,
+    status: "LEGACY",
+    schemaVersion: null,
+    activatable: false,
+    eligibleForValidation: false,
+    record: clonePlain(record)
+  });
+}
+function experiencePatternV1Enabled(env = process.env) {
+  const value = env.EXPERIENCE_PATTERN_V1;
+  return value === "1" || value === "true";
+}
+
+// src/pg/store/experience-pattern.ts
+var PATTERN_REVISION_CONFLICT = "PATTERN_REVISION_CONFLICT";
+var EXPERIENCE_PATTERN_VERSION = "experience-pattern/v1";
+function patternInvalid() {
+  throw new Error(PATTERN_SCHEMA_INVALID);
+}
+function asString2(value) {
+  return typeof value === "string" ? value : String(value);
+}
+function asNumber2(value) {
+  const parsed = typeof value === "number" ? value : Number(value);
+  if (!Number.isSafeInteger(parsed)) patternInvalid();
+  return parsed;
+}
+function jsonValue(value) {
+  if (typeof value !== "string") return value;
+  try {
+    return JSON.parse(value);
+  } catch {
+    return patternInvalid();
+  }
+}
+function rowToPattern(row) {
+  const scope = {
+    orgId: asString2(row.scope_org_id),
+    regionId: asString2(row.scope_region_id),
+    projectId: asString2(row.scope_project_id),
+    shared: row.scope_shared === true,
+    sceneId: asString2(row.scope_scene_id),
+    roleScope: jsonValue(row.role_scope)
+  };
+  const correctionMapping = jsonValue(row.correction_mapping);
+  return {
+    schemaVersion: asString2(row.schema_version),
+    patternId: asString2(row.pattern_id),
+    revision: asNumber2(row.revision),
+    sourceCaseIds: jsonValue(row.source_case_ids),
+    scope,
+    riskLevel: asString2(row.risk_level),
+    condition: jsonValue(row.condition),
+    why: asString2(row.why),
+    how: asString2(row.how),
+    counterexamples: jsonValue(row.counterexamples),
+    invalidWhen: jsonValue(row.invalid_when),
+    validFrom: asString2(row.valid_from),
+    expiresAt: asString2(row.expires_at),
+    evidenceRefs: jsonValue(row.evidence_refs),
+    conflictsWith: jsonValue(row.conflicts_with),
+    correctionMapping,
+    validationStrategy: asString2(row.validation_strategy),
+    limitations: jsonValue(row.limitations),
+    syntheticCases: jsonValue(row.synthetic_cases),
+    status: asString2(row.status)
+  };
+}
+var PATTERN_COLUMNS = `schema_version, pattern_id, revision, source_case_ids, scope_org_id, scope_region_id,
+  scope_project_id, scope_shared, scope_scene_id, role_scope, risk_level, condition, why, how,
+  counterexamples, invalid_when, valid_from, expires_at, evidence_refs, conflicts_with,
+  correction_mapping, validation_strategy, limitations, synthetic_cases, status, legacy`;
+function patternParams(pattern, legacy) {
+  return [
+    pattern.schemaVersion,
+    pattern.patternId,
+    pattern.revision,
+    JSON.stringify(pattern.sourceCaseIds),
+    pattern.scope.orgId,
+    pattern.scope.regionId,
+    pattern.scope.projectId,
+    pattern.scope.shared,
+    pattern.scope.sceneId,
+    JSON.stringify(pattern.scope.roleScope),
+    pattern.riskLevel,
+    JSON.stringify(pattern.condition),
+    pattern.why,
+    pattern.how,
+    JSON.stringify(pattern.counterexamples),
+    JSON.stringify(pattern.invalidWhen),
+    pattern.validFrom,
+    pattern.expiresAt,
+    JSON.stringify(pattern.evidenceRefs),
+    JSON.stringify(pattern.conflictsWith),
+    JSON.stringify(pattern.correctionMapping),
+    pattern.validationStrategy,
+    JSON.stringify(pattern.limitations),
+    JSON.stringify(pattern.syntheticCases),
+    pattern.status,
+    legacy
+  ];
+}
+function canonicalJson(value) {
+  if (value === null || typeof value !== "object") return JSON.stringify(value) ?? "null";
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
+  const keys = Object.keys(value).sort();
+  return `{${keys.map((key) => `${JSON.stringify(key)}:${canonicalJson(value[key])}`).join(",")}}`;
+}
+function insertPattern(conn, input) {
+  return conn.transaction(() => {
+    const pattern = parseExperiencePatternV1(input);
+    const existing = conn.query(
+      "SELECT * FROM knowledge_experience_patterns WHERE pattern_id = ? AND revision = ? FOR UPDATE",
+      [pattern.patternId, pattern.revision]
+    )[0];
+    if (existing !== void 0 && existing !== null) {
+      const held = rowToPattern(existing);
+      if (canonicalJson(held) !== canonicalJson(pattern)) throw new Error(PATTERN_REVISION_CONFLICT);
+      return { record: held, duplicate: true };
+    }
+    conn.execute(
+      `INSERT INTO knowledge_experience_patterns(${PATTERN_COLUMNS}) VALUES(${PATTERN_COLUMNS.split(",").map(() => "?").join(",")})`,
+      patternParams(pattern, false)
+    );
+    return { record: pattern, duplicate: false };
+  });
+}
+function listPatterns(conn, filter = {}) {
+  const clauses = [];
+  const params = [];
+  const columns = {
+    patternId: "pattern_id",
+    sceneId: "scope_scene_id",
+    projectId: "scope_project_id",
+    orgId: "scope_org_id",
+    regionId: "scope_region_id",
+    status: "status"
+  };
+  for (const [key, column] of Object.entries(columns)) {
+    const value = filter[key];
+    if (value === void 0) continue;
+    clauses.push(`${column} = ?`);
+    params.push(value);
+  }
+  const clause = clauses.length ? ` WHERE ${clauses.join(" AND ")}` : "";
+  return conn.query(
+    `SELECT ${PATTERN_COLUMNS} FROM knowledge_experience_patterns${clause} ORDER BY pattern_id, revision`,
+    params
+  ).map((row) => row.schema_version === EXPERIENCE_PATTERN_VERSION ? rowToPattern(row) : toLegacyView({ ...row, source_case_ids: jsonValue(row.source_case_ids) }));
+}
+function conflictCheck(conn, input) {
+  const pattern = parseExperiencePatternV1(input);
+  const active = conn.query(
+    `SELECT ${PATTERN_COLUMNS} FROM knowledge_experience_patterns WHERE status = 'ACTIVE' ORDER BY pattern_id, revision`
+  ).map(rowToPattern);
+  return applyConflictCheck(pattern, active);
+}
+
 // src/pg/store/backup.ts
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync as existsSync2, readdirSync, statSync as statSync2 } from "node:fs";
-import { join as join2 } from "node:path";
+import { existsSync as existsSync3, readdirSync, statSync as statSync2 } from "node:fs";
+import { join as join3 } from "node:path";
 var pgBinEnv = "EC_CLINICAL_PG_BIN";
 var cachedBinDir;
 function pgBinDir() {
   if (cachedBinDir !== void 0) return cachedBinDir;
   const configured = process.env[pgBinEnv] ?? process.env.PG_BIN;
   const exe = process.platform === "win32" ? "pg_dump.exe" : "pg_dump";
-  if (configured && existsSync2(join2(configured, exe))) {
+  if (configured && existsSync3(join3(configured, exe))) {
     cachedBinDir = configured;
     return configured;
   }
@@ -3378,10 +5355,10 @@ function pgBinDir() {
   }
   if (process.platform === "win32") {
     const root = "C:/Program Files/PostgreSQL";
-    const versions = existsSync2(root) ? readdirSync(root, { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => entry.name).sort((left, right) => right.localeCompare(left, void 0, { numeric: true })) : [];
+    const versions = existsSync3(root) ? readdirSync(root, { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => entry.name).sort((left, right) => right.localeCompare(left, void 0, { numeric: true })) : [];
     for (const version of versions) {
-      const candidate = join2(root, version, "bin");
-      if (existsSync2(join2(candidate, exe))) {
+      const candidate = join3(root, version, "bin");
+      if (existsSync3(join3(candidate, exe))) {
         cachedBinDir = candidate;
         return candidate;
       }
@@ -3392,7 +5369,7 @@ function pgBinDir() {
 var pgTool = (name) => {
   const dir = pgBinDir();
   const exe = process.platform === "win32" ? `${name}.exe` : name;
-  return dir === "" ? exe : join2(dir, exe);
+  return dir === "" ? exe : join3(dir, exe);
 };
 function isDirectoryTarget(targetPath) {
   try {
@@ -3547,27 +5524,30 @@ function assertAliasesFree(conn, term) {
 }
 function registerTaxonomyTerm(conn, term, actor) {
   validateTermInput(term, actor);
-  assertTermAbsent(conn, term);
-  assertAliasesFree(conn, term);
-  conn.execute(
-    `INSERT INTO taxonomy_terms(
-      taxonomy_version, namespace, term_id, dimension, parent_term_id, primary_language, names, aliases, status, replaced_by, owner, issued_by
-    ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`,
-    [
-      term.taxonomyVersion,
-      term.namespace,
-      term.termId,
-      term.dimension,
-      term.parentTermId === void 0 ? null : term.parentTermId,
-      term.primaryLanguage,
-      JSON.stringify(term.names),
-      JSON.stringify([...term.aliases]),
-      "active",
-      null,
-      term.owner,
-      actor
-    ]
-  );
+  conn.transaction(() => {
+    conn.query("SELECT pg_advisory_xact_lock(hashtext(?), hashtext(?))", [term.taxonomyVersion, term.namespace]);
+    assertTermAbsent(conn, term);
+    assertAliasesFree(conn, term);
+    conn.execute(
+      `INSERT INTO taxonomy_terms(
+        taxonomy_version, namespace, term_id, dimension, parent_term_id, primary_language, names, aliases, status, replaced_by, owner, issued_by
+      ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`,
+      [
+        term.taxonomyVersion,
+        term.namespace,
+        term.termId,
+        term.dimension,
+        term.parentTermId === void 0 ? null : term.parentTermId,
+        term.primaryLanguage,
+        JSON.stringify(term.names),
+        JSON.stringify([...term.aliases]),
+        "active",
+        null,
+        term.owner,
+        actor
+      ]
+    );
+  });
 }
 function listTaxonomyTerms(conn, query) {
   assertClosedKeys3(query, LIST_FIELDS, "TAXONOMY_LIST_FIELD_UNKNOWN");
@@ -3616,7 +5596,7 @@ function resolveTaxonomyTerm(conn, query) {
 }
 
 // src/pg/store/profile-correction.ts
-import { randomUUID as randomUUID3 } from "node:crypto";
+import { randomUUID as randomUUID5 } from "node:crypto";
 function profileError3(code, message) {
   return Object.assign(new Error(message), { code });
 }
@@ -3648,9 +5628,9 @@ function insertLearningCase(conn, input, eventId, inputDigest, now) {
     inputDigest
   };
   conn.execute(
-    "INSERT INTO learning_cases(case_id,org_id,region,plugin_id,project_id,event_id,source_event,hypothesis_key,category,status,proposal,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+    "INSERT INTO learning_cases(case_id,org_id,region,plugin_id,project_id,event_id,source_event,hypothesis_key,category,status,proposal,created_at,updated_at,role_id,scenario,role_version) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,NULL,NULL,NULL)",
     [
-      randomUUID3(),
+      randomUUID5(),
       "",
       "",
       CORRECTION_PLUGIN_ID,
@@ -3759,14 +5739,16 @@ var RETRIEVAL_CALL_INVALID = "RETRIEVAL_CALL_INVALID";
 function isBlank3(value) {
   return value.trim() === "";
 }
-function retrievalCallRecord(conn, call) {
+function retrievalCallRecord(conn, call, tenant) {
   if (!call || isBlank3(call.callId) || isBlank3(call.runId) || isBlank3(call.roleId)) {
     throw new Error(RETRIEVAL_CALL_INVALID);
   }
   const changes = conn.execute(
-    "INSERT INTO knowledge_retrieval_calls(call_id,run_id,role_id,bind_id,snapshot_digest,query,filters,dictionary_version,retrieval_version,result_digest,hits,loaded,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(call_id) DO NOTHING",
+    "INSERT INTO knowledge_retrieval_calls(call_id,org_id,region,run_id,role_id,bind_id,snapshot_digest,query,filters,dictionary_version,retrieval_version,result_digest,hits,loaded,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(call_id) DO NOTHING",
     [
       call.callId,
+      tenant?.orgId ?? "",
+      tenant?.region ?? "",
       call.runId,
       call.roleId,
       call.bindId ?? "",
@@ -3783,9 +5765,10 @@ function retrievalCallRecord(conn, call) {
   );
   return changes === 1;
 }
-function retrievalCallsFor(conn, runId) {
+function retrievalCallsFor(conn, runId, tenant) {
   if (isBlank3(runId)) throw new Error(RETRIEVAL_CALL_INVALID);
-  return conn.query("SELECT * FROM knowledge_retrieval_calls WHERE run_id=? ORDER BY created_at,call_id", [runId]).map((row) => ({
+  const sql = tenant === void 0 ? "SELECT * FROM knowledge_retrieval_calls WHERE run_id=? ORDER BY created_at,call_id" : "SELECT * FROM knowledge_retrieval_calls WHERE run_id=? AND org_id=? AND region=? ORDER BY created_at,call_id";
+  return conn.query(sql, tenant === void 0 ? [runId] : [runId, tenant.orgId ?? "", tenant.region ?? ""]).map((row) => ({
     callId: String(row.call_id),
     runId: String(row.run_id),
     roleId: String(row.role_id),
@@ -3855,10 +5838,11 @@ function triageDecisionGet(conn, caseId) {
 }
 
 // src/pg/store/change-impact.ts
-import { randomUUID as randomUUID4 } from "node:crypto";
+import { randomUUID as randomUUID6 } from "node:crypto";
 function recordChangeImpact(conn, input) {
   const record = get(conn, input.knowledgeId, input.revision);
   if (!record) return false;
+  const namespace = { orgId: record.orgId ?? "", region: record.region ?? "" };
   const affectedReleaseIds = record.pluginId === void 0 ? [] : conn.query(
     "SELECT release_id, entries FROM knowledge_releases WHERE org_id=? AND region=? AND plugin_id=? AND state='CURRENT' ORDER BY created_at DESC,release_id LIMIT 50",
     [record.orgId ?? "", record.region ?? "", record.pluginId]
@@ -3866,71 +5850,73 @@ function recordChangeImpact(conn, input) {
     const entries = JSON.parse(String(row.entries));
     return entries.some((entry) => entry.knowledgeId === input.knowledgeId && entry.revision === (input.affectedRevision ?? input.revision));
   }).map((row) => String(row.release_id));
-  const written = impactIndexInsert(conn, {
-    orgId: record.orgId ?? "default",
-    region: record.region ?? "default",
-    impactId: randomUUID4(),
-    knowledgeId: input.knowledgeId,
-    revision: input.revision,
-    changeKind: input.changeKind,
-    scope: {
-      audiences: [],
-      regions: record.region !== void 0 ? [record.region] : [],
-      projects: record.projectId !== void 0 && record.projectId !== "" ? [record.projectId] : []
-    },
-    affectedReleaseIds,
-    status: "PENDING_VALIDATION",
-    createdAt: (/* @__PURE__ */ new Date()).toISOString()
-  });
-  if (record.pluginId !== void 0) {
-    const request = {
-      requestId: randomUUID4(),
-      orgId: record.orgId ?? "",
-      region: record.region ?? "",
-      pluginId: record.pluginId,
+  return conn.transaction(() => {
+    const written = impactIndexInsert(conn, {
+      orgId: record.orgId ?? "default",
+      region: record.region ?? "default",
+      impactId: randomUUID6(),
       knowledgeId: input.knowledgeId,
       revision: input.revision,
-      reasonCode: "OUTDATED",
-      note: input.changeKind,
-      requestedBy: input.actor,
-      state: "OPEN",
+      changeKind: input.changeKind,
+      scope: {
+        audiences: [],
+        regions: record.region !== void 0 ? [record.region] : [],
+        projects: record.projectId !== void 0 && record.projectId !== "" ? [record.projectId] : []
+      },
+      affectedReleaseIds,
+      status: "PENDING_VALIDATION",
       createdAt: (/* @__PURE__ */ new Date()).toISOString()
-    };
-    const existing = conn.query(
-      "SELECT request_id FROM knowledge_revalidation_requests WHERE knowledge_id=? AND revision=? AND state='OPEN'",
-      [input.knowledgeId, input.revision]
-    )[0];
-    if (existing === void 0) {
-      conn.execute(
-        "INSERT INTO knowledge_revalidation_requests(request_id,org_id,region,plugin_id,knowledge_id,revision,reason_code,note,requested_by,state,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
-        [
-          request.requestId,
-          request.orgId,
-          request.region,
-          request.pluginId,
-          request.knowledgeId,
-          request.revision,
-          request.reasonCode,
-          request.note ?? null,
-          request.requestedBy,
-          request.state,
-          request.createdAt
-        ]
-      );
-      event(conn, conn.anchorState, input.knowledgeId, input.revision, "REVALIDATION_REQUESTED", {
-        requestId: request.requestId,
+    });
+    if (record.pluginId !== void 0) {
+      const request = {
+        requestId: randomUUID6(),
+        orgId: record.orgId ?? "",
+        region: record.region ?? "",
+        pluginId: record.pluginId,
+        knowledgeId: input.knowledgeId,
+        revision: input.revision,
         reasonCode: "OUTDATED",
-        requestedBy: input.actor
-      });
+        note: input.changeKind,
+        requestedBy: input.actor,
+        state: "OPEN",
+        createdAt: (/* @__PURE__ */ new Date()).toISOString()
+      };
+      const existing = conn.query(
+        "SELECT request_id FROM knowledge_revalidation_requests WHERE knowledge_id=? AND revision=? AND org_id=? AND region=? AND state='OPEN'",
+        [input.knowledgeId, input.revision, namespace.orgId, namespace.region]
+      )[0];
+      if (existing === void 0) {
+        conn.execute(
+          "INSERT INTO knowledge_revalidation_requests(request_id,org_id,region,plugin_id,knowledge_id,revision,reason_code,note,requested_by,state,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+          [
+            request.requestId,
+            request.orgId,
+            request.region,
+            request.pluginId,
+            request.knowledgeId,
+            request.revision,
+            request.reasonCode,
+            request.note ?? null,
+            request.requestedBy,
+            request.state,
+            request.createdAt
+          ]
+        );
+        event(conn, conn.anchorState, input.knowledgeId, input.revision, "REVALIDATION_REQUESTED", {
+          requestId: request.requestId,
+          reasonCode: "OUTDATED",
+          requestedBy: input.actor
+        }, namespace);
+      }
     }
-  }
-  return !written.duplicate;
+    return !written.duplicate;
+  });
 }
 
 // src/pg/store/business-owners.ts
-import { createHash as createHash4 } from "node:crypto";
+import { createHash as createHash7 } from "node:crypto";
 function bindingIdOf(input, purpose, orgId, region) {
-  return createHash4("sha256").update(canonical({ projectId: input.projectId, owner: input.owner, purpose, orgId, region })).digest("hex");
+  return createHash7("sha256").update(canonical({ projectId: input.projectId, owner: input.owner, purpose, orgId, region })).digest("hex");
 }
 function bindingError(code) {
   return Object.assign(new Error(code), { code });
@@ -4029,8 +6015,8 @@ function createBusinessOwnerBindingStore(conn) {
 function listStatesLean(conn, states, tenant) {
   const stateList = [...new Set(states)];
   if (stateList.length === 0) return [];
-  const orgClause = tenant?.orgId !== void 0 ? "AND (r.org_id=? OR r.org_id IS NULL OR r.org_id='')" : "";
-  const regionClause = tenant?.region !== void 0 ? "AND (r.region=? OR r.region IS NULL OR r.region='')" : "";
+  const orgClause = tenant?.orgId !== void 0 ? "AND COALESCE(r.org_id,'')=?" : "";
+  const regionClause = tenant?.region !== void 0 ? "AND COALESCE(r.region,'')=?" : "";
   const args = [...stateList];
   if (tenant?.orgId !== void 0) args.push(tenant.orgId);
   if (tenant?.region !== void 0) args.push(tenant.region);
@@ -4221,7 +6207,7 @@ function personalDraftDelete(conn, tenant, draftId, owner) {
 function profileConfirmError(code, message) {
   return Object.assign(new Error(message), { code });
 }
-function rowToRecord2(projectId, revision, row) {
+function rowToRecord3(projectId, revision, row) {
   let document;
   try {
     document = JSON.parse(String(row.document));
@@ -4245,7 +6231,7 @@ function readRevision(conn, projectId, revision) {
     "SELECT document,input_digest,protocol_version,als_version,status,actor,created_at FROM project_profiles WHERE project_id=? AND revision=?",
     [projectId, revision]
   )[0];
-  return row ? rowToRecord2(projectId, revision, row) : void 0;
+  return row ? rowToRecord3(projectId, revision, row) : void 0;
 }
 function confirmProjectProfile(conn, input) {
   identifier(input.projectId);
@@ -4254,21 +6240,29 @@ function confirmProjectProfile(conn, input) {
     throw profileConfirmError("PROFILE_REVISION_INVALID", "revision \u5FC5\u987B\u4E3A\u6B63\u6574\u6570");
   if (typeof input.reason !== "string" || !input.reason.trim() || input.reason.length > 512)
     throw profileConfirmError("PROFILE_INVALID", "\u786E\u8BA4\u539F\u56E0\u5FC5\u987B\u4E3A\u975E\u7A7A\u4E14\u4E0D\u8D85\u8FC7 512 \u5B57\u7B26\u7684\u5B57\u7B26\u4E32");
-  const existing = readRevision(conn, input.projectId, input.revision);
-  if (!existing) throw profileConfirmError("PROFILE_REVISION_NOT_FOUND", `\u6863\u6848\u4FEE\u8BA2\u4E0D\u5B58\u5728: ${input.projectId}@${input.revision}`);
-  const maxRevision2 = Number(conn.query("SELECT COALESCE(MAX(revision),0) AS max_revision FROM project_profiles WHERE project_id=?", [input.projectId])[0]?.max_revision ?? 0);
-  if (input.revision !== maxRevision2)
-    throw profileConfirmError("PROFILE_REVISION_NOT_LATEST", `\u53EA\u6709\u6700\u65B0\u4FEE\u8BA2\u53EF\u786E\u8BA4: ${input.projectId}@${input.revision}`);
-  if (existing.actor === input.actor) throw profileConfirmError("PROFILE_CONFIRM_SELF_APPROVAL", "\u672C\u4EBA\u4E0D\u80FD\u786E\u8BA4\u81EA\u5DF1\u4EA7\u51FA\u7684\u6863\u6848\u4FEE\u8BA2");
-  if (existing.status === "confirmed") return existing;
+  let confirmedInTx;
   conn.transaction(() => {
-    conn.execute("UPDATE project_profiles SET status='confirmed' WHERE project_id=? AND revision=?", [input.projectId, input.revision]);
+    const existing = readRevision(conn, input.projectId, input.revision);
+    if (!existing) throw profileConfirmError("PROFILE_REVISION_NOT_FOUND", `\u6863\u6848\u4FEE\u8BA2\u4E0D\u5B58\u5728: ${input.projectId}@${input.revision}`);
+    const maxRevision2 = Number(conn.query("SELECT COALESCE(MAX(revision),0) AS max_revision FROM project_profiles WHERE project_id=?", [input.projectId])[0]?.max_revision ?? 0);
+    if (input.revision !== maxRevision2)
+      throw profileConfirmError("PROFILE_REVISION_NOT_LATEST", `\u53EA\u6709\u6700\u65B0\u4FEE\u8BA2\u53EF\u786E\u8BA4: ${input.projectId}@${input.revision}`);
+    if (existing.actor === input.actor) throw profileConfirmError("PROFILE_CONFIRM_SELF_APPROVAL", "\u672C\u4EBA\u4E0D\u80FD\u786E\u8BA4\u81EA\u5DF1\u4EA7\u51FA\u7684\u6863\u6848\u4FEE\u8BA2");
+    if (existing.status === "confirmed") {
+      confirmedInTx = existing;
+      return;
+    }
+    const updated = conn.execute(
+      "UPDATE project_profiles SET status='confirmed' WHERE project_id=? AND revision=? AND status='draft'",
+      [input.projectId, input.revision]
+    );
+    if (updated !== 1) throw profileConfirmError("PROFILE_CONFIRM_CONFLICT", `\u6863\u6848\u4FEE\u8BA2\u72B6\u6001\u5DF2\u53D8\u5316\uFF0C\u786E\u8BA4\u88AB\u62D2\u7EDD: ${input.projectId}@${input.revision}`);
     conn.execute(
       "INSERT INTO profile_audit(project_id,revision,action,field,actor,reason,created_at) VALUES(?,?,?,?,?,?,?)",
       [input.projectId, input.revision, "confirm", "", input.actor, input.reason, (/* @__PURE__ */ new Date()).toISOString()]
     );
   });
-  const confirmed = readRevision(conn, input.projectId, input.revision);
+  const confirmed = confirmedInTx ?? readRevision(conn, input.projectId, input.revision);
   if (!confirmed) throw profileConfirmError("PROFILE_REVISION_NOT_FOUND", `\u6863\u6848\u4FEE\u8BA2\u4E0D\u5B58\u5728: ${input.projectId}@${input.revision}`);
   return confirmed;
 }
@@ -4362,7 +6356,8 @@ var PgWorkerBridge = class {
     this.worker = new Worker(WORKER_SOURCE, {
       eval: true,
       workerData: { port: channel.port2, shared, pgPath, baseFile: import.meta.url },
-      transferList: [channel.port2]
+      transferList: [channel.port2],
+      execArgv: []
     });
     this.worker.unref();
     this.worker.on("error", () => this.markDead());
@@ -4433,7 +6428,7 @@ var PgKnowledgeStore = class {
   closed = false;
   transactionDepth = 0;
   /** 写者租约：本实例的 owner 标识（writer_lease.owner）与是否持有租约（接管/已释放时不持有）。 */
-  leaseOwner = randomUUID5();
+  leaseOwner = randomUUID7();
   leaseHeld = false;
   /** 库外锚点面的进程内状态（sink / 装配期问题码 / 库标识缓存），由 anchors 域读写。 */
   anchorState = {};
@@ -4452,8 +6447,27 @@ var PgKnowledgeStore = class {
       anchorState: this.anchorState
     };
     try {
+      const production = process.env.NODE_ENV === "production";
+      const ensureOpeningSchema = () => {
+        const structure = this.query(
+          "SELECT to_regclass('knowledge_revisions') IS NOT NULL AS revisions, to_regclass('knowledge_audit_meta') IS NOT NULL AS audit_meta"
+        )[0];
+        if (structure?.revisions === true || structure?.audit_meta === true) {
+          assertExistingCoreStructure(this.db);
+        }
+        if (production) {
+          const privilege = this.query(`SELECT has_schema_privilege(current_schema(), 'CREATE') AS schema_create,
+            coalesce((SELECT bool_and(pg_has_role(current_user, c.relowner, 'MEMBER'))
+                      FROM pg_class c
+                      WHERE c.oid IN (to_regclass('knowledge_revisions'), to_regclass('knowledge_audit_meta'))), true) AS owns_core`)[0];
+          if (privilege?.schema_create !== true || privilege?.owns_core !== true) return;
+        }
+        applySchemaIfMissing(this.db);
+      };
+      if (!production) ensureOpeningSchema();
       const instanceOrgId = resolveInstanceOrg(this.conn, process.env.EC_KNOWLEDGE_INSTANCE_ORG_ID);
       Object.defineProperty(this.conn, "instanceOrgId", { value: instanceOrgId });
+      if (production) ensureOpeningSchema();
       this.execute("INSERT INTO knowledge_audit_meta(key,value) VALUES('audit_legacy_watermark','0') ON CONFLICT(key) DO NOTHING");
       this.execute("INSERT INTO knowledge_audit_meta(key,value) VALUES('audit_max_sequence','0') ON CONFLICT(key) DO NOTHING");
       this.execute(
@@ -4668,6 +6682,96 @@ var PgKnowledgeStore = class {
   validationTaskRetry(taskId, executorId, epoch, nextAttemptAt, reason, dead, updatedAt) {
     return validationTaskRetry(this.conn, taskId, executorId, epoch, nextAttemptAt, reason, dead, updatedAt);
   }
+  // ===== EL-09/EL-10（REV-DSH r2-H）：学习证据、收件箱与经验模式。开关 DECISION_EVIDENCE_V1 /
+  // EXPERIENCE_PATTERN_V1 默认关；关闭时写路径抛 <开关>_DISABLED，读路径保留（历史数据只读可查）。=====
+  assertLearningEvidenceGate(envName, enabled) {
+    if (!enabled) throw new Error(`${envName}_DISABLED`);
+  }
+  /** CR02：受信知识解析器——本库真实修订查询（coreCrud.get 最新修订），命名空间贯穿服务端权威 org+region：
+   *  org 只取连接实例组织（conn.instanceOrgId，未绑定/旧行归 '' 命名空间）；region 只取服务端受信
+   *  options.trustedRegion（请求体/客户端自报 region 由封闭校验拒绝）。同 org 多区域同 ID 各自独立，
+   *  绝不跨区取最高版；无受信 region 的旧调用仅在同组织内该条目区域唯一（唯一可证明）时兼容，
+   *  多区域并存=歧义，返回 undefined 由 verifyKnowledge 以 DECISION_EVIDENCE_INVALID 拒绝。
+   *  scope 只认 shared/plugin/project（与 DECISION_KNOWLEDGE_SCOPES 同表）；查无绝不默认通过。 */
+  knowledgeResolver(options) {
+    return (entryId) => {
+      const orgId = this.conn.instanceOrgId ?? "";
+      const trustedRegion = options?.trustedRegion;
+      if (trustedRegion !== void 0) {
+        const record2 = get(this.conn, entryId, void 0, { orgId, region: trustedRegion });
+        return record2 ? { revision: record2.revision, contentDigest: record2.contentDigest, scope: record2.scope } : void 0;
+      }
+      const regions = this.conn.query(
+        "SELECT DISTINCT COALESCE(region,'') AS region FROM knowledge_revisions WHERE id=? AND COALESCE(org_id,'')=?",
+        [entryId, orgId]
+      );
+      if (regions.length !== 1) return void 0;
+      const onlyRegion = regions[0];
+      if (onlyRegion === void 0 || onlyRegion === null) return void 0;
+      const record = get(this.conn, entryId, void 0, { orgId, region: String(onlyRegion.region) });
+      return record ? { revision: record.revision, contentDigest: record.contentDigest, scope: record.scope } : void 0;
+    };
+  }
+  /** EL-09 提交决策证据：幂等键唯一，同键同内容返回原记录与原编号，同键异内容 IDEMPOTENCY_KEY_REUSED；
+   *  知识条目修订/摘要/范围按本库真实修订精确核验（CR02，服务端权威 org+region）。 */
+  decisionEvidenceSubmit(input, options) {
+    this.assertLearningEvidenceGate("DECISION_EVIDENCE_V1", decisionEvidenceV1Enabled());
+    return submitEvidence(this.conn, input, options, this.knowledgeResolver(options));
+  }
+  /** EL-09 撤回：追加 RETRACTED 新行并引用被撤行（retracts_evidence_id），原行不改不删；效果视图随之重算；
+   *  CR04：撤回按原已验证存档的精确 revision+digest+scope 核实（不取最新修订），知识升级后旧版证据仍可撤回，
+   *  撤回不恢复使用资格；入参未知键一律拒绝（CR03）。 */
+  decisionEvidenceRetract(evidenceId, input, options) {
+    this.assertLearningEvidenceGate("DECISION_EVIDENCE_V1", decisionEvidenceV1Enabled());
+    return retractEvidence(this.conn, evidenceId, input, options);
+  }
+  /** EL-09 下一轮验证回执：同键同内容幂等返回，异内容 IDEMPOTENCY_KEY_REUSED；效果只在决策+回执齐备时可查。 */
+  decisionEvidenceReceipt(receipt) {
+    this.assertLearningEvidenceGate("DECISION_EVIDENCE_V1", decisionEvidenceV1Enabled());
+    return recordNextRoundReceipt(this.conn, receipt);
+  }
+  decisionEvidenceGet(evidenceId) {
+    return getEvidence(this.conn, evidenceId);
+  }
+  decisionEvidenceQuery(filter = {}) {
+    return queryEvidence(this.conn, filter);
+  }
+  /** EL-09 效果视图：RETRIEVED/USED 独立留存不推导效果；无回执/撤回一律 NOT_PROVEN。 */
+  decisionEvidenceEffectView(filter = {}) {
+    return effectView(this.conn, filter);
+  }
+  /** EL-09 收件箱（§4.7 outbox）：同一事务收账+应用，重投只确认不重放；同键异载荷拒（INBOX_PAYLOAD_CONFLICT）。 */
+  feedbackInboxApply(delivery, apply) {
+    this.assertLearningEvidenceGate("DECISION_EVIDENCE_V1", decisionEvidenceV1Enabled());
+    return applyFeedbackInboxDelivery(this.conn, delivery, apply);
+  }
+  /** EL-11/L3 纠错事实耐久落账（反馈收件箱 apply 回调内调用，与收账同一事务）：
+   *  同消息/幂等键同内容重放返回原记录 duplicate:true，异内容 CORRECTION_FACT_CONFLICT 不覆盖；
+   *  effect 恒 NOT_PROVEN（纠错只证明操作发生，不意味着已采用、不产生决策回执）。 */
+  recordCorrectionFact(input) {
+    this.assertLearningEvidenceGate("DECISION_EVIDENCE_V1", decisionEvidenceV1Enabled());
+    return recordCorrectionFact(this.conn, input);
+  }
+  /** EL-11/L5 纠错事实只读核实（重投确认用）：仅 SELECT 比对精确作用域/内容指纹，
+   *  缺行或内容不符 verified:false；绝不写入、不自动修补审计。 */
+  verifyCorrectionFact(input) {
+    this.assertLearningEvidenceGate("DECISION_EVIDENCE_V1", decisionEvidenceV1Enabled());
+    return verifyCorrectionFact(this.conn, input);
+  }
+  /** EL-10 插入经验模式：封闭校验（未知键/未知版本拒绝），同 (patternId,revision) 同内容幂等、异内容冲突拒绝。 */
+  experiencePatternInsert(input) {
+    this.assertLearningEvidenceGate("EXPERIENCE_PATTERN_V1", experiencePatternV1Enabled());
+    return insertPattern(this.conn, input);
+  }
+  /** EL-10 冲突检查：与库内 ACTIVE 比对，命中保留 CANDIDATE 并返回 KNOWLEDGE_CONFLICT_SUSPECTED 事件，不覆盖不合并。 */
+  experiencePatternConflictCheck(input) {
+    this.assertLearningEvidenceGate("EXPERIENCE_PATTERN_V1", experiencePatternV1Enabled());
+    return conflictCheck(this.conn, input);
+  }
+  /** EL-10 经验模式查询（只读；异版本行经 toLegacyView 只读展示，不补默认共享字段、不升级状态）。 */
+  experiencePatternList(filter = {}) {
+    return listPatterns(this.conn, filter);
+  }
   /** 转发到 validation.validationTasks；合同说明见该文件同名函数。 */
   validationTasks(limit = 100) {
     return validationTasks(this.conn, limit);
@@ -4705,8 +6809,8 @@ var PgKnowledgeStore = class {
     return releaseWithdraw(this.conn, releaseId, entries, reason, code);
   }
   /** 转发到 release.releaseWithdrawal；合同说明见该文件同名函数。 */
-  releaseWithdrawal(knowledgeId, revision) {
-    return releaseWithdrawal(this.conn, knowledgeId, revision);
+  releaseWithdrawal(knowledgeId, revision, tenant) {
+    return releaseWithdrawal(this.conn, knowledgeId, revision, tenant);
   }
   /** 转发到 release.releaseTombstones；合同说明见该文件同名函数（KNW-28）。 */
   releaseTombstones(releaseId) {
@@ -4797,12 +6901,12 @@ var PgKnowledgeStore = class {
     return recordReceipt(this.conn, value);
   }
   /** 转发到 citations.validationsFor；合同说明见该文件同名函数。 */
-  validationsFor(knowledgeId, revision) {
-    return validationsFor(this.conn, knowledgeId, revision);
+  validationsFor(knowledgeId, revision, namespace) {
+    return validationsFor(this.conn, knowledgeId, revision, namespace);
   }
   /** 转发到 citations.receiptsFor；合同说明见该文件同名函数。 */
-  receiptsFor(knowledgeId, revision) {
-    return receiptsFor(this.conn, knowledgeId, revision);
+  receiptsFor(knowledgeId, revision, namespace) {
+    return receiptsFor(this.conn, knowledgeId, revision, namespace);
   }
   /** 转发到 citations.validationRequest；合同说明见该文件同名函数。 */
   validationRequest(requestId) {
@@ -4824,13 +6928,41 @@ var PgKnowledgeStore = class {
   searchChunksLike(terms, offset, limit, docPrefixes) {
     return searchChunksLike(this.conn, terms, offset, limit, docPrefixes);
   }
+  /** 转发到 corpus.pgvectorAvailable；合同说明见该文件同名函数。 */
+  pgvectorAvailable() {
+    return pgvectorAvailable(this.conn);
+  }
+  /** 转发到 corpus.loadChunkEmbeddings（应用层余弦退路候选）；合同说明见该文件同名函数。 */
+  loadChunkEmbeddings(filters) {
+    return loadChunkEmbeddings(this.conn, filters);
+  }
+  /** 转发到 corpus.searchChunkEmbeddingsPgvector（pgvector 主路径）；合同说明见该文件同名函数。 */
+  searchChunkEmbeddingsPgvector(queryVector, filters) {
+    return searchChunkEmbeddingsPgvector(this.conn, queryVector, filters);
+  }
+  /** 转发到 corpus.upsertChunkEmbeddings（增量双写，D5 幂等 upsert）；合同说明见该文件同名函数。 */
+  upsertChunkEmbeddings(rows) {
+    return upsertChunkEmbeddings(this.conn, rows);
+  }
+  /** 转发到 corpus.docChunksForEmbedding（context_text 优先、body 回退）；合同说明见该文件同名函数。 */
+  docChunksForEmbedding(docPath) {
+    return docChunksForEmbedding(this.conn, docPath);
+  }
+  /** 转发到 corpus.upsertKnowledgeRecordEmbeddings（record 级双写，Phase 1b）；合同说明见该文件同名函数。 */
+  upsertRecordEmbeddings(rows) {
+    return upsertKnowledgeRecordEmbeddings(this.conn, rows);
+  }
+  /** 转发到 search.recordsForEmbeddingRefs（向量候选可见性过滤）；合同说明见该文件同名函数。 */
+  recordsForEmbeddingRefs(refs, options) {
+    return recordsForEmbeddingRefs(this.conn, refs, options);
+  }
   /** 转发到 events.recentEvents；合同说明见该文件同名函数。 */
   recentEvents(id, offset, limit, namespace) {
     return recentEvents(this.conn, id, offset, limit, namespace);
   }
   /** 转发到 events.feedbackCounts；合同说明见该文件同名函数。 */
-  feedbackCounts(knowledgeId, revision) {
-    return feedbackCounts(this.conn, knowledgeId, revision);
+  feedbackCounts(knowledgeId, revision, namespace) {
+    return feedbackCounts(this.conn, knowledgeId, revision, namespace);
   }
   /** 转发到 flags.flags；合同说明见该文件同名函数。 */
   flags(key) {
@@ -4867,6 +6999,10 @@ var PgKnowledgeStore = class {
   /** 转发到 learning.learningCasesList；合同说明见该文件同名函数。 */
   learningCasesList(tenant, pluginId, options = {}) {
     return learningCasesList(this.conn, tenant, pluginId, options);
+  }
+  /** 转发到 learning.learningCasesByRun；合同说明见该文件同名函数。 */
+  learningCasesByRun(tenant, pluginId, runId, options) {
+    return learningCasesByRun(this.conn, tenant, pluginId, runId, options);
   }
   /** 转发到 learning.learningProposalGet；合同说明见该文件同名函数。 */
   learningProposalGet(tenant, idempotencyKey) {
@@ -5014,12 +7150,12 @@ var PgKnowledgeStore = class {
     return learningBudgetGate(this.conn, { scopeId, totalCases, capPct });
   }
   /** 转发到 retrievalCalls.retrievalCallRecord；合同说明见该文件同名函数（KNW-23）。 */
-  retrievalCallRecord(call) {
-    return retrievalCallRecord(this.conn, call);
+  retrievalCallRecord(call, tenant) {
+    return retrievalCallRecord(this.conn, call, tenant);
   }
   /** 转发到 retrievalCalls.retrievalCallsFor；合同说明见该文件同名函数（KNW-23）。 */
-  retrievalCallsFor(runId) {
-    return retrievalCallsFor(this.conn, runId);
+  retrievalCallsFor(runId, tenant) {
+    return retrievalCallsFor(this.conn, runId, tenant);
   }
   /** 转发到 triage.triageDecisionUpsert；合同说明见该文件同名函数（KNW-30）。 */
   triageDecisionUpsert(record) {
@@ -5104,8 +7240,8 @@ var PgKnowledgeStore = class {
     return validationTaskByKey(this.conn, idempotencyKey);
   }
   /** 转发到 templates.templateByDigest / templateGetVersion；合同说明见各同名函数。 */
-  templateByDigest(tenant, pluginId, sha256) {
-    return templateByDigest(this.conn, tenant, pluginId, sha256);
+  templateByDigest(tenant, pluginId, sha2562) {
+    return templateByDigest(this.conn, tenant, pluginId, sha2562);
   }
   templateGetVersion(tenant, pluginId, version) {
     return templateGetVersion(this.conn, tenant, pluginId, version);
@@ -5150,234 +7286,6 @@ var PgKnowledgeStore = class {
     return personalDraftDelete(this.conn, tenant, draftId, owner);
   }
 };
-
-// src/pg/bootstrap.ts
-import { createHash as createHash6 } from "node:crypto";
-import { existsSync as existsSync3, readFileSync } from "node:fs";
-import { dirname as dirname2, join as join3 } from "node:path";
-import { fileURLToPath as fileURLToPath2 } from "node:url";
-
-// src/pg/store-target.ts
-import { createHash as createHash5, randomUUID as randomUUID6 } from "node:crypto";
-import { isAbsolute, resolve } from "node:path";
-var DB_MAP_ENV = "KNOWLEDGE_PG_DB_MAP";
-var KNOWLEDGE_PG_DATABASE_PREFIX = "ecpknw_";
-var STABLE_DATABASE_PATTERN = /^ecpknw_[0-9a-f]{24}$/;
-var DATABASE_NAME_PATTERN = /^[a-z][a-z0-9_]{0,62}$/;
-function resolveKnowledgePgBase(env = process.env) {
-  const base = env.KNOWLEDGE_PG_URL ?? env.EC_CLINICAL_PG_URL ?? env.DATABASE_URL;
-  if (!base) throw new Error("KNOWLEDGE_PG_URL_REQUIRED");
-  return base;
-}
-function readKnowledgePgDbMap(env = process.env) {
-  let parsed;
-  try {
-    parsed = JSON.parse(env[DB_MAP_ENV] ?? "{}");
-  } catch {
-    throw new Error("KNOWLEDGE_PG_DB_MAP_INVALID_JSON");
-  }
-  const map = {};
-  for (const [key, value] of Object.entries(parsed)) if (typeof value === "string") map[key] = value;
-  return map;
-}
-function isValidKnowledgePgDatabaseName(database) {
-  return DATABASE_NAME_PATTERN.test(database);
-}
-function isStableKnowledgePgDatabase(database) {
-  return STABLE_DATABASE_PATTERN.test(database);
-}
-function stableKnowledgePgDatabase(absolutePath) {
-  const hash = createHash5("sha256").update(absolutePath).digest("hex");
-  return `${KNOWLEDGE_PG_DATABASE_PREFIX}${hash.slice(0, 24)}`;
-}
-function legacyKnowledgePgCandidatePrefix(stableDatabase) {
-  const sha8 = stableDatabase.slice(KNOWLEDGE_PG_DATABASE_PREFIX.length, KNOWLEDGE_PG_DATABASE_PREFIX.length + 8);
-  return `${KNOWLEDGE_PG_DATABASE_PREFIX}${sha8}_`;
-}
-function isLegacyKnowledgePgCandidate(stableDatabase, name) {
-  return new RegExp(`^${legacyKnowledgePgCandidatePrefix(stableDatabase)}\\d+$`).test(name);
-}
-function resolveKnowledgePgDatabaseName(path2, env = process.env) {
-  if (path2 === ":memory:" || path2.endsWith(":memory:")) {
-    return `${KNOWLEDGE_PG_DATABASE_PREFIX}mem_${randomUUID6().slice(0, 8)}`;
-  }
-  const absolute = isAbsolute(path2) ? path2 : resolve(path2);
-  const mapped = readKnowledgePgDbMap(env)[absolute];
-  if (mapped !== void 0) {
-    if (!isValidKnowledgePgDatabaseName(mapped)) throw new Error("KNOWLEDGE_PG_DB_MAP_INVALID_NAME");
-    return mapped;
-  }
-  return stableKnowledgePgDatabase(absolute);
-}
-function withKnowledgePgDatabase(connectionString, database) {
-  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(connectionString)) {
-    const url = new URL(connectionString);
-    url.pathname = `/${database}`;
-    return url.toString();
-  }
-  if (/\bdbname\s*=/i.test(connectionString)) {
-    return connectionString.replace(/(\bdbname\s*=)\s*(?:'[^']*'|\S+)/i, (_match, lead) => `${lead}${database}`);
-  }
-  return `${connectionString.trim()} dbname=${database}`;
-}
-
-// src/pg/bootstrap.ts
-var TEMPLATE_PREFIX = "ecknw_tmpl_";
-var TEMPLATE_LOCK_KEY = 735710001;
-var CLONE_RETRIES = 6;
-var CLONE_BACKOFF_CAP_MS = 3200;
-function syncSleep(ms) {
-  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
-}
-function deriveKnowledgePgDatabase(path2) {
-  return resolveKnowledgePgDatabaseName(path2);
-}
-function pgPackageRoot() {
-  let dir = dirname2(fileURLToPath2(import.meta.url));
-  for (; ; ) {
-    if (existsSync3(join3(dir, "package.json"))) return dir;
-    const parent = dirname2(dir);
-    if (parent === dir) throw new Error("KNOWLEDGE_PG_SCHEMA_NOT_FOUND");
-    dir = parent;
-  }
-}
-function pgSchemaPath() {
-  return join3(pgPackageRoot(), "pg", "knowledge-schema.sql");
-}
-function pgSearchIndexPath() {
-  return join3(pgPackageRoot(), "pg", "search-indexes.sql");
-}
-function pgAssetBytesPath() {
-  return join3(pgPackageRoot(), "pg", "asset-bytes.sql");
-}
-function pgSchemaDigest() {
-  const hash = createHash6("sha256").update(readFileSync(pgSchemaPath()));
-  hash.update("\n--search-indexes\n").update(readFileSync(pgSearchIndexPath()));
-  hash.update("\n--asset-bytes\n").update(readFileSync(pgAssetBytesPath()));
-  return hash.digest("hex").slice(0, 8);
-}
-function databaseExists(admin, database) {
-  return admin.call("query", {
-    // 直连 worker 桥不经主类的 toPgPlaceholders：占位符按 PG 原生 $1 写。
-    sql: "SELECT 1 AS present FROM pg_database WHERE datname=$1",
-    params: [database]
-  }).rows.length > 0;
-}
-var REQUIRED_EXISTING_TABLES = ["knowledge_audit_meta", "knowledge_revisions", "knowledge_events"];
-var IDENTITY_COMPAT_MAX_VERSION = 21;
-function validateExistingSchema(pgPath, target) {
-  const bridge = new PgWorkerBridge(pgPath, target);
-  try {
-    const probe = bridge.call("query", {
-      sql: `SELECT ${REQUIRED_EXISTING_TABLES.map((name) => `to_regclass('${name}') AS ${name}`).join(", ")}, to_regclass('store_identity') AS store_identity`
-    }).rows;
-    const present = probe[0];
-    if (!present || REQUIRED_EXISTING_TABLES.some((name) => present[name] === null || present[name] === void 0)) {
-      throw new Error("KNOWLEDGE_PG_SCHEMA_MISSING");
-    }
-    const index = bridge.call("query", {
-      sql: "SELECT 1 AS present FROM pg_indexes WHERE schemaname=current_schema() AND indexname='knowledge_events_prev_hash'"
-    }).rows;
-    if (index.length === 0) throw new Error("KNOWLEDGE_PG_SCHEMA_MISSING");
-    if (present.store_identity === null || present.store_identity === void 0) return;
-    const identity = bridge.call("query", {
-      sql: "SELECT schema_version FROM store_identity WHERE store_kind='platform-knowledge'"
-    }).rows;
-    const version = identity[0]?.schema_version;
-    if (typeof version !== "number" || !Number.isInteger(version) || version > IDENTITY_COMPAT_MAX_VERSION) {
-      throw new Error("KNOWLEDGE_PG_IDENTITY_INCOMPATIBLE");
-    }
-  } finally {
-    bridge.close();
-  }
-}
-function applySchemaIfMissing(bridge) {
-  const head = bridge.call("query", { sql: "SELECT to_regclass('knowledge_revisions') AS present" }).rows;
-  if (!head[0] || head[0].present === null || head[0].present === void 0) {
-    bridge.call("sql", { sql: stripPsqlMeta(readFileSync(pgSchemaPath(), "utf8")) });
-  }
-  bridge.call("sql", { sql: stripPsqlMeta(readFileSync(pgSearchIndexPath(), "utf8")) });
-  bridge.call("sql", { sql: stripPsqlMeta(readFileSync(pgAssetBytesPath(), "utf8")) });
-}
-function stripPsqlMeta(sql) {
-  return sql.split("\n").filter((line) => !line.trimStart().startsWith("\\")).join("\n");
-}
-function ensureTemplateDatabase(admin, pgPath, base) {
-  const template = `${TEMPLATE_PREFIX}${pgSchemaDigest()}`;
-  admin.call("sql", { sql: `SELECT pg_advisory_lock(${TEMPLATE_LOCK_KEY})` });
-  try {
-    if (!databaseExists(admin, template)) {
-      admin.call("sql", { sql: `CREATE DATABASE "${template}"` });
-    }
-    const loader = new PgWorkerBridge(pgPath, withKnowledgePgDatabase(base, template));
-    try {
-      applySchemaIfMissing(loader);
-    } finally {
-      loader.close();
-    }
-  } finally {
-    admin.call("sql", { sql: `SELECT pg_advisory_unlock(${TEMPLATE_LOCK_KEY})` });
-  }
-  return template;
-}
-function cloneFromTemplate(admin, database, template) {
-  for (let attempt = 0; ; attempt++) {
-    try {
-      admin.call("sql", { sql: `CREATE DATABASE "${database}" TEMPLATE "${template}"` });
-      return;
-    } catch (error) {
-      const code = error.code;
-      const retriable = code === "55006" || code === "55004";
-      if (attempt >= CLONE_RETRIES || !retriable) throw error;
-      syncSleep(Math.min(200 * 2 ** attempt, CLONE_BACKOFF_CAP_MS));
-    }
-  }
-}
-var ensuredDatabases = /* @__PURE__ */ new Set();
-function ensureCacheKey(base, database) {
-  return createHash6("sha256").update(`${base}
-${database}`).digest("hex");
-}
-function ensurePgKnowledgeDatabase(database) {
-  const pgPath = resolvePgModulePath();
-  const base = resolveKnowledgePgBase();
-  const target = withKnowledgePgDatabase(base, database);
-  const cacheKey = ensureCacheKey(base, database);
-  if (ensuredDatabases.has(cacheKey)) return target;
-  const mappedNames = new Set(Object.values(readKnowledgePgDbMap()));
-  const admin = new PgWorkerBridge(pgPath, withKnowledgePgDatabase(base, "postgres"));
-  try {
-    if (databaseExists(admin, database)) {
-      validateExistingSchema(pgPath, target);
-      ensuredDatabases.add(cacheKey);
-      return target;
-    }
-    if (process.env.NODE_ENV === "production") throw new Error("KNOWLEDGE_CONFIG_INVALID:instanceOrg");
-    if (mappedNames.has(database)) {
-      throw new Error("KNOWLEDGE_PG_MAP_TARGET_MISSING");
-    }
-    if (isStableKnowledgePgDatabase(database)) {
-      const rows = admin.call("query", {
-        sql: "SELECT datname FROM pg_database WHERE datname LIKE $1",
-        params: [`${legacyKnowledgePgCandidatePrefix(database)}%`]
-      }).rows;
-      const legacy = rows.map((row) => String(row.datname)).find((name) => isLegacyKnowledgePgCandidate(database, name));
-      if (legacy !== void 0) throw new Error("KNOWLEDGE_PG_LEGACY_DATABASE_PRESENT");
-    }
-    const template = ensureTemplateDatabase(admin, pgPath, base);
-    cloneFromTemplate(admin, database, template);
-  } finally {
-    admin.close();
-  }
-  const bridge = new PgWorkerBridge(pgPath, target);
-  try {
-    applySchemaIfMissing(bridge);
-  } finally {
-    bridge.close();
-  }
-  ensuredDatabases.add(cacheKey);
-  return target;
-}
 
 // src/store.ts
 var AUDIT_ANCHOR_INTERVAL2 = 128;

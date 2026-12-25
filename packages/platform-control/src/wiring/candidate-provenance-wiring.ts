@@ -34,6 +34,8 @@ export interface CandidateProvenanceWiringDeps {
   reviewsForRun(runId: string): readonly ReviewRecord[];
   inputs(runId: string, offset: number, limit: number): { items: readonly InputCommit[]; total: number };
   authorize(principal: Principal, action: PlatformAction): void;
+  /** C-06：按 Run 归属做带项目/租户范围的 run.read 鉴权；宿主注入（http 层走 service.getRun）。 */
+  runScopeAuthorize(principal: Principal, runId: string): void;
   now(): string;
   /** 登记成功后的出口：宿主据此发 knowledge 信号；不传即不发（默认 no-op）。 */
   onRegistered?(input: { runId: string; artifactName: string; actor: string }): void;
@@ -168,6 +170,7 @@ export function createCandidateProvenanceWiring(
     db: deps.db,
     sourceOf: (runId) => sourceOf(runId),
     authorize: deps.authorize,
+    runScopeAuthorize: deps.runScopeAuthorize,
     now: deps.now,
     ...(deps.onRegistered === undefined ? {} : { onRegistered: deps.onRegistered }),
   });

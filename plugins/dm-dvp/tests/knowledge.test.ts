@@ -52,6 +52,40 @@ test('manifest seed declarations reconcile with SafeSeed source and topic mappin
   }
 });
 
+test('clinical standards seeds cover naming, datetime/CT and coding/visits with sources and confirmation notes', () => {
+  const manifest = JSON.parse(readFileSync(new URL('../knowledge/manifest.json', import.meta.url), 'utf8')) as {
+    taxonomy: { topics: string[] };
+    seeds: Array<{ knowledgeId: string; topics: string[] }>;
+  };
+  assert.ok(manifest.taxonomy.topics.includes('standards'), 'taxonomy.topics 必须含 standards');
+  const urls = [
+    'https://www.cdisc.org/standards/foundational/sdtmig/sdtm-v3-3/html',
+    'https://evs.nci.nih.gov/ftp1/CDISC/SDTM/SDTM%20Terminology.txt',
+  ];
+  const expected = [
+    { knowledgeId: 'dm-dvp.standards.sdtm-naming', topics: ['standards', 'template'], phrases: ['2 位域代码前缀', '--TERM', '--TRT', '--TESTCD', '8 字符', 'docs/DVP-TEMPLATE-SCHEMA.md:41'] },
+    { knowledgeId: 'dm-dvp.standards.iso8601-ct', topics: ['standards', 'writer', 'template'], phrases: ['ISO 8601', '部分', '可缺精度', 'NOT DONE', 'INTERSEX', 'UCUM'] },
+    { knowledgeId: 'dm-dvp.standards.coding-and-visits', topics: ['standards', 'protocol', 'template'], phrases: ['VISITNUM', 'VISIT', 'AETERM', 'AEMODIFY', 'AEDECOD', 'MedDRA', 'AEBODSYS', 'CMDECOD', 'CMCLAS'] },
+  ];
+  assert.equal(dvpSeeds.filter((seed) => seed.knowledgeId.startsWith('dm-dvp.standards.')).length, expected.length);
+  for (const item of expected) {
+    const seed = dvpSeeds.find((entry) => entry.knowledgeId === item.knowledgeId);
+    assert.ok(seed, `缺少标准种子 ${item.knowledgeId}`);
+    assert.deepEqual([...seed.topics], item.topics);
+    const manifestEntry = manifest.seeds.find((entry) => entry.knowledgeId === item.knowledgeId);
+    assert.ok(manifestEntry, `manifest 缺少标准种子 ${item.knowledgeId}`);
+    assert.deepEqual(manifestEntry.topics, item.topics);
+    for (const phrase of item.phrases) assert.ok(seed.abstraction.method.includes(phrase), `${item.knowledgeId} 缺少 ${phrase}`);
+    for (const url of urls) assert.ok(seed.abstraction.method.includes(url), `${item.knowledgeId} 缺少来源 ${url}`);
+    assert.ok(seed.abstraction.limitations.some((line) => line.includes('待临床专家确认')), `${item.knowledgeId} limitations 缺少「待临床专家确认」`);
+  }
+  const allText = dvpSeeds.map((seed) => JSON.stringify(seed.abstraction)).join('\n');
+  for (const stale of ['--TEST 是其长名', 'VISITDY', '计划访视的取值必须与 TV 定义一致', 'TV 定义一致']) {
+    assert.equal(allText.includes(stale), false, `标准种子不得保留未核实陈述：${stale}`);
+  }
+  assert.ok(allText.includes('变量名最长 8 字符，来自 SAS V5 传输文件规则'), '已核实的 SAS V5 长度规则保留');
+});
+
 test('contribution registration validates and unregisters', () => {
   const root = mkdtempSync(join(tmpdir(), 'dvp-km-contrib-'));
   const service = new KnowledgeService(join(root, 'knowledge.sqlite'));

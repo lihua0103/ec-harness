@@ -1,4 +1,4 @@
-/** PG 断桥恢复合同（R1）：断桥后单飞重建复活、事务丢失/提交未知的显式分级，禁止盲重放。
+/** PG 断桥恢复合同（R1）：断桥后单飞重建复活、只读有限重试、事务丢失/提交未知的显式分级，禁止盲重放。
  *  取证前提：全仓不使用会话级状态（无 GUC / search_path），断连重建后无需重放会话级 SQL。
  *  真库用例经统一夹具 openFixtureSchemaUrl 取本例专属 schema 连接串，硬杀 worker 手法照旧；
  *  stub 桥用例经 createBridge 注入，离线跑，不依赖本机 PG。 */
@@ -75,28 +75,52 @@ function stubFactory(script: (op: string, instance: number) => unknown): {
   return { createBridge, instanceCount: () => instances };
 }
 
-test('断桥后非事务调用单飞重建：当次抛原错误并注明已重建，下一次调用成功', (t) => {
+test('断桥后非事务只读单飞重建并重试成功；写调用 fail-closed 不重试', (t) => {
   requireRealPg(t);
-  // 超时取 10s：与 pg-connection.test.ts 同理，给并发环境下 worker 起线程 + 连库留余量。
-  const conn = new PgConnection(openFixtureSchemaUrl(t, 'recovery', { schemaFiles: [] }), { callTimeoutMs: 10000 });
+  // 分档超时：oltp 2s（connect 另留 15s 余量，兼容并发跑文件时 worker 起线程 + 连库开销）。
+  const conn = new PgConnection(openFixtureSchemaUrl(t, 'recovery', { schemaFiles: [] }), {
+    timeouts: { oltp: 2000, connect: 15000 },
+    readRetry: { maxAttempts: 3, baseDelayMs: 30, maxDelayMs: 60 },
+  });
   try {
     createSchema(conn);
     assert.equal(conn.prepare('SELECT 1 AS one').get()?.one, 1);
-    // 硬杀 worker（外部 terminate 无死亡钩子），下一次调用靠超时兜底转为 PG_BRIDGE_TIMEOUT。
+    // 只读：硬杀 worker → 首次尝试超时 → 单飞重建 → 退避+抖动重试在当次调用内恢复成功。
     void conn.syncBridge.workerThread.terminate();
     const killed = Date.now();
-    const error = catchError(() => conn.prepare('SELECT 1 AS one').get());
-    assert.equal(error.code, 'PG_BRIDGE_TIMEOUT');
-    assert.match(error.message, /rebuilt/, '原错误仍抛，但须注明连接已重建、幂等操作可重试');
-    assert.ok(Date.now() - killed < 30000, '超时兜底 + 单飞重建不得永久卡死');
-    // 重建发生在当次调用内：下一次调用直接成功。
     assert.equal(conn.prepare('SELECT 42 AS answer').get()?.answer, 42);
+    assert.ok(Date.now() - killed < 20000, '只读重试 + 单飞重建不得永久卡死');
+    // 写：硬杀 worker → 超时后不重试，原错误抛出并注明连接已重建；写入不得被重放。
+    void conn.syncBridge.workerThread.terminate();
+    const error = catchError(() => conn.prepare('INSERT INTO recovery_items(id,label) VALUES(?,?)').run(9, 'no-retry'));
+    assert.equal(error.code, 'PG_BRIDGE_TIMEOUT');
+    assert.match(error.message, /rebuilt/);
+    assert.deepEqual(conn.prepare('SELECT id FROM recovery_items').all(), [], '写操作超时不得被重放');
   } finally {
     conn.close();
   }
 });
 
-test('重建单飞：断桥失败共享一次重建（只建一个新桥），重建后调用成功', () => {
+test('只读断桥重试成功且单飞只重建一次：instance 2 成功，实例总数 2', () => {
+  const stub = stubFactory((op, instance) => {
+    if (op === 'connect') return true;
+    if (instance === 1) throw bridgeError('PG_BRIDGE_DEAD', 'pg worker is no longer running');
+    return QUERY_OK;
+  });
+  const conn = new PgConnection('postgresql://stub/stub', {
+    createBridge: stub.createBridge,
+    readRetry: { maxAttempts: 3, baseDelayMs: 1, maxDelayMs: 2 },
+  });
+  try {
+    assert.equal(conn.prepare('SELECT 1 AS one').get()?.one, 1);
+  } finally {
+    conn.close();
+  }
+  // 首桥 + 恰好一次重建 = 2 个桥实例（单飞去重）。
+  assert.equal(stub.instanceCount(), 2);
+});
+
+test('写调用断桥不重试：单飞重建后原错误抛出并注明可重试幂等操作，下一调用直接成功', () => {
   const stub = stubFactory((op, instance) => {
     if (op === 'connect') return true;
     if (instance === 1) throw bridgeError('PG_BRIDGE_DEAD', 'pg worker is no longer running');
@@ -104,12 +128,11 @@ test('重建单飞：断桥失败共享一次重建（只建一个新桥），�
   });
   const conn = new PgConnection('postgresql://stub/stub', { createBridge: stub.createBridge });
   try {
-    const error = catchError(() => conn.prepare('SELECT 1 AS one').get());
+    const error = catchError(() => conn.prepare('INSERT INTO t(id) VALUES(?)').run(1));
     assert.equal(error.code, 'PG_BRIDGE_DEAD');
-    assert.match(error.message, /rebuilt/, '触发重建的当次调用注明已重建');
-    // 共享同一次重建：新桥已可用，后续调用直接成功，不再建桥。
+    assert.match(error.message, /rebuilt/, '写调用触发重建的当次调用注明已重建');
+    // 重建已完成：后续（幂等）调用直接成功，不再建桥。
     assert.equal(conn.prepare('SELECT 1 AS one').get()?.one, 1);
-    // 首桥 + 恰好一次重建 = 2 个桥实例（重建 promise 单飞去重）。
     assert.equal(stub.instanceCount(), 2);
   } finally {
     conn.close();
@@ -146,7 +169,9 @@ test('事务内显式 reconnect 被 fail-closed 拒绝（PG_RECONNECT_IN_TRANSAC
 
 test('事务中断桥显式报 PG_TXN_LOST_AFTER_DISCONNECT，服务端回滚且连接复活', (t) => {
   requireRealPg(t);
-  const conn = new PgConnection(openFixtureSchemaUrl(t, 'recovery', { schemaFiles: [] }), { callTimeoutMs: 10000 });
+  const conn = new PgConnection(openFixtureSchemaUrl(t, 'recovery', { schemaFiles: [] }), {
+    timeouts: { oltp: 2000, connect: 15000 },
+  });
   try {
     createSchema(conn);
     conn.prepare('INSERT INTO recovery_items(id,label) VALUES(?,?)').run(1, 'keep');
@@ -170,12 +195,15 @@ test('冷却窗：重建后窗内连续断桥不反复重建，窗过期后才�
     // 所有查询都断桥：每次失败都想重建，靠单飞 + 冷却窗压制重建频率。
     throw bridgeError('PG_BRIDGE_DEAD', 'pg worker is no longer running');
   });
-  const conn = new PgConnection('postgresql://stub/stub', { createBridge: stub.createBridge });
+  const conn = new PgConnection('postgresql://stub/stub', {
+    createBridge: stub.createBridge,
+    readRetry: { maxAttempts: 3, baseDelayMs: 1, maxDelayMs: 2 },
+  });
   try {
     for (let i = 0; i < 4; i++) {
       const error = catchError(() => conn.prepare('SELECT 1 AS one').get());
       assert.equal(error.code, 'PG_BRIDGE_DEAD');
-      // 首次失败触发重建（注明 rebuilt）；窗内后续失败共享/冷却，原样抛出不再注明。
+      // 首次失败触发重建并重试（注明 rebuilt）；窗内后续失败共享/冷却，原样抛出不再注明。
       if (i > 0) assert.doesNotMatch(error.message, /rebuilt/);
     }
     // 首桥 + 恰好一次重建 = 2，冷却窗内连续失败没有反复建桥。

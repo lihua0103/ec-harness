@@ -33,12 +33,15 @@ export function learningCaseGet(conn: PgKnowledgeConn, caseId: string): Learning
 /** 开案写入（store.ts learningCaseInsert 同契约）：(org,region,plugin,event,hypothesisKey) 唯一索引
  *  兜底并发打开，冲突由调用方（learning-cases.learningCaseOpen）捕获后复读已有个案。 */
 export function learningCaseInsert(conn: PgKnowledgeConn, record: LearningCaseRecord): void {
+  // v22 岗位维度：从来源事件临床段冗余可查列（可空；非临床个案保持 NULL，旧行为不变）。
+  const clinical = record.sourceEvent.semantics?.clinical;
   conn.execute(
-    'INSERT INTO learning_cases(case_id,org_id,region,plugin_id,project_id,event_id,source_event,hypothesis_key,category,status,proposal,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)',
+    'INSERT INTO learning_cases(case_id,org_id,region,plugin_id,project_id,event_id,source_event,hypothesis_key,category,status,proposal,created_at,updated_at,role_id,scenario,role_version) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
     [
       record.caseId, record.orgId, record.region, record.pluginId, record.projectId ?? null,
       record.sourceEvent.eventId, canonical(record.sourceEvent), record.hypothesisKey, record.category ?? null,
       record.status, record.proposal ? canonical(record.proposal) : null, record.createdAt, record.updatedAt,
+      clinical?.roleId ?? null, clinical?.scenario ?? null, clinical?.roleVersion ?? null,
     ],
   );
 }
@@ -69,6 +72,39 @@ export function learningCaseByKnowledgeId(
   );
   if (rows.length > 1) throw new Error('KNOWLEDGE_REVIEW_NOT_ALLOWED');
   return rows[0] ? decodeCase(rows[0]) : undefined;
+}
+
+/** EL13S3C2A 纠错事件精确唯一读端：受信上下文 org/region/plugin 全等 + 规范事件号
+ *  `revision:<runId>:correction:<correctionId>` 精确匹配（与 parseLearningCaseSourceEvent 的
+ *  临床事件号约束同构，禁前缀猜测），不带 hypothesisKey。同事件多假设（不同 hypothesis_key）
+ *  LIMIT 2 显式歧义拒绝（仿 learningCaseByKnowledgeId）；解码后复核真实锚点（sourceEvent.eventId
+ *  与事件号同键），坏行/错域不退化为普通个案，错误原样上抛。 */
+export function learningCaseByCorrectionEvent(
+  conn: PgKnowledgeConn,
+  tenant: { orgId?: string; region?: string },
+  pluginId: string,
+  runId: string,
+  correctionId: string,
+): LearningCaseRecord | undefined {
+  if (typeof runId !== 'string' || !runId.trim() || runId.length > 160) throw new Error('LEARNING_RUN_ID_INVALID');
+  if (typeof correctionId !== 'string' || !correctionId.trim() || correctionId.length > 200 || /[\s\\/]/.test(correctionId))
+    throw new Error('LEARNING_CORRECTION_ID_INVALID');
+  // 去掉固定前缀的拼合串只容许一处分隔符；内部/交界重叠造成多处切分时，查询前即显式拒绝。
+  const body = `${runId}:correction:${correctionId}`;
+  const separator = ':correction:';
+  if (body.indexOf(separator) !== body.lastIndexOf(separator))
+    throw new Error('LEARNING_CASE_EVENT_AMBIGUOUS');
+  const eventId = `revision:${body}`;
+  const rows = conn.query(
+    'SELECT * FROM learning_cases WHERE org_id=? AND region=? AND plugin_id=? AND event_id=? LIMIT 2',
+    [tenant.orgId ?? '', tenant.region ?? '', pluginId, eventId],
+  );
+  if (rows.length > 1) throw new Error('LEARNING_CASE_EVENT_AMBIGUOUS');
+  const row = rows[0];
+  if (!row) return undefined;
+  const record = decodeCase(row);
+  if (record.sourceEvent.eventId !== eventId) throw new Error('LEARNING_CASE_EVENT_ROW_INVALID');
+  return record;
 }
 
 /** 推进个案状态（自带事务，可被外层事务嵌套为 SAVEPOINT）；未给 proposal 时保留原提案。 */
@@ -172,6 +208,33 @@ export function learningCasesList(
   return rows.map(decodeCase);
 }
 
+/** 按开案运行读回学习个案（事件前缀 learning-fresh:<runId>:）；status/projectId 未给时不限制。
+ *  排序与 200 行上限沿用 learningCasesList；行映射复用 decodeCase。 */
+export function learningCasesByRun(
+  conn: PgKnowledgeConn,
+  tenant: { orgId?: string; region?: string },
+  pluginId: string,
+  runId: string,
+  options: { status?: LearningCaseStatus; projectId?: string } = {},
+): LearningCaseRecord[] {
+  if (typeof runId !== 'string' || !runId.trim()) throw new Error('LEARNING_RUN_ID_INVALID');
+  const clauses = ['org_id=?', 'region=?', 'plugin_id=?', 'starts_with(event_id, ?)'];
+  const args: Array<string | number> = [tenant.orgId ?? '', tenant.region ?? '', pluginId, `learning-fresh:${runId}:`];
+  if (options.projectId !== undefined) {
+    clauses.push('project_id=?');
+    args.push(options.projectId);
+  }
+  if (options.status !== undefined) {
+    clauses.push('status=?');
+    args.push(options.status);
+  }
+  const rows = conn.query(
+    `SELECT * FROM learning_cases WHERE ${clauses.join(' AND ')} ORDER BY created_at DESC, case_id LIMIT 200`,
+    args,
+  );
+  return rows.map(decodeCase);
+}
+
 // ---------- L3 提案幂等台账：同幂等键同内容返回原回执，不同内容冲突 ----------
 /** 读回提案回执（store.ts learningProposalGet 同契约）：缺行返回 undefined；
  *  revision 列 PG 为 BIGINT（驱动回读字符串），Number 归一与其他域一致。 */
@@ -201,13 +264,15 @@ export function learningProposalInsert(
   input: {
     orgId?: string; region?: string; idempotencyKey: string; caseId: string; knowledgeId: string;
     revision: number; contentDigest: string; draftDigest: string;
+    roleId?: string; scenario?: string; roleVersion?: string;
   },
 ): void {
   conn.execute(
-    'INSERT INTO learning_proposals(org_id,region,idempotency_key,case_id,knowledge_id,revision,content_digest,draft_digest,created_at) VALUES(?,?,?,?,?,?,?,?,?)',
+    'INSERT INTO learning_proposals(org_id,region,idempotency_key,case_id,knowledge_id,revision,content_digest,draft_digest,created_at,role_id,scenario,role_version) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',
     [
       input.orgId ?? '', input.region ?? '', input.idempotencyKey, input.caseId,
       input.knowledgeId, input.revision, input.contentDigest, input.draftDigest, new Date().toISOString(),
+      input.roleId ?? null, input.scenario ?? null, input.roleVersion ?? null,
     ],
   );
 }

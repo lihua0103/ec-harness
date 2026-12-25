@@ -4,7 +4,8 @@
  *  2026-12-12 按 PG DDL 实测回填：ADR-0007 后 PG 是唯一存储，rls 字段表示「PG 建库脚本里
  *  是否 ENABLE ROW LEVEL SECURITY」，清单以 DDL 为准、不凭记忆——
  *    control 41 张：packages/platform-control/pg/rls-policies.sql:60-74 的 tenant_tables 数组；
- *    knowledge 28 张：packages/platform-knowledge/pg/rls-policies.sql:63-77 的 tenant_tables 数组
+ *    knowledge 30 张：packages/platform-knowledge/pg/rls-policies.sql:63-80 的 tenant_tables 数组
+ *    （KNOWLEDGE-UPGRADE-PLAN-20261221 Phase 1 后追加 knowledge_chunk_embeddings）
  *    （原注释写「25 张」，KNW-03/PLT-01 后追加 work_baselines/work_baseline_bindings 两张）。
  *  负测出处：knowledge 逐表用例在 packages/platform-knowledge/tests/stg-12-rls-negative.test.ts
  *  （含直连、owner/超级用户防线、SECURITY DEFINER 函数调用三条绕过路径）；control 逐表由
@@ -181,6 +182,9 @@ export const RLS_REGISTRY = {
     rlsEntry('work_baseline_bindings', CONTROL_RLS_NEGATIVE_TEST),
     // 2026-12-16 补登记：撤回申请进控制面建库脚本（pg/rls-policies.sql tenant_tables 已启用 RLS）
     rlsEntry('recall_requests', CONTROL_RLS_NEGATIVE_TEST),
+    // 2026-12-20 补登记（OPS-02）：审计链完整性检查点，全局单行、无 org_id，只由控制面 worker/服务主体读写
+    // （pg/rls-policies.sql coord_tables 同步登记，未启用 RLS）
+    entry('audit_integrity_checkpoint', REASON_COORD),
   ],
 
   knowledge: [
@@ -227,13 +231,18 @@ export const RLS_REGISTRY = {
     //   只由知识服务主体读写，不面向租户查询（pg/rls-policies.sql coord_tables 同步登记）
     entry('knowledge_region_watermarks', REASON_COORD),
     entry('knowledge_retrieval_calls', REASON_COORD),
-    // KNW-12 知识绑定权威登记：与控制面共表，RLS 由控制面策略启用（registry.control 同表登记 rls=true），知识侧不重复建策略
     entry('knowledge_bindings', 'KNW-12 知识绑定权威登记：与控制面共表，RLS 由控制面策略启用（registry.control 同表 rls=true）'),
+    // 回填批任务进度（KNOWLEDGE-UPGRADE-PLAN-20261221 Phase 1 v24）：task 唯一行的全局运维账，
+    //   无租户维度，与 writer_lease / schema_migrations 同级（pg/rls-policies.sql ledger_tables 同口径登记）
+    entry('knowledge_backfill_progress', '回填批任务进度（全局运维账）：task 唯一行，无 org_id 租户维度，与 writer_lease/schema_migrations 同级，按书面豁免不启用 RLS'),
     // ── 租户业务数据 ──
     rlsEntry('consumption_licenses', KNOWLEDGE_RLS_NEGATIVE_TEST),
     rlsEntry('knowledge_asset_versions', KNOWLEDGE_RLS_NEGATIVE_TEST),
     rlsEntry('knowledge_assets', KNOWLEDGE_RLS_NEGATIVE_TEST),
     rlsEntry('knowledge_chunks', KNOWLEDGE_RLS_NEGATIVE_TEST),
+    // KNOWLEDGE-UPGRADE-PLAN-20261221 Phase 1 v24：chunk 级 embedding 主存，自带 org_id/region
+    //   租户列（租户前置主键），与 knowledge_chunks 同属租户业务数据（pg/rls-policies.sql tenant_tables 已启用）
+    rlsEntry('knowledge_chunk_embeddings', KNOWLEDGE_RLS_NEGATIVE_TEST),
     rlsEntry('knowledge_citations', KNOWLEDGE_RLS_NEGATIVE_TEST),
     // STG-08：派生对象表已补 org_id/region 并进主键；v21 起修订主键也含租户命名空间
     // (org_id,region,id,revision)，登记字段不变（表名 + rls + reason），按租户分行。
@@ -258,5 +267,8 @@ export const RLS_REGISTRY = {
     // 2026-12-12 补登记：KNW-03 / PLT-01 Work 基线与角色上下文登记按 work 归属租户（原为懒建表）
     rlsEntry('work_baselines', KNOWLEDGE_RLS_NEGATIVE_TEST),
     rlsEntry('work_baseline_bindings', KNOWLEDGE_RLS_NEGATIVE_TEST),
+    // KG5 r1 AC3 补登记：修订挂起（hold）随修订归属租户，自带 org_id/region 租户键
+    //   （pg/rls-policies.sql tenant_tables 已启用）
+    rlsEntry('knowledge_revision_holds', KNOWLEDGE_RLS_NEGATIVE_TEST),
   ],
 };

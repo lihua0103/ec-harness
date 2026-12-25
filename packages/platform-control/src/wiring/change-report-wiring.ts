@@ -14,9 +14,11 @@ import {
   type ChangeReportRouteResult,
 } from '../delivery/change-report-routes.js';
 
-/** 工厂依赖：Run 与发现项的读口、放行回执所在的库、鉴权与时钟；原样透传，不做缺省补齐。 */
+/** 工厂依赖：Run 与发现项的读口、放行回执所在的库、鉴权与时钟；原样透传，不做缺省补齐。
+ *  runGet 必须按主体取 Run（生产接 service.getRun，含 Run 归属鉴权）：C-01 修复后差异报告
+ *  的 Run 可见性由它负责，本层不再直接按裸 runId 读库。 */
 export interface ChangeReportWiringDeps {
-  runGet(runId: string): RunRecord | undefined;
+  runGet(runId: string, principal: Principal): RunRecord | undefined;
   findings(runId: string): readonly ChangeFindingFact[];
   /** 放行回执表的库句柄，只读用于取 environment。 */
   db: PgConnection;
@@ -40,11 +42,12 @@ const given = (value: string | null | undefined): string | null =>
   typeof value === 'string' && value.trim() !== '' ? value : null;
 
 /** 创建接线：服务只构造一次，handle 复用同一个服务实例。
- *  runOf 只做存在性检查（缺记录抛 RUN_NOT_FOUND）；可见性过滤不在本层，由挂接方保证调用方可读。 */
+ *  runOf 把主体带进 runGet（生产即 service.getRun 的 Run 归属鉴权）：不存在抛 RUN_NOT_FOUND，
+ *  不可见按鉴权拒绝；本层不自己做可见性过滤，也不把主体丢掉再读库。 */
 export function createChangeReportWiring(deps: ChangeReportWiringDeps): ChangeReportWiring {
   /** Run 记录投影成取数形状：发现项、放行环境随 Run 附带，structure 无源置 null。 */
-  const runOf = (runId: string): ChangeFactsRun => {
-    const run = deps.runGet(runId);
+  const runOf = (runId: string, principal: Principal): ChangeFactsRun => {
+    const run = deps.runGet(runId, principal);
     if (run === undefined) throw new PlatformError('RUN_NOT_FOUND', runId);
     const appId = given(run.appId);
     const appVersion = given(run.appVersion);
@@ -62,7 +65,7 @@ export function createChangeReportWiring(deps: ChangeReportWiringDeps): ChangeRe
   };
 
   const service = createChangeReportService({
-    runOf: (runId) => runOf(runId),
+    runOf: (runId, principal) => runOf(runId, principal),
     authorize: deps.authorize,
     ...(deps.now === undefined ? {} : { now: deps.now }),
   });

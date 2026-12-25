@@ -191,5 +191,7 @@ test('G: the time helper normalizes ISO strings and millisecond numbers alike', 
   assert.equal(toEpochMs(T0), Date.parse(T0));
   assert.equal(toEpochMs(Date.parse(T0)), Date.parse(T0));
   assert.equal(toEpochMs(at(60)) - toEpochMs(at(0)), 60000);
-  assert.equal(Number.isNaN(toEpochMs('not-a-time')), true);
+  // 非法时间值不再返回 NaN（NaN 比较恒 false 会绕过有效期校验），改为失败关闭抛 VALIDITY_INVALID（R-07）。
+  assert.throws(() => toEpochMs('not-a-time'), (error: unknown) =>
+    (error as { code?: string }).code === 'VALIDITY_INVALID');
 });

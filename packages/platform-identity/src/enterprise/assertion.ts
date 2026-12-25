@@ -35,7 +35,7 @@ export type EnterpriseAssertionCode =
   | 'LOCAL_IDENTITY_FALLBACK_REJECTED';
 
 export type EnterpriseAssertionResult =
-  | { ok: true; assertion: TrustedAssertion }
+  | { ok: true; assertion: TrustedAssertion; signatureVerified: false }
   | { ok: false; code: EnterpriseAssertionCode };
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -72,8 +72,11 @@ function parseTrustedAssertion(raw: unknown): TrustedAssertion | null {
 /** Accept only a structurally valid assertion from a trusted issuer for the expected audience at
  *  `now`. No assertion presented at all is `ASSERTION_MISSING`; a present non-assertion — a
  *  local identity object, a truncated value, any substitute — is `LOCAL_IDENTITY_FALLBACK_
- *  REJECTED`. Either way the caller gets a verified assertion or a refusal code, never a
- *  local principal. */
+ *  REJECTED`. Either way the caller gets an accepted assertion or a refusal code, never a
+ *  local principal.
+ *  Signature verification is NOT performed here (it stays deployment work); an accepted
+ *  assertion therefore carries `signatureVerified: false` and must not be admitted on its own —
+ *  admission wiring has to verify the signature (e.g. via `verifySignedAssertion`) first. */
 export function verifyEnterpriseAssertion(
   raw: unknown,
   options: EnterpriseAssertionOptions,
@@ -91,5 +94,5 @@ export function verifyEnterpriseAssertion(
   const expiresAt = Date.parse(assertion.expiresAt);
   if (options.now < issuedAt) return { ok: false, code: 'ASSERTION_NOT_YET_VALID' };
   if (options.now >= expiresAt) return { ok: false, code: 'ASSERTION_EXPIRED' };
-  return { ok: true, assertion };
+  return { ok: true, assertion, signatureVerified: false };
 }

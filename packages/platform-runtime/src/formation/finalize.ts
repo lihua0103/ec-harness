@@ -15,8 +15,9 @@ const reviewPassed = (
 ): boolean =>
   review !== undefined && review.state === 'DONE' && reviewOutputRevision === candidateRevision;
 
-/** 收尾门禁：全部步骤终态（DONE/DEGRADED/SKIPPED）；独立复核 FAILED 即不可放行（优先于终态检查）；
- *  复核须 DONE 且其输出修订等于候选修订，否则 REVIEW_STALE；来源清单不全不可收尾。 */
+/** 收尾门禁：全部步骤终态（DONE/DEGRADED/SKIPPED）；有独立复核步骤时，复核 FAILED 即不可放行
+ *  （优先于终态检查），复核须 DONE 且其输出修订等于候选修订，否则 REVIEW_STALE；
+ *  单步骤队形无复核步骤（inferStepKinds 仅授 lead），复核门跳过，其余门禁照查；来源清单不全不可收尾。 */
 export function assertFinalizable(
   formation: Formation,
   evidence: { candidateRevision: string; reviewOutputRevision?: string; sourceListComplete: boolean },
@@ -28,9 +29,8 @@ export function assertFinalizable(
   for (const step of formation.steps) {
     if (!FINAL_STATES.includes(step.state)) return { ok: false, code: 'STEPS_NOT_TERMINAL' };
   }
-  if (!reviewPassed(review, evidence.reviewOutputRevision, evidence.candidateRevision)) {
-    const reviewDone = review !== undefined && review.state === 'DONE';
-    return { ok: false, code: reviewDone ? 'REVIEW_STALE' : 'REVIEW_FAILED_NOT_RELEASABLE' };
+  if (review !== undefined && !reviewPassed(review, evidence.reviewOutputRevision, evidence.candidateRevision)) {
+    return { ok: false, code: review.state === 'DONE' ? 'REVIEW_STALE' : 'REVIEW_FAILED_NOT_RELEASABLE' };
   }
   if (!evidence.sourceListComplete) return { ok: false, code: 'SOURCE_LIST_INCOMPLETE' };
   return { ok: true };

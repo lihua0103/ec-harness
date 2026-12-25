@@ -237,18 +237,24 @@ test('轮次路由：建轮 201、清单带 projectId 过滤、详情带 missing
   const stale = await call(api, 'POST', `/api/training/rounds/${roundId}/transition`, { to: 'READY', expectedRevision: 'ffffffffffffffff' });
   assert.equal(stale.status, 409);
   assert.equal(stale.body.code, 'TRAINING_REVISION_STALE');
-  const ready = await call(api, 'POST', `/api/training/rounds/${roundId}/transition`, { to: 'READY', expectedRevision: created.body.revision });
-  assert.equal(ready.status, 200);
-  assert.equal(ready.body.state, 'READY');
+  // C-40：前置闸未过时 READY 被显式拒绝（409 TRAINING_GATE_UNMET），不再绕闸推进。
+  const gated = await call(api, 'POST', `/api/training/rounds/${roundId}/transition`, { to: 'READY', expectedRevision: created.body.revision });
+  assert.equal(gated.status, 409);
+  assert.equal(gated.body.code, 'TRAINING_GATE_UNMET');
 
   const accepted = await call(api, 'POST', `/api/training/rounds/${roundId}/acceptance`, {
-    key: 'PRE_R0_ENV', verdict: 'PASS', expectedRevision: ready.body.revision,
+    key: 'PRE_R0_ENV', verdict: 'PASS', expectedRevision: created.body.revision,
   });
   assert.equal(accepted.status, 200);
   assert.equal(accepted.body.acceptance.PRE_R0_ENV, 'PASS', '请求体的 key/verdict 透传到台账');
   assert.deepEqual(accepted.body.missingGates, []);
 
-  const audited = await call(api, 'POST', `/api/training/rounds/${roundId}/process-audit`, { done: true, expectedRevision: accepted.body.revision });
+  // 闸全过后 READY 放行（C-40 的正向路径）。
+  const ready = await call(api, 'POST', `/api/training/rounds/${roundId}/transition`, { to: 'READY', expectedRevision: accepted.body.revision });
+  assert.equal(ready.status, 200);
+  assert.equal(ready.body.state, 'READY');
+
+  const audited = await call(api, 'POST', `/api/training/rounds/${roundId}/process-audit`, { done: true, expectedRevision: ready.body.revision });
   assert.equal(audited.body.processAuditDone, true);
   const covered = await call(api, 'POST', `/api/training/rounds/${roundId}/classification-coverage`, { coverage: 1, expectedRevision: audited.body.revision });
   assert.equal(covered.body.classificationCoverage, 1);

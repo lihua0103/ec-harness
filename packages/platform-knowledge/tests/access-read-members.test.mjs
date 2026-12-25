@@ -26,7 +26,7 @@ const setup = async () => {
   const path = join(root, 'knowledge.sqlite');
   const writer = new KnowledgeService(path, { safetyChecker: safeChecker });
   try {
-    writer.capture({ pluginId: 'p', orgId: 'acme' }, safeSeed(CANDIDATE_ID));
+    writer.capture({ pluginId: 'p', orgId: 'acme', region: 'eu' }, safeSeed(CANDIDATE_ID));
   } finally {
     writer.close();
   }

@@ -292,6 +292,8 @@ function validateContext(context) {
   identifier(context.pluginId);
   if (context.projectId !== void 0) identifier(context.projectId);
   if (context.scenario !== void 0) identifier(context.scenario);
+  if (context.roleId !== void 0) identifier(context.roleId);
+  if (context.roleVersion !== void 0) identifier(context.roleVersion);
   if (context.edc !== void 0) identifier(context.edc);
   if (context.orgId !== void 0) identifier(context.orgId);
   if (context.region !== void 0) identifier(context.region);
@@ -392,6 +394,13 @@ function normalizeDraft(value) {
     if (!Array.isArray(list) || list.length > 128 || list.some((v) => typeof v !== "string" || !v.trim() || v.length > 4096))
       throw new Error("KNOWLEDGE_LIST_INVALID");
     result[key] = [...new Set(list)];
+  }
+  if (value.roles !== void 0) {
+    const roles = value.roles;
+    if (!Array.isArray(roles) || roles.length > 32 || roles.some((r) => typeof r !== "string" || !r || r.length > 160 || !/^[a-zA-Z0-9][a-zA-Z0-9._:/-]*$/.test(r)))
+      throw new Error("KNOWLEDGE_ROLES_INVALID");
+    const unique = [...new Set(roles)].sort();
+    if (unique.length) result.roles = unique;
   }
   if (value.claims !== void 0) {
     const claims = value.claims;

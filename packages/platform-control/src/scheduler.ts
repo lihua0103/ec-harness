@@ -13,6 +13,19 @@ import type { Principal } from './policy.js';
 import type { PlatformControlService } from './service.js';
 import type { SpotCheckService } from './autonomy/spot-check-service.js';
 import { logger, metrics } from './observability.js';
+import { schedulerProgressV2Enabled } from './scheduling/progress-lease.js';
+import { reclaimExpiredProgressLeases, type ReclaimedProgressLease } from './scheduling/progress-wiring.js';
+import type { SchedulerProgressBridge } from './scheduling/progress-dispatch.js';
+import {
+  consumeRecoveredProgressJobs,
+  type RecoverableProgressStore,
+  type ReconcileRedispatchResult,
+} from './scheduling/progress-resume.js';
+import type { RecoveryIsolationRecord, SchedulerScope } from './pg/store/scheduler-progress.js';
+import {
+  runClinicalCorrectionOutboxPump,
+  type ClinicalCorrectionOutboxPumpService,
+} from './learning/correction-outbox-deliver.js';
 
 export interface SchedulerOptions {
   /** Lease time granted on each renewal; must exceed the tick interval. */
@@ -23,8 +36,27 @@ export interface SchedulerOptions {
   spotCheck?: Pick<SpotCheckService, 'sample'>;
   /** 单轮每个抽检来源的读取上限；缺省取采样服务的默认值。 */
   spotCheckBatchSize?: number;
+  /** OPS-02 审计链完整性增量推进泵（只读 worker）；缺省时拍内该步为无操作。 */
+  auditIntegrity?: { advance(): Promise<unknown> };
   /** WP-C：学习个案自动复盘泵（部署显式开启时注入）；缺省时拍内该步为无操作。 */
   knowledgeReview?: { poll(): Promise<{ scanned: number; dispatched: number }> };
+  /** EL-06 M2：SCHEDULER_PROGRESS_V2 启用时注入的 PG 持久租约/进展账端口
+   *  （SchedulerProgressBridge：store: PgSchedulerProgressStore + scope）；缺省时开关开启在
+   *  恢复拍显式阻断（SCHEDULER_PROGRESS_NOT_WIRED），关闭时本拍完全跳过（无新写）。 */
+  schedulerProgress?: SchedulerProgressBridge;
+  /** EL-06 M4：过期租约回收后的真实续派入口（装配注入，如 resumeReclaimedJob 实现）；缺省时
+   *  耐久待恢复记录保留在 scheduler_jobs（state=QUEUED + next_attempt_at + 未完成尝试行）
+   *  供真实派发端消费，绝不丢失、绝不自动重放死信。 */
+  progressResume?: (input: {
+    scope: SchedulerScope;
+    reclaimed: readonly ReclaimedProgressLease[];
+  }) => void | Promise<void>;
+  /** EL-06 M5：已回收待恢复队列的真实消费端口（store=生产 PgSchedulerProgressStore 全量实例；
+   *  reconcileAndRedispatch=真实 Run 状态对账+派发，bootstrap 注入）。缺省时耐久记录保留不丢失。 */
+  progressRecovery?: {
+    store: RecoverableProgressStore;
+    reconcileAndRedispatch: (input: { scope: SchedulerScope; jobId: string }) => Promise<ReconcileRedispatchResult>;
+  };
 }
 
 export class RunScheduler {
@@ -159,6 +191,29 @@ export class RunScheduler {
           });
         }
       }
+      // OPS-02 审计链完整性增量推进拍：异步触发只读 worker 从检查点增量校验并落检查点，
+      // 不阻塞本拍其余步骤；未配置泵时为无操作，失败只记本步不阻断后续派发。
+      if (this.options.auditIntegrity !== undefined) {
+        try {
+          const integrityPump = this.options.auditIntegrity;
+          void integrityPump.advance().then((outcome) => {
+            const advanced = (outcome as { advancedRows?: number } | undefined)?.advancedRows;
+            if (typeof advanced === 'number' && advanced > 0) {
+              logger.debug('scheduler.audit_integrity_advance', { advancedRows: advanced });
+            }
+          }).catch((error: unknown) => {
+            metrics.counter('platform_scheduler_tick_failed');
+            logger.error('scheduler.audit_integrity_failed', {
+              error: error instanceof Error ? error.message.slice(0, 2000) : 'UNKNOWN',
+            });
+          });
+        } catch (error) {
+          metrics.counter('platform_scheduler_tick_failed');
+          logger.error('scheduler.audit_integrity_failed', {
+            error: error instanceof Error ? error.message.slice(0, 2000) : 'UNKNOWN',
+          });
+        }
+      }
       const result = await this.service.dispatchOutbox(this.principal, {
         limit: this.options.batchSize ?? 1,
       });
@@ -182,6 +237,110 @@ export class RunScheduler {
       if (validated.claimed > 0) {
         metrics.counter('platform_scheduler_tick_knowledge_validation', undefined, validated.claimed);
         logger.debug('scheduler.knowledge_validation', validated);
+      }
+      // EL-11 L2：临床纠错决策 outbox 投递泵（PC→PK 受信收件箱，经现有受信服务通道）。
+      // 真实开关 CLINICAL_CORRECTION_V1 关闭或泵未装配时为无操作；访问面未装配投递能力时不传
+      // deliver，泵如实返回 deliverConfigured=false/pending（不假成功）；单拍异常记账不阻断后续拍。
+      try {
+        const correctionOutbox = await runClinicalCorrectionOutboxPump(
+          this.service as unknown as ClinicalCorrectionOutboxPumpService,
+        );
+        if (correctionOutbox !== undefined) {
+          if (correctionOutbox.delivered > 0 || correctionOutbox.retried > 0 || correctionOutbox.dead > 0) {
+            metrics.counter('platform_scheduler_tick_clinical_correction_outbox', undefined, correctionOutbox.delivered);
+            logger.debug('scheduler.clinical_correction_outbox', { ...correctionOutbox });
+          } else if (!correctionOutbox.deliverConfigured && correctionOutbox.pending > 0) {
+            logger.debug('scheduler.clinical_correction_outbox_unconfigured', { pending: correctionOutbox.pending });
+          }
+        }
+      } catch (error) {
+        metrics.counter('platform_scheduler_tick_failed');
+        logger.error('scheduler.clinical_correction_outbox_failed', {
+          error: error instanceof Error ? error.message.slice(0, 2000) : 'UNKNOWN',
+        });
+      }
+      // EL-06 M3：调度进展账恢复拍（SCHEDULER_PROGRESS_V2 默认关——关闭时本拍完全跳过，
+      // 不查不写，旧调度与账本只读保留）。启用时执行真实接管（reclaimExpiredLeases：清持有者、
+      // 纪元 +1、接管计数 +1，返回未完成尝试业务幂等键；旧持有者迟到写在任何新副作用前被纪元
+      // CAS 拒），不是只读扫表；绝不自动重放死信（死信仅限人工真实审核批准）；单拍异常按既有
+      // 方式记账不阻断后续拍；缺 PG 端口显式报 SCHEDULER_PROGRESS_NOT_WIRED。
+      if (schedulerProgressV2Enabled() && this.options.progressRecovery === undefined) {
+        try {
+          // EL06i：V2 直连回收显式传隔离 sink；坏 job 零写跳过并经 sink 带 jobId 可追踪（沿用脱敏
+          // 字段），按 job 计数 + 记录，不静默；非谱系冲突异常原样上抛由下方 catch 记账。
+          const isolationRecords: RecoveryIsolationRecord[] = [];
+          const { scope, reclaimed } = reclaimExpiredProgressLeases(
+            this.options.schedulerProgress,
+            (record) => { isolationRecords.push(record); },
+          );
+          if (isolationRecords.length > 0) {
+            metrics.counter('scheduler_progress_recovery_isolation', undefined, isolationRecords.length);
+            logger.warn('scheduler.progress_recovery_isolation', {
+              count: isolationRecords.length,
+              records: isolationRecords.slice(0, 20),
+            });
+          }
+          if (reclaimed.length > 0) {
+            metrics.counter('scheduler_progress_reclaimed_leases', undefined, reclaimed.length);
+            logger.warn('scheduler.progress_reclaimed_leases', {
+              tenantId: scope.tenantId,
+              projectId: scope.projectId,
+              count: reclaimed.length,
+              reclaimed: reclaimed.slice(0, 20),
+            });
+            // EL-06 M4：真实续派——有注入续派入口时交给它（resumeReclaimedJob 等同键续派实现）；
+            // 无合法入口时耐久待恢复记录已由回收写入 scheduler_jobs（state=QUEUED + next_attempt_at
+            // + 未完成尝试行），保留供真实派发端消费，不丢失、不伪造作用域、不自动重放死信。
+            if (this.options.progressResume !== undefined) {
+              await this.options.progressResume({ scope, reclaimed });
+            } else {
+              metrics.counter('scheduler_progress_reclaim_pending_resume', undefined, reclaimed.length);
+              logger.warn('scheduler.progress_reclaim_pending_resume', {
+                tenantId: scope.tenantId,
+                projectId: scope.projectId,
+                count: reclaimed.length,
+                jobIds: reclaimed.slice(0, 20).map((entry) => entry.jobId),
+              });
+            }
+          }
+        } catch (error) {
+          metrics.counter('platform_scheduler_tick_failed');
+          logger.error('scheduler.progress_recovery_failed', {
+            error: error instanceof Error ? error.message.slice(0, 2000) : 'UNKNOWN',
+          });
+        }
+      }
+      // EL-06 M5：已回收待恢复队列的真实消费拍（V2 关时完全跳过，零查询零写入）。逐条先与真实
+      // Run 状态对账再真实派发一次（活动/未知不重复）；跨项目按真实存在可恢复行的作用域枚举；
+      // 失败有界退避、超限落 PENDING_REPLAY 死信（仅人工真实审核批准，绝不自动重放）。
+      // 未注入 progressRecovery 时耐久记录原样保留，不丢失。
+      if (schedulerProgressV2Enabled() && this.options.progressRecovery !== undefined) {
+        try {
+          const consumed = await consumeRecoveredProgressJobs({
+            store: this.options.progressRecovery.store,
+            reconcileAndRedispatch: this.options.progressRecovery.reconcileAndRedispatch,
+          });
+          if (consumed.isolationErrors > 0) {
+            // EL06f：枚举/认领隔离的明确谱系冲突按 job 计数 + 脱敏结构化记录，不静默。
+            metrics.counter('scheduler_progress_recovery_isolation', undefined, consumed.isolationErrors);
+            logger.warn('scheduler.progress_recovery_isolation', {
+              count: consumed.isolationErrors,
+              records: consumed.isolationRecords.slice(0, 20),
+            });
+          }
+          if (consumed.considered > 0) {
+            metrics.counter('scheduler_progress_resumed_jobs', undefined, consumed.dispatched);
+            logger.info('scheduler.progress_resume', {
+              ...consumed,
+              isolationRecords: consumed.isolationRecords.slice(0, 20),
+            });
+          }
+        } catch (error) {
+          metrics.counter('platform_scheduler_tick_failed');
+          logger.error('scheduler.progress_resume_failed', {
+            error: error instanceof Error ? error.message.slice(0, 2000) : 'UNKNOWN',
+          });
+        }
       }
       // WP-C 学习个案自动复盘泵：拉 PENDING 个案 + 泵重试/预算暂存（部署显式开启才注入）。
       if (this.options.knowledgeReview !== undefined) {

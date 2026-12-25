@@ -27,7 +27,7 @@ begin
   end if;
   expected := format('((org_id IS NOT NULL) AND (org_id = %L::text))', tenant);
   if (select count(*) from public.store_identity) <> 1 or not exists (
-    select from public.store_identity where store_kind='platform-knowledge' and schema_version=21
+    select from public.store_identity where store_kind='platform-knowledge' and schema_version=24
   ) then
     raise exception 'KNOWLEDGE_CONFIG_INVALID:instanceOrgIdentity';
   end if;
@@ -62,7 +62,7 @@ begin
     seen := seen+1;
     seen_events := seen_events or tbl.table_name='knowledge_events';
   end loop;
-  if seen <> 28 or not seen_events or not exists (
+  if seen <> 29 or not seen_events or not exists (
     select from app.rls_ledger where store_kind='knowledge' and rls_enabled and table_name='learning_case_decisions'
   ) then
     raise exception 'KNOWLEDGE_CONFIG_INVALID:instanceOrgRegistry';

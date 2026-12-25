@@ -7,7 +7,14 @@ import {join} from 'node:path';
 import {createHash} from 'node:crypto';
 import {spawnSync} from 'node:child_process';
 import {zipSync,strToU8} from 'fflate';
-import {passwordCandidates,tokenCandidates,extractArchive} from '../src/archive.ts';
+import {passwordCandidates,tokenCandidates,extractArchive,sevenZipExtractArgs} from '../src/archive.ts';
+
+// P-14：7z 回退参数行不携带密码（省略 -p，由 stdin 交互提示传入）。
+test('sevenZipExtractArgs never carries the password in argv',()=>{
+  const args=sevenZipExtractArgs('C:/tmp/staging','C:/tmp/data.zip');
+  assert.ok(args.includes('-y')&&args.some(a=>a.startsWith('-o'))&&args.at(-1)!.endsWith('data.zip'));
+  for(const arg of args)assert.ok(!/-p/i.test(arg),`argv element must not contain -p: ${arg}`);
+});
 import {describeDataset,runRExpression,type DatasetDescription} from '../src/datasets.ts';
 import {type RuntimeSpec} from '../src/runner.ts';
 

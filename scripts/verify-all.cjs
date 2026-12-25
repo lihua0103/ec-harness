@@ -131,6 +131,7 @@ function discover(root) {
     ['scripts/doc-generational-gate.mjs', ['check'], 'doc generational annotation gate (ENG-02)'],
     ['scripts/role-card-registration.test.mjs', [], 'role card registration self-test (WP-04)'],
     ['scripts/role-card-registration-check.mjs', [], 'per-package clinical role card registration check (WP-04)'],
+    ['scripts/sync-model-routes.test.cjs', [], 'model route sync self-test'],
   ]) {
     const entry = path.join(root, file);
     if (!isFile(entry)) failures.push(`${file} missing (required check)`);
@@ -438,6 +439,27 @@ function selectTargetsByOnly(targets, only) {
   return matched;
 }
 
+/** 把 node 目录前置到子进程 PATH：Windows 下父环境的路径键可能是 PATH 或 Path，大小写视为同一个键；
+ *  先删掉所有匹配 /^path$/i 的键，再只写回一个（保留原键名，无则用 PATH），避免同时存在时子进程命中空值。 */
+function buildChildEnv(parentEnv, nodeDir) {
+  const env = { ...parentEnv };
+  const pathKeys = Object.keys(env).filter((key) => /^path$/i.test(key));
+  let pathKey = 'PATH';
+  let parentPath = '';
+  for (const key of pathKeys) {
+    const value = env[key];
+    if (typeof value === 'string' && value) {
+      pathKey = key;
+      parentPath = value;
+      break;
+    }
+  }
+  if (!pathKeys.includes(pathKey) && pathKeys.length > 0) pathKey = pathKeys[0];
+  for (const key of pathKeys) delete env[key];
+  env[pathKey] = `${nodeDir}${path.delimiter}${parentPath}`;
+  return env;
+}
+
 /** `execute` 可注入（测试用）；返回值可以是 spawnSync 形状的结果或其 Promise。
  *  baseEnv：默认路径由 runGate 传入本轮隔离 PG 的完整环境副本；纯测直调不传时回退 process.env。
  *  父环境只读复制、绝不被改写；隔离键（PG*与 TEMP 三键/三条连接串/EC_TEST_PG_RUN）以 baseEnv
@@ -457,11 +479,7 @@ async function runVerification(root, { execute = executeTarget, log = console.lo
   // 其余进 concurrency 大小的工人池。两类不共享资源，可同时运行。
   const nodeDir = path.dirname(process.execPath);
   const parentEnv = baseEnv ?? process.env;
-  const env = {
-    ...parentEnv,
-    PATH: `${nodeDir}${path.delimiter}${parentEnv.PATH ?? ''}`,
-    Path: `${nodeDir}${path.delimiter}${parentEnv.Path ?? ''}`,
-  };
+  const env = buildChildEnv(parentEnv, nodeDir);
   const npm = process.platform === 'win32' ? 'npm.cmd' : 'npm';
   const npmCli = path.join(nodeDir, 'node_modules', 'npm', 'bin', 'npm-cli.js');
   const useNpmCli = existsSync(npmCli);
@@ -605,7 +623,7 @@ function cleanupTestDatabases({ spawn = spawnSync, scriptPath = path.join(__dirn
   log(`[cleanup] ${summary}${suffix}`);
 }
 
-module.exports = { discover, runVerification, runGate, resolveOnly, defaultPgRunBudget, supportedNode, checkBoundaryBaseline, executeTarget, containOrphanedTree, descendantsOf, listWindowsProcesses, dmtfToMs, parseProcessCsv, cleanupTestDatabases, killProcessTree, INNER_TEST_CONCURRENCY };
+module.exports = { discover, runVerification, runGate, resolveOnly, defaultPgRunBudget, supportedNode, checkBoundaryBaseline, executeTarget, containOrphanedTree, descendantsOf, listWindowsProcesses, dmtfToMs, parseProcessCsv, cleanupTestDatabases, killProcessTree, INNER_TEST_CONCURRENCY, buildChildEnv };
 if (require.main === module) {
   if (!supportedNode(process.versions.node)) {
     console.error(`Node ${process.versions.node} is unsupported; require >=24.9.0.`);

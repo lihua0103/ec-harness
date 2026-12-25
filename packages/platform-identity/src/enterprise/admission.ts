@@ -274,10 +274,10 @@ export function decideRealUserAdmission(request: AdmissionRequest): AdmissionDec
     const decision: AdmissionDecision = { admitted: false, reasons: ['ADMISSION_SCOPE_MISMATCH'] };
     return Object.freeze(decision);
   }
-  const live = inScope.filter((grant) => !isExpired(grant, now) && !isRevoked(grant, now));
+  const live = inScope.filter((grant) => grant.issuedAt <= now && !isExpired(grant, now) && !isRevoked(grant, now));
   if (live.length === 0) {
     const reasons: AdmissionDenialCode[] = [];
-    if (inScope.some((grant) => isExpired(grant, now))) reasons.push('ADMISSION_GRANT_EXPIRED');
+    if (inScope.some((grant) => grant.issuedAt > now || isExpired(grant, now))) reasons.push('ADMISSION_GRANT_EXPIRED');
     if (inScope.some((grant) => isRevoked(grant, now))) reasons.push('ADMISSION_GRANT_REVOKED');
     const decision: AdmissionDecision = { admitted: false, reasons };
     return Object.freeze(decision);

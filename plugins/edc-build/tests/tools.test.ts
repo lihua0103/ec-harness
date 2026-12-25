@@ -55,8 +55,12 @@ function makeReferenceAls(withLogic: boolean, blankMatrixRows = 0): Buffer {
   });
 }
 
-test('tools register the three business tools', () => {
-  assert.deepEqual(registered.map((tool) => tool.name), ['edc_build_compile', 'edc_build_reconcile', 'edc_build_benchmark']);
+test('tools register the business tools', () => {
+  assert.deepEqual(registered.map((tool) => tool.name), [
+    'edc_build_compile', 'edc_build_reconcile', 'edc_build_benchmark',
+    'edc_build_als_diff', 'edc_build_from_design', 'edc_build_als_normalize',
+    'edc_build_attribute_round', 'edc_build_als_dictionary_rebind', 'edc_build_knowledge_capture',
+  ]);
 });
 
 test('compile passes notes and reference parseNotes through to the output (P0)', async () => {
@@ -163,7 +167,7 @@ test('managed method review is advisory on all three tools and the model cannot 
     { matrixBase64: matrix, alsBase64: als, edcFamily: 'rave' },
     { alsBase64: als, baselineBase64: als, edcFamily: 'rave' },
   ];
-  for (const [i, tool] of tools.entries()) {
+  for (const [i, tool] of tools.slice(0, 3).entries()) {
     const original = await call(tool.name, inputs[i]!);
     const managed = await tool.execute(inputs[i] as never, { signal: new AbortController().signal } as never) as Record<string, unknown>;
     const { knowledge: source, ...a } = original;

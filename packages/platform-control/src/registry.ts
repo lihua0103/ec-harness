@@ -1,7 +1,12 @@
 /** Approved application releases. Registration is data-only: no application code is imported or run. */
 import { createHash } from 'node:crypto';
 import { parseClinicalRoleSnapshot } from '@ec-clinical/platform-knowledge';
-import { resolveExecutionPlan, type ApplicationRelease, type ExecutionPlan } from '@ec-clinical/platform-runtime';
+import {
+  GUIDANCE_SNAPSHOT_MISMATCH,
+  resolveExecutionPlan,
+  type ApplicationRelease,
+  type ExecutionPlan,
+} from '@ec-clinical/platform-runtime';
 import { type AppRecord, type AppReleaseDraft, type AppState, type PlatformStorePort, type StoredAppBody } from './store.js';
 import { assertClosedSchema } from './input-schema.js';
 import { ISSUE_CATEGORIES } from './api-data/issue-classification.js';
@@ -393,6 +398,22 @@ export function releaseOf(draft: AppReleaseDraft, contractVersion: '1' | '2' | '
   };
 }
 
+/** EL-07/J4（CR01）：直接比对 release 身份快照与 plan 详细快照；返回差异描述（一致返回 undefined）。
+ *  不使用无 manifest 的 verifyGuidanceChain，也不把 release 伪装成 manifest 跳。 */
+export function diffClinicalRoleSnapshots(
+  releaseSnapshot: NonNullable<ApplicationRelease['identity']>['clinicalRoles'],
+  planSnapshot: ExecutionPlan['clinicalRoles'],
+): string | undefined {
+  if (releaseSnapshot === undefined || planSnapshot === undefined) return '快照缺失';
+  if (canonical(releaseSnapshot) === canonical(planSnapshot)) return undefined;
+  const planRoles = new Map((planSnapshot.roles ?? []).map((role) => [`${role.id}@${role.version}`, role]));
+  const differing = (releaseSnapshot.roles ?? []).find((role) => {
+    const other = planRoles.get(`${role.id}@${role.version}`);
+    return other === undefined || canonical(other) !== canonical(role);
+  });
+  return differing ? `ROLE_CHANGED ${differing.id}@${differing.version}` : 'ROLE_CHANGED requirements/摘要';
+}
+
 export class ApplicationRegistry {
   constructor(
     private readonly store: PlatformStorePort,
@@ -401,14 +422,38 @@ export class ApplicationRegistry {
 
   register(draft: AppReleaseDraft, actor: string): AppRecord {
     validateDraft(draft, this.scenarioOptions);
+    const release = releaseOf(draft);
     let plan: ExecutionPlan;
     try {
-      plan = resolveExecutionPlan(releaseOf(draft));
+      plan = resolveExecutionPlan(release);
     } catch (error) {
       if (error instanceof Error && 'code' in error) {
         throw new PlatformError('APP_RELEASE_PLAN_INVALID', `${String(error.code)}: ${error.message}`);
       }
       throw error;
+    }
+    // EL-07/J3 注册身份：validateDraft 已独立复算快照内容摘要；这里再核对注册身份与计划携带同一份
+    // 完整快照（不信任声明摘要本身，复核计划快照内容摘要），漂移或缺失即拒绝。
+    if (draft.clinicalRoles !== undefined) {
+      if (release.identity?.clinicalRoles === undefined || plan.clinicalRoles === undefined) {
+        throw new PlatformError(GUIDANCE_SNAPSHOT_MISMATCH, `${draft.descriptor.appId}: 注册身份或计划缺少 clinicalRoles 快照`);
+      }
+      try {
+        parseClinicalRoleSnapshot(plan.clinicalRoles);
+      } catch (error) {
+        throw new PlatformError(
+          GUIDANCE_SNAPSHOT_MISMATCH,
+          `${draft.descriptor.appId}: 计划快照摘要/结构非法 (${error instanceof Error ? error.message.slice(0, 120) : 'UNKNOWN'})`,
+        );
+      }
+      // EL-07/J4（CR01）：直接比对真实 release 身份快照与 plan 详细快照（版本/摘要/逐角色全部字段/
+      // requirements），不借 release 伪造 manifest 跳去调 verifyGuidanceChain（无 manifest 时不比较角色）。
+      const snapshotDifference = diffClinicalRoleSnapshots(release.identity.clinicalRoles, plan.clinicalRoles);
+      if (snapshotDifference !== undefined) {
+        throw new PlatformError(GUIDANCE_SNAPSHOT_MISMATCH, `${draft.descriptor.appId}: planRoles:${snapshotDifference}`);
+      }
+    } else if (plan.clinicalRoles !== undefined || release.identity?.clinicalRoles !== undefined) {
+      throw new PlatformError(GUIDANCE_SNAPSHOT_MISMATCH, `${draft.descriptor.appId}: 计划/身份出现未登记的 clinicalRoles 快照`);
     }
     const releaseDigest = releaseDigestOf(draft, plan.planDigest);
     const appId = draft.descriptor.appId;

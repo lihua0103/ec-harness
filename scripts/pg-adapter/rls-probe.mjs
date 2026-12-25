@@ -1,5 +1,5 @@
 // RLS 跨租户越权负测运行器（ADR-0007 D3 / 需求 STG-08、STG-12）。
-// 用法：PGPASSWORD=123456 node scripts/pg-adapter/rls-probe.mjs
+// 用法：PGPASSWORD=<口令> node scripts/pg-adapter/rls-probe.mjs
 // 依赖：本机 PostgreSQL 18 的 psql.exe（路径可用 PSQL_BIN 覆盖）。
 //
 // SQLite 退役后 PG 是唯一存储，故本脚本不抽样：两个测试库各建出与源码同名的全部表（结构最简化，
@@ -26,7 +26,7 @@ const KNOWLEDGE_IDENTITY = path.join(repoRoot, 'packages', 'platform-knowledge',
 // 控制面 86 张表（packages/platform-control/pg/control-schema.sql 的 CREATE TABLE 全量；
 // 与 registry.mjs control 登记、app.rls_ledger 台账三方同集合）。
 const CONTROL_TABLES = [
-  'app_default_releases', 'app_releases', 'artifact_provenance', 'audit_events', 'autonomy_audit_events',
+  'app_default_releases', 'app_releases', 'artifact_provenance', 'audit_events', 'audit_integrity_checkpoint', 'autonomy_audit_events',
   'autonomy_overrides', 'context_budgets', 'decision_audit', 'decision_packages', 'decision_policies',
   'decision_policy', 'defect_ledger', 'delivery_fact_records', 'delivery_facts', 'delivery_packages', 'delivery_reviews',
   'dispatch_claims', 'evaluation_runs', 'evaluation_sets', 'execution_domains', 'external_handoffs',

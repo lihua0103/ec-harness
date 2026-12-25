@@ -1,18 +1,25 @@
 /**
  * Work ↔ native Session ↔ Run association for the run view (D16, lane W — synthetic slice).
  *
- * The upstream Host is authoritative: a run's `result.sessionId` is the ONLY identity that may be
- * shown as that run's native conversation. This module holds the pure decision logic so the honesty
- * rules can be unit-tested without React:
+ * The upstream Host is authoritative: a run's `anchor` (new contract) or legacy `result.sessionId`
+ * is the ONLY identity that may be shown as that run's conversation. This module holds the pure
+ * decision logic so the honesty rules can be unit-tested without React:
  *
- *  - a run that recorded no native session id is `unavailable` — the center stays on the Work chat,
- *    it never fabricates a blank transcript or rebinds an unrelated session;
+ *  - a run with an `anchor` is `projected`: its conversation is projected from the run record and
+ *    may execute in a different execution domain — never an "unavailable" error, never a
+ *    cross-home retain. Only when the anchored session belongs to the CURRENT host home is it
+ *    retainable;
+ *  - a legacy run with a recorded native session id (no anchor) is `bound` to that exact session;
+ *  - a run that recorded neither is `unavailable` — the UI falls back to the read-only run record
+ *    projection and never fabricates a blank transcript or rebinds an unrelated session;
  *  - a retain/read failure is classified into a STABLE code (unknown / cross-home vs released vs
  *    other) instead of surfacing a raw, unstable API string as the operator-facing reason.
  *
  * Real-host behaviour is NOT_RUN here (S4 / D22 verify it against a live host). These are the
  * synthetic-slice contracts only; see docs/DEV-D04-NATIVE-SEAM-MATRIX.md §1 "跨 home 会话载入".
  */
+import { describeCode, type RunAnchor } from '../api.js'
+import { redactLocalPaths } from './run-conversation.js'
 
 /** Stable reason codes for why a run's native engine session cannot be shown. */
 export type RunSessionUnavailableCode =
@@ -32,29 +39,86 @@ export interface RunSessionBound {
   readonly sessionId: string
 }
 
+/** A run anchored to a conversation: shown as the run conversation projection. */
+export interface RunSessionProjected {
+  readonly status: 'projected'
+  readonly sessionId: string
+  readonly source: 'page' | 'chat'
+  readonly anchor: RunAnchor
+  /** True only when `anchor.sessionId` belongs to the current host home (may be retained). */
+  readonly retainable: boolean
+  readonly reasonKey: 'runSession.projected'
+  readonly reason: string
+}
+
 export interface RunSessionUnavailable {
   readonly status: 'unavailable'
   readonly code: RunSessionUnavailableCode
   readonly reasonKey: RunSessionUnavailableReasonKey
   readonly reason: string
+  /** CR-02：原始报文（已路径脱敏）；只进默认关闭的技术详情，不上首屏。 */
+  readonly technical?: string
 }
 
-export type RunSessionAssociation = RunSessionBound | RunSessionUnavailable
+export type RunSessionAssociation = RunSessionBound | RunSessionProjected | RunSessionUnavailable
+
+/** What this host home can claim as its own sessions (never another home's). */
+export interface RunHostHome {
+  /** The Work's own bound session on this host. */
+  readonly workSessionId?: string | null
+  /** Session ids known to this host's session catalog. */
+  readonly knownSessionIds?: readonly string[]
+  /** Optional predicate covering both sources above. */
+  readonly isHostHome?: (sessionId: string) => boolean
+}
+
+export interface RunAssociationDetail {
+  readonly result?: { readonly sessionId?: string | null } | null
+  readonly anchor?: RunAnchor | null
+  readonly sessionId?: string | null
+}
 
 /** One stable operator-facing heading key, reused by the UI and locked by the guard tests. */
 export const RUN_SESSION_UNAVAILABLE_TITLE_KEY = 'runSession.unavailableTitle' as const
 /** @deprecated use RUN_SESSION_UNAVAILABLE_TITLE_KEY */
 export const RUN_SESSION_UNAVAILABLE_TITLE = RUN_SESSION_UNAVAILABLE_TITLE_KEY
 
+/** Whether an anchor's session belongs to the CURRENT host home (so it may be retained). */
+export function anchorBelongsToHostHome(
+  anchor: RunAnchor | null | undefined,
+  home: RunHostHome | null | undefined,
+): boolean {
+  const sessionId = anchor?.sessionId
+  if (typeof sessionId !== 'string' || sessionId.length === 0) return false
+  if (!home) return false
+  if (typeof home.isHostHome === 'function' && home.isHostHome(sessionId)) return true
+  if (typeof home.workSessionId === 'string' && home.workSessionId.length > 0 && sessionId === home.workSessionId) return true
+  return Array.isArray(home.knownSessionIds) && home.knownSessionIds.includes(sessionId)
+}
+
 /**
- * Decide the association from the run detail alone. The server is authoritative: no id, no Chat.
- * A run whose `result` is null, or whose session id is missing/empty, is honestly unavailable — it
- * must never be rendered as a real conversation.
+ * Decide the association from the run detail alone. The server is authoritative: an anchored run
+ * is a run conversation projection (cross-domain execution is noted, never an unavailable error);
+ * a legacy run's `result.sessionId` is bound to that exact session; no id, no Chat.
  */
 export function associationFromRunDetail(
-  detail: { result: { sessionId?: string | null } | null } | null | undefined,
+  detail: RunAssociationDetail | null | undefined,
+  options?: { hostHome?: RunHostHome | null },
 ): RunSessionAssociation {
-  const sessionId = detail?.result?.sessionId
+  const anchor = detail?.anchor
+  if (anchor && typeof anchor.sessionId === 'string' && anchor.sessionId.length > 0) {
+    const source: 'page' | 'chat' = anchor.source === 'chat' ? 'chat' : 'page'
+    return {
+      status: 'projected',
+      sessionId: anchor.sessionId,
+      source,
+      anchor,
+      retainable: anchorBelongsToHostHome(anchor, options?.hostHome),
+      reasonKey: 'runSession.projected',
+      reason: '该运行在不同执行域执行；对话以运行投影展示，不跨 home 挂载宿主会话。',
+    }
+  }
+  const sessionId = detail?.result?.sessionId ?? detail?.sessionId
   if (typeof sessionId === 'string' && sessionId.length > 0) {
     return { status: 'bound', sessionId }
   }
@@ -94,6 +158,14 @@ export function classifyRunSessionFailure(message: string): RunSessionUnavailabl
     status: 'unavailable',
     code: 'RUN_SESSION_UNAVAILABLE',
     reasonKey: 'runSession.unavailable',
-    reason: text.length > 0 ? text : '运行会话暂时不可载入。',
+    // CR-02：兜底不再把原始 `CODE: detail` 铺上首屏——人话 + 原文（脱敏）进折叠技术详情。
+    reason: text.length > 0 ? describeCode(text) : '运行会话暂时不可载入。',
+    technical: text.length > 0 ? redactLocalPaths(text) : undefined,
   }
+}
+
+/** 会话目录冷启动/重启后的竞态错误判定（2026-12-22 修复）：宿主 retain 在目录未收录时抛
+ *  这些形态；展示层 errorText 已人话化，重试判断必须用 errorDetail 原文。 */
+export function isSessionRetainRace(detail: string): boolean {
+  return /unknown session|session\/conflict|not found|no such session|missing session/i.test(String(detail ?? ''))
 }

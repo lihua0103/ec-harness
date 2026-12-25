@@ -6,10 +6,27 @@ import {parseLogic} from './firewhen.js';
 export type QueryType = 'Date' | 'Custom' | 'Missing' | 'Range';
 export const QUERY_TYPES: readonly QueryType[] = ['Date', 'Custom', 'Missing', 'Range'];
 
-/** Dynamic Type 8 枚举：对齐公司模板（docs/DVP-TEMPLATE-SCHEMA.md §5，拼写逐字一致）。
- *  此表是系统既有配置的登记；越枚举不硬拒、记 DYNAMIC_TYPE_UNRECOGNIZED 诊断，交项目团队按目标系统核对。 */
-export type DynamicType = 'Dynamic Field' | 'Dynamic Search list' | 'Dynamic Page' | 'Derivation' | 'Dynamic Visit' | 'Participant Status' | 'Dynamic Option' | 'Add Event';
-export const DYNAMIC_TYPES: readonly DynamicType[] = ['Dynamic Field', 'Dynamic Search list', 'Dynamic Page', 'Derivation', 'Dynamic Visit', 'Participant Status', 'Dynamic Option', 'Add Event'];
+/** Dynamic Type 8 枚举：按 Rave 公司模板实物词表（基线与实物 Type 列实际使用 Subject Status；
+ *  docs/DVP-TEMPLATE-SCHEMA.md §9.2 记 Subject Status 为工作簿定义层术语）。越枚举记
+ *  DYNAMIC_TYPE_UNRECOGNIZED 并在 preview/write 阻断（R5：生成侧不得误用动作名）。
+ *  多 EDC 词形差异走适配器维度：其他 EDC 适配器可传入自身词表（如 Participant Status）；Rave 交付件按此表。 */
+export type DynamicType = 'Dynamic Field' | 'Dynamic Search list' | 'Dynamic Page' | 'Derivation' | 'Dynamic Visit' | 'Subject Status' | 'Dynamic Option' | 'Add Event';
+export const DYNAMIC_TYPES: readonly DynamicType[] = ['Dynamic Field', 'Dynamic Search list', 'Dynamic Page', 'Derivation', 'Dynamic Visit', 'Subject Status', 'Dynamic Option', 'Add Event'];
+/** Rave 实物词：受试者状态动作的 Type 值为 Subject Status（与 Subject Status 定义页同源词，不判为混淆）。 */
+export const SUBJECT_STATUS_DYNAMIC_TYPE: DynamicType = 'Subject Status';
+export const SUBJECT_STATUS_SHEET_NAME = 'Subject Status';
+/** 其他 EDC 适配器可能使用的本地词（如 Participant Status）；不属于 Rave 模板词表，写进 Rave Type 列按越枚举阻断。 */
+export const PARTICIPANT_STATUS_DYNAMIC_TYPE_ALIAS = 'Participant Status';
+/** 阻断级诊断码：preview 与正式写簿同口径拒绝落盘（不是仅计数）——
+ *  R5/R7 真实缺陷：Related Field 丢失 / 日期窗口逻辑退化 / Dynamic 类型越枚举 / ManualReview 字段级方案条款混入 listing 页。 */
+export const BLOCKING_ISSUE_CODES = ['RELATED_FIELDS_REQUIRED', 'LOGIC_NOT_STRUCTURED', 'DYNAMIC_TYPE_UNRECOGNIZED', 'MANUAL_REVIEW_FIELD_LEVEL_NOT_LISTING'] as const;
+export function isBlockingIssue(issue: string): boolean {
+  return BLOCKING_ISSUE_CODES.some((code) => issue === code || issue.startsWith(`${code}:`));
+}
+/** 字段引用归一：忽略大小写、空白与 . _ - 分隔（EX.EXDAT / EX EXDAT / EXEXDAT 视为同一字段引用）。 */
+export function normalizeFieldRef(text: string): string {
+  return text.replace(/[\s._-]+/g, '').toLowerCase();
+}
 
 export interface ChangeMark { action: 'Add' | 'Update' | 'Delete'; version: string; }
 
@@ -141,6 +158,23 @@ export function splitList(value: string): string[] {
   return value.split(/\r?\n|\s*[;,]\s*/).map((s) => s.trim()).filter(Boolean);
 }
 
+/** 逻辑与 Related Field 的绑定校验（阻断级）：
+ *  - 逻辑不能解析为结构化比较/缺失结构（自由文本/乱码）→ LOGIC_NOT_STRUCTURED（日期窗口等逻辑不得退化为叙述文本）；
+ *  - 结构化逻辑引用了 targetField 以外的字段而 relatedFields 为空 → RELATED_FIELDS_REQUIRED（Related Field 丢失）；
+ *  - 单字段规则（逻辑只引用 targetField）不要求 relatedFields，不误报。 */
+function validateLogicBinding(rule: CrossFieldRule): string[] {
+  if (!rule.logic) return [];
+  const parsed = parseLogic(rule.logic);
+  if (parsed.status !== 'structured') {
+    return [`LOGIC_NOT_STRUCTURED:${parsed.diagnostics[0]?.code ?? 'NOT_STRUCTURED'}`];
+  }
+  if (rule.relatedFields.length > 0) return [];
+  const target = normalizeFieldRef(rule.targetField);
+  const outside = [...new Set(parsed.fields.filter((field) => normalizeFieldRef(field) !== target))];
+  if (outside.length === 0) return [];
+  return [`RELATED_FIELDS_REQUIRED:${outside.join(',')}`];
+}
+
 export function validateCrossFieldRule(rule: CrossFieldRule): string[] {
   const issues: string[] = [];
   if (!rule.id) issues.push('MISSING_UNIQUE_ID');
@@ -152,6 +186,7 @@ export function validateCrossFieldRule(rule: CrossFieldRule): string[] {
   else if (rule.discrepancyText.length > TEXT_CAP) issues.push('DISCREPANCY_TEXT_TOO_LONG');
   if (!rule.logic) issues.push('MISSING_LOGIC');
   else if (rule.logic.length > TEXT_CAP) issues.push('LOGIC_TOO_LONG');
+  issues.push(...validateLogicBinding(rule));
   return issues;
 }
 
@@ -166,18 +201,42 @@ export function validateFieldLevel(spec: FieldLevelSpec): string[] {
   return issues;
 }
 
-/** Dynamic 行校验：与 Query Type 对称——必填项 + Type 8 枚举，越枚举记诊断不硬拒（不识别即上报）。
+/** Dynamic 行校验：必填项 + 目标适配器词表（默认 Rave 实物 8 枚举，含 Subject Status）；
+ *  越枚举记 DYNAMIC_TYPE_UNRECOGNIZED 并在 preview/write 阻断（R5/R7）。
+ *  Subject Status 是 Rave 模板 Type 列的合法登记值（基线实物使用），不得判为混淆；
+ *  Participant Status 等其他 EDC 本地词由适配器词表表达，不在 Rave 词表内按越枚举阻断。
  *  Discrepancy Text Message 是 Dynamic 页的业务提示列：整列空会让该页失去可执行语义（R6：236/236 空），
  *  行级必填诊断 + 写簿层母本交付件整列空硬门禁双保险。 */
-export function validateDynamic(spec: DynamicSpec): string[] {
+export function validateDynamic(spec: DynamicSpec, vocabulary: readonly string[] = DYNAMIC_TYPES): string[] {
   const issues: string[] = [];
   if (!spec.id) issues.push('MISSING_UNIQUE_ID');
   else if (spec.id.length > ID_CAP) issues.push('ID_TOO_LONG');
   if (!spec.formName) issues.push('MISSING_FORM_NAME');
   if (!spec.type) issues.push('MISSING_TYPE');
-  else if (!DYNAMIC_TYPES.includes(spec.type as DynamicType)) issues.push(`DYNAMIC_TYPE_UNRECOGNIZED:${spec.type}`);
+  else if (!vocabulary.includes(spec.type)) issues.push(`DYNAMIC_TYPE_UNRECOGNIZED:${spec.type}`);
   if (!spec.discrepancyText) issues.push('MISSING_DISCREPANCY_TEXT');
   return issues;
+}
+
+/** ManualReview listing 级口径校验（R7）：人工复核页承载 listing 级审阅（Raw data / Data listing），
+ *  行必须带 listing 级语义特征（LISTING_* 编号、Data listing / Raw data / Rawdata、All field / 所有字段）。
+ *  明显字段级方案条款型行（无任何 listing 特征，且 ID 形如 MR-001 / 单字段点号引用 / 引用方案章节条款）
+ *  记 MANUAL_REVIEW_FIELD_LEVEL_NOT_LISTING 阻断，避免把字段级核对写进人工 listing 页。 */
+const LISTING_LEVEL_SIGNAL = /listing|raw\s*data|rawdata|all\s*field|所有字段|全部字段/i;
+const FIELD_LEVEL_PROTOCOL_CLAUSE = /方案\s*(?:§|第\s*[0-9一二三四五六七八九十]|章节)|protocol\s*(?:§|section)/i;
+const FIELD_LEVEL_MR_ID = /^MR[_-]?\d+$/i;
+const DOTTED_FIELD_REF = /(?:^|[\s,;，；])[A-Za-z][A-Za-z0-9_]*\.[A-Za-z0-9_]+(?:$|[\s,;，；])/;
+
+export function validateManualReviewListingLevel(
+  rule: Pick<ManualReviewRule, 'id' | 'relatedFields' | 'reportDescription' | 'discrepancyText' | 'logic'>,
+): string[] {
+  const text = [rule.id, rule.relatedFields, rule.reportDescription, rule.discrepancyText, rule.logic].join('\n');
+  if (LISTING_LEVEL_SIGNAL.test(text)) return [];
+  const fieldLevelId = FIELD_LEVEL_MR_ID.test(rule.id.trim());
+  const protocolClause = FIELD_LEVEL_PROTOCOL_CLAUSE.test(text);
+  const dottedField = DOTTED_FIELD_REF.test(rule.relatedFields);
+  if (!fieldLevelId && !protocolClause && !dottedField) return [];
+  return [`MANUAL_REVIEW_FIELD_LEVEL_NOT_LISTING:${rule.id || '(row)'}`];
 }
 
 /** 附带逻辑解析（fire-when）并合并诊断；不修改输入对象。 */

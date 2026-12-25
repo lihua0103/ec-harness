@@ -93,6 +93,40 @@ test('renderHtml escapes markup inside the embedded option payload', () => {
   assert.ok(html.includes('\\u003c/script>'));
 });
 
+test('R-01：divider 样式注入值不进入输出 HTML，违规值安全回退默认值', () => {
+  const hostile = layout([
+    {
+      kind: 'divider',
+      i: 'd1',
+      title: '注入',
+      x: 0,
+      y: 0,
+      w: 24,
+      h: 1,
+      style: {
+        titleColor: `#24485a"><script>alert(1)</script>`,
+        titleSize: `14px; background:url(javascript:alert(1))` as unknown as number,
+        subTitleColor: `red"><img src=x onerror=alert(1)>`,
+        subTitleSize: 9999,
+        align: `left"><script>alert(1)</script>` as 'left',
+        subTitle: '按中心',
+      },
+    },
+    { kind: 'chart', i: 'c1', specId: 's_bar', x: 0, y: 1, w: 8, h: 6 },
+  ]);
+  const html = renderHtml(buildModel(bundleOf([specs[0]!], hostile, datasets)));
+  // 注入 payload 不得出现在输出 HTML
+  assert.ok(!html.includes('<script>alert(1)</script>'), '注入脚本不得进入输出');
+  assert.ok(!html.includes('onerror=alert(1)'), '注入属性不得进入输出');
+  assert.ok(!html.includes('background:url'), '注入 CSS 不得进入输出');
+  // 违规值回退默认值，合法 subTitle 文本照常转义输出
+  assert.ok(html.includes('color:#24485a'), 'titleColor 回退默认色');
+  assert.ok(html.includes('font-size:14px'), 'titleSize 回退默认字号');
+  assert.ok(html.includes('font-size:11px'), 'subTitleSize 回退默认字号');
+  assert.ok(html.includes('text-align:left'), 'align 回退默认对齐');
+  assert.ok(html.includes('<span class="viz-divider-sub"'), '合法副标题保留');
+});
+
 test('escapeHtml covers the five markup characters', () => {
   assert.equal(escapeHtml(`<&>"'`), '&lt;&amp;&gt;&quot;&#39;');
 });

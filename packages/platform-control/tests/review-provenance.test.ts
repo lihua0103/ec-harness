@@ -227,7 +227,7 @@ test('a terminal run without a bound knowledge plugin opens no learning case (AD
     assert.equal(await waitFor(service, run.runId), 'FAILED');
     assert.deepEqual(await service.drainKnowledgeCaptureOutbox(), { claimed: 0, done: 0, retried: 0, dead: 0 });
     assert.equal(deliveries, 0);
-    assert.deepEqual(service.knowledgeCaptureOutboxStatus(), {});
+    assert.deepEqual(service.knowledgeCaptureOutboxStatus(operator), {});
   } finally {
     service.close();
     await rm(root, { recursive: true, force: true });
@@ -244,7 +244,7 @@ test('a sink refusal never changes the run outcome', async () => {
     assert.equal(await waitFor(service, run.runId), 'FAILED');
     assert.deepEqual(await service.drainKnowledgeCaptureOutbox(), { claimed: 0, done: 0, retried: 0, dead: 0 });
     assert.equal(service.getRun(run.runId, operator).snapshot.state, 'FAILED');
-    assert.deepEqual(service.knowledgeCaptureOutboxStatus(), {});
+    assert.deepEqual(service.knowledgeCaptureOutboxStatus(operator), {});
   } finally {
     service.close();
     await rm(root, { recursive: true, force: true });
@@ -354,7 +354,7 @@ test('a review decision remains auditable and opens no case without a bound know
       () => service.recordReviewDecision(review.reviewId, 'REJECTED', '翻案', 2, review.deliverable?.manifestDigest, operator),
       isPlatformError('RUN_REVIEW_NOT_OPEN'),
     );
-    assert.deepEqual(service.knowledgeCaptureOutboxStatus(), {});
+    assert.deepEqual(service.knowledgeCaptureOutboxStatus(operator), {});
     assert.equal(deliveries, 0);
     assert.equal(service.reviewsForRun(run.runId, operator)[0]?.state, 'APPROVED');
   } finally {

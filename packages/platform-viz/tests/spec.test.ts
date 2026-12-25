@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { orderedItems, pageDigest, validateBundle, validateLayout, validateSpec } from '../src/spec.js';
+import { orderedItems, pageDigest, validateBundle, validateDataset, validateLayout, validateSpec } from '../src/spec.js';
 import { bundleOf, emptyDataset, layout, sitesDataset, spec, tableDataset } from './fixtures.js';
 
 function codeOf(run: () => unknown): string | null {
@@ -89,6 +89,65 @@ test('reports overlap, out-of-grid and orphans', () => {
   assert.ok(codes.includes('LAYOUT_ORPHAN_SPEC'));
 });
 
+test('R-01：divider 样式注入值被 validateLayout 拒绝并逐字段报告', () => {
+  const issues = validateLayout(
+    layout([
+      {
+        kind: 'divider',
+        i: 'd1',
+        title: '注入',
+        x: 0,
+        y: 0,
+        w: 24,
+        h: 1,
+        style: {
+          titleColor: `#24485a"><script>alert(1)</script>`,
+          titleSize: `14px; background:url(javascript:alert(1))` as unknown as number,
+          subTitleColor: 'red"><img src=x onerror=alert(1)>',
+          subTitleSize: 9999,
+          align: `left"><script>alert(1)</script>` as 'left',
+        },
+      },
+    ]),
+    [barSpec],
+  );
+  const details = issues.filter((issue) => issue.code === 'LAYOUT_DIVIDER_STYLE_INVALID').map((issue) => issue.detail);
+  assert.deepEqual(details.sort(), ['align', 'subTitleColor', 'subTitleSize', 'titleColor', 'titleSize']);
+  assert.equal(
+    codeOf(() =>
+      validateBundle(
+        bundleOf([], layout([{ kind: 'divider', i: 'd1', title: '注入', x: 0, y: 0, w: 24, h: 1, style: { align: `left"><script>` as 'left' } }]), []),
+      ),
+    ),
+    'LAYOUT_INVALID',
+  );
+});
+
+test('R-01：合法 divider 样式（hex/rgb 颜色、范围内字号、枚举对齐）不产生问题', () => {
+  const issues = validateLayout(
+    layout([
+      {
+        kind: 'divider',
+        i: 'd1',
+        title: '合规',
+        x: 0,
+        y: 0,
+        w: 24,
+        h: 1,
+        style: {
+          titleColor: '#24485a',
+          titleSize: 14,
+          subTitleColor: 'rgba(83, 109, 120, 0.8)',
+          subTitleSize: 11.5,
+          align: 'center',
+        },
+      },
+    ]),
+    [barSpec],
+  );
+  assert.deepEqual(issues, []);
+});
+
 test('orders items by row, column and key', () => {
   const page = layout([
     { kind: 'chart', i: 'b', specId: 's_bar', x: 12, y: 0, w: 12, h: 4 },
@@ -109,4 +168,19 @@ test('page digest ignores object key order', () => {
     datasets: first.datasets.map((dataset) => ({ rows: dataset.rows, columns: dataset.columns, name: dataset.name, id: dataset.id })),
   } as typeof first;
   assert.equal(pageDigest(first), pageDigest(reordered));
+});
+
+test('R-14：数据集行数超限在逐行校验前被拒绝', () => {
+  const base = sitesDataset();
+  const oversized = { ...base, rows: Array.from({ length: 5001 }, () => base.rows[0]!) };
+  assert.equal(codeOf(() => validateDataset(oversized)), 'DATASET_ROW_LIMIT');
+});
+
+test('R-14：数据集单元格总数超限被拒绝', () => {
+  const base = sitesDataset();
+  const columns = Array.from({ length: 201 }, (_, index) => ({ key: `c${index}`, label: `c${index}`, type: 'text' as const }));
+  const dense = { ...base, columns, rows: Array.from({ length: 5000 }, () => columns.map(() => 'x')) };
+  assert.equal(codeOf(() => validateDataset(dense)), 'DATASET_CELL_LIMIT');
+  // 上限内的数据集仍通过。
+  assert.doesNotThrow(() => validateDataset(sitesDataset()));
 });

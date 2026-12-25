@@ -2,9 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, sep } from 'node:path';
 import { PlatformControlService } from '../src/service.js';
-import { DshProfileExecutor, promptWasConsumed, workerPrompt, type WorkerConfig, type WorkerHarnessFactory } from '../src/worker.js';
+import { PlatformError } from '../src/registry.js';
+import { DshProfileExecutor, promptWasConsumed, readWorkerManifest, workerPrompt, type WorkerConfig, type WorkerHarnessFactory } from '../src/worker.js';
 import { draft, provider } from './helpers.js';
 import type { Principal } from '../src/policy.js';
 
@@ -138,6 +139,25 @@ test('DshProfileExecutor records the worker manifest artifacts through the contr
   }
 });
 
+test('a failed worker manifest stays FAILED with its readable summary and is not mislabeled as a gateway error', async () => {
+  const summary = 'KNOWLEDGE_RUN_BINDING_UNAVAILABLE: knowledge tool unavailable (503)';
+  const { root, service } = await setup(
+    new ManifestHarnessFactory({ status: 'failed', summary, artifacts: [] }),
+  );
+  try {
+    const run = service.createRun('listing', '1.0.0', { goal: 'synthetic' }, operator);
+    await service.dispatchRun(run.runId, run.snapshot.revision, supervisor);
+    await waitForTerminal(service, run.runId);
+    const failed = service.getRun(run.runId, operator);
+    assert.equal(failed.snapshot.state, 'FAILED');
+    assert.match(failed.snapshot.reason ?? '', /^WORKER_MANIFEST_FAILED:/);
+    assert.ok((failed.snapshot.reason ?? '').includes(summary), 'summary is preserved readably');
+  } finally {
+    service.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test('cancelling a running DSH worker settles only after the harness closes', async () => {
   const { root, service } = await setup(new HangingHarnessFactory());
   try {
@@ -170,6 +190,150 @@ test('a manifest path outside the worker workspace fails the run', async () => {
       failed.snapshot.reason ?? '',
       /WORKER_ARTIFACT_OUTSIDE_WORKSPACE|WORKER_ARTIFACT_INVALID|WORKER_RESULT_INVALID/,
     );
+  } finally {
+    service.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('readWorkerManifest skips directory artifacts and keeps regular artifacts', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'worker-manifest-dir-'));
+  try {
+    await mkdir(join(root, 'sub'), { recursive: true });
+    await writeFile(join(root, 'out.txt'), 'hello');
+    await writeFile(join(root, 'platform-result.json'), JSON.stringify({
+      status: 'succeeded',
+      summary: 'done',
+      artifacts: [
+        { name: 'output/out.txt', path: 'out.txt', mediaType: 'text/plain' },
+        { name: 'lead-draft-bulk', path: 'sub' },
+      ],
+    }));
+    const manifest = await readWorkerManifest(root, 'done', root);
+    assert.ok(manifest);
+    assert.equal(manifest.status, 'succeeded');
+    assert.equal(manifest.artifacts.length, 1);
+    assert.equal(manifest.artifacts[0].name, 'output/out.txt');
+    assert.deepEqual(manifest.skippedArtifacts, [{ name: 'lead-draft-bulk', path: 'sub', reason: 'directory' }]);
+
+    // Missing files keep failing closed: only non-regular targets are skipped.
+    await writeFile(join(root, 'platform-result.json'), JSON.stringify({
+      status: 'succeeded',
+      artifacts: [{ name: 'missing', path: 'nope.txt' }],
+    }));
+    await assert.rejects(readWorkerManifest(root, 'done', root), (error: unknown) =>
+      error instanceof PlatformError && error.code === 'WORKER_ARTIFACT_INVALID');
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('readWorkerManifest resolves relative artifact paths against artifactRoot then workspace', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'worker-manifest-root-'));
+  try {
+    // per-run 产物目录在项目工作区内（如 .platform/runs/<runId>）：相对路径先按工作根
+    // （artifactRoot，业务交付目录 4-DVP/）解析，失败再按本次产物目录解析（兼容旧清单）。
+    const workspace = join(root, 'runs', 'r1');
+    await mkdir(workspace, { recursive: true });
+    await mkdir(join(root, '4-DVP'), { recursive: true });
+    await writeFile(join(root, '4-DVP', 'deliverable.xlsx'), 'deliverable');
+    await writeFile(join(workspace, 'legacy.txt'), 'legacy');
+    await writeFile(join(root, 'absolute.txt'), 'absolute');
+    await writeFile(join(workspace, 'platform-result.json'), JSON.stringify({
+      status: 'succeeded',
+      summary: 'done',
+      artifacts: [
+        { name: 'deliverable', path: '4-DVP/deliverable.xlsx' },
+        { name: 'legacy', path: 'legacy.txt' },
+        { name: 'absolute', path: join(root, 'absolute.txt') },
+      ],
+    }));
+    const manifest = await readWorkerManifest(workspace, 'done', root);
+    assert.ok(manifest);
+    assert.equal(manifest.artifacts.length, 3);
+    const sources = manifest.artifacts.map((artifact) => artifact.sourcePath);
+    assert.ok(sources.includes(await realpath(join(root, '4-DVP', 'deliverable.xlsx'))));
+    assert.ok(sources.includes(await realpath(join(workspace, 'legacy.txt'))));
+    assert.ok(sources.includes(await realpath(join(root, 'absolute.txt'))));
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('readWorkerManifest keeps failing closed on escape paths and missing artifacts', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'worker-manifest-escape-'));
+  const sibling = await mkdtemp(join(tmpdir(), 'worker-manifest-sibling-'));
+  try {
+    const workspace = join(root, 'runs', 'r1');
+    await mkdir(workspace, { recursive: true });
+    await writeFile(join(sibling, 'escape.txt'), 'escape');
+
+    // 绝对路径指向工作根外的已存在文件：保持 WORKER_ARTIFACT_OUTSIDE_WORKSPACE。
+    await writeFile(join(workspace, 'platform-result.json'), JSON.stringify({
+      status: 'succeeded',
+      artifacts: [{ name: 'escape', path: join(sibling, 'escape.txt') }],
+    }));
+    await assert.rejects(readWorkerManifest(workspace, 'done', root), (error: unknown) =>
+      error instanceof PlatformError && error.code === 'WORKER_ARTIFACT_OUTSIDE_WORKSPACE');
+
+    // 绝对路径位于工作根内但文件不存在：仍 WORKER_ARTIFACT_INVALID。
+    await writeFile(join(workspace, 'platform-result.json'), JSON.stringify({
+      status: 'succeeded',
+      artifacts: [{ name: 'missing', path: join(root, 'nope-abs.txt') }],
+    }));
+    await assert.rejects(readWorkerManifest(workspace, 'done', root), (error: unknown) =>
+      error instanceof PlatformError && error.code === 'WORKER_ARTIFACT_INVALID');
+
+    // 相对路径越界逃逸（两个解析候选均落不到工作根内的真实文件）：拒绝登记，不成功。
+    await writeFile(join(workspace, 'platform-result.json'), JSON.stringify({
+      status: 'succeeded',
+      artifacts: [{ name: 'escape', path: `..${sep}..${sep}..${sep}escape.txt` }],
+    }));
+    await assert.rejects(readWorkerManifest(workspace, 'done', root), (error: unknown) =>
+      error instanceof PlatformError &&
+      ['WORKER_ARTIFACT_OUTSIDE_WORKSPACE', 'WORKER_ARTIFACT_INVALID'].includes(error.code));
+
+    // 相对路径不存在（两个候选都找不到）：仍 WORKER_ARTIFACT_INVALID。
+    await writeFile(join(workspace, 'platform-result.json'), JSON.stringify({
+      status: 'succeeded',
+      artifacts: [{ name: 'missing', path: 'nope.txt' }],
+    }));
+    await assert.rejects(readWorkerManifest(workspace, 'done', root), (error: unknown) =>
+      error instanceof PlatformError && error.code === 'WORKER_ARTIFACT_INVALID');
+  } finally {
+    await rm(root, { recursive: true, force: true });
+    await rm(sibling, { recursive: true, force: true });
+  }
+});
+
+test('a directory artifact entry does not fail the run while valid artifacts still register', async () => {
+  const { root, service } = await setup({
+    async create(config: WorkerConfig, runId: string, _model?: unknown, hooks?: { workspace?: string }) {
+      const workspace = hooks?.workspace ?? join(config.workspace, runId);
+      return {
+        run: async (prompt: string) => {
+          await mkdir(join(workspace, 'sub'), { recursive: true });
+          await writeFile(join(workspace, 'out.txt'), 'hello');
+          await writeFile(join(workspace, 'platform-result.json'), JSON.stringify({
+            status: 'succeeded',
+            summary: 'listing complete',
+            artifacts: [{ name: 'output/out.txt', path: 'out.txt' }, { name: 'lead-draft-bulk', path: 'sub' }],
+          }));
+          return { sessionId: 'session-1', finalResponse: 'done', finishReason: 'completed', events: consumedPromptEvents(prompt) };
+        },
+        close: async () => {},
+      };
+    },
+  });
+  try {
+    const run = service.createRun('listing', '1.0.0', { goal: 'synthetic' }, operator);
+    await service.dispatchRun(run.runId, run.snapshot.revision, supervisor);
+    await waitForTerminal(service, run.runId);
+    const finished = service.getRun(run.runId, operator);
+    assert.equal(finished.snapshot.state, 'SUCCEEDED');
+    const artifacts = service.artifacts(run.runId, operator);
+    assert.equal(artifacts.length, 1);
+    assert.equal(artifacts[0].name, 'output/out.txt');
   } finally {
     service.close();
     await rm(root, { recursive: true, force: true });
@@ -613,4 +777,7 @@ test('the worker manifest contract names the artifact-name rule', () => {
   assert.match(text, /name 是登记名/);
   assert.ok(text.includes('. _ / -'), 'the allowed character set is stated verbatim');
   assert.match(text, /name 不合规会使整次运行登记失败/);
+  // path 登记口径：绝对路径（工作根内）或相对工作根目录，兼容旧的「相对产物目录」单一口径。
+  assert.match(text, /path 可写绝对路径（位于工作根内）或相对工作根目录的路径（如 4-DVP\/<文件名>），不能是目录/);
+  assert.ok(!text.includes('path 相对该目录'), 'the per-run-only relative wording is gone');
 });

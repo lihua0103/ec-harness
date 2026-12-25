@@ -5,6 +5,7 @@ import { defineTool, type ToolExecution } from '@deepseek-ai/dsh-tools';
 import { join } from 'node:path';
 import { PlatformControlService, type ControlStatus } from './service.js';
 import { PlatformError } from './registry.js';
+import { stripInternalRunFields } from './runs.js';
 import { toLearningCaseSourceEvent } from './learning/case-source-event.js';
 import { AuthorizationError, LocalOperatorPolicy, type Principal } from './policy.js';
 import { devPrincipal } from './dev-accounts.js';
@@ -16,6 +17,7 @@ import { TrainingLedger } from './training.js';
 import { createTrainingWiring, type TrainingWiring } from './wiring/training-wiring.js';
 import { publicCatalog } from './models.js';
 import { InProcessKnowledgeAccess } from '@ec-clinical/platform-knowledge/access';
+import { delegateConfiguredFeedbackInboxDelivery } from './learning/correction-outbox-deliver.js';
 import type { KnowledgeService } from '@ec-clinical/platform-knowledge/service';
 import type { RunBindingResolution } from '@ec-clinical/platform-knowledge/binding';
 import type { AppState, AppReleaseDraft, WorkState } from './store.js';
@@ -57,19 +59,179 @@ const operator = (exec?: ToolExecution): Principal => {
   // 开发阶段默认 admin 角色账号；PLATFORM_DEV_ACCOUNT 可切到 publisher/reviewer/qa/qc/pilot 验证职责分离。
   return { ...devPrincipal(process.env.PLATFORM_DEV_ACCOUNT), actorId: `session:${String(id)}` };
 };
-/** Tool projections never re-expose raw run input; workers read it through the control service. */
-const publicRun = <T extends { input?: unknown }>(record: T): Omit<T, 'input'> => {
-  const { input: _input, ...rest } = record;
-  return rest;
+/** Tool projections never re-expose raw run input/context or internal keys (incl. nested);
+ *  keep only the server-frozen structured roundId. Workers read full records via the service. */
+export const publicRun = <T extends {
+  input?: unknown;
+  context?: unknown;
+  anchor?: { sessionId?: string } | null;
+  result?: { sessionId?: string } | null;
+}>(record: T): Record<string, unknown> => {
+  const { input: _input, context, ...rest } = record as T & Record<string, unknown>;
+  const anchor = record.anchor ?? null;
+  const contextObject = context !== null && typeof context === 'object' && !Array.isArray(context)
+    ? context as { roundId?: unknown } : undefined;
+  const roundId = typeof contextObject?.roundId === 'string' ? contextObject.roundId : null;
+  return {
+    ...stripInternalRunFields(rest),
+    anchor,
+    sessionId: anchor?.sessionId ?? record.result?.sessionId ?? null,
+    roundId,
+  };
 };
 
+type RunLookupRequest = {
+  actorId?: unknown; kind?: unknown; orgId?: unknown; region?: unknown; projectId?: unknown;
+  /** G14：请求声明的临床岗位及版本，只用于与授权事实比对，绝不作为事实来源。 */
+  role?: unknown; roleVersion?: unknown;
+};
+const runLookupText = (value: unknown): string | undefined =>
+  typeof value === 'string' && value.trim() !== '' ? value : undefined;
+/** 租户归一（与 PK tenantValueOf 同口径）：空缺按 'default' 参与域覆盖核对。 */
+const runLookupTenant = (value: string | undefined): string => value ?? 'default';
+
+/** G14（CR01/CR04）：服务端独立持久 Run 执行授权事实（唯一来源，不取自请求体）。
+ *  role/roleVersion 是已认证临床岗位与版本，与操作员权限角色（principal.role/PlatformRole）不混同。 */
+export interface RunAuthorizationFacts {
+  runId: string;
+  actorId: string;
+  projectId: string;
+  kind: 'operator';
+  role: string;
+  roleVersion?: string;
+  orgId?: string;
+  region?: string;
+  evidenceRef: string;
+}
+/** G14/G16：授权端口使用的窄身份（仅已认证主体与域）。不携带平台权限角色
+ *  （Principal.role/PlatformRole），也不携带临床岗位——两者分离，端口只按该身份查
+ *  已持久化的独立 Run 执行授权证据。 */
+export interface RunAuthorizationIdentity {
+  readonly actorId: string;
+  readonly kind: 'operator';
+  readonly orgId?: string;
+  readonly region?: string;
+}
+/** G14：受信授权事实端口（控制面按已认证身份与持久授权/岗位证据派生）。
+ *  端口缺失即拒绝，不存在配置、环境变量或开发文件开关可替代。 */
+export interface RunAuthorizationPort {
+  runAuthorizationOf(runId: string, identity: RunAuthorizationIdentity): RunAuthorizationFacts | undefined;
+}
+/** RunBindingResolution 上的运行授权事实扩展（不改 PK binding 契约，不靠强转掩盖）。 */
+export type AuthorizedRunBindingResolution = RunBindingResolution & { authorizedFor?: RunAuthorizationFacts };
+
+/** G14：授权事实形状与覆盖校验——必须覆盖同一运行/同一认证主体/域（org/region）/项目/
+ *  临床岗位（可核对版本）且有持久证据引用；任一缺口或不符返回 undefined（失败关闭）。 */
+function trustedRunAuthorizationFactsOf(
+  value: unknown,
+  runId: string,
+  identity: RunAuthorizationIdentity,
+  requested: { role?: string; roleVersion?: string; projectId?: string },
+): RunAuthorizationFacts | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
+  const facts = value as Record<string, unknown>;
+  if (runLookupText(facts.runId) !== runId) return undefined;
+  if (runLookupText(facts.actorId) !== identity.actorId) return undefined;
+  if (facts.kind !== identity.kind) return undefined;
+  const role = runLookupText(facts.role);
+  if (role === undefined) return undefined;
+  const roleVersion = facts.roleVersion === undefined ? undefined : runLookupText(facts.roleVersion);
+  if (facts.roleVersion !== undefined && roleVersion === undefined) return undefined;
+  const projectId = runLookupText(facts.projectId);
+  if (projectId === undefined) return undefined;
+  const evidenceRef = runLookupText(facts.evidenceRef);
+  if (evidenceRef === undefined) return undefined;
+  const orgId = facts.orgId === undefined ? undefined : runLookupText(facts.orgId);
+  const region = facts.region === undefined ? undefined : runLookupText(facts.region);
+  if (facts.orgId !== undefined && orgId === undefined) return undefined;
+  if (facts.region !== undefined && region === undefined) return undefined;
+  // 域必须由事实覆盖：事实缺维度与请求主体都按 'default' 归一后逐维核对。
+  if (runLookupTenant(orgId) !== runLookupTenant(runLookupText(identity.orgId))) return undefined;
+  if (runLookupTenant(region) !== runLookupTenant(runLookupText(identity.region))) return undefined;
+  if (requested.role !== undefined && requested.role !== role) return undefined;
+  if (requested.roleVersion !== undefined && requested.roleVersion !== roleVersion) return undefined;
+  if (requested.projectId !== undefined && requested.projectId !== projectId) return undefined;
+  return {
+    runId, actorId: identity.actorId, projectId, kind: 'operator', role,
+    ...(roleVersion !== undefined ? { roleVersion } : {}),
+    ...(orgId !== undefined ? { orgId } : {}),
+    ...(region !== undefined ? { region } : {}),
+    evidenceRef,
+  };
+}
+
 export function controlRunResolver(
-  service: Pick<PlatformControlService, 'getRun' | 'resolveRunKnowledgeBinding'>,
+  service: Pick<PlatformControlService, 'getRun' | 'resolveRunKnowledgeBinding'> & Partial<RunAuthorizationPort>,
   developmentFile?: string,
 ) {
   const production = process.env.NODE_ENV === 'production';
+  // G14：授权事实只认服务端注入的持久授权端口；未注入一律拒绝（含开发态与激活链路），无配置后门。
+  const runAuthorizationOf = typeof service.runAuthorizationOf === 'function'
+    ? service.runAuthorizationOf.bind(service)
+    : undefined;
+  // G16：生产态请求路径缺授权一律显式拒绝（AuthorizationError）；开发态保持 fail-closed 不授予。
+  const denyRequest = (): undefined => {
+    if (production) throw new AuthorizationError('PLATFORM_AUTHORIZATION_DENIED');
+    return undefined;
+  };
   // 同进程和装配控制面的 Worker 每次查当前 Run 登记。文件只能给开发态的旧快照补充本地缺失。
-  return (runId: string): RunBindingResolution | undefined => {
+  return (runId: string, request?: RunLookupRequest): AuthorizedRunBindingResolution | undefined => {
+    // G14/G16（CR01/CR04）：学习/激活请求的 actorId/orgId/region/role 只用于定位认证主体与核对，
+    // 绝不回填为 authorizedFor：必须有独立持久 Run 授权事实覆盖同一人/域/项目/运行/临床岗位与
+    // 版本，且控制面 getRun 仍对该 principal 做真实范围授权。无可信端口或事实任一不符：生产态
+    // 显式拒（AuthorizationError），开发态不授予（undefined）；未提供 request 的普通 Run 解析
+    // 路径不受影响。非 operator 的服务委派无受信依据一律拒绝，绝不借他人 Run 岗位。
+    if (request !== undefined) {
+      const actorId = runLookupText(request.actorId);
+      const orgId = runLookupText(request.orgId);
+      const region = runLookupText(request.region);
+      const requestedProject = runLookupText(request.projectId);
+      const requestedRole = runLookupText(request.role);
+      const requestedRoleVersion = runLookupText(request.roleVersion);
+      if (request.kind !== 'operator' || actorId === undefined) return denyRequest();
+      if (requestedRoleVersion !== undefined && requestedRole === undefined) return denyRequest();
+      // 窄身份：只含已认证主体与域，不伪造 Principal（不写 PlatformRole），也不含临床岗位。
+      const identity: RunAuthorizationIdentity = {
+        actorId, kind: 'operator',
+        ...(orgId !== undefined ? { orgId } : {}),
+        ...(region !== undefined ? { region } : {}),
+      };
+      if (runAuthorizationOf === undefined) return denyRequest();
+      let facts: RunAuthorizationFacts | undefined;
+      try {
+        facts = runAuthorizationOf(runId, identity);
+      } catch {
+        return denyRequest();
+      }
+      const authorizedFor = trustedRunAuthorizationFactsOf(facts, runId, identity, {
+        ...(requestedRole !== undefined ? { role: requestedRole } : {}),
+        ...(requestedRoleVersion !== undefined ? { roleVersion: requestedRoleVersion } : {}),
+        ...(requestedProject !== undefined ? { projectId: requestedProject } : {}),
+      });
+      if (authorizedFor === undefined) return denyRequest();
+      // getRun 只接收由该身份显式构造的 Principal：role 不设（平台权限角色与临床岗位分离，
+      // 临床岗位只来自授权事实 authorizedFor.role，绝不回填或授予）。
+      const principal: Principal = { ...identity };
+      let authorized;
+      try {
+        authorized = service.getRun(runId, principal);
+      } catch {
+        return denyRequest();
+      }
+      if (authorized.runId !== runId || !authorized.knowledge) return denyRequest();
+      const resolved = resolveRunKnowledge(authorized, id => service.resolveRunKnowledgeBinding(id));
+      if (!resolved) return denyRequest();
+      if (production && !('bindId' in resolved)) return denyRequest();
+      const projectId = runLookupText(resolved.context.projectId)
+        ?? runLookupText(authorized.knowledge.projectId);
+      if (projectId === undefined || projectId !== authorizedFor.projectId) return denyRequest();
+      const authorizedResolution: AuthorizedRunBindingResolution = {
+        ...resolved,
+        context: { ...resolved.context, projectId },
+        authorizedFor,
+      };
+      return authorizedResolution;
+    }
     let record;
     try {
       record = service.getRun(runId, { actorId: 'service:knowledge-binding', kind: 'service' });
@@ -151,7 +313,13 @@ export function apply(ctx: Context, config: Config = {}): void {
   const provider = ctx.get('clinicalKnowledge') as KnowledgeService | undefined;
   const clinicalKnowledge = typeof provider?.setRunSnapshotResolver === 'function' ? provider : undefined;
   if (clinicalKnowledge && !validated.knowledgeServiceUrl) {
-    service.setKnowledgeAccess(new InProcessKnowledgeAccess(clinicalKnowledge));
+    // L6：同进程优先但不得遮蔽已配置的受信 HTTP 投递面（configureControlService 按
+    // knowledgeCaptureServiceUrl 装配的 HttpKnowledgeAccess）：仅按接口委派其 feedbackInboxDeliver；
+    // 未配置任何 HTTP 访问面时不附加投递能力，outbox 如实保留 pending（不构造服务身份/不读凭据映射）。
+    const configuredAccess = service.getKnowledgeAccess();
+    service.setKnowledgeAccess(
+      delegateConfiguredFeedbackInboxDelivery(new InProcessKnowledgeAccess(clinicalKnowledge), configuredAccess),
+    );
   }
   // KT-0e：同进程权威服务必须装配**同步**绑定器（bindingMode='service'）；远程 URL 是异步通道，
   // 装配不上就保持 RUN_KNOWLEDGE_BINDING_SERVICE_UNAVAILABLE 失败关闭，绝不退回文件口。
@@ -173,6 +341,9 @@ export function apply(ctx: Context, config: Config = {}): void {
   });
   const resolveBinding = controlRunResolver(service, validated.runBindingFile);
   if (clinicalKnowledge) clinicalKnowledge.setRunSnapshotResolver(resolveBinding);
+  // 同进程知识服务在未配置 runBindingFile 的 profile（如 web）也要按 Run 查控制面登记；
+  // 通过 ctx 端口交给知识插件装配的 resolver 闭包，不依赖插件装配先后或文件口。
+  ctx.provide('clinicalKnowledgeRunResolver', resolveBinding);
   // ADR-0005 D2：把学习个案事件（只有标识与摘要）投影为知识服务的“待分析”结局——不是候选，
   // 也不改写 Run 状态。知识智能体随后按同一 eventId 的个案提炼候选（captureSafeAbstract + sourceCaseId）；
   // 重复投递由知识服务按 (eventId, contributor, projectionVersion) 去重。
@@ -696,6 +867,7 @@ export function apply(ctx: Context, config: Config = {}): void {
               ...(args.riskLevel !== undefined ? { riskLevel: args.riskLevel } : {}),
               ...(args.idempotencyKey !== undefined ? { idempotencyKey: args.idempotencyKey } : {}),
               ...(args.inputArtifacts !== undefined ? { inputArtifacts: args.inputArtifacts as string[] } : {}),
+              source: 'chat',
             }),
           );
         });

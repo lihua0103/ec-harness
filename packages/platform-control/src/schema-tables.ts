@@ -395,13 +395,15 @@ export function createGovernanceTables(db: PgConnection): void {
   `);
 }
 
-/** 原 1232–1239 行的 8 条查询索引；数组里每条是原 store.ts 里的 SQL 字面量，未改。 */
+/** 原 1232–1239 行的 8 条查询索引；数组里每条是原 store.ts 里的 SQL 字面量，未改。
+ *  末尾追加 audit_by_action(action, sequence)：操作审计按 action 过滤并倒序分页走索引。 */
 const LOOKUP_INDEX_STATEMENTS = [
   'CREATE INDEX IF NOT EXISTS runs_by_work ON runs(work_id, state)',
   'CREATE INDEX IF NOT EXISTS outbox_due ON outbox_messages(state, next_attempt_at)',
   'CREATE INDEX IF NOT EXISTS outbox_run ON outbox_messages(run_id)',
   'CREATE INDEX IF NOT EXISTS attempts_open ON launch_attempts(state, lease_expires_at)',
   'CREATE INDEX IF NOT EXISTS audit_by_target ON audit_events(target, sequence)',
+  'CREATE INDEX IF NOT EXISTS audit_by_action ON audit_events(action, sequence)',
   'CREATE INDEX IF NOT EXISTS reviews_by_run ON delivery_reviews(run_id, created_at)',
   'CREATE INDEX IF NOT EXISTS packages_by_work ON delivery_packages(work_id, created_at)',
   'CREATE INDEX IF NOT EXISTS eval_runs_by_set ON evaluation_runs(evaluation_set_id, created_at)',
@@ -479,6 +481,7 @@ export function applyBaseSchema(db: PgConnection): void {
   addLegacyColumns(db);
   ensureIdempotencyIndex(db);
   createLookupIndexes(db);
+  ensureAuditIntegritySchema(db);
   createReportingTables(db);
   addRunFindingColumns(db);
   ensureIdempotencyRecordsTable(db);
@@ -529,4 +532,24 @@ export function applyReleaseWithdrawalSchema(db: PgConnection): void {
     )
   `);
   addFormationStepBudgetCredentialColumns(db);
+}
+
+
+/** OPS-02 审计链完整性检查点表与审计分页 action 索引的幂等建表/建索引源（schema-tables）。
+ *  检查点由只读 worker 分批校验后写入；GET /api/audit/integrity 只读该表给最近已验证结论。
+ *  重复执行无副作用；正式库 DDL 应随迁移落到 pg/control-schema.sql 与 pg/schema-ladder.sql。 */
+export function ensureAuditIntegritySchema(db: PgConnection): void {
+  db.exec(`CREATE TABLE IF NOT EXISTS audit_integrity_checkpoint(
+      singleton INTEGER PRIMARY KEY CHECK(singleton = 1),
+      last_sequence BIGINT NOT NULL,
+      head_digest TEXT NOT NULL,
+      verified_count BIGINT NOT NULL,
+      chain_consistent BOOLEAN NOT NULL,
+      first_broken_sequence BIGINT,
+      first_broken_reason TEXT,
+      mode TEXT NOT NULL,
+      complete BOOLEAN NOT NULL,
+      verified_at TEXT NOT NULL
+    )`);
+  db.exec('CREATE INDEX IF NOT EXISTS audit_by_action ON audit_events(action, sequence)');
 }

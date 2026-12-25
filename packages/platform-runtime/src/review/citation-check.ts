@@ -104,11 +104,15 @@ const checkKnowledgeCitation = (citation: CitationRef, binding: readonly Knowled
       detail: `知识 ${citation.refId} 不在 Work 基线或当前不可用（status=${entry.status}）`,
     });
   }
-  if (citation.role !== undefined && entry.visibleToRoles.length > 0 && !entry.visibleToRoles.includes(citation.role)) {
+  // fail-closed：引用缺 role 无法核验可见性；visibleToRoles 空数组即「无任何角色可见」。
+  // 两种情况都判违规，不静默放行。
+  if (citation.role === undefined || !entry.visibleToRoles.includes(citation.role)) {
     violations.push({
       code: 'CITATION_NOT_IN_BINDING',
       refId: citation.refId,
-      detail: `角色 ${citation.role} 对知识 ${citation.refId} 不可见`,
+      detail: citation.role === undefined
+        ? `知识 ${citation.refId} 的引用未声明引用方角色，无法核验可见性`
+        : `角色 ${citation.role} 对知识 ${citation.refId} 不可见`,
     });
   }
   if (citation.revision !== undefined && citation.revision !== entry.revision) {

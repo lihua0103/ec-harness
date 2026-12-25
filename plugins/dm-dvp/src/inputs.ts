@@ -11,6 +11,9 @@ import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { extname, join, relative, resolve, sep } from 'node:path';
 import { Workbook, WorkbookError, type AlsSheetCell, type AlsSheetContent } from '@ec-clinical/platform-workbook';
+import { adaptAlsMigrationDialect, ALS_DIALECT_SHEET_NAMES, AlsDialectError, toDenseMatrix,
+  type AlsDialectOutcome, type AlsDialectSheet } from './als-input-dialect.js';
+import type { AlsDateWindow } from './als-date-window.js';
 import { classifySheet, DvpError, locateInsideDirectory } from './parse.js';
 
 // ── 输入发现 ──────────────────────────────────────────────────────────────────
@@ -336,4 +339,305 @@ export async function readInputWorkbook(
   } finally {
     workbook.close();
   }
+}
+
+
+// ── R8 防缩水：ALS 独立计数（不信任模型自报，直接从 ALS 工作簿 active 行计数） ──────────────
+
+export interface AlsInputExpectation {
+  sources: string[];
+  activeForms: number;
+  activeFields: number;
+  activeChecks: number;
+  activeDerivations: number;
+  /** P0-4：ALS active 真实 id 集（字段=formOid.fieldOid、检查=checkName、派生=derivationName），
+   *  供 coverage 清单 source:'ALS' 锚点 ref 命中校验（unknownAlsAnchorRefs）。 */
+  fieldIds: string[];
+  checkIds: string[];
+  derivationIds: string[];
+  notices: string[];
+  /** A01-02 r9：ALS 独立方言（无 Fields 的迁移型导出）标识；Rave 分支缺省。 */
+  dialect?: 'migration-checks-v1';
+  /** r9：方言 Checks/CheckVariables 独立抽取的有向日期窗源证据（另岗 als-date-window 口径），
+   *  经 inputExpectation 注入 write 只消费；Rave 分支不产。 */
+  dateWindows?: AlsDateWindow[];
+  /** r9：CheckActions 按 CheckOID+ActionType 的独立 OpenQuery 计数（窗口归属验证的对照集）。 */
+  openQueryActions?: number;
+  /** r9：dateWindows 中 ref 不属 OpenQuery 动作的窗口 OID（非空即结构异常，已随 notices 显式上报）。 */
+  windowsOutsideOpenQuery?: string[];
+  /** r10-I4L（主控裁决）：时间窗支持口径——migration 方言恒显式 SUPPORTED（缺 CheckActions 表也
+   *  逐窗 ACTION_MISSING 未核，不放过时间窗）；Rave 无同源时间窗口径，显式 UNSUPPORTED（不冒称已核 0）。 */
+  temporalSupport?: 'SUPPORTED' | 'UNSUPPORTED';
+  /** r10-I4L：migration 方言 CheckActions sheet 是否存在（false=缺表；notices 带固定
+   *  ALS_DIALECT_ACTIONS_SHEET_ABSENT，日期窗逐条未核）。Rave 分支不适用，缺省。 */
+  actionsSheetPresent?: boolean;
+  /** r10-I4L：与 sources 按下标一一对应的源文件 sha256（同一 buffer 的同源摘要，供首扫、plan 与
+   *  写前核对同源一致）。兼容既有类型夹具标选填；真实 derive 非空结果恒有且长度=sources
+   *  （复用开簿时已算摘要，不二次读文件）。 */
+  sourceSha256?: string[];
+}
+
+const ALS_TRUTHY = new Set(['true', '1', 'yes', 'y', 't', '是']);
+/** r10-L：Rave 活动标志明确假值词表（trim+小写精确匹配）——命中即该行 inactive 跳过；
+ *  合法空值跳过（真零）；陌生非空值整簿结构拒（ALS_EXPECTATION_ACTIVE_FLAG_INVALID）。 */
+const ALS_FALSY = new Set(['false', '0', 'no', 'n', 'f', '否']);
+const ALS_COL = (ref: string): number => {
+  const letters = (/^[A-Z]+/i.exec(ref)?.[0] ?? '').toUpperCase();
+  let n = 0;
+  for (const ch of letters) n = n * 26 + (ch.charCodeAt(0) - 64);
+  return n - 1;
+};
+
+/** 分窗读取整表（≤1000 行/窗，避免单次读取过大）。
+ *  单次开簿复用：不再每窗 readFileSync+Workbook.open；
+ *  空窗不终止：整窗无单元格可能只是行间空洞，不代表数据结束——继续读下一窗，由 guard（200 窗 = 20 万行）兜底封顶。 */
+async function readAllWorksheetRows(directory: string, workbookPath: string, sheetId: string): Promise<Array<Map<number, string>>> {
+  const rows = new Map<number, Map<number, string>>();
+  const windowSize = 1000;
+  const real = locateInsideDirectory(directory, workbookPath);
+  const buffer = readFileSync(real);
+  const workbook = await Workbook.open(buffer);
+  try {
+    const sheets = await workbook.listSheets();
+    const sheet = sheets.find((candidate) => candidate.id === sheetId);
+    if (!sheet) {
+      throw new DvpError('UNKNOWN_SHEET', `sheetId ${sheetId} 不存在；可用：${sheets.map((candidate) => `${candidate.id}=${candidate.name}`).join(', ')}`);
+    }
+    for (let start = 1, guard = 0; guard < 200; start += windowSize, guard++) {
+      let content: AlsSheetContent;
+      try {
+        content = await workbook.readWorksheet(sheetId, { startRow: start, endRow: start + windowSize - 1 });
+      } catch (error) {
+        if (error instanceof WorkbookError && error.code === 'TOO_MANY_CELLS') {
+          throw new DvpError('SHEET_TOO_LARGE_USE_WINDOW', '该 sheet 单次读取过大；请用 startRow / endRow 分窗口读取（建议每窗 ≤ 1000 行）');
+        }
+        throw error;
+      }
+      for (const cell of content.cells) {
+        const match = /^[A-Z]+(\d+)$/i.exec(cell.ref);
+        if (!match) continue;
+        const rowNum = Number(match[1]);
+        let row = rows.get(rowNum);
+        if (!row) { row = new Map<number, string>(); rows.set(rowNum, row); }
+        const value = cell.value === undefined || cell.value === null ? '' : String(cell.value);
+        if (value !== '') row.set(ALS_COL(cell.ref), value);
+      }
+    }
+  } finally {
+    workbook.close();
+  }
+  return [...rows.entries()].sort((left, right) => left[0] - right[0]).map(([, row]) => row);
+}
+
+/** 收集 sheet 内 active 行的真实 id（键列以 '.' 连接：Fields=formOid.fieldOid、Checks=checkName、Derivations=derivationName）。
+ *  行计数 = 返回 id 数；仅表头无数据行为合法真零 []。
+ *  r10-L：已提供 sheet 无表头行或缺必需键列 → 结构拒（ALS_EXPECTATION_KEY_MISSING），不静默 []。
+ *  活动标志：truthy 保持原词表；新增明确假值词表（ALS_FALSY）与合法空值跳过；陌生非空值结构拒。 */
+function activeIdsFromSheet(rows: Array<Map<number, string>>, keyHeaders: readonly string[], activeHeaders: readonly string[], sheetLabel: string): string[] {
+  if (rows.length === 0) {
+    throw new AlsDialectError('ALS_EXPECTATION_KEY_MISSING', `${sheetLabel}: sheet 无表头行，必需键列 ${keyHeaders.join('/')} 缺失`);
+  }
+  const header = rows[0];
+  const norm = (value: string): string => value.toLowerCase().replace(/[^a-z0-9]/g, '');
+  let maxCol = 0;
+  for (const index of header.keys()) maxCol = Math.max(maxCol, index);
+  const names: string[] = [];
+  for (let i = 0; i <= maxCol; i++) names[i] = norm(String(header.get(i) ?? ''));
+  const keyIndexes = keyHeaders.map((name) => names.indexOf(norm(name)));
+  if (keyIndexes.some((index) => index < 0)) {
+    const missing = keyHeaders.filter((name) => names.indexOf(norm(name)) < 0);
+    throw new AlsDialectError('ALS_EXPECTATION_KEY_MISSING', `${sheetLabel}: 必需键列缺失：${missing.join(',')}`);
+  }
+  const activeIndex = activeHeaders.map((name) => names.indexOf(norm(name))).find((index) => index >= 0);
+  const ids: string[] = [];
+  for (const row of rows.slice(1)) {
+    if (row.size === 0) continue;
+    if (keyIndexes.some((index) => String(row.get(index) ?? '').trim() === '')) continue;
+    if (activeIndex !== undefined) {
+      const flag = String(row.get(activeIndex) ?? '').trim().toLowerCase();
+      if (flag === '' || ALS_FALSY.has(flag)) continue;
+      if (!ALS_TRUTHY.has(flag)) {
+        throw new AlsDialectError('ALS_EXPECTATION_ACTIVE_FLAG_INVALID', `${sheetLabel}: 活动标志值无法识别：${flag}（结构拒，不静默跳过）`);
+      }
+    }
+    ids.push(keyIndexes.map((index) => String(row.get(index) ?? '').trim()).join('.'));
+  }
+  return ids;
+}
+
+/** 从工作目录的 ALS 工作簿独立计数 active 表单/字段/检查/派生（Rave 导出：Forms/Fields/Checks/Derivations），
+ *  并提取 active 真实 id 集（P0-4：字段=formOid.fieldOid、检查=checkName、派生=derivationName）。
+ *  找不到可读的 ALS xlsx 返回 null（真无源；调用链必须显式记 COVERAGE_INPUT_EXPECTATION_UNAVAILABLE 留痕，
+ *  不得静默成功——留痕由调用链岗补齐，本函数只保证 null 仅表示“确实没有提供源”）。
+ *  A01-02 r9：按完整表头特征分支——有 Fields 走原 Rave 路径；无 Fields 走迁移型方言
+ *  （als-input-dialect，产 dateWindows/OpenQuery 计数并验证窗口归属），识别/读取失败抛
+ *  AlsDialectError 结构拒绝，不静默 null；Rave/方言混算与多方言簿不混算；同内容重复簿去重。
+ *  A01-02 r10-L（主控裁决）：提供源不可读（含多簿一坏）、显式 alsPath 无效、Rave 已提供表缺必需键
+ *  均整批结构拒；Rave 活动标志新增明确假值词表（{false,0,no,n,f,否}）与合法空值跳过，陌生非空值拒。
+ *  A01-02 r10-L2（CR02）：可用候选超过两簿资源上限在处理前显式结构拒并报候选数，不截断；
+ *  显式 alsPath 与扫描同一路径去重。
+ *  计数绝不编造。 */
+export async function deriveAlsInputExpectation(
+  directory: string,
+  options: { alsPath?: string } = {},
+): Promise<AlsInputExpectation | null> {
+  let base: string;
+  try { base = realpathSync(resolve(directory)); } catch { return null; }
+  const scan = await scanInputs(base, { recursive: true });
+  const candidates: string[] = [];
+  if (options.alsPath) {
+    try { locateInsideDirectory(base, options.alsPath); } catch (error) {
+      throw new AlsDialectError('ALS_EXPECTATION_PATH_INVALID', `${options.alsPath}: 显式 ALS 路径无效（${error instanceof DvpError ? error.code : 'OUTSIDE_DIRECTORY_OR_MISSING'}），结构拒绝`);
+    }
+    candidates.push(options.alsPath);
+  }
+  for (const file of scan.files) {
+    if (file.kind === 'workbook' && roleOf(file.path, file.kind) === 'als' && !candidates.includes(file.path)) candidates.push(file.path);
+  }
+  if (candidates.length === 0) return null;
+  if (candidates.length > 2) {
+    // r10-L2（CR02，主控裁决）：保留两簿资源上限，但超过两份可用候选必须在处理前显式结构拒并报
+    // 候选数——不 slice 截断、不静默丢弃第三簿。显式 alsPath 与扫描已按路径去重（includes）。
+    throw new AlsDialectError('ALS_EXPECTATION_SOURCE_LIMIT', `可用 ALS 候选 ${candidates.length} 份，超过两簿资源上限（${candidates.join('；')}）：先收敛到唯一源再请求，不截断、不放宽`);
+  }
+  const notices: string[] = [];
+  const sources: string[] = [];
+  // r10-I4L：与 sources 按下标对齐的 sha256（复用 readInputWorkbook 开簿时同一 buffer 的摘要，不二读）。
+  const sourceSha256: string[] = [];
+  // r9：同内容重复簿只计一次（主控裁定：重复同内容去重；多个不明确输入不混算）。
+  const seenSha256 = new Map<string, string>();
+  let activeForms = 0;
+  const fieldIds: string[] = [];
+  const checkIds: string[] = [];
+  const derivationIds: string[] = [];
+  // r9：无 Fields 的迁移型方言分支。Rave/方言混算、多个不同内容方言簿一律结构拒绝（不混算）。
+  let formatSeen: 'rave' | AlsDialectOutcome['dialect'] | undefined;
+  let dialectSources = 0;
+  // r10-I4L：migration 方言 CheckActions sheet 是否存在（随方言回执透传；Rave 分支不适用，保持 undefined）。
+  let actionsSheetPresent: boolean | undefined;
+  const dateWindows: AlsDateWindow[] = [];
+  let openQueryActions = 0;
+  const windowsOutsideOpenQuery: string[] = [];
+  for (const rel of candidates) {
+    let inventory: InputWorkbookInventory;
+    try {
+      const read = await readInputWorkbook(base, rel);
+      if (read.kind !== 'inventory') continue;
+      inventory = read;
+    } catch (error) {
+      // r10-L：提供源不可读（开簿/清单失败，含多簿一坏）整批结构拒绝，不跳过、不静默降级。
+      throw new AlsDialectError('ALS_EXPECTATION_READ_FAILED', `${rel}: 开簿/读簿失败（${error instanceof DvpError ? error.code : error instanceof Error ? error.message : 'READ_FAILED'}），提供源一坏即整批结构拒绝`);
+    }
+    const seen = seenSha256.get(inventory.sha256);
+    if (seen !== undefined) { notices.push(`ALS_DUPLICATE_CONTENT_SKIPPED:${rel}:same_as=${seen}`); continue; }
+    seenSha256.set(inventory.sha256, rel);
+    const findSheet = (names: readonly string[]): string | undefined => {
+      for (const sheet of inventory.sheets) {
+        if (names.includes(sheet.name.trim().toLowerCase())) return sheet.sheetId;
+      }
+      return undefined;
+    };
+    // 规范化 sheet 名集合与重复名：方言分支要求唯一；Rave 分支维持 findSheet 首个命中。
+    const sheetNames = new Set<string>();
+    const duplicateNames = new Set<string>();
+    for (const sheet of inventory.sheets) {
+      const key = sheet.name.trim().toLowerCase();
+      if (key === '') continue;
+      if (sheetNames.has(key)) duplicateNames.add(key);
+      sheetNames.add(key);
+    }
+    const fieldsId = findSheet(['fields', 'field']);
+    if (fieldsId !== undefined) {
+      // 原合法 Rave 分支：行为保持不变（含读取失败记 notice 不中断）。
+      if (formatSeen === 'migration-checks-v1') {
+        throw new AlsDialectError('ALS_DIALECT_MIXED_DIALECTS', `${rel}: Rave 簿与方言簿混算被拒绝（不混算）`);
+      }
+      formatSeen = 'rave';
+      sources.push(rel);
+      sourceSha256.push(inventory.sha256);
+      try {
+        const formsId = findSheet(['forms', 'form']);
+        const checksId = findSheet(['checks', 'check']);
+        const derivationsId = findSheet(['derivations', 'derivation']);
+        if (formsId) {
+          activeForms += activeIdsFromSheet(await readAllWorksheetRows(base, rel, formsId), ['oid'], ['draftformactive', 'formactive', 'active', 'isactive'], 'forms').length;
+        }
+        fieldIds.push(...activeIdsFromSheet(await readAllWorksheetRows(base, rel, fieldsId), ['formoid', 'fieldoid'], ['draftfieldactive', 'fieldactive', 'active', 'isactive'], 'fields'));
+        if (checksId) {
+          checkIds.push(...activeIdsFromSheet(await readAllWorksheetRows(base, rel, checksId), ['checkname'], ['checkactive', 'active', 'isactive'], 'checks'));
+        }
+        if (derivationsId) {
+          derivationIds.push(...activeIdsFromSheet(await readAllWorksheetRows(base, rel, derivationsId), ['derivationname'], ['active', 'derivationactive', 'isactive'], 'derivations'));
+        }
+      } catch (error) {
+        // r10-L：Rave 已提供表读取失败或缺必需键结构拒绝（键缺失错误原样上抛，保留坐标）。
+        if (error instanceof AlsDialectError) throw error;
+        throw new AlsDialectError('ALS_EXPECTATION_READ_FAILED', `${rel}: Rave 表读取失败（${error instanceof DvpError ? error.code : error instanceof Error ? error.message : 'READ_FAILED'}）`);
+      }
+      continue;
+    }
+    // 无 Fields：按完整表头特征识别方言；识别/读取失败结构拒绝（抛 AlsDialectError），
+    // 不静默返回 null（主控 r9 裁定：防异常被 catch 吞掉）。
+    const dialectSheets = ALS_DIALECT_SHEET_NAMES.filter((name) => sheetNames.has(name));
+    if (dialectSheets.length === 0) {
+      throw new AlsDialectError('ALS_DIALECT_UNRECOGNIZED', `${rel}: ALS 无 Fields sheet 且无 ${ALS_DIALECT_SHEET_NAMES.join('/')} 方言特征，无法识别方言（结构拒绝，不静默跳过、不返回 null）`);
+    }
+    const duplicatedDialect = dialectSheets.filter((name) => duplicateNames.has(name));
+    if (duplicatedDialect.length > 0) {
+      throw new AlsDialectError('ALS_DIALECT_AMBIGUOUS_SHEET', `${rel}: 方言 sheet 名重复：${duplicatedDialect.join(',')}`);
+    }
+    if (formatSeen === 'rave') {
+      throw new AlsDialectError('ALS_DIALECT_MIXED_DIALECTS', `${rel}: 方言簿与 Rave 簿混算被拒绝（不混算）`);
+    }
+    if (dialectSources >= 1) {
+      throw new AlsDialectError('ALS_DIALECT_MULTIPLE_SOURCES', `${rel}: 已有方言来源，多个不同内容方言簿不混算`);
+    }
+    formatSeen = 'migration-checks-v1';
+    dialectSources += 1;
+    let outcome: AlsDialectOutcome;
+    try {
+      const sheets: AlsDialectSheet[] = [];
+      for (const name of dialectSheets) {
+        const sheetId = findSheet([name]);
+        if (sheetId === undefined) throw new AlsDialectError('ALS_DIALECT_SHEET_MISSING', `${rel}: 方言 sheet ${name} 不存在`);
+        sheets.push({ name, rows: toDenseMatrix(await readAllWorksheetRows(base, rel, sheetId)) });
+      }
+      outcome = adaptAlsMigrationDialect(sheets);
+    } catch (error) {
+      if (error instanceof AlsDialectError) throw error;
+      throw new AlsDialectError('ALS_DIALECT_READ_FAILED', `${rel}: 方言簿读取失败：${error instanceof DvpError ? error.code : String(error)}`, error);
+    }
+    sources.push(rel);
+    sourceSha256.push(inventory.sha256);
+    actionsSheetPresent = outcome.actionsSheetPresent;
+    checkIds.push(...outcome.checkIds);
+    derivationIds.push(...outcome.derivationIds);
+    notices.push(...outcome.notices.map((notice) => `ALS_DIALECT:${rel}:${notice}`));
+    dateWindows.push(...outcome.dateWindows);
+    openQueryActions += outcome.openQueryActions;
+    windowsOutsideOpenQuery.push(...outcome.windowsOutsideOpenQuery);
+  }
+  if (sources.length === 0) return null;
+  return {
+    sources,
+    sourceSha256,
+    activeForms,
+    activeFields: fieldIds.length,
+    activeChecks: checkIds.length,
+    activeDerivations: derivationIds.length,
+    fieldIds,
+    checkIds,
+    derivationIds,
+    notices,
+    temporalSupport: formatSeen === 'migration-checks-v1' ? 'SUPPORTED' : 'UNSUPPORTED',
+    ...(formatSeen === 'migration-checks-v1'
+      ? {
+          dialect: formatSeen,
+          dateWindows,
+          openQueryActions,
+          windowsOutsideOpenQuery: [...new Set(windowsOutsideOpenQuery)],
+          actionsSheetPresent,
+        }
+      : {}),
+  };
 }

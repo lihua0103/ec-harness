@@ -30,16 +30,9 @@ export function recordFeedback(
   deps.ensureLearningEnabled(context);
   identifier(principal.actorId);
   deps.get(context, parsed.knowledgeId); // current revision must be visible
-  const target = store.get(parsed.knowledgeId, parsed.revision);
-  if (!target || !deps.visible(context, target)) throw new Error('KNOWLEDGE_NOT_FOUND');
-  if (parsed.kind === 'VALIDATED') {
-    const activated = store
-      .receiptsFor(parsed.knowledgeId, parsed.revision)
-      .some((receipt) => receipt.pluginId === context.pluginId && receipt.outcome === 'ACTIVATED');
-    if (!activated) throw new Error('FEEDBACK_VALIDATION_EVIDENCE_REQUIRED');
-  }
-  if (parsed.kind === 'CORRECTED' && principal.kind !== 'operator')
-    throw new Error('FEEDBACK_CORRECTION_PRINCIPAL_INVALID');
+  // K-21：目标修订读取、回执核验、计数与状态变更全部移入同一事务并按命名空间（'' 口径）读取，
+  // 消除事务外 TOCTOU 与跨租户计数；验证证据/回执读取同样带租户校验。
+  const namespace = { orgId: context.orgId ?? '', region: context.region ?? '' };
   const feedback: FeedbackRecord = {
     feedbackId: randomUUID(),
     orgId: context.orgId ?? '',
@@ -54,6 +47,16 @@ export function recordFeedback(
     recordedAt: new Date().toISOString(),
   };
   const outcome = store.transaction(() => {
+    const target = store.get(parsed.knowledgeId, parsed.revision, namespace);
+    if (!target || !deps.visible(context, target)) throw new Error('KNOWLEDGE_NOT_FOUND');
+    if (parsed.kind === 'VALIDATED') {
+      const activated = store
+        .receiptsFor(parsed.knowledgeId, parsed.revision, namespace)
+        .some((receipt) => receipt.pluginId === context.pluginId && receipt.outcome === 'ACTIVATED');
+      if (!activated) throw new Error('FEEDBACK_VALIDATION_EVIDENCE_REQUIRED');
+    }
+    if (parsed.kind === 'CORRECTED' && principal.kind !== 'operator')
+      throw new Error('FEEDBACK_CORRECTION_PRINCIPAL_INVALID');
     const written = store.feedbackInsert(feedback);
     if (!written.duplicate) {
       store.event(parsed.knowledgeId, parsed.revision, `FEEDBACK_${parsed.kind}`, {
@@ -66,7 +69,7 @@ export function recordFeedback(
     // L01-C opt-in 策略：ACTIVE 修订累计到阈值条 CORRECTED → 自动撤回。幂等重复回执也要复核
     // 计数（另一条不同 run 的纠正可能刚好越过阈值）。未配置策略时永远不触发；单条纠正绝不召回。
     if (parsed.kind === 'CORRECTED' && deps.autoRecallThreshold !== undefined && target.state === 'ACTIVE') {
-      const corrections = store.feedbackCounts(parsed.knowledgeId, parsed.revision).CORRECTED;
+      const corrections = store.feedbackCounts(parsed.knowledgeId, parsed.revision, namespace).CORRECTED;
       if (corrections >= deps.autoRecallThreshold) {
         store.setState(parsed.knowledgeId, parsed.revision, 'REVOKED', {
           reason: 'AUTO_RECALLED_BY_CORRECTIONS',
@@ -104,6 +107,8 @@ export function feedback(
     throw new Error('KNOWLEDGE_REVISION_INVALID');
   const page = store.feedbackList(knowledgeId, {
     ...(options.revision !== undefined ? { revision: options.revision } : {}),
+    // K-05：反馈清单按上下文命名空间过滤（knowledge_feedback 行键是 '' 口径）。
+    namespace: { orgId: context.orgId ?? '', region: context.region ?? '' },
     offset,
     limit,
   });

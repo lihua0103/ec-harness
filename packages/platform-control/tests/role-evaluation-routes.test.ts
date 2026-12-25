@@ -16,6 +16,7 @@ import {
   roleEvaluationSetUpdate,
 } from '../src/training/role-evaluation-store.js';
 import { createRoleEvaluationService } from '../src/training/role-evaluation-service.js';
+import { createRoleEvaluationPreregistrations } from '../src/training/role-evaluation-preregistration.js';
 import type { EvaluationCase, EvaluationRun } from '../src/training/evaluation-set.js';
 import { closeFixtureDb, openFixtureDb } from './pg-fixture.js';
 import {
@@ -25,7 +26,7 @@ import {
   type RoleEvaluationRouteResult,
 } from '../src/training/role-evaluation-routes.js';
 
-const operator: Principal = { actorId: 'qc-lead', kind: 'operator' };
+const operator: Principal = { actorId: 'qc-lead', kind: 'operator', orgId: 'org-1' };
 /** 服务主体没有 evaluation.read / evaluation.manage，用来验证鉴权拦截。 */
 const servicePrincipal: Principal = { actorId: 'svc-1', kind: 'service' };
 
@@ -68,6 +69,9 @@ const createBody = (patch: Record<string, unknown> = {}) => ({
 function fixture(t: TestContext, options: { authorize?: (principal: Principal, action: PlatformAction) => void } = {}) {
   const db = openFixtureDb(t);
   applyRoleEvaluationSchema(db);
+  // B5 CR01：预登记留档补租户/项目绑定列（与 schema-ladder 的 expand 补列同口径）。
+  db.exec('ALTER TABLE role_evaluation_preregistrations ADD COLUMN IF NOT EXISTS tenant_id TEXT');
+  db.exec('ALTER TABLE role_evaluation_preregistrations ADD COLUMN IF NOT EXISTS project_id TEXT');
   let clock = 0;
   const service = createRoleEvaluationService({
     get: (setId) => roleEvaluationSetGetById(db, setId),
@@ -355,6 +359,180 @@ test('未授权被拒：读路由缺 evaluation.read、写路由缺 evaluation.m
     () => call(deps, 'POST', '/api/role-evaluation/sets', { body: createBody(), principal: servicePrincipal }),
     (error: unknown) => error instanceof AuthorizationError && error.code === 'PLATFORM_AUTHORIZATION_DENIED',
   );
+});
+
+test('matchRoleEvaluationRoute：预登记登记/留档路由各命中一个 op', (t) => {
+  assert.deepEqual(
+    matchRoleEvaluationRoute('POST', ['api', 'role-evaluation', 'preregistrations']),
+    { op: 'prereg.create', params: {} },
+  );
+  assert.deepEqual(
+    matchRoleEvaluationRoute('GET', ['api', 'role-evaluation', 'preregistrations', 'prereg-1']),
+    { op: 'prereg.get', params: { setId: 'prereg-1' } },
+  );
+  assert.equal(matchRoleEvaluationRoute('PATCH', ['api', 'role-evaluation', 'preregistrations', 'prereg-1']), null);
+});
+
+test('preregistrations：POST 登记 201 → GET 留档 200；写读路由分别按 evaluation.manage/read 鉴权', async (t) => {
+  const { db, deps: base } = fixture(t);
+  const deps: RoleEvaluationRouteDeps = {
+    ...base,
+    preregistrations: createRoleEvaluationPreregistrations({
+      db,
+      now: () => '2026-01-01T00:00:00.000Z',
+    }),
+  };
+  const created = await call(deps, 'POST', '/api/role-evaluation/preregistrations', {
+    body: {
+      setId: 'set-route-1',
+      roleId: 'dm',
+      scenarioId: 'scenario-s1',
+      projectId: 'proj-1',
+      evaluationSet: { setId: 'set-route-1', caseIds: ['case-01', 'case-02'] },
+      arms: [
+        { armId: 'arm-t', role: 'treatment' },
+        { armId: 'arm-c', role: 'control' },
+      ],
+      strata: ['cluster-1'],
+      primaryMetric: 'first-attempt-pass',
+      delta: 0.05,
+      stoppingRule: 'single-shot-no-retry',
+      power: { target: 0.8 },
+      seed: 20261222,
+      B: 2000,
+      minClusters: 1,
+      sensitivityPlan: ['exclude', 'worst-case', 'best-case'],
+      lockedData: 'd',
+      lockedApp: 'a',
+      lockedBudget: 'b',
+      lockedModelPolicy: 'm',
+      lockedKnowledgeVersion: 'k',
+      lockedRoleVersions: [{ roleId: 'dm', version: '2' }],
+    },
+  });
+  assert.equal(created?.status, 201);
+  const view = created?.body as {
+    preregistrationId: string; registeredAt: string; digest: string; tenantId: string; projectId: string;
+  };
+  assert.equal(view.registeredAt, '2026-01-01T00:00:00.000Z', '登记时刻由服务端时钟落库');
+  assert.equal(view.tenantId, 'org-1', '租户只取鉴权主体');
+  assert.equal(view.projectId, 'proj-1', '项目经主体授权后绑定留档');
+
+  const got = await call(deps, 'GET', `/api/role-evaluation/preregistrations/${view.preregistrationId}`);
+  assert.equal(got?.status, 200);
+  assert.equal((got?.body as { preregistrationId: string }).preregistrationId, view.preregistrationId);
+
+  // 客户端自报的 sealed/digest/now/preregistrationId 一律剥掉：封存字段只由服务端生成。
+  const replay = await call(deps, 'POST', '/api/role-evaluation/preregistrations', {
+    body: {
+      setId: 'set-route-2',
+      roleId: 'dm',
+      scenarioId: 'scenario-s1',
+      projectId: 'proj-1',
+      evaluationSet: { setId: 'set-route-2', caseIds: ['case-01', 'case-02'] },
+      arms: [
+        { armId: 'arm-t', role: 'treatment' },
+        { armId: 'arm-c', role: 'control' },
+      ],
+      strata: ['cluster-1'],
+      primaryMetric: 'first-attempt-pass',
+      delta: 0.05,
+      stoppingRule: 'single-shot-no-retry',
+      power: { target: 0.8 },
+      seed: 20261222,
+      B: 2000,
+      minClusters: 1,
+      sensitivityPlan: ['exclude', 'worst-case', 'best-case'],
+      lockedData: 'd',
+      lockedApp: 'a',
+      lockedBudget: 'b',
+      lockedModelPolicy: 'm',
+      lockedKnowledgeVersion: 'k',
+      lockedRoleVersions: [{ roleId: 'dm', version: '2' }],
+      sealed: true,
+      now: '1999-01-01T00:00:00.000Z',
+      preregistrationId: 'prereg-fake-from-client',
+    },
+  });
+  assert.equal(replay?.status, 201);
+  assert.equal((replay?.body as { registeredAt: string }).registeredAt, '2026-01-01T00:00:00.000Z');
+  assert.notEqual((replay?.body as { preregistrationId: string }).preregistrationId, 'prereg-fake-from-client');
+
+  await assert.rejects(
+    () => call(deps, 'POST', '/api/role-evaluation/preregistrations', {
+      body: { setId: 'set-route-1' },
+      principal: servicePrincipal,
+    }),
+    (error: unknown) => error instanceof AuthorizationError && error.code === 'PLATFORM_AUTHORIZATION_DENIED',
+  );
+  await assert.rejects(
+    () => call(deps, 'GET', `/api/role-evaluation/preregistrations/${view.preregistrationId}`, {
+      principal: servicePrincipal,
+    }),
+    (error: unknown) => error instanceof AuthorizationError && error.code === 'PLATFORM_AUTHORIZATION_DENIED',
+  );
+});
+
+test('B7 prereg.get：未授权/缺绑定与不存在统一 ROLE_EVALUATION_PREREG_NOT_FOUND（不泄露存在性）', async () => {
+  const record = {
+    preregistrationId: 'prereg-1',
+    digest: 'a'.repeat(64),
+    tenantId: 'org-1' as string | null,
+    projectId: 'proj-1' as string | null,
+    setId: 'set-1',
+    roleId: 'dm',
+    scenarioId: 'scenario-s1',
+    registeredAt: '2026-01-01T00:00:00.000Z',
+    createdBy: 'qc-lead',
+  };
+  let current: typeof record | undefined = record;
+  let deny = true;
+  const port = {
+    get: (id: string) => (current !== undefined && id === record.preregistrationId ? current : undefined),
+    register: () => { throw new Error('unused'); },
+  };
+  const deps = {
+    service: {} as never,
+    get: () => undefined,
+    list: () => [],
+    runListFor: () => [],
+    authorize: (principal: Principal, action: PlatformAction, resource?: { projectId?: string; orgId?: string }) => {
+      if (resource === undefined) return;
+      if (deny || resource.projectId !== 'proj-1' || resource.orgId !== 'org-1' || principal.orgId !== 'org-1') {
+        throw new AuthorizationError('PLATFORM_PROJECT_ACCESS_DENIED', resource.projectId);
+      }
+    },
+    preregistrations: port as never,
+  } as unknown as RoleEvaluationRouteDeps;
+  const asInvisible = (error: unknown) => error instanceof PlatformError
+    && error.code === 'ROLE_EVALUATION_PREREG_NOT_FOUND'
+    && error.message === '预登记 prereg-1 不存在';
+  // 存在但资源域未授权 → 与不存在同码同文案
+  await assert.rejects(
+    () => call(deps, 'GET', '/api/role-evaluation/preregistrations/prereg-1', { principal: operator }),
+    asInvisible,
+  );
+  // 不存在 → NOT_FOUND
+  await assert.rejects(
+    () => call(deps, 'GET', '/api/role-evaluation/preregistrations/prereg-missing', { principal: operator }),
+    (error: unknown) => error instanceof PlatformError && error.code === 'ROLE_EVALUATION_PREREG_NOT_FOUND',
+  );
+  // 主体缺租户 → 同不可见
+  await assert.rejects(
+    () => call(deps, 'GET', '/api/role-evaluation/preregistrations/prereg-1', { principal: { actorId: 'qc-lead', kind: 'operator' } }),
+    asInvisible,
+  );
+  // 历史缺绑定留档 → 同不可见
+  deny = false;
+  current = { ...record, tenantId: null, projectId: null };
+  await assert.rejects(
+    () => call(deps, 'GET', '/api/role-evaluation/preregistrations/prereg-1', { principal: operator }),
+    asInvisible,
+  );
+  // 授权通过 → 200
+  current = record;
+  const okResult = await call(deps, 'GET', '/api/role-evaluation/preregistrations/prereg-1', { principal: operator });
+  assert.equal(okResult?.status, 200);
 });
 
 test('真实服务链：create → edit → lock → evaluate → runs → verdicts → promotion-gate', async (t) => {

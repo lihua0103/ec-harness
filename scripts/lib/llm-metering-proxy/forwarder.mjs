@@ -35,15 +35,57 @@ export function createProxyServer({ upstreamOrigin, onRecord }) {
   const server = http.createServer((req, res) => {
     const startedAt = Date.now();
     // 计量旁路：请求体（取 model）与响应体（取 usage）。只留白名单字段进 record。
+    // S-01：转发与计量旁路分离——原始请求体逐 chunk 全量发给上游（content-length 保持
+    // 与请求体一致），计量副本超过上限后只丢旁路的 chunk，截断只影响 model 能否解析。
     const requestChunks = [];
     let requestBytes = 0;
     let responseChunks = [];
     let upRes = null;
-    req.on('data', (chunk) => {
-      if (requestBytes + chunk.length <= REQUEST_BODY_CAP) {
-        requestChunks.push(chunk);
-        requestBytes += chunk.length;
+    const target = upstream.origin + (req.url ?? '/');
+    const headers = stripHopByHop(req.headers);
+    headers.host = upstream.host;
+    let upstreamDead = false; // 上游已失效：请求体只留旁路副本，不再向其写入
+    const upstreamReq = send(target, { method: req.method, headers }, (response) => {
+      upRes = response;
+      // 响应头原样回给平台（去逐跳头）；transfer-encoding 交给 Node 自动分块，字节内容不变。
+      const responseHeaders = stripHopByHop(upRes.headers);
+      delete responseHeaders['transfer-encoding'];
+      res.writeHead(upRes.statusCode ?? 502, responseHeaders);
+      let responseBytes = 0;
+      upRes.on('data', (chunk) => {
+        if (responseBytes + chunk.length <= RESPONSE_BODY_CAP) {
+          responseChunks.push(chunk);
+          responseBytes += chunk.length;
+        }
+        // 平台先断开就不必再写；res.write 对已销毁响应会抛错，必须先判。
+        if (res.destroyed || res.writableEnded) return;
+        if (res.write(chunk) === false) upRes.pause(); // 背压：平台消化不了就暂缓上游
+      });
+      res.on('drain', () => upRes.resume());
+      upRes.on('end', () => {
+        res.end();
+        emitRecord();
+      });
+      upRes.on('error', (err) => {
+        res.destroy();
+        emitRecord({ error: err?.code ?? 'UPSTREAM_RESPONSE_ERROR' });
+      });
+    });
+    upstreamReq.on('error', (err) => {
+      upstreamDead = true;
+      // 上游连不上：给平台一个不含凭据的 502，计量行照写（status:null）。
+      const code = String(err?.code ?? 'UNKNOWN').replace(/[^A-Za-z0-9_]/g, '') || 'UNKNOWN';
+      if (!res.destroyed && !res.writableEnded) {
+        res.writeHead(502, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ error: { type: 'upstream_connection_failed', code } }));
       }
+      emitRecord({ error: code });
+    });
+    // 请求体方向的背压：上游消化不了就暂缓读平台，drain 后恢复。
+    upstreamReq.on('drain', () => req.resume());
+    // 平台中途断开：中止上游转发；计量行仍落（error=ECONNRESET），保证每请求一行。
+    res.on('close', () => {
+      if (!res.writableEnded && !upstreamReq.destroyed) upstreamReq.destroy();
     });
 
     let recorded = false;
@@ -75,50 +117,20 @@ export function createProxyServer({ upstreamOrigin, onRecord }) {
       );
     };
 
+    req.on('data', (chunk) => {
+      if (requestBytes + chunk.length <= REQUEST_BODY_CAP) {
+        requestChunks.push(chunk);
+        requestBytes += chunk.length;
+      }
+      if (upstreamDead || upstreamReq.destroyed) return;
+      if (upstreamReq.write(chunk) === false) req.pause();
+    });
     req.on('end', () => {
-      const target = upstream.origin + (req.url ?? '/');
-      const headers = stripHopByHop(req.headers);
-      headers.host = upstream.host;
-      const upstreamReq = send(target, { method: req.method, headers }, (response) => {
-        upRes = response;
-        // 响应头原样回给平台（去逐跳头）；transfer-encoding 交给 Node 自动分块，字节内容不变。
-        const responseHeaders = stripHopByHop(upRes.headers);
-        delete responseHeaders['transfer-encoding'];
-        res.writeHead(upRes.statusCode ?? 502, responseHeaders);
-        let responseBytes = 0;
-        upRes.on('data', (chunk) => {
-          if (responseBytes + chunk.length <= RESPONSE_BODY_CAP) {
-            responseChunks.push(chunk);
-            responseBytes += chunk.length;
-          }
-          // 平台先断开就不必再写；res.write 对已销毁响应会抛错，必须先判。
-          if (res.destroyed || res.writableEnded) return;
-          if (res.write(chunk) === false) upRes.pause(); // 背压：平台消化不了就暂缓上游
-        });
-        res.on('drain', () => upRes.resume());
-        upRes.on('end', () => {
-          res.end();
-          emitRecord();
-        });
-        upRes.on('error', (err) => {
-          res.destroy();
-          emitRecord({ error: err?.code ?? 'UPSTREAM_RESPONSE_ERROR' });
-        });
-      });
-      upstreamReq.on('error', (err) => {
-        // 上游连不上：给平台一个不含凭据的 502，计量行照写（status:null）。
-        const code = String(err?.code ?? 'UNKNOWN').replace(/[^A-Za-z0-9_]/g, '') || 'UNKNOWN';
-        if (!res.destroyed && !res.writableEnded) {
-          res.writeHead(502, { 'content-type': 'application/json' });
-          res.end(JSON.stringify({ error: { type: 'upstream_connection_failed', code } }));
-        }
-        emitRecord({ error: code });
-      });
-      // 平台中途断开：中止上游转发；计量行仍落（error=ECONNRESET），保证每请求一行。
-      res.on('close', () => {
-        if (!res.writableEnded && !upstreamReq.destroyed) upstreamReq.destroy();
-      });
-      upstreamReq.end(Buffer.concat(requestChunks));
+      if (!upstreamDead && !upstreamReq.destroyed) upstreamReq.end();
+    });
+    // 平台请求流异常（畸形请求等）：中止上游请求避免连接悬挂；计量行走上游错误分支。
+    req.on('error', () => {
+      if (!upstreamReq.destroyed) upstreamReq.destroy();
     });
     // res 的 error（如客户端异常断开时的 ERR_STREAM_DESTROYED）吞掉即可，不进计量行。
     res.on('error', () => {});

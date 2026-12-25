@@ -15,9 +15,10 @@ export function listStatesLean(
 ): Array<{ pluginId: string; knowledgeId: string; revision: number; state: State; cardMeta: unknown }> {
   const stateList = [...new Set(states)];
   if (stateList.length === 0) return [];
-  // 租户/区域来自可信上下文；NULL 旧行与 v21 的「未声明」隔离行 '' 仅在对应过滤值提供时按旧口径可见。
-  const orgClause = tenant?.orgId !== undefined ? "AND (r.org_id=? OR r.org_id IS NULL OR r.org_id='')" : '';
-  const regionClause = tenant?.region !== undefined ? "AND (r.region=? OR r.region IS NULL OR r.region='')" : '';
+  // K-14：带租户上下文时精确匹配（NULL/'' 旧行归入 '' 命名空间，只对无租户上下文可见），
+  // 不再对所有租户 fail-open 可见；旧行归属迁移由显式迁移任务完成，不猜测。
+  const orgClause = tenant?.orgId !== undefined ? "AND COALESCE(r.org_id,'')=?" : '';
+  const regionClause = tenant?.region !== undefined ? "AND COALESCE(r.region,'')=?" : '';
   const args: unknown[] = [...stateList];
   if (tenant?.orgId !== undefined) args.push(tenant.orgId);
   if (tenant?.region !== undefined) args.push(tenant.region);

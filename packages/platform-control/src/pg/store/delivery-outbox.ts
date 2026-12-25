@@ -151,6 +151,49 @@ export function outboxPark(conn: PgConnection, messageId: string, reason: string
   return rows.length === 1;
 }
 
+// ── EL06J：dispatch outbox 围栏结算（锁内按 message_id+CLAIMED+claimed_by 命中才写） ──────────
+
+/** 围栏完成：仅当行仍由本拍持有（CLAIMED + claimed_by 匹配）才置 DONE；返回是否命中一行。 */
+export function outboxCompleteFenced(conn: PgConnection, messageId: string, claimedBy: string): boolean {
+  const rows = conn
+    .prepare("UPDATE outbox_messages SET state='DONE', claimed_by=NULL, claim_expires_at=NULL, updated_at=? WHERE message_id=? AND state='CLAIMED' AND claimed_by=? RETURNING message_id")
+    .all(new Date().toISOString(), messageId, claimedBy) as Array<Record<string, unknown>>;
+  return rows.length === 1;
+}
+
+/** 围栏重试：仅本拍持有行可写；保留本次 attempts（认领已 +1），清空认领并排下次重试。 */
+export function outboxRetryFenced(conn: PgConnection, messageId: string, claimedBy: string, error: string, nextAttemptAt: string): boolean {
+  const rows = conn
+    .prepare("UPDATE outbox_messages SET state='PENDING', claimed_by=NULL, claim_expires_at=NULL, last_error=?, next_attempt_at=?, updated_at=? WHERE message_id=? AND state='CLAIMED' AND claimed_by=? RETURNING message_id")
+    .all(error.slice(0, 2000), nextAttemptAt, new Date().toISOString(), messageId, claimedBy) as Array<Record<string, unknown>>;
+  return rows.length === 1;
+}
+
+/** 围栏退回：仅本拍持有行可写；退回认领时那一次 attempts，不消耗重试预算。 */
+export function outboxReleaseFenced(conn: PgConnection, messageId: string, claimedBy: string, reason: string): boolean {
+  const rows = conn
+    .prepare("UPDATE outbox_messages SET state='PENDING', claimed_by=NULL, claim_expires_at=NULL, attempts=CASE WHEN attempts>0 THEN attempts-1 ELSE 0 END, last_error=?, updated_at=? WHERE message_id=? AND state='CLAIMED' AND claimed_by=? RETURNING message_id")
+    .all(reason.slice(0, 2000), new Date().toISOString(), messageId, claimedBy) as Array<Record<string, unknown>>;
+  return rows.length === 1;
+}
+
+/** 围栏死信：仅本拍持有行可写。 */
+export function outboxDeadLetterFenced(conn: PgConnection, messageId: string, claimedBy: string, error: string): boolean {
+  const rows = conn
+    .prepare("UPDATE outbox_messages SET state='DEAD', claimed_by=NULL, claim_expires_at=NULL, last_error=?, updated_at=? WHERE message_id=? AND state='CLAIMED' AND claimed_by=? RETURNING message_id")
+    .all(error.slice(0, 2000), new Date().toISOString(), messageId, claimedBy) as Array<Record<string, unknown>>;
+  return rows.length === 1;
+}
+
+/** 围栏挂起：认领中的行挂回 PENDING（不扣 attempts、清空认领），写原因并把 next_attempt_at 后移；
+ *  与 outboxPark 的只写 PENDING 不同，供持有认领者在锁内直接挂起。 */
+export function outboxParkFenced(conn: PgConnection, messageId: string, claimedBy: string, reason: string, nextAttemptAt: string): boolean {
+  const rows = conn
+    .prepare("UPDATE outbox_messages SET state='PENDING', claimed_by=NULL, claim_expires_at=NULL, attempts=CASE WHEN attempts>0 THEN attempts-1 ELSE 0 END, last_error=?, next_attempt_at=?, updated_at=? WHERE message_id=? AND state='CLAIMED' AND claimed_by=? RETURNING message_id")
+    .all(reason.slice(0, 2000), nextAttemptAt, new Date().toISOString(), messageId, claimedBy) as Array<Record<string, unknown>>;
+  return rows.length === 1;
+}
+
 /** 各状态条数；没有行返回空对象。只读。 */
 export function outboxCounts(conn: PgConnection): Record<string, number> {
   const rows = conn.prepare('SELECT state, COUNT(*) AS count FROM outbox_messages GROUP BY state').all() as Array<{

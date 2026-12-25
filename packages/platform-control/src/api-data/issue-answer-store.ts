@@ -93,9 +93,21 @@ export function appendAnswer(db: PgConnection, input: AppendAnswerInput): number
       );
     }
     const next = current + 1;
-    db.prepare(
-      'INSERT INTO finding_answers(run_id,finding_key,sequence,answer,answered_by,answered_at) VALUES(?,?,?,?,?,?)',
-    ).run(input.runId, input.findingKey, next, answer, input.answeredBy, input.answeredAt);
+    try {
+      db.prepare(
+        'INSERT INTO finding_answers(run_id,finding_key,sequence,answer,answered_by,answered_at) VALUES(?,?,?,?,?,?)',
+      ).run(input.runId, input.findingKey, next, answer, input.answeredBy, input.answeredAt);
+    } catch (error) {
+      // C-47：PG 下 BEGIN IMMEDIATE 退化为普通 BEGIN，不取写互斥；并发 appendAnswer 同修订号
+      // 插入撞主键（23505）时如实转 ISSUE_REVISION_STALE，让调用方按最新修订号重试，不冒 500。
+      if ((error as { code?: string }).code === '23505') {
+        throw new PlatformError(
+          'ISSUE_REVISION_STALE',
+          `发现项 ${input.runId}:${input.findingKey} 修订号不符：期望 ${String(input.expectedRevision)}，实际已推进（并发追加冲突）`,
+        );
+      }
+      throw error;
+    }
     return next;
   });
 }

@@ -128,7 +128,9 @@ async function readExistingCatalog(controlUrl: URL, authHeaders?: Record<string,
     method: 'GET',
     headers: { accept: 'application/json', ...(authHeaders ?? {}) },
   })
-  if (!existing.ok) return { catalog: null, runtimeBundleDigest: '' }
+  if (!existing.ok) {
+    throw new Error(`控制面模型目录不可读（HTTP ${String(existing.status)}）`)
+  }
   const body = (await existing.json().catch(() => ({}))) as {
     catalog?: Record<string, unknown> | null
   }
@@ -255,6 +257,31 @@ function resolveHostProvider(
   }
 }
 
+/** 读取宿主 `llm-pi-ai` 当前 providers 的浅拷贝（供写入前合并）。describe 不可用、读取失败或
+ *  形状不符时返回 undefined —— 调用方在会抹掉既有字段的写入前必须据此拒绝而不是盲写
+ *  （W-02：`set` 是整值替换，留空 key 的部分草稿会覆盖掉既有 apiKeyEnv 与未提交字段）。 */
+function currentProviderValues(settings: SettingsWriter | undefined): Map<string, Record<string, unknown>> | undefined {
+  if (settings?.describe === undefined || typeof settings.describe !== 'function') return undefined
+  let rows: readonly { ns: string; value?: unknown }[]
+  try {
+    rows = settings.describe()
+  } catch {
+    return undefined
+  }
+  if (!Array.isArray(rows)) return undefined
+  const row = rows.find((r) => r?.ns === PI_AI_NAMESPACE)
+  if (row === undefined) return undefined
+  const providers = (row.value as { providers?: Record<string, unknown> } | undefined)?.providers
+  if (providers === undefined || providers === null || typeof providers !== 'object') return undefined
+  const out = new Map<string, Record<string, unknown>>()
+  for (const [provider, raw] of Object.entries(providers)) {
+    if (raw !== null && typeof raw === 'object' && !Array.isArray(raw)) {
+      out.set(provider, { ...(raw as Record<string, unknown>) })
+    }
+  }
+  return out
+}
+
 /** 保存一条完整模型路由：校验 → 写凭据 → 合并写宿主路由 → 合并派生目录写控制面。 */
 export async function saveModelRoutes(ctx: Context, input: SaveRoutesInput): Promise<SaveRoutesResult> {
   // ── 阶段 0：写前校验（零写入） ──────────────────────────────────────────────
@@ -325,13 +352,26 @@ export async function saveModelRoutes(ctx: Context, input: SaveRoutesInput): Pro
   }
 
   // ── 阶段 2：宿主路由（按 provider 合并，保留其他 provider 与未提交字段） ─────
+  // W-02：`set` 是整值替换，写入前先浅合并当前 provider，既有 apiKeyEnv 与未提交字段不丢；
+  // 读不到现值且本次又未提交任何凭据引用时如实拒绝（fail-closed），不静默抹掉配置。
+  const currentProviders = currentProviderValues(settings)
   const ops = plan.routes.map((route) => {
     // 留空 key 时保留既有 apiKeyEnv（route.apiKeyEnv 缺省）；填写 key 时用派生引用名。
     const apiKeyEnv = route.apiKeyEnv ?? (key ? ref : undefined)
+    // 读不到现值表且本次又没提交任何凭据引用：无法确认是否在抹掉既有 apiKeyEnv，拒绝（fail-closed）。
+    // 现值表可得时，未注册 provider 本来就没有可保留字段，照常首建。
+    if (apiKeyEnv === undefined && currentProviders === undefined) {
+      throw new Error(
+        `[校验] 未提交 key/apiKeyEnv 且无法读取宿主现有 llm-pi-ai providers（settings.describe 不可用或读取失败），`
+        + `拒绝整值替换以防抹掉 provider「${route.provider}」的既有 apiKeyEnv：请提交 key，或先确认宿主 describe 可用。`,
+      )
+    }
+    const current = currentProviders?.get(route.provider)
     return {
       op: 'set' as const,
       path: ['providers', route.provider],
       value: {
+        ...(current ?? {}),
         ...(route.displayName ? { displayName: route.displayName } : {}),
         ...(route.baseURL ? { baseURL: route.baseURL } : {}),
         ...(route.api ? { api: route.api } : {}),

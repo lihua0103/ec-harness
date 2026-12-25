@@ -27,6 +27,18 @@ export interface KnowledgeServiceCredential {
  *  （resolveHttpConfig 启动时强制），否则普通 token 会进入服务专属路由。 */
 export declare function credentialAuthenticator(credentials: readonly KnowledgeServiceCredential[]): KnowledgeAuthenticator;
 export declare function knowledgeErrorStatus(code: string): number;
+/** 服务端从连接身份派生学习上下文的租户（orgId/region），拒绝请求体越权携带。
+ *  EL-08/CR02：学习面岗位只依服务端来源核实——请求体自报 roleId/roleVersion 一律先与
+ *  resolveTrustedLearningRole 的受信值核对；未配置核实来源或无法核实（含受信版本缺省）即
+ *  KNOWLEDGE_SCOPE_ESCALATION（记录即拒绝，不采信自报、不硬编码 authorized）；核实一致或
+ *  受信来源单独给出岗位时按服务端值盖章，正常可信写入不受影响。
+ *  G6/CR06：受信值按「已认证主体 + 请求 runId」逐请求从同一实例权威 Run 登记解析。
+ *  G10（CR03）：同时传请求项目 projectId（请求上下文）供登记核验运行授权事实；
+ *  runId 仅作查找键，不授权。 */
+export declare function contextFrom(principal: KnowledgePrincipal, body: Record<string, unknown>, options?: Pick<KnowledgeServiceServerOptions, 'resolveTrustedLearningRole'>): KnowledgeContext;
+/** EL-12 D3：激活上下文只读端点的装配检查——端口未配置即失败关闭（ACTIVATION_CONTEXT_UNAVAILABLE）。
+ *  租户只取鉴权主体（orgId/region），查询串与请求体不得携带租户。 */
+export declare function requireLearningActivationContext(options: Pick<KnowledgeServiceServerOptions, 'learningActivationContext'>): (reader: KnowledgePrincipal, knowledgeId: string, runId: string) => unknown;
 export declare const CLINICAL_OPEN_ROUTE = "/learning/cases/open-clinical";
 export declare const CLINICAL_PATTERNS_ROUTE = "/learning/clinical-patterns";
 /** 临床线索投递只接受受管服务通道，不能从请求转发头或原始事件声明权限。
@@ -60,6 +72,22 @@ export interface KnowledgeServiceServerOptions {
         projectId: string;
         path: string;
     }>) => boolean;
+    /** EL-08/CR02：学习面受信岗位来源（仅受信宿主代码装配，非请求体）。请求自报 role 必须与其
+     *  核对一致才写入上下文；未配置或返回无法核实的形状时自报岗位一律 KNOWLEDGE_SCOPE_ESCALATION。
+     *  G7（CR-G2）：请求类型补齐 runId——与 retrieval/learning-role-resolver.LearningRoleRequest
+     *  及 contextFrom/决策证据路由实际传入的请求 run（body.runId/sourceRunId/input.sourceRunId，
+     *  可能缺省）一致；runId 只是权威 Run 登记查找键，不是授权本身。 */
+    resolveTrustedLearningRole?: (request: Readonly<{
+        actorId: string;
+        kind: NonNullable<KnowledgePrincipal['kind']>;
+        orgId: string;
+        region: string;
+        projectId?: string;
+        runId?: string;
+    }>) => {
+        roleId: string;
+        roleVersion?: string;
+    } | null | undefined;
     /** DVP 专用，生产缺省关闭。仅受信宿主可对独立差异登记进行核对，必须核验已交付母本、
      * 本次输出、非空差异和分类归因，并将授权绑定以下全部字段及已签名请求原文摘要。 */
     verifyDvpCaptureEvidence?: (request: Readonly<{
@@ -103,6 +131,39 @@ export interface KnowledgeServiceServerOptions {
     /** IDN-04：服务间调用的授权决策记录口。每次带凭据表现的调用（接受与拒绝）都以同一决策号
      *  回调一次；部署据此把知识侧审计与控制面审计对到同一次判定。 */
     serviceDecisionSink?: (decision: KnowledgeServiceDecisionRecord) => void;
+    /** EL-12 D3：受信激活上下文查询端口（只读，由启动器用服务端存储装配）。租户只取鉴权
+     *  主体；未装配或查询不可得时端点失败关闭（ACTIVATION_CONTEXT_UNAVAILABLE），
+     *  绝不伪造空历史/空模式。 */
+    learningActivationContext?: (input: Readonly<{
+        knowledgeId: string;
+        runId: string;
+        orgId: string;
+        region: string;
+    }>) => {
+        knowledgeId: string;
+        runId: string;
+        revokedHistory: readonly {
+            knowledgeId: string;
+            revision: number;
+            state: 'REVOKED' | 'SUPERSEDED' | 'CONFLICT';
+            receiptId?: string;
+        }[];
+        activePatterns: readonly {
+            patternId: string;
+            topic?: string;
+            state?: string;
+        }[];
+    };
+    /** G10（CR03）：激活上下文路由的运行授权核对（核实际认证主体与运行项目，不自授）。
+     *  返回 false 或抛错即拒绝；未装配时生产态失败关闭，开发态保持旧行为。 */
+    authorizeActivationRun?: (request: Readonly<{
+        actorId: string;
+        kind: NonNullable<KnowledgePrincipal['kind']>;
+        orgId: string;
+        region: string;
+        knowledgeId: string;
+        runId: string;
+    }>) => boolean;
 }
 /** IDN-04 的知识侧授权决策记录：决策号与控制面同公式，两侧可对账。 */
 export interface KnowledgeServiceDecisionRecord {
@@ -175,7 +236,27 @@ export declare function verifyKnowledgeServicePresentation(input: {
 };
 /** 服务间路由：绑定/回执/发布写操作。员工/模型入口不得挂这些路径（D05 §2.3）。
  *  导出给 HTTP 客户端（HttpKnowledgeAccess）做凭据路由：这些路径使用服务凭据而非员工 token。 */
+/** 控制面只读回查与模板注册路由（operator/service 专用）：凭据认证器始终参与，
+ *  header-only 认证器只在非生产环境参与。导出给 HTTP 客户端做凭据路由。 */
+export declare const CONTROL_READ_ROUTES: ReadonlySet<string>;
 export declare const SERVICE_ROUTES: ReadonlySet<string>;
+/** 配置驱动的本地受信复核安全：由部署配置（或安装代码）装配，不从请求体或模型声明还原。
+ *  token 映射到独立复核 operator；签名只接受配置公钥对应的 Ed25519 服务呈现。 */
+export interface KnowledgeReviewSecurity {
+    keyId: string;
+    publicKeyPem: string;
+    token: string;
+    principal: KnowledgePrincipal;
+    serviceTrust: KnowledgeServiceTrust;
+    allowedProjects: readonly Readonly<{
+        pluginId: string;
+        projectId: string;
+    }>[];
+    clinicalReview: Readonly<{
+        source: string;
+        windowMs: number;
+    }>;
+}
 /** 仅由安装代码提供，不从 Cordis JSON、模型或调用方声明中还原。 */
 export type KnowledgeHttpSecurity = Pick<KnowledgeServiceServerOptions, 'authenticator' | 'serviceAuthenticator' | 'authorizeLearningProject' | 'resolveClinicalGrant' | 'clinicalReviewAuthority' | 'verifyDvpCaptureEvidence' | 'serviceTrust' | 'verifyServiceSignature' | 'servicePresentationVerifier' | 'serviceDecisionSink'>;
 /** 生产启动在打开数据库之前执行。既有通道令牌仍然是前置条件，不能替代身份验证。 */
@@ -183,5 +264,6 @@ export declare function installedHttpSecurity(config: {
     token?: string;
     enforceReleasePolicy?: boolean;
     releasePolicy?: unknown;
+    reviewSecurity?: KnowledgeReviewSecurity;
 }, installed?: KnowledgeHttpSecurity, credentialChannel?: KnowledgeAuthenticator): KnowledgeHttpSecurity;
 export declare function createKnowledgeServiceServer(options: KnowledgeServiceServerOptions): Server;

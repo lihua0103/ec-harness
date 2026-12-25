@@ -14,6 +14,10 @@ export interface FormationStepView {
   readonly dependsOn: readonly string[];
   readonly state: StepState;
   readonly activeRunId: string | null;
+  /** 该步最近一次 Run 的 runId；无 Run 为 null（队形视图端点按 Run 历史补齐）。 */
+  readonly runId: string | null;
+  /** 该步最近一次 Run 的 snapshot.reason；无 Run 或没有原因时为 null。 */
+  readonly lastReason: string | null;
   readonly attempts: number;
   readonly outputRevision: string | null;
   readonly inputRevision: string | null;
@@ -87,7 +91,7 @@ const deepEqual = (left: unknown, right: unknown): boolean => {
 
 const STEP_VIEW_FIELDS: readonly (keyof FormationStepView)[] = [
   'stepId', 'roleId', 'kind', 'dependsOn', 'state',
-  'activeRunId', 'attempts', 'outputRevision', 'inputRevision', 'degradedTo', 'escalationLevel',
+  'activeRunId', 'runId', 'lastReason', 'attempts', 'outputRevision', 'inputRevision', 'degradedTo', 'escalationLevel',
 ];
 
 const FORMATION_VIEW_FIELDS: readonly (keyof Omit<FormationView, 'steps'>)[] = [
@@ -105,6 +109,8 @@ const toStepView = (step: FormationStep): FormationStepView => Object.freeze({
   dependsOn: Object.freeze([...step.dependsOn].sort(compareText)),
   state: step.state,
   activeRunId: step.activeRunId ?? null,
+  runId: null,
+  lastReason: null,
   attempts: step.attempts,
   outputRevision: step.outputRevision ?? null,
   inputRevision: step.inputRevision ?? null,

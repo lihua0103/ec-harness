@@ -45,6 +45,23 @@ export const ROLE_EVALUATION_SCHEMA_DDL = `
       created_at TEXT NOT NULL,
       UNIQUE(run_id)
     );
+
+    -- EL-16 预登记独立留档：运行前服务端封存，只增不改不删；content 存密封预登记快照 JSON，
+    -- digest 为可复算摘要；评测按 preregistration_id 取留档判定，不采信客户端事后补交对象。
+    -- B6 CR01：留档绑定受信租户/项目（tenant_id/project_id），与 schema-ladder 及 B5 留档行同口径；
+    -- 旧库补列由 pg/schema-ladder.sql 的 expand ALTER 完成，历史 NULL 行按缺绑定不可放行。
+    CREATE TABLE IF NOT EXISTS role_evaluation_preregistrations(
+      preregistration_id TEXT PRIMARY KEY,
+      digest TEXT NOT NULL,
+      set_id TEXT NOT NULL,
+      role_id TEXT NOT NULL,
+      scenario_id TEXT NOT NULL,
+      content TEXT NOT NULL,
+      registered_at TEXT NOT NULL,
+      created_by TEXT NOT NULL,
+      tenant_id TEXT,
+      project_id TEXT
+    );
 `;
 
 /** 执行两张表的 CREATE TABLE IF NOT EXISTS。副作用：可能建表；重复执行无副作用。 */

@@ -30,7 +30,7 @@ test('默认 11 列布局：跳过生成侧 IsLog（母本无此列），IsRequi
       ['', 'AE', 'Adverse Event', 'AEEND', 'End Date', 'DateTime', 'dd MMM yyyy', 'TRUE', 'FALSE', 'TRUE', 'FALSE'],
     ],
   }];
-  const { buffer } = transplantToTemplate(new Uint8Array(mother), sheets, defaultTemplateMappings('default'));
+  const { buffer } = transplantToTemplate(new Uint8Array(mother), sheets, defaultTemplateMappings({ fieldLevelLayout: 'default' }));
   const dir = mkdtempSync(join(tmpdir(), 'dm-dvp-colmap-11-'));
   try {
     writeFileSync(join(dir, 'out.xlsx'), buffer);

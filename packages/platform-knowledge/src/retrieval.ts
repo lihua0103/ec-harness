@@ -16,6 +16,8 @@ import {
   type EdcApplicabilityReason,
   type EdcFilterResult,
   type EdcProjectContext,
+  type EdcUnknownEntry,
+  type EdcUnknownSide,
 } from './applicability/edc-narrowing.js';
 
 export const RUN_INPUT_MANIFEST_INVALID = 'RUN_INPUT_MANIFEST_INVALID';
@@ -28,34 +30,49 @@ export interface EdcDeclaredRecord {
   cardMeta?: { appliesTo?: { edcFamilies?: readonly string[] } };
 }
 
-/** KNW-01：单条记录的声明适用性判定（cardMeta.appliesTo 声明优先）。未声明或 project 为 null
- *  （本次检索无 EDC 上下文）时原样放行，行为与未接线前一致；排除保留 narrowByEdc 原因。
+/** KNW-01/ARCH-07：单条记录的声明适用性判定（cardMeta.appliesTo 声明优先）。未声明或 project 为 null
+ *  （本次检索无 EDC 上下文）时已知适用放行，行为与未接线前一致；已知不适用保留 narrowByEdc 原因；
+ *  项目族未知的非通配声明按三态返回 UNKNOWN（保留为候选并披露 EDC_UNKNOWN）。
  *  档案收窄扫描（profile-narrowing）逐条复用同一判定，保证三路径口径一致。 */
+export type DeclaredEdcVerdict =
+  | { applicable: true; status: 'KNOWN_APPLICABLE' }
+  | { applicable: true; status: 'UNKNOWN'; reason: 'EDC_UNKNOWN'; unknownSide: EdcUnknownSide }
+  | { applicable: false; status: 'KNOWN_INAPPLICABLE'; reason: EdcApplicabilityReason };
+
 export function declaredEdcVerdict(
   record: EdcDeclaredRecord,
   project: EdcProjectContext | null,
-): { applicable: true } | { applicable: false; reason: EdcApplicabilityReason } {
-  if (project === null || record.cardMeta?.appliesTo === undefined) return { applicable: true };
+): DeclaredEdcVerdict {
+  if (project === null || record.cardMeta?.appliesTo === undefined)
+    return { applicable: true, status: 'KNOWN_APPLICABLE' };
   const result = narrowByEdc({ appliesTo: record.cardMeta.appliesTo }, project);
-  return result.applicable ? { applicable: true } : { applicable: false, reason: result.reason };
+  if (!result.applicable) return { applicable: false, status: 'KNOWN_INAPPLICABLE', reason: result.reason };
+  return result.status === 'UNKNOWN'
+    ? { applicable: true, status: 'UNKNOWN', reason: 'EDC_UNKNOWN', unknownSide: result.unknownSide ?? 'project' }
+    : { applicable: true, status: 'KNOWN_APPLICABLE' };
 }
 
-/** KNW-01：按卡片 appliesTo 声明收窄检索结果（声明优先、族内优先、any 通配）。
+/** KNW-01/ARCH-07：按卡片 appliesTo 声明收窄检索结果（声明优先、族内优先、any 通配）。
  *  未声明 appliesTo 的记录原样保留，旧式 edc 标签收窄仍在档案收窄处生效；
  *  逐条判定与 declaredEdcVerdict 同口径；project 为 null（本次检索无 EDC 上下文）时原样返回，
- *  行为与未接线前一致。 */
+ *  行为与未接线前一致；未知适用性按三态保留进 kept 并列 unknown 披露。 */
 export function filterDeclaredEdc<T extends EdcDeclaredRecord>(
   records: readonly T[],
   project: EdcProjectContext | null,
 ): EdcFilterResult<T> {
   const kept: T[] = [];
   const excluded: { record: T; reason: EdcApplicabilityReason }[] = [];
+  const unknown: EdcUnknownEntry<T>[] = [];
   for (const record of records) {
     const verdict = declaredEdcVerdict(record, project);
-    if (verdict.applicable) kept.push(record);
-    else excluded.push({ record, reason: verdict.reason });
+    if (verdict.applicable) {
+      kept.push(record);
+      if (verdict.status === 'UNKNOWN') {
+        unknown.push({ record, reason: 'EDC_UNKNOWN', unknownSide: verdict.unknownSide });
+      }
+    } else excluded.push({ record, reason: verdict.reason });
   }
-  return { kept, excluded };
+  return { kept, excluded, unknown };
 }
 
 /** Run 的输入工件清单：只含类型标签与摘要，不含文件名、路径或任何正文。 */

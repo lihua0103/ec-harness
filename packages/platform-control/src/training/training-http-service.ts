@@ -7,6 +7,7 @@
  *  http.ts 与 service.ts 的接线由后续任务完成。 */
 import { createHash } from 'node:crypto';
 import { PlatformError } from '../registry.js';
+import { AuthorizationError } from '../policy.js';
 import {
   ALS_EXEMPTION_STATUSES,
   CLASSIFICATION_CATEGORIES,
@@ -321,8 +322,10 @@ interface TrainingContext {
   mustRound(roundId: string): TrainingRound;
   mustArm(armId: string): RunArm;
   assertRevisionMatches(current: string, expected: unknown): void;
-  /** 轮次写操作的统一前置：id 归一 + 修订号比对，两步都不写台账，返回归一后的 id。 */
-  guardRound(roundId: unknown, expectedRevision: unknown): string;
+  /** C-05：按 roundId 反查所属项目后做带 {projectId} 的鉴权；轮次不存在即 TRAINING_NOT_FOUND。 */
+  authorizeRound(roundId: unknown, action: TrainingServiceAction, principal: Principal): string;
+  /** C-05：按 armId 反查所属轮次的项目后做带 {projectId} 的鉴权；臂缺失即 TRAINING_NOT_FOUND。 */
+  authorizeArm(armId: unknown, action: TrainingServiceAction, principal: Principal): string;
   roundView(roundId: string): RoundView;
 }
 
@@ -344,9 +347,18 @@ const contextOf = (deps: TrainingServiceDeps): TrainingContext => {
       if (current === want) return;
       throw new PlatformError('TRAINING_REVISION_STALE', `修订号已过期：期望 ${want}，当前 ${current}`);
     },
-    guardRound(roundId, expectedRevision) {
+    authorizeRound(roundId, action, principal) {
       const id = requireText(roundId, 'roundId');
-      this.assertRevisionMatches(revisionOf(mustRound(id)), expectedRevision);
+      const round = mustRound(id);
+      deps.authorize(principal, action, { projectId: round.projectId });
+      return id;
+    },
+    authorizeArm(armId, action, principal) {
+      const id = requireText(armId, 'armId');
+      const arm = deps.ledger.armGet(id);
+      if (arm === undefined) throw new PlatformError('TRAINING_NOT_FOUND', `训练臂 ${id} 不存在`);
+      const round = mustRound(arm.roundId);
+      deps.authorize(principal, action, { projectId: round.projectId });
       return id;
     },
     roundView: (roundId) => {
@@ -361,10 +373,19 @@ const contextOf = (deps: TrainingServiceDeps): TrainingContext => {
 const projectMethodsOf = (ctx: TrainingContext) => {
   const { deps } = ctx;
   return {
-    /** 项目清单（training.read）：逐条转视图，不外发母本摘要。 */
+    /** 项目清单（training.read）：逐条转视图，不外发母本摘要。
+     *  C-05：按可见项目过滤——逐项目做带 {projectId} 的鉴权，被策略拒绝的不进清单
+     *  （与 service.visibleProjectIds 的逐项目探测同口径；策略未限定项目时全部可见）。 */
     listProjects(principal: Principal): ProjectView[] {
-      deps.authorize(principal, 'training.read');
-      return viaLedger(() => deps.ledger.projectList()).map(projectViewOf);
+      return viaLedger(() => deps.ledger.projectList()).filter((project) => {
+        try {
+          deps.authorize(principal, 'training.read', { projectId: project.projectId });
+          return true;
+        } catch (error) {
+          if (error instanceof AuthorizationError) return false;
+          throw error;
+        }
+      }).map(projectViewOf);
     },
 
     /** 项目详情（training.read）：缺失即 TRAINING_NOT_FOUND。 */
@@ -434,23 +455,23 @@ const roundReadMethodsOf = (ctx: TrainingContext) => {
         ));
     },
 
-    /** 轮次详情（training.read）：缺失即 TRAINING_NOT_FOUND。 */
+    /** 轮次详情（training.read）：缺失即 TRAINING_NOT_FOUND；带项目范围鉴权（C-05）。 */
     getRound(roundId: string, principal: Principal): RoundView {
-      deps.authorize(principal, 'training.read');
-      return ctx.roundView(requireText(roundId, 'roundId'));
+      const id = ctx.authorizeRound(roundId, 'training.read', principal);
+      return ctx.roundView(id);
     },
 
-    /** 差异复盘清单（training.read，U-04）：逐条副本，缺失轮次即 TRAINING_NOT_FOUND。 */
+    /** 差异复盘清单（training.read，U-04）：逐条副本，缺失轮次即 TRAINING_NOT_FOUND；带项目范围鉴权（C-05）。 */
     listClassificationItems(roundId: string, principal: Principal): ClassificationItem[] {
-      deps.authorize(principal, 'training.read');
-      const round = viaLedger(() => deps.ledger.roundGet(requireText(roundId, 'roundId')));
+      const id = ctx.authorizeRound(roundId, 'training.read', principal);
+      const round = viaLedger(() => deps.ledger.roundGet(id));
       return (round.classificationItems ?? []).map((item) => ({ ...item }));
     },
 
-    /** 评分报告（training.read，U-06）：三列分层指标 + 三类误报 + 阶段门/泛化门，缺数如实列 missing。 */
+    /** 评分报告（training.read，U-06）：三列分层指标 + 三类误报 + 阶段门/泛化门，缺数如实列 missing；带项目范围鉴权（C-05）。 */
     getScoreReport(roundId: string, principal: Principal): ScoreReport {
-      deps.authorize(principal, 'training.read');
-      const round = viaLedger(() => deps.ledger.roundGet(requireText(roundId, 'roundId')));
+      const id = ctx.authorizeRound(roundId, 'training.read', principal);
+      const round = viaLedger(() => deps.ledger.roundGet(id));
       return scoreReportOf(round);
     },
 
@@ -469,58 +490,63 @@ const roundWriteMethodsOf = (ctx: TrainingContext) => {
       return ctx.roundView(round.roundId);
     },
 
-    /** 轮次状态推进（training.manage）：修订号相符才动。 */
+    /** 轮次状态推进（training.manage）：修订号相符才动；带项目范围鉴权（C-05）。
+     *  C-40：推进到 READY 必须前置闸全过（同 roundReadinessSet 口径），缺失即 TRAINING_GATE_UNMET，
+     *  不再允许绕闸直接 READY。 */
     transitionRound(roundId: string, to: TrainingRoundState, expectedRevision: string, principal: Principal): RoundView {
-      deps.authorize(principal, 'training.manage');
+      const id = ctx.authorizeRound(roundId, 'training.manage', principal);
       const target = requireOneOf(to, ROUND_STATES, 'to');
-      const id = ctx.guardRound(roundId, expectedRevision);
+      ctx.assertRevisionMatches(revisionOf(ctx.mustRound(id)), expectedRevision);
+      if (target === 'READY') {
+        const missing = viaLedger(() => deps.ledger.roundMissingGates(id));
+        if (missing.length > 0) throw new PlatformError('TRAINING_GATE_UNMET', missing.join(','));
+      }
       viaLedger(() => deps.ledger.roundTransition(id, target));
       return ctx.roundView(id);
     },
 
-    /** 轮次停止事件（training.manage）：事件文本原样追加到 stopEvents。 */
+    /** 轮次停止事件（training.manage）：事件文本原样追加到 stopEvents；带项目范围鉴权（C-05）。 */
     stopRound(roundId: string, event: string, expectedRevision: string, principal: Principal): RoundView {
-      deps.authorize(principal, 'training.manage');
+      const id = ctx.authorizeRound(roundId, 'training.manage', principal);
       const text = requireText(event, 'event');
-      const id = ctx.guardRound(roundId, expectedRevision);
+      ctx.assertRevisionMatches(revisionOf(ctx.mustRound(id)), expectedRevision);
       viaLedger(() => deps.ledger.roundStopEvent(id, text));
       return ctx.roundView(id);
     },
 
-    /** 单项验收结论（training.manage）：键与结论都按非空文本存。 */
+    /** 单项验收结论（training.manage）：键与结论都按非空文本存；带项目范围鉴权（C-05）。 */
     setAcceptance(roundId: string, key: string, verdict: string, expectedRevision: string, principal: Principal): RoundView {
-      deps.authorize(principal, 'training.manage');
+      const id = ctx.authorizeRound(roundId, 'training.manage', principal);
       const acceptanceKey = requireText(key, 'key');
       const acceptanceVerdict = requireText(verdict, 'verdict');
-      const id = ctx.guardRound(roundId, expectedRevision);
+      ctx.assertRevisionMatches(revisionOf(ctx.mustRound(id)), expectedRevision);
       viaLedger(() => deps.ledger.acceptanceSet(id, acceptanceKey, acceptanceVerdict));
       return ctx.roundView(id);
     },
 
-    /** 过程审计标记（training.manage）：GATE_R2_PROCESS_AUDIT 的输入。 */
+    /** 过程审计标记（training.manage）：GATE_R2_PROCESS_AUDIT 的输入；带项目范围鉴权（C-05）。 */
     markProcessAudit(roundId: string, done: boolean, expectedRevision: string, principal: Principal): RoundView {
-      deps.authorize(principal, 'training.manage');
+      const id = ctx.authorizeRound(roundId, 'training.manage', principal);
       if (typeof done !== 'boolean') throw invalid('done 必须是布尔值');
-      const id = ctx.guardRound(roundId, expectedRevision);
+      ctx.assertRevisionMatches(revisionOf(ctx.mustRound(id)), expectedRevision);
       viaLedger(() => deps.ledger.processAuditMark(id, done));
       return ctx.roundView(id);
     },
 
-    /** 六分类覆盖率（training.manage）：0..1，台账再核一次范围。 */
+    /** 六分类覆盖率（training.manage）：0..1，台账再核一次范围；带项目范围鉴权（C-05）。 */
     setClassificationCoverage(roundId: string, coverage: number, expectedRevision: string, principal: Principal): RoundView {
-      deps.authorize(principal, 'training.manage');
+      const id = ctx.authorizeRound(roundId, 'training.manage', principal);
       if (typeof coverage !== 'number' || !Number.isFinite(coverage) || coverage < 0 || coverage > 1) {
         throw invalid('coverage 必须是 0..1 的有限数字');
       }
-      const id = ctx.guardRound(roundId, expectedRevision);
+      ctx.assertRevisionMatches(revisionOf(ctx.mustRound(id)), expectedRevision);
       viaLedger(() => deps.ledger.classificationCoverageSet(id, coverage));
       return ctx.roundView(id);
     },
 
-    /** 差异复盘录入（training.manage，U-04）：六分类与四处置按白名单校验，itemId 重复即覆盖。 */
+    /** 差异复盘录入（training.manage，U-04）：六分类与四处置按白名单校验，itemId 重复即覆盖；带项目范围鉴权（C-05）。 */
     recordClassificationItem(roundId: string, input: unknown, principal: Principal): RoundView {
-      deps.authorize(principal, 'training.manage');
-      const id = requireText(roundId, 'roundId');
+      const id = ctx.authorizeRound(roundId, 'training.manage', principal);
       const item = classificationItemOf(input, principal.actorId);
       viaLedger(() => deps.ledger.classificationItemRecord(id, item));
       return ctx.roundView(id);
@@ -532,42 +558,37 @@ const roundWriteMethodsOf = (ctx: TrainingContext) => {
 const armMethodsOf = (ctx: TrainingContext) => {
   const { deps } = ctx;
   return {
-    /** 双臂计划（training.manage）：一轮最多两条、模式不重复，冻结项原样记录。 */
+    /** 双臂计划（training.manage）：一轮最多两条、模式不重复，冻结项原样记录；带项目范围鉴权（C-05）。 */
     planArms(roundId: string, knowledgeMode: ArmMode, spec: ArmPlanSpec, principal: Principal): ArmView {
-      deps.authorize(principal, 'training.manage');
-      const id = requireText(roundId, 'roundId');
+      const id = ctx.authorizeRound(roundId, 'training.manage', principal);
       const mode = requireOneOf(knowledgeMode, ['OFF', 'ON'] as const, 'knowledgeMode');
       return armViewOf(viaLedger(() => deps.ledger.armPlan(id, mode, armPlanSpecOf(spec))));
     },
 
-    /** 绑定 Run 与冻结指纹（training.manage）：五项指纹必填，OFF 臂禁带快照。 */
+    /** 绑定 Run 与冻结指纹（training.manage）：五项指纹必填，OFF 臂禁带快照；带项目范围鉴权（C-05）。 */
     bindArm(armId: string, binding: ArmBinding, principal: Principal): ArmView {
-      deps.authorize(principal, 'training.manage');
-      const id = requireText(armId, 'armId');
+      const id = ctx.authorizeArm(armId, 'training.manage', principal);
       return armViewOf(viaLedger(() => deps.ledger.armBind(id, armBindingOf(binding))));
     },
 
-    /** 臂状态推进（training.manage）：修订号按臂记录内容算，不符零写入。 */
+    /** 臂状态推进（training.manage）：修订号按臂记录内容算，不符零写入；带项目范围鉴权（C-05）。 */
     transitionArm(armId: string, to: ArmState, expectedRevision: string, principal: Principal): ArmView {
-      deps.authorize(principal, 'training.manage');
-      const id = requireText(armId, 'armId');
+      const id = ctx.authorizeArm(armId, 'training.manage', principal);
       const target = requireOneOf(to, ARM_STATES, 'to');
       ctx.assertRevisionMatches(revisionOf(ctx.mustArm(id)), expectedRevision);
       return armViewOf(viaLedger(() => deps.ledger.armTransition(id, target)));
     },
 
-    /** 臂评分（training.manage）：仅 TERMINATED 可打分，指标值可留 null；column 可在此归列（U-06）。 */
+    /** 臂评分（training.manage）：仅 TERMINATED 可打分，指标值可留 null；column 可在此归列（U-06）；带项目范围鉴权（C-05）。 */
     scoreArm(armId: string, score: Record<string, number | null>, principal: Principal, options: { column?: ScoreColumn } = {}): ArmView {
-      deps.authorize(principal, 'training.manage');
-      const id = requireText(armId, 'armId');
+      const id = ctx.authorizeArm(armId, 'training.manage', principal);
       const column = options.column === undefined ? undefined : requireOneOf(options.column, SCORE_COLUMNS, 'column');
       return armViewOf(viaLedger(() => deps.ledger.armScore(id, requireScore(score, 'score'), column === undefined ? {} : { column })));
     },
 
-    /** 双臂差值（training.read）：两臂都出分才给数，否则 undefined。 */
+    /** 双臂差值（training.read）：两臂都出分才给数，否则 undefined；带项目范围鉴权（C-05）。 */
     armDelta(roundId: string, metric: string, principal: Principal): ArmDelta | undefined {
-      deps.authorize(principal, 'training.read');
-      const id = requireText(roundId, 'roundId');
+      const id = ctx.authorizeRound(roundId, 'training.read', principal);
       return viaLedger(() => deps.ledger.armDelta(id, requireText(metric, 'metric')));
     },
   };

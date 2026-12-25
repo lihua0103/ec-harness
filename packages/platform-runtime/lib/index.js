@@ -319,6 +319,341 @@ var RunLedger = class _RunLedger {
   }
 };
 
+// src/knowledge/guidance-snapshot.ts
+import { createHash as createHash2 } from "node:crypto";
+var GUIDANCE_SNAPSHOT_MISMATCH = "GUIDANCE_SNAPSHOT_MISMATCH";
+var GUIDANCE_DIGEST_STRICT_ENV = "GUIDANCE_DIGEST_STRICT";
+var canonical2 = (value) => {
+  if (value === null || typeof value === "string" || typeof value === "boolean") return JSON.stringify(value);
+  if (typeof value === "number" && Number.isFinite(value)) return JSON.stringify(value);
+  if (Array.isArray(value)) return `[${value.map(canonical2).join(",")}]`;
+  if (value && typeof value === "object") {
+    const record = value;
+    return `{${Object.keys(record).sort().map((key) => `${JSON.stringify(key)}:${canonical2(record[key])}`).join(",")}}`;
+  }
+  return "null";
+};
+var compareCodeUnits = (left, right) => left < right ? -1 : left > right ? 1 : 0;
+var compareRoles = (left, right) => compareCodeUnits(left.roleId, right.roleId) || compareCodeUnits(left.version, right.version) || compareCodeUnits(left.guidance, right.guidance);
+var roleKey = (role) => `${role.roleId}@${role.version}`;
+function digestRoles(roles) {
+  const body = [...roles].sort(compareRoles).map(({ roleId, version, guidance }) => ({ roleId, version, guidance }));
+  return createHash2("sha256").update(canonical2(body)).digest("hex");
+}
+function normalizeRoles(rawRoles, atHop) {
+  const roles = [];
+  const differences = [];
+  const seen = /* @__PURE__ */ new Map();
+  for (const raw of rawRoles) {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+      differences.push({ atHop, reason: "ROLE_INVALID", message: "\u89D2\u8272\u6761\u76EE\u4E0D\u662F\u5BF9\u8C61" });
+      continue;
+    }
+    const record = raw;
+    const roleId = typeof record.roleId === "string" ? record.roleId : typeof record.id === "string" ? record.id : void 0;
+    const version = typeof record.version === "string" ? record.version : void 0;
+    if (!roleId || roleId.trim() === "" || !version || version.trim() === "") {
+      differences.push({
+        atHop,
+        reason: "ROLE_INVALID",
+        message: "\u89D2\u8272\u6761\u76EE\u7F3A\u5C11 roleId/version",
+        ...roleId && roleId.trim() !== "" ? { roleId } : {}
+      });
+      continue;
+    }
+    const guidance = record.guidance;
+    if (typeof guidance !== "string" || guidance.trim() === "") {
+      differences.push({
+        atHop,
+        reason: "MISSING_GUIDANCE",
+        roleId,
+        version,
+        message: `\u89D2\u8272 ${roleId}@${version} \u7F3A\u5C11\u6307\u5BFC\u8BED\uFF08\u4E0D\u56DE\u9000\u9ED8\u8BA4\u6307\u5BFC\u8BED\uFF09`
+      });
+      continue;
+    }
+    const key = `${roleId}@${version}`;
+    const previous = seen.get(key);
+    if (previous) {
+      if (previous.guidance !== guidance) {
+        differences.push({
+          atHop,
+          reason: "ROLE_CHANGED",
+          roleId,
+          version,
+          message: `\u89D2\u8272 ${key} \u91CD\u590D\u51FA\u73B0\u4E14\u6307\u5BFC\u8BED\u4E0D\u4E00\u81F4`
+        });
+      }
+      continue;
+    }
+    const normalized = { roleId, version, guidance };
+    seen.set(key, normalized);
+    roles.push(normalized);
+  }
+  roles.sort(compareRoles);
+  return { roles, differences };
+}
+function extractHop(value) {
+  if (value === void 0 || value === null) return { missing: true, rolesRaw: [] };
+  if (Array.isArray(value)) return { missing: false, rolesRaw: value };
+  if (typeof value !== "object") return { missing: true, rolesRaw: [] };
+  const record = value;
+  let declaredDigest = typeof record.guidanceDigest === "string" && record.guidanceDigest.trim() !== "" ? record.guidanceDigest : void 0;
+  let list;
+  if (Array.isArray(record.roles)) list = record.roles;
+  else if (Array.isArray(record.clinicalRoles)) list = record.clinicalRoles;
+  else if (record.clinicalRoles && typeof record.clinicalRoles === "object") {
+    const inner = record.clinicalRoles;
+    if (Array.isArray(inner.roles)) {
+      list = inner.roles;
+      if (declaredDigest === void 0 && typeof inner.guidanceDigest === "string" && inner.guidanceDigest.trim() !== "") {
+        declaredDigest = inner.guidanceDigest;
+      }
+    }
+  }
+  if (!list) return { missing: true, rolesRaw: [] };
+  return { missing: false, rolesRaw: list, ...declaredDigest !== void 0 ? { declaredDigest } : {} };
+}
+function computeGuidanceDigest(roles) {
+  if (!Array.isArray(roles) || roles.length === 0) throw new Error(GUIDANCE_SNAPSHOT_MISMATCH);
+  const normalized = normalizeRoles(roles, "manifest");
+  if (normalized.differences.length > 0 || normalized.roles.length === 0) {
+    throw new Error(GUIDANCE_SNAPSHOT_MISMATCH);
+  }
+  return digestRoles(normalized.roles);
+}
+function guidanceStrictEnabled(env = process.env) {
+  const raw = env[GUIDANCE_DIGEST_STRICT_ENV];
+  if (typeof raw !== "string") return false;
+  const value = raw.trim().toLowerCase();
+  return value === "1" || value === "true";
+}
+function normalizeRefs(raw) {
+  const list = Array.isArray(raw) ? raw : raw && typeof raw === "object" && Array.isArray(raw.roles) ? raw.roles : [];
+  const refs = [];
+  const seen = /* @__PURE__ */ new Set();
+  for (const item of list) {
+    if (typeof item === "string" && item.trim() !== "") {
+      const key2 = `${item}@`;
+      if (seen.has(key2)) continue;
+      seen.add(key2);
+      refs.push({ roleId: item });
+      continue;
+    }
+    if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+    const record = item;
+    const roleId = typeof record.roleId === "string" ? record.roleId : typeof record.id === "string" ? record.id : void 0;
+    if (!roleId || roleId.trim() === "") continue;
+    const version = typeof record.version === "string" && record.version.trim() !== "" ? record.version : void 0;
+    const key = `${roleId}@${version ?? ""}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    refs.push({ roleId, ...version !== void 0 ? { version } : {} });
+  }
+  refs.sort((left, right) => compareCodeUnits(left.roleId, right.roleId) || compareCodeUnits(left.version ?? "", right.version ?? ""));
+  return refs;
+}
+function compareRequiredVsActual(input) {
+  const requiredRoles = normalizeRefs(input.requiredRoles);
+  const actualRoles = normalizeRefs(input.actualRoles);
+  const actualByExactKey = /* @__PURE__ */ new Map();
+  const actualById = /* @__PURE__ */ new Map();
+  for (const actual of actualRoles) {
+    actualByExactKey.set(`${actual.roleId}@${actual.version ?? ""}`, actual);
+    const existing = actualById.get(actual.roleId);
+    if (existing) existing.push(actual);
+    else actualById.set(actual.roleId, [actual]);
+  }
+  const missingActual = [];
+  const versionMismatch = [];
+  const versionMismatchIds = /* @__PURE__ */ new Set();
+  const matchedActualKeys = /* @__PURE__ */ new Set();
+  for (const required of requiredRoles) {
+    const exactKey = `${required.roleId}@${required.version ?? ""}`;
+    if (actualByExactKey.has(exactKey)) {
+      matchedActualKeys.add(exactKey);
+      continue;
+    }
+    const sameRole = actualById.get(required.roleId);
+    if (sameRole && sameRole.length > 0) {
+      versionMismatchIds.add(required.roleId);
+      versionMismatch.push({
+        roleId: required.roleId,
+        ...required.version !== void 0 ? { requiredVersion: required.version } : {},
+        ...sameRole[0].version !== void 0 ? { actualVersion: sameRole[0].version } : {}
+      });
+      continue;
+    }
+    missingActual.push(required);
+  }
+  const requiredKeys = new Set(requiredRoles.map((role) => `${role.roleId}@${role.version ?? ""}`));
+  const extraActual = actualRoles.filter((actual) => {
+    const key = `${actual.roleId}@${actual.version ?? ""}`;
+    if (requiredKeys.has(key) || matchedActualKeys.has(key)) return false;
+    return !versionMismatchIds.has(actual.roleId);
+  });
+  return {
+    ok: missingActual.length === 0 && versionMismatch.length === 0,
+    requiredRoles,
+    actualRoles,
+    missingActual,
+    extraActual,
+    versionMismatch
+  };
+}
+function verifyGuidanceChain(input) {
+  const strict = input.strict ?? guidanceStrictEnabled(input.env ?? process.env);
+  const differences = [];
+  const hops = [
+    ["manifest", input.manifest],
+    ["deploymentRoles", input.deploymentRoles],
+    ["releaseRoles", input.releaseRoles],
+    ["planRoles", input.planRoles],
+    ["workerRoles", input.workerRoles]
+  ];
+  let referenceRoles;
+  let referenceDigest;
+  for (const [hop, rawHop] of hops) {
+    const extracted = extractHop(rawHop);
+    if (extracted.missing) {
+      differences.push({ atHop: hop, reason: "HOP_MISSING", message: `${hop} \u89D2\u8272\u6E05\u5355\u7F3A\u5931` });
+      continue;
+    }
+    const normalized = normalizeRoles(extracted.rolesRaw, hop);
+    differences.push(...normalized.differences);
+    if (normalized.roles.length === 0) {
+      differences.push({ atHop: hop, reason: "HOP_MISSING", message: `${hop} \u89D2\u8272\u6E05\u5355\u4E3A\u7A7A` });
+      continue;
+    }
+    if (hop === "manifest") {
+      referenceRoles = normalized.roles;
+      referenceDigest = digestRoles(normalized.roles);
+      if (extracted.declaredDigest !== void 0 && extracted.declaredDigest !== referenceDigest) {
+        differences.push({
+          atHop: "manifest",
+          reason: "DECLARED_DIGEST_MISMATCH",
+          expectedDigest: referenceDigest,
+          actualDigest: extracted.declaredDigest,
+          message: "manifest \u58F0\u660E\u7684\u6307\u5F15\u6458\u8981\u4E0E\u89D2\u8272\u6E05\u5355\u4E0D\u4E00\u81F4"
+        });
+      }
+      continue;
+    }
+    if (referenceRoles === void 0 || referenceDigest === void 0) {
+      const hopDigest2 = digestRoles(normalized.roles);
+      if (extracted.declaredDigest !== void 0 && extracted.declaredDigest !== hopDigest2) {
+        differences.push({
+          atHop: hop,
+          reason: "DECLARED_DIGEST_MISMATCH",
+          expectedDigest: hopDigest2,
+          actualDigest: extracted.declaredDigest,
+          message: `${hop} \u58F0\u660E\u7684\u6307\u5F15\u6458\u8981\u4E0E\u89D2\u8272\u6E05\u5355\u4E0D\u4E00\u81F4`
+        });
+      }
+      continue;
+    }
+    const hopMap = new Map(normalized.roles.map((role) => [roleKey(role), role]));
+    const referenceMap = new Map(referenceRoles.map((role) => [roleKey(role), role]));
+    for (const reference of referenceRoles) {
+      const key = roleKey(reference);
+      const hopRole = hopMap.get(key);
+      if (!hopRole) {
+        differences.push({
+          atHop: hop,
+          reason: "ROLE_MISSING",
+          roleId: reference.roleId,
+          version: reference.version,
+          message: `${hop} \u7F3A\u5C11\u89D2\u8272 ${key}`
+        });
+        continue;
+      }
+      if (hopRole.guidance !== reference.guidance) {
+        differences.push({
+          atHop: hop,
+          reason: "ROLE_CHANGED",
+          roleId: reference.roleId,
+          version: reference.version,
+          message: `${hop} \u89D2\u8272 ${key} \u6307\u5BFC\u8BED\u4E0E manifest \u4E0D\u4E00\u81F4`
+        });
+      }
+    }
+    for (const role of normalized.roles) {
+      if (!referenceMap.has(roleKey(role))) {
+        differences.push({
+          atHop: hop,
+          reason: "ROLE_EXTRA",
+          roleId: role.roleId,
+          version: role.version,
+          message: `${hop} \u51FA\u73B0 manifest \u672A\u58F0\u660E\u7684\u89D2\u8272 ${roleKey(role)}`
+        });
+      }
+    }
+    const hopDigest = digestRoles(normalized.roles);
+    if (hopDigest !== referenceDigest) {
+      differences.push({
+        atHop: hop,
+        reason: "DIGEST_MISMATCH",
+        expectedDigest: referenceDigest,
+        actualDigest: hopDigest,
+        message: `${hop} \u89D2\u8272\u6307\u5F15\u6458\u8981\u4E0E manifest \u4E0D\u4E00\u81F4`
+      });
+    }
+    if (extracted.declaredDigest !== void 0 && extracted.declaredDigest !== referenceDigest) {
+      differences.push({
+        atHop: hop,
+        reason: "DECLARED_DIGEST_MISMATCH",
+        expectedDigest: referenceDigest,
+        actualDigest: extracted.declaredDigest,
+        message: `${hop} \u58F0\u660E\u7684\u6307\u5F15\u6458\u8981\u4E0E manifest \u4E0D\u4E00\u81F4`
+      });
+    }
+  }
+  if (input.requiredRoles !== void 0 || input.actualRoles !== void 0) {
+    const comparison = compareRequiredVsActual({
+      requiredRoles: input.requiredRoles ?? [],
+      actualRoles: input.actualRoles ?? []
+    });
+    for (const ref of comparison.missingActual) {
+      differences.push({
+        atHop: "requiredVsActual",
+        reason: "REQUIRED_ROLE_NOT_ACTUAL",
+        roleId: ref.roleId,
+        ...ref.version !== void 0 ? { version: ref.version } : {},
+        message: `\u8981\u6C42\u89D2\u8272 ${ref.roleId}${ref.version !== void 0 ? `@${ref.version}` : ""} \u672A\u5B9E\u9645\u51FA\u573A`
+      });
+    }
+    for (const mismatch of comparison.versionMismatch) {
+      differences.push({
+        atHop: "requiredVsActual",
+        reason: "REQUIRED_VERSION_MISMATCH",
+        roleId: mismatch.roleId,
+        ...mismatch.requiredVersion !== void 0 ? { version: mismatch.requiredVersion } : {},
+        message: `\u8981\u6C42\u89D2\u8272 ${mismatch.roleId} \u7248\u672C ${mismatch.requiredVersion ?? "-"} \u4E0E\u5B9E\u9645\u51FA\u573A\u7248\u672C ${mismatch.actualVersion ?? "-"} \u4E0D\u4E00\u81F4`
+      });
+    }
+  }
+  if (differences.length === 0) {
+    return {
+      ok: true,
+      strict,
+      ...referenceDigest !== void 0 ? { digest: referenceDigest } : {},
+      differences: []
+    };
+  }
+  if (!strict) {
+    return { ok: true, strict: false, differences };
+  }
+  const first = differences[0];
+  return {
+    ok: false,
+    strict: true,
+    code: GUIDANCE_SNAPSHOT_MISMATCH,
+    atHop: first.atHop,
+    details: first,
+    differences
+  };
+}
+
 // src/decision/decision-policy.ts
 var DecisionPolicyError = class extends Error {
   constructor(code, message) {
@@ -565,7 +900,11 @@ var DecisionPackageError = class extends Error {
   }
   code;
 };
-var toEpochMs = (value) => typeof value === "number" ? value : Date.parse(value);
+var toEpochMs = (value) => {
+  const ms = typeof value === "number" ? value : Date.parse(value);
+  if (!Number.isFinite(ms)) throw new DecisionPackageError("VALIDITY_INVALID", `\u65E0\u6CD5\u89E3\u6790\u7684\u65F6\u95F4\u503C: ${String(value)}`);
+  return ms;
+};
 var reachedValidUntil = (pkg, now) => toEpochMs(now) >= toEpochMs(pkg.validUntil);
 var evidenceRefsLocatable = (refs) => refs.every((evidence) => EVIDENCE_REF_PATTERN.test(evidence.ref));
 var waitPolicyValid = (policy) => policy.levelTimeoutSeconds.length > 0 && policy.levelTimeoutSeconds.every((seconds) => typeof seconds === "number" && Number.isFinite(seconds) && seconds > 0);
@@ -581,7 +920,7 @@ function buildDecisionPackage(input) {
   if (input.rejectedOptions.some((rejected2) => !input.options.some((option) => option.id === rejected2))) {
     throw new DecisionPackageError("REJECTED_OPTION_UNKNOWN", "\u88AB\u5426\u65B9\u6848\u5FC5\u987B\u51FA\u73B0\u5728\u53EF\u9009\u65B9\u6848\u91CC");
   }
-  if (Date.parse(input.validUntil) <= Date.parse(input.createdAt)) {
+  if (toEpochMs(input.validUntil) <= toEpochMs(input.createdAt)) {
     throw new DecisionPackageError("VALIDITY_INVALID", "\u6709\u6548\u671F\u5FC5\u987B\u665A\u4E8E\u521B\u5EFA\u65F6\u95F4");
   }
   if (!waitPolicyValid(input.waitPolicy)) {
@@ -923,7 +1262,7 @@ function selectAutonomyAuditEvents(events, query) {
 }
 
 // src/decision/spot-check.ts
-import { createHash as createHash2 } from "node:crypto";
+import { createHash as createHash3 } from "node:crypto";
 var HIGH_APPROVAL_RATE = 0.95;
 var SHORT_REVIEW_MS = 12e4;
 var SpotCheckError = class extends Error {
@@ -955,7 +1294,7 @@ function parseSpotCheckPolicy(value) {
   return { rateByLevel, seed: value["seed"] };
 }
 function spotHash(seed, decisionId) {
-  const digest = createHash2("sha256").update(`${seed}
+  const digest = createHash3("sha256").update(`${seed}
 ${decisionId}`, "utf8").digest();
   return digest.readUInt32BE(0) / 4294967296;
 }
@@ -1298,7 +1637,7 @@ function autoSpotCheck(quality, trigger) {
 }
 
 // src/handoff/handoff-schema.ts
-import { createHash as createHash3 } from "node:crypto";
+import { createHash as createHash4 } from "node:crypto";
 var HANDOFF_SCHEMA = "dsh.handoff/1";
 var HandoffError = class extends Error {
   constructor(code, message) {
@@ -1328,7 +1667,7 @@ var isHandoffKind = (value) => typeof value === "string" && HANDOFF_KINDS.includ
 var hasOwn = (record, key) => Object.prototype.hasOwnProperty.call(record, key);
 function contentDigestOf(content) {
   if (!isJsonObject(content)) throw new HandoffError("HANDOFF_CONTENT_NOT_STRUCTURED", "content \u5FC5\u987B\u662F\u7ED3\u6784\u5316 JSON \u5BF9\u8C61");
-  return createHash3("sha256").update(JSON.stringify(content)).digest("hex");
+  return createHash4("sha256").update(JSON.stringify(content)).digest("hex");
 }
 function deepFreeze(value) {
   if (Array.isArray(value)) {
@@ -1450,6 +1789,9 @@ function inspectHandoff(artifact, probe) {
   if (artifact.schema !== probe.expectedSchema) return rejection("HANDOFF_SCHEMA_MISMATCH", artifact, probe.currentRevision);
   if (artifact.sourceRevision < probe.currentRevision) {
     return rejection("HANDOFF_SOURCE_REVISION_STALE", artifact, probe.currentRevision);
+  }
+  if (artifact.sourceRevision > probe.currentRevision) {
+    return rejection("HANDOFF_SOURCE_REVISION_AHEAD", artifact, probe.currentRevision);
   }
   return { accepted: true };
 }
@@ -2360,13 +2702,101 @@ function assertModelSwitchAuthorized(requestedModelId, authorizedModelId) {
 }
 
 // src/failure/subject-data-guard.ts
+import { createHash as createHash5 } from "node:crypto";
 var SUBJECT_ID_PATTERNS = [
-  "(?<![\\d-])\\d{2,3}-\\d{2,4}(?![\\d-])",
+  "(?<![\\w-])\\d{2,3}-\\d{2,4}(?![\\w-])",
   "\\b[A-Z]{2,5}-\\d{2,6}\\b",
   "\\b[A-Z]\\d{4,6}\\b"
 ];
+var KNOWN_METADATA_PREFIXES = Object.freeze([
+  "MR",
+  "DBD",
+  "STAT",
+  "PC",
+  "PG",
+  "MED",
+  "INT",
+  "ARCH",
+  "FAL",
+  "PROTO",
+  "SOP",
+  "CRF",
+  "SAP",
+  "DVP",
+  "EC",
+  "FEC",
+  "DY",
+  "DYN"
+]);
 var SUBJECT_DATE_PATTERN = "\\d{4}[-/\u5E74]\\d{1,2}[-/\u6708]\\d{1,2}\u65E5?";
 var SUBJECT_FEATURE_PATTERNS = ["\\d{1,3}\\s*\u5C81", "[\u7537\u5973]"];
+var knownMetadataPrefixes = new Set(KNOWN_METADATA_PREFIXES);
+var UUID_SOURCE = "(?<![0-9a-fA-F])[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}(?![0-9a-fA-F])";
+var SUBJECT_ID_CONTEXT = /(?:受试者|患者|病人)\s*(?:编号|号|ID|id)|(?:subject|participant|patient)\s*(?:id|no\.?|number)|筛选号|随机号|入组(?:编号|号)/i;
+var SUBJECT_CONTEXT_WINDOW = 24;
+var hasSubjectIdentifierContext = (text, matchStart) => {
+  if (matchStart <= 0) return false;
+  const windowStart = Math.max(0, matchStart - SUBJECT_CONTEXT_WINDOW);
+  return SUBJECT_ID_CONTEXT.test(text.slice(windowStart, matchStart));
+};
+var SUBJECT_RANGE_WINDOW = 24;
+var SUBJECT_LABEL_WINDOW = 10;
+var SUBJECT_RANGE_UNIT_AFTER = /^(?:天|日|周|月|年|岁|小时|分钟|秒|行|页|次|例|个|条|项|mg|kg|mL|ml|%|％)/;
+var SUBJECT_RANGE_WORD_BEFORE = /(?:窗口|区间|范围|之间|以内|以上|以下|上限|下限|±|~|～|至|到)$/;
+var SUBJECT_LABEL_NEARBY = /(?:受试者|受试|患者|病人|病例|中心|筛选|随机|编号|SUBJ|subject|participant|patient|cent(?:er|re)|site|\bID\b)/i;
+var isRangeLikeContext = (text, start, end) => {
+  const labelBefore = text.slice(Math.max(0, start - SUBJECT_LABEL_WINDOW), start);
+  const labelAfter = text.slice(end, end + SUBJECT_LABEL_WINDOW);
+  if (SUBJECT_LABEL_NEARBY.test(labelBefore) || SUBJECT_LABEL_NEARBY.test(labelAfter)) return false;
+  const after = text.slice(end, end + SUBJECT_RANGE_WINDOW);
+  if (SUBJECT_RANGE_UNIT_AFTER.test(after.replace(/^\s+/, ""))) return true;
+  const before = text.slice(Math.max(0, start - SUBJECT_RANGE_WINDOW), start);
+  return SUBJECT_RANGE_WORD_BEFORE.test(before.replace(/\s+$/, ""));
+};
+var maskStandardUuids = (text) => {
+  const pattern = new RegExp(UUID_SOURCE, "g");
+  let masked;
+  const protectedHits = [];
+  for (; ; ) {
+    const found = pattern.exec(text);
+    if (found === null) break;
+    if (hasSubjectIdentifierContext(text, found.index)) {
+      const start = found.index;
+      const end = found.index + found[0].length;
+      protectedHits.push({
+        start,
+        end,
+        rule: SUBJECT_ID_PATTERNS[0],
+        kind: "SUBJECT_ID_CENTER_SEQ",
+        basis: "SUBJECT_ID_1",
+        excerptHash: excerptHashOf(text, start, end)
+      });
+      continue;
+    }
+    const base = masked ?? text;
+    masked = base.slice(0, found.index) + " ".repeat(found[0].length) + base.slice(found.index + found[0].length);
+  }
+  return { masked: masked ?? text, protectedHits };
+};
+var METADATA_RANGE_AFTER = /^[\]\)】》]?\s*(?:\.{2,}|…|~|～|至|到)\s*\d/;
+var METADATA_RANGE_BEFORE = /\d\s*(?:\.{2,}|…|~|～|至|到)\s*[\[\(【《]?$/;
+var METADATA_WORD_BEFORE = /(?:规则|锚点|清单|条款|章节|方案|排除标准|报告|附录|条目|检查项|条例)\s*[：:编号第]?\s*$/;
+var METADATA_WORD_AFTER = /^\s*(?:规则|锚点|清单|条款|章节|方案|排除标准|报告|附录|条目|检查项|条例)/;
+var METADATA_CONTEXT_WINDOW = 12;
+var METADATA_SUBJECT_NEARBY = /(?:受试者|受试|患者|病人|病例|中心|筛选|随机|样本|标签|编号|SUBJ|subject|participant|patient|cent(?:er|re)|site|\bID\b)/i;
+var hasMetadataSubjectNearby = (text, start, end) => METADATA_SUBJECT_NEARBY.test(text.slice(Math.max(0, start - SUBJECT_LABEL_WINDOW), start)) || METADATA_SUBJECT_NEARBY.test(text.slice(end, end + SUBJECT_LABEL_WINDOW));
+var isMetadataRuleToken = (text, start, end, token) => {
+  if (hasSubjectIdentifierContext(text, start)) return false;
+  const continuesSlug = /^-[A-Za-z]/.test(text.slice(end, end + 2));
+  const hyphen = token.indexOf("-");
+  const prefix = hyphen > 0 ? token.slice(0, hyphen) : token;
+  if (continuesSlug || knownMetadataPrefixes.has(prefix)) return true;
+  if (hasMetadataSubjectNearby(text, start, end)) return false;
+  const after = text.slice(end, end + METADATA_CONTEXT_WINDOW);
+  const before = text.slice(Math.max(0, start - METADATA_CONTEXT_WINDOW), start);
+  if (METADATA_RANGE_AFTER.test(after) || METADATA_RANGE_BEFORE.test(before)) return true;
+  return METADATA_WORD_AFTER.test(after) || METADATA_WORD_BEFORE.test(before);
+};
 var matchAll = (text, source) => {
   const pattern = new RegExp(source, "g");
   const hits = [];
@@ -2379,18 +2809,38 @@ var matchAll = (text, source) => {
   }
   return hits;
 };
+var ruleDescriptorOf = (index) => {
+  if (index === 0) return { kind: "SUBJECT_ID_CENTER_SEQ", basis: "SUBJECT_ID_1" };
+  if (index === 1) return { kind: "SUBJECT_ID_PREFIXED", basis: "SUBJECT_ID_2" };
+  if (index === 2) return { kind: "SUBJECT_ID_LETTER_DIGITS", basis: "SUBJECT_ID_3" };
+  return { kind: "SUBJECT_ID_CENTER_SEQ", basis: `SUBJECT_ID_${index + 1}` };
+};
+var excerptHashOf = (text, start, end) => createHash5("sha256").update(text.slice(start, end), "utf8").digest("hex").slice(0, 16);
 function detectSubjectLevelData(text) {
-  const candidates = [];
-  for (const source of SUBJECT_ID_PATTERNS) {
-    candidates.push(...matchAll(text, source));
-  }
+  const { masked, protectedHits } = maskStandardUuids(text);
+  const candidates = [...protectedHits];
+  SUBJECT_ID_PATTERNS.forEach((source, index) => {
+    const descriptor = ruleDescriptorOf(index);
+    for (const hit of matchAll(masked, source)) {
+      if (index === 1 && isMetadataRuleToken(masked, hit.start, hit.end, masked.slice(hit.start, hit.end))) continue;
+      if (index === 0 && isRangeLikeContext(masked, hit.start, hit.end)) continue;
+      candidates.push({
+        start: hit.start,
+        end: hit.end,
+        rule: source,
+        kind: descriptor.kind,
+        basis: descriptor.basis,
+        excerptHash: excerptHashOf(text, hit.start, hit.end)
+      });
+    }
+  });
   const datePattern = new RegExp(SUBJECT_DATE_PATTERN, "g");
   for (; ; ) {
-    const dateFound = datePattern.exec(text);
+    const dateFound = datePattern.exec(masked);
     if (dateFound === null) break;
-    const lineStart = text.lastIndexOf("\n", dateFound.index) + 1;
-    const lineEnd = text.indexOf("\n", dateFound.index);
-    const line = text.slice(lineStart, lineEnd === -1 ? text.length : lineEnd);
+    const lineStart = masked.lastIndexOf("\n", dateFound.index) + 1;
+    const lineEnd = masked.indexOf("\n", dateFound.index);
+    const line = masked.slice(lineStart, lineEnd === -1 ? masked.length : lineEnd);
     const lineOffset = lineStart;
     const featureHits = [];
     for (const source of SUBJECT_FEATURE_PATTERNS) {
@@ -2400,7 +2850,14 @@ function detectSubjectLevelData(text) {
     const genderHits = featureHits.filter((hit) => hit.rule === SUBJECT_FEATURE_PATTERNS[1]);
     if (ageHits.length === 0 || genderHits.length === 0) continue;
     const end = Math.max(dateFound.index + dateFound[0].length, lineOffset + genderHits[genderHits.length - 1].end);
-    candidates.push({ start: dateFound.index, end, rule: "DATE_WITH_SUBJECT_FEATURES" });
+    candidates.push({
+      start: dateFound.index,
+      end,
+      rule: "DATE_WITH_SUBJECT_FEATURES",
+      kind: "DATE_WITH_SUBJECT_FEATURES",
+      basis: "DATE_WITH_SUBJECT_FEATURES",
+      excerptHash: excerptHashOf(text, dateFound.index, end)
+    });
     datePattern.lastIndex = end;
   }
   candidates.sort((left, right) => left.start - right.start || left.end - right.end);
@@ -2605,6 +3062,9 @@ var inferStepKinds = (steps, order) => {
   return kinds;
 };
 function createFormation(plan, scenario) {
+  if (plan.steps.length < 1) {
+    throw new FormationError("FORMATION_PLAN_INVALID", "\u8BA1\u5212\u81F3\u5C11\u9700\u8981\u4E00\u4E2A\u6B65\u9AA4");
+  }
   if (!Number.isSafeInteger(scenario.maxConcurrency) || scenario.maxConcurrency < 1) {
     throw new FormationError("FORMATION_SCENARIO_INVALID", "maxConcurrency \u5FC5\u987B\u662F\u4E0D\u5C0F\u4E8E 1 \u7684\u6574\u6570");
   }
@@ -2683,6 +3143,7 @@ function markStep(formation, request) {
   if (step.activeRunId === void 0 || step.activeRunId !== request.runId) {
     return { ok: false, code: "STALE_ATTEMPT_SUBMISSION" };
   }
+  if (step.state !== "RUNNING") return { ok: false, code: "STEP_NOT_RUNNING" };
   const marked = replaceStep(formation, request.stepId, (item) => applyOutcome(item, request));
   return { ok: true, formation: marked };
 }
@@ -2711,14 +3172,43 @@ function resolveUnknownStep(formation, request) {
 }
 
 // src/formation/scheduling.ts
-function readySteps(formation, limits) {
+var SCHEDULER_PROGRESS_V2_FLAG = "SCHEDULER_PROGRESS_V2";
+function schedulerProgressV2Enabled(env = process.env) {
+  const raw = env[SCHEDULER_PROGRESS_V2_FLAG];
+  if (typeof raw !== "string") return false;
+  const value = raw.trim().toLowerCase();
+  return value !== "" && value !== "0" && value !== "false" && value !== "off" && value !== "no";
+}
+var progressV2Of = (options) => options?.progressV2 ?? schedulerProgressV2Enabled(options?.env ?? process.env);
+function isSatisfied(step) {
+  if (step.state === "DONE") return { ok: true, satisfied: true };
+  if (step.state === "DEGRADED") {
+    return { ok: false, satisfied: false, code: "DEGRADED_NOT_SATISFIED", reason: "DEGRADED_NOT_SATISFIED" };
+  }
+  return {
+    ok: false,
+    satisfied: false,
+    code: "STEP_NOT_SATISFIED",
+    reason: `STEP_STATE_${step.state}`
+  };
+}
+var dependenciesSatisfied = (formation, step, options) => {
+  if (!progressV2Of(options)) return dependencySatisfied(formation, step);
+  for (const dep of step.dependsOn) {
+    const target = findStep(formation, dep);
+    if (!target) return false;
+    if (!isSatisfied(target).ok) return false;
+  }
+  return true;
+};
+function readySteps(formation, limits, options) {
   const budget = limits.maxConcurrency - limits.runningCount;
   const ready = [];
   if (budget <= 0) return ready;
   for (const step of formation.steps) {
     if (ready.length >= budget) break;
     if (step.state !== "PENDING") continue;
-    if (!dependencySatisfied(formation, step)) continue;
+    if (!dependenciesSatisfied(formation, step, options)) continue;
     ready.push(step);
   }
   return ready;
@@ -2743,13 +3233,17 @@ var integrationInputs = (formation, leadRevision) => {
   }
   return { pending, mismatch, degradedCount, total };
 };
-function canIntegrate(formation, integrationStepId) {
+function canIntegrate(formation, integrationStepId, options) {
   const step = findStep(formation, integrationStepId);
   if (!step || step.kind !== "integration") return { ok: false, code: "STEP_NOT_FOUND" };
   const lead = formation.steps.find((item) => item.kind === "lead");
   const inputs = integrationInputs(formation, lead?.outputRevision);
   if (inputs.total === 0) return { ok: false, code: "INTEGRATION_INPUTS_PENDING" };
-  if (inputs.degradedCount === inputs.total) return { ok: true };
+  if (progressV2Of(options)) {
+    if (inputs.degradedCount > 0) return { ok: false, code: "DEGRADED_NOT_SATISFIED" };
+  } else if (inputs.degradedCount === inputs.total) {
+    return { ok: true };
+  }
   if (inputs.pending) return { ok: false, code: "INTEGRATION_INPUTS_PENDING" };
   if (inputs.mismatch) return { ok: false, code: "INTEGRATION_REVISION_MISMATCH" };
   return { ok: true };
@@ -2842,9 +3336,8 @@ function assertFinalizable(formation, evidence) {
   for (const step of formation.steps) {
     if (!FINAL_STATES.includes(step.state)) return { ok: false, code: "STEPS_NOT_TERMINAL" };
   }
-  if (!reviewPassed(review, evidence.reviewOutputRevision, evidence.candidateRevision)) {
-    const reviewDone = review !== void 0 && review.state === "DONE";
-    return { ok: false, code: reviewDone ? "REVIEW_STALE" : "REVIEW_FAILED_NOT_RELEASABLE" };
+  if (review !== void 0 && !reviewPassed(review, evidence.reviewOutputRevision, evidence.candidateRevision)) {
+    return { ok: false, code: review.state === "DONE" ? "REVIEW_STALE" : "REVIEW_FAILED_NOT_RELEASABLE" };
   }
   if (!evidence.sourceListComplete) return { ok: false, code: "SOURCE_LIST_INCOMPLETE" };
   return { ok: true };
@@ -3293,6 +3786,11 @@ var matchesPattern = (key, patterns) => {
   const lowered = key.toLowerCase();
   return patterns.some((pattern) => lowered.includes(pattern));
 };
+var stripArrayItems = (items, patterns, path, removed) => items.map((item) => {
+  if (isJsonObject4(item)) return stripKeys(item, patterns, path, removed);
+  if (Array.isArray(item)) return stripArrayItems(item, patterns, path, removed);
+  return item;
+});
 var stripKeys = (value, patterns, prefix, removed) => {
   const output = {};
   for (const [key, raw] of Object.entries(value)) {
@@ -3302,9 +3800,8 @@ var stripKeys = (value, patterns, prefix, removed) => {
       continue;
     }
     if (isJsonObject4(raw)) output[key] = stripKeys(raw, patterns, path, removed);
-    else if (Array.isArray(raw)) {
-      output[key] = raw.map((item) => isJsonObject4(item) ? stripKeys(item, patterns, path, removed) : item);
-    } else output[key] = raw;
+    else if (Array.isArray(raw)) output[key] = stripArrayItems(raw, patterns, path, removed);
+    else output[key] = raw;
   }
   return output;
 };
@@ -3459,11 +3956,11 @@ var checkKnowledgeCitation = (citation, binding) => {
       detail: `\u77E5\u8BC6 ${citation.refId} \u4E0D\u5728 Work \u57FA\u7EBF\u6216\u5F53\u524D\u4E0D\u53EF\u7528\uFF08status=${entry.status}\uFF09`
     });
   }
-  if (citation.role !== void 0 && entry.visibleToRoles.length > 0 && !entry.visibleToRoles.includes(citation.role)) {
+  if (citation.role === void 0 || !entry.visibleToRoles.includes(citation.role)) {
     violations.push({
       code: "CITATION_NOT_IN_BINDING",
       refId: citation.refId,
-      detail: `\u89D2\u8272 ${citation.role} \u5BF9\u77E5\u8BC6 ${citation.refId} \u4E0D\u53EF\u89C1`
+      detail: citation.role === void 0 ? `\u77E5\u8BC6 ${citation.refId} \u7684\u5F15\u7528\u672A\u58F0\u660E\u5F15\u7528\u65B9\u89D2\u8272\uFF0C\u65E0\u6CD5\u6838\u9A8C\u53EF\u89C1\u6027` : `\u89D2\u8272 ${citation.role} \u5BF9\u77E5\u8BC6 ${citation.refId} \u4E0D\u53EF\u89C1`
     });
   }
   if (citation.revision !== void 0 && citation.revision !== entry.revision) {
@@ -3956,6 +4453,7 @@ function planDegradation(formation, exhausted, roles) {
   const stopOrder = [];
   for (const { tier, steps } of tiers) {
     for (const step of steps) {
+      if (taken.has(step.stepId)) continue;
       taken.add(step.stepId);
       if (protectedIds.has(step.stepId)) {
         throw new DegradeOrderError("DEGRADE_PROTECTED", `\u6B65\u9AA4 ${step.stepId} \u5C5E\u4E0D\u53EF\u964D\u7EA7\u96C6\u5408\uFF08\u786E\u5B9A\u6027\u6821\u9A8C\u3001\u6765\u6E90\u6E05\u5355\u3001\u72EC\u7ACB\u590D\u6838\uFF09\uFF0C\u4E0D\u5F97\u8FDB\u5165\u505C\u6B62\u6E05\u5355`);
@@ -5219,28 +5717,43 @@ function beginRecovery(fence, at) {
   if (fence.phase !== "SERVING") {
     throw new RecoveryFenceError("RECOVERY_FENCE_INCOMPLETE", `\u4EC5 SERVING \u9636\u6BB5\u53EF\u5F00\u59CB\u6062\u590D\uFF0C\u5F53\u524D ${fence.phase}`);
   }
-  fence.epoch += 1;
-  fence.fencedWriters = /* @__PURE__ */ new Set();
-  fence.externalChecked = false;
-  fence.unknownCount = 0;
-  fence.updatedAt = at;
-  fence.phase = "DRAINING";
+  return Object.freeze({
+    epoch: fence.epoch + 1,
+    phase: "DRAINING",
+    writers: fence.writers,
+    fencedWriters: /* @__PURE__ */ new Set(),
+    externalChecked: false,
+    unknownCount: 0,
+    updatedAt: at
+  });
 }
 function confirmWriterFenced(fence, writerId) {
   if (!fence.writers.includes(writerId)) {
     throw new RecoveryFenceError("RECOVERY_WRITER_UNKNOWN", `\u672A\u77E5\u5199\u5165\u53E3: ${writerId}`);
   }
-  fence.fencedWriters = /* @__PURE__ */ new Set([...fence.fencedWriters, writerId]);
-  if (fence.fencedWriters.size === fence.writers.length) fence.phase = "RECOVERING";
+  if (fence.phase !== "DRAINING") {
+    throw new RecoveryFenceError("RECOVERY_FENCE_INCOMPLETE", `\u4EC5 DRAINING \u9636\u6BB5\u53EF\u786E\u8BA4\u5199\u5165\u53E3\u6805\u680F\uFF0C\u5F53\u524D ${fence.phase}`);
+  }
+  const fencedWriters = /* @__PURE__ */ new Set([...fence.fencedWriters, writerId]);
+  return Object.freeze({
+    ...fence,
+    fencedWriters,
+    phase: fencedWriters.size === fence.writers.length ? "RECOVERING" : fence.phase
+  });
 }
 function recordExternalCheck(fence, result) {
   if (!isNonNegativeInteger3(result.unknownCount)) {
     throw new RecoveryFenceError("RECOVERY_FENCE_INCOMPLETE", `unknownCount \u5FC5\u987B\u4E3A\u975E\u8D1F\u6574\u6570: ${String(result.unknownCount)}`);
   }
-  fence.externalChecked = result.checked;
-  fence.unknownCount = result.unknownCount;
+  if (fence.phase !== "RECOVERING") {
+    throw new RecoveryFenceError("RECOVERY_FENCE_INCOMPLETE", `\u4EC5 RECOVERING \u9636\u6BB5\u53EF\u8BB0\u5F55\u5916\u90E8\u6548\u679C\u6838\u5BF9\uFF0C\u5F53\u524D ${fence.phase}`);
+  }
+  return Object.freeze({ ...fence, externalChecked: result.checked, unknownCount: result.unknownCount });
 }
 function resumeServing(fence) {
+  if (fence.phase !== "RECOVERING") {
+    throw new RecoveryFenceError("RECOVERY_FENCE_INCOMPLETE", `\u4EC5 RECOVERING \u9636\u6BB5\u53EF\u6062\u590D\u670D\u52A1\uFF0C\u5F53\u524D ${fence.phase}`);
+  }
   const allFenced = fence.fencedWriters.size === fence.writers.length;
   if (!allFenced || !fence.externalChecked || fence.unknownCount !== 0) {
     throw new RecoveryFenceError(
@@ -5248,7 +5761,7 @@ function resumeServing(fence) {
       `\u65E0\u6CD5\u6062\u590D\u670D\u52A1: \u6805\u680F ${fence.fencedWriters.size}/${fence.writers.length}\uFF0C\u5916\u90E8\u6838\u5BF9 ${String(fence.externalChecked)}\uFF0C\u672A\u77E5\u4E8B\u9879 ${String(fence.unknownCount)}`
     );
   }
-  fence.phase = "SERVING";
+  return Object.freeze({ ...fence, phase: "SERVING" });
 }
 function checkPermit(fence, permit) {
   if (permit.epoch === fence.epoch) return fence.phase === "SERVING" ? "ALLOWED" : "REJECTED";
@@ -5320,6 +5833,8 @@ export {
   FormationError,
   GLOBAL_CONSERVATIVE_DEFAULT,
   GLOBAL_CONSERVATIVE_DEFAULT_ANNOTATION,
+  GUIDANCE_DIGEST_STRICT_ENV,
+  GUIDANCE_SNAPSHOT_MISMATCH,
   GatewayFailureError,
   GlobalStopError,
   HANDOFF_SCHEMA,
@@ -5329,6 +5844,7 @@ export {
   INJECTION_RULES,
   InputChangeError,
   IssueLedgerError,
+  KNOWN_METADATA_PREFIXES,
   LEVEL_ORDER,
   LaunchPermitError,
   MAX_PLAN_REISSUES,
@@ -5358,6 +5874,7 @@ export {
   RoleCredentialError,
   RunError,
   RunLedger,
+  SCHEDULER_PROGRESS_V2_FLAG,
   SHORT_REVIEW_MS,
   SUBJECT_DATE_PATTERN,
   SUBJECT_FEATURE_PATTERNS,
@@ -5418,6 +5935,8 @@ export {
   closeIssue,
   collectReconcileGaps,
   commit,
+  compareRequiredVsActual,
+  computeGuidanceDigest,
   confirmWriterFenced,
   consumeLaunchPermit,
   contentDigestOf,
@@ -5458,6 +5977,7 @@ export {
   findStep,
   freezeInputChangeState,
   grantLaunchPermit,
+  guidanceStrictEnabled,
   handoffReconciliation,
   independenceAccepted,
   initialGlobalStop,
@@ -5466,6 +5986,7 @@ export {
   interventionQuality,
   isEvidenceLocated,
   isReviewCurrent,
+  isSatisfied,
   issueRoleCredential,
   lookupRule,
   markDelivered,
@@ -5520,6 +6041,7 @@ export {
   scanThresholdRewrites,
   scheduleFair,
   scheduleWorkloads,
+  schedulerProgressV2Enabled,
   sealHandoff,
   sealNextVersion,
   sealPackage,
@@ -5542,6 +6064,7 @@ export {
   validatePlan,
   validateProposal,
   validateSnapshot,
+  verifyGuidanceChain,
   verifyReturn,
   verifyRoleCredential,
   verifyUnaffected,

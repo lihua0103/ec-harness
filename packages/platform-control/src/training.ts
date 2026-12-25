@@ -44,6 +44,8 @@ export interface BaselineItem { hash: string; value: string; }
 /** ALS 豁免口径（U-01 / H-12）：未定夺即 PENDING；EXEMPT = SHC 已裁定豁免，REQUIRED = 必须执行。 */
 export const ALS_EXEMPTION_STATUSES = ['PENDING', 'EXEMPT', 'REQUIRED'] as const;
 export type AlsExemptionStatus = typeof ALS_EXEMPTION_STATUSES[number];
+/** 已定夺的 ALS 豁免口径（C-41）：H-12 只认这两档；PENDING（含缺省）一律算闸未过。 */
+const ALS_EXEMPTION_DECIDED_STATUSES: readonly AlsExemptionStatus[] = ['EXEMPT', 'REQUIRED'];
 
 /** 项目级 ALS 豁免裁定记录：谁在何时按什么理由定夺（PENDING 起 R1 禁跑）。 */
 export interface AlsExemption {
@@ -503,8 +505,12 @@ export class TrainingLedger {
     return project;
   }
 
-  /** 项目级 ALS 豁免裁定（U-01 / H-12）：PENDING 起 R1 禁跑，裁定后记录理由与裁定人。 */
+  /** 项目级 ALS 豁免裁定（U-01 / H-12）：PENDING 起 R1 禁跑，裁定后记录理由与裁定人。
+   *  C-41：状态在台账层再做白名单校验，非法取值显式拒绝，不落未知档。 */
   projectAlsExemptionSet(projectId: string, input: { status: AlsExemptionStatus; reason?: string; decidedBy?: string }, options: { now?: string } = {}): TrainingProject {
+    if (!(ALS_EXEMPTION_STATUSES as readonly string[]).includes(input.status)) {
+      throw new TrainingError(`TRAINING_EXEMPTION_STATUS_INVALID:${String(input.status)}`);
+    }
     const p = this.project(projectId);
     p.alsExemption = {
       status: input.status,
@@ -606,7 +612,12 @@ export class TrainingLedger {
       } else if (gate === 'GATE_R4_PUBLISHED') {
         const r4 = this.data.rounds.find((x) => x.projectId === r.projectId && x.kind === 'R4');
         if (!r4 || r4.acceptance['published'] !== 'PASS') missing.push(gate);
-      } else if (gate === 'H-06' || gate === 'H-07' || gate === 'H-09' || gate === 'H-12' || gate === 'H-08' || gate === 'H-04' || gate === 'H-05' || gate === 'H-03' || gate === 'PRE_R0_ENV') {
+      } else if (gate === 'H-12') {
+        // C-41：H-12 只看项目 ALS 豁免裁定（EXEMPT/REQUIRED 才算过），不接受调用方自填
+        // acceptance['H-12']='PASS' 放行；裁定状态缺省按 PENDING 处理。
+        const status = this.project(r.projectId).alsExemption?.status ?? 'PENDING';
+        if (!(ALS_EXEMPTION_DECIDED_STATUSES as readonly string[]).includes(status)) missing.push(gate);
+      } else if (gate === 'H-06' || gate === 'H-07' || gate === 'H-09' || gate === 'H-08' || gate === 'H-04' || gate === 'H-05' || gate === 'H-03' || gate === 'PRE_R0_ENV') {
         if (r.acceptance[gate] !== 'PASS') missing.push(gate);
       }
     }
@@ -624,6 +635,12 @@ export class TrainingLedger {
   roundTransition(roundId: string, to: TrainingRoundState): TrainingRound {
     const r = this.round(roundId);
     if (!ROUND_TRANSITIONS[r.state].includes(to)) throw new TrainingError(`TRAINING_ROUND_TRANSITION_INVALID:${r.state}->${to}`);
+    // DEV-02：闸检查下沉到台账层——任何到 READY 的推进（不只 HTTP 层的 transitionRound）都必须
+    // 前置闸全过；错误码与 roundReadinessSet / HTTP 409 同一（TRAINING_GATE_UNMET + 缺失项清单）。
+    if (to === 'READY') {
+      const missing = this.roundMissingGates(roundId);
+      if (missing.length > 0) throw new TrainingError(`TRAINING_GATE_UNMET:${missing.join(',')}`);
+    }
     if (to === 'RUNNING') {
       const p = this.project(r.projectId);
       if (p.state === 'SUSPENDED') throw new TrainingError('TRAINING_PROJECT_SUSPENDED');

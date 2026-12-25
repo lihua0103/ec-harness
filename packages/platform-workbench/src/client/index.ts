@@ -163,7 +163,9 @@ export function apply(ctx: ClientContext): void {
   // It never touches the native main view election, which belongs to the workspace navigation.
   let viewReference: SessionReference | undefined
   const retainSession = (sessionId: string): SessionReference => {
-    const reference = ctx.sessions.retain(sessionId as never, { source: 'platformWorkbench' })
+    // conversation facet: the rc.3 session projection / conversation assembly only follows the
+    // event window of references that retain it (same as the upstream main/sidebar views).
+    const reference = ctx.sessions.retain(sessionId as never, { source: 'platformWorkbench', facets: { conversation: true } })
     void reference.ready.catch((error: unknown) => {
       // A released/superseded reference rejects `ready` with "is released" by design (navigation,
       // unmount or page unload). Only an error on the CURRENT view reference is an open failure;

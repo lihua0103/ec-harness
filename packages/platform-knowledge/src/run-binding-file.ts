@@ -38,6 +38,36 @@ export function resolveRunBindingFile(
   return parseRunBindingFile(parsed, expectedRunId, requireService);
 }
 
+/** 仅读取绑定文件顶层 `runId`（工具分流用）；缺失/不可读/坏 JSON/非字符串或空白 → undefined。
+ *  绑定整体有效性仍由 `resolveRunBindingFile` 与服务层失败关闭校验，不在此重复实现。 */
+export function readRunBindingRunId(
+  path: string,
+  readFile: (path: string, encoding: 'utf8') => string = readFileSync,
+): string | undefined {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(readFile(path, 'utf8'));
+  } catch {
+    return undefined;
+  }
+  if (!isRecord(parsed)) return undefined;
+  const runId = parsed.runId;
+  return typeof runId === 'string' && runId.trim() ? runId : undefined;
+}
+
+/** 绑定文件顶层 `role`：Run 的临床岗位。缺省→undefined；形状不符→null（失败关闭）。 */
+function parseRunBindingRole(value: unknown): { roleId: string; roleVersion?: string } | null | undefined {
+  if (value === undefined) return undefined;
+  if (!isRecord(value)) return null;
+  const { roleId, roleVersion } = value;
+  if (typeof roleId !== 'string' || !roleId.trim()) return null;
+  if (roleVersion !== undefined && (typeof roleVersion !== 'string' || !roleVersion.trim())) return null;
+  return Object.freeze({
+    roleId: roleId.trim(),
+    ...(roleVersion !== undefined ? { roleVersion } : {}),
+  });
+}
+
 /** 控制面本地 Run 与两类 Worker 投递使用同一解码、有效期与身份检查。 */
 export function parseRunBindingFile(
   parsed: unknown,
@@ -98,12 +128,15 @@ export function parseRunBindingFile(
     if (typeof contentDigest !== 'string' || !contentDigest) return undefined;
     records.push({ knowledgeId, revision, contentDigest });
   }
+  const role = parseRunBindingRole(parsed.role);
+  if (role === null) return undefined;
   // inputManifest 原样交给服务层解析：形状/摘要不符由 parseRunInputManifest 失败关闭，
   // 这里不重复实现（槽位可满足性只按服务端解析结果评估）。
   const rawManifest = parsed.inputManifest;
   const projected = {
     snapshot: { context, records, snapshotDigest: digest },
     context,
+    ...(role !== undefined ? { role } : {}),
     ...(isRecord(rawManifest) ? { inputManifest: rawManifest as unknown as RunInputManifest } : {}),
   };
   return identity ? { ...projected, ...identity, snapshotDigest: digest } : projected;

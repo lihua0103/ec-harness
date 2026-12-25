@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { datasetFromGrid, importWorkbookSheet } from '../src/xlsx.js';
+import { type AlsSheetCell } from '@ec-clinical/platform-workbook';
+import { buildXlsx } from '../src/xlsx-write.js';
+import { datasetFromGrid, gridFromCells, importWorkbookSheet } from '../src/xlsx.js';
 import { validateSpec, type Dataset } from '../src/spec.js';
 import { buildWorkbook } from './xlsx-fixture.js';
 import { spec } from './fixtures.js';
@@ -117,4 +119,25 @@ test('a text column bound to SUM is rejected with a locatable error', async () =
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
+});
+
+test('R-02：跨度超限在物化稠密矩形之前拒绝', () => {
+  const cell = (ref: string, value: string): AlsSheetCell => ({ ref, value, type: 'inlineStr' });
+  // A1 + A1048576 两格：旧实现会先分配百万行数组再撞行上限。
+  assert.throws(() => gridFromCells([cell('A1', '表头'), cell('A1048576', 'x')]), /XLSX_ROW_LIMIT/);
+  // GS 是第 201 列：列上限同样在物化前检查。
+  assert.throws(() => gridFromCells([cell('A1', '表头'), cell('GS1', 'x')]), /XLSX_COLUMN_LIMIT/);
+  // 正常范围的两格仍解析成功。
+  const grid = gridFromCells([cell('A1', '表头'), cell('B2', '10')]);
+  assert.deepEqual(grid.rows, [['表头', ''], ['', '10']]);
+});
+
+test('R-10：写出转义属性引号并清洗 Excel 非法工作表名', () => {
+  const xml = buildXlsx([['a"b']], 'a"b<c>:d[e]?f*g/h').toString('utf8');
+  assert.match(xml, /<sheet name="a&quot;b&lt;c&gt; d e  f g h" sheetId="1"/);
+  const long = 'x'.repeat(40);
+  assert.match(buildXlsx([['v']], long).toString('utf8'), /<sheet name="x{31}" sheetId="1"/);
+  assert.match(buildXlsx([['v']], '[?]:*').toString('utf8'), /<sheet name="Sheet1" sheetId="1"/);
+  // 单元格文本里的单引号也转义，属性上下文不再可逃逸。
+  assert.match(buildXlsx([["it's & <ok>"]]).toString('utf8'), /<t>it&apos;s &amp; &lt;ok&gt;<\/t>/);
 });

@@ -5,7 +5,7 @@
 ## 部署前
 
 1. 停止调用方、后台投递和全部知识写入进程。记录当前版本、机构、权威 ID、最近一次验链结论和库外锚点位置。保留可独立恢复的完整数据库、配置和见证文件，演练恢复成功后继续。不得让只认识旧水位的程序与新版并发运行。
-2. 确认目标是专用知识库。新建空库按顺序执行同目录的 identity.sql、schema-ladder.sql、rls-policies.sql。已有库先核对 store_identity 只有 platform-knowledge 一条，检查适用的升级阶梯，禁止用 identity.sql 覆盖已有版本。执行适用的 schema-ladder.sql 和最新 rls-policies.sql。此版本绑定仅接受 schema_version 21。
+2. 确认目标是专用知识库。新建空库按顺序执行同目录的 identity.sql、schema-ladder.sql、rls-policies.sql。已有库先核对 store_identity 只有 platform-knowledge 一条，检查适用的升级阶梯，禁止用 identity.sql 覆盖已有版本。执行适用的 schema-ladder.sql 和最新 rls-policies.sql。此版本绑定仅接受 schema_version 22。
 3. 在隔离维护窗口，由具有全库可见性和 DDL 权限的原有 DBA 执行下方命令。连接参数通过受控部署环境传入，命令中的 org-a 替换为获批准的组织 ID。绑定可能扫描所有行并排他锁表，发生锁等待超时应先确认写者均已停机。
 
 ```sh

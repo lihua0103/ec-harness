@@ -3,7 +3,9 @@
  *
  *  合同（工作台面板按此先行实现）：
  *    GET /api/audit?action=&target=&limit=&offset= → { items: AuditEntryView[], total }
- *    GET /api/audit/integrity                       → { continuous, entries, headDigest, firstBrokenSequence, anchorConfirmed }
+ *    GET /api/audit/integrity[?full=1]              → { continuous, entries, headDigest, firstBrokenSequence, anchorConfirmed,
+ *                                                       verifiedThroughSequence, asOf, pending }
+ *      （缺省读最近已验证检查点；full=1 触发后台全量重算，本次响应形状不变；pending=true 时 continuous=false）
  *    GET /api/audit/autonomy?type=&actor=&action=&traceId=&from=&to=&limit=&offset= → { items, total }
  *    GET /api/audit/completeness?type=&from=&to=    → { total, complete, ratio | null }
  *  四个 op 的鉴权动作都是 'audit.read'。PlatformError 原样抛出，状态码由挂接方按
@@ -69,12 +71,14 @@ export interface AuditListPage {
   total: number;
 }
 
-/** 自治审计过滤条件：eventTypes 是展开后的事件类型清单，空表示不过滤。 */
+/** 自治审计过滤条件：eventTypes 是展开后的事件类型清单，空表示不过滤。
+ *  C-13：tenantId 由路由按主体归属补齐后随查询下推（齐全率统计同样强制租户范围）。 */
 export interface AutonomyAuditFilterQuery {
   eventTypes?: readonly string[];
   actor?: string;
   action?: string;
   traceId?: string;
+  tenantId?: string;
   from?: string;
   to?: string;
 }
@@ -101,14 +105,34 @@ export interface AutonomyAuditCompletenessView {
   corrupted: number;
 }
 
+/** 审计链完整性端口的扩展结论：旧端口可只给 AuditIntegrity，新端口补验证进度字段；
+ *  路由按 fail-closed 映射缺省值并不改写既有字段语义。 */
+export interface AuditIntegrityPortResult extends AuditIntegrity {
+  verifiedThroughSequence?: number;
+  asOf?: string | null;
+  pending?: boolean;
+}
+
+/** GET /api/audit/integrity 响应合同：既有五字段保留，追加验证进度三字段。 */
+export interface AuditIntegrityResponse {
+  continuous: boolean;
+  entries: number;
+  headDigest: string;
+  firstBrokenSequence: number | null;
+  anchorConfirmed: boolean;
+  verifiedThroughSequence: number;
+  asOf: string | null;
+  pending: boolean;
+}
+
 /** 挂接方注入的端口：本模块只按这些签名调用，不自行装配存储与策略。 */
 export interface AuditRouteDeps {
   /** 鉴权：四个 op 都传 'audit.read'；租户检索另把租户作为 resource 交给策略比对。 */
   authorize(principal: Principal, action: 'audit.read', resource?: ResourceScope): void;
   /** 操作审计：action/target 过滤后倒序分页，total 为过滤后的总数。 */
   auditList(query: AuditListQuery): AuditListPage;
-  /** 审计链结论：挂接方按 auditIntegrityOf(db, { anchorConfirmed: false }) 给。 */
-  integrity(): AuditIntegrity;
+  /** 审计链结论：挂接方按最近已验证检查点给；options.full 为 true 时触发后台全量重算（异步，不改本次返回形状）。 */
+  integrity(options?: { full?: boolean }): AuditIntegrityPortResult;
   /** 自治审计事件：过滤后倒序分页，eventTypes 为空按不过滤。 */
   autonomyQuery(query: AutonomyAuditPageQuery): AutonomyAuditPage;
   /** 四要素齐全率：同过滤条件下按 autonomyAuditCompletenessOf 统计。 */
@@ -223,18 +247,24 @@ const ROUTE_HANDLERS: Readonly<Record<AuditRouteOp, RouteHandler>> = {
     });
     return ok({ items: page.items.map(auditEntryViewOf), total: page.total });
   },
-  /** 输入：无；返回 { continuous, entries, headDigest, firstBrokenSequence, anchorConfirmed }；
-   *  失败：无（端口异常原样抛）；鉴权动作 'audit.read'。锚点按端口的结论如实映射，不伪造已确认。 */
+  /** 输入：无（?full=1 触发后台全量）；返回 { continuous, entries, headDigest, firstBrokenSequence,
+   *  anchorConfirmed, verifiedThroughSequence, asOf, pending }；pending=true 时 continuous 按 fail-closed
+   *  必为 false；失败：无（端口异常原样抛）；鉴权动作 'audit.read'。锚点按端口的结论如实映射，不伪造已确认。 */
   'audit.integrity': async (deps, request) => {
     deps.authorize(request.principal, 'audit.read');
-    const integrity = deps.integrity();
-    return ok({
-      continuous: integrity.chainConsistent,
+    const integrity = deps.integrity({ full: request.query.get('full') === '1' });
+    const pending = integrity.pending === true;
+    const body: AuditIntegrityResponse = {
+      continuous: integrity.chainConsistent && !pending,
       entries: integrity.count,
       headDigest: integrity.headDigest,
       firstBrokenSequence: integrity.breaks[0]?.sequence ?? null,
       anchorConfirmed: integrity.anchor === 'CONFIRMED',
-    });
+      verifiedThroughSequence: integrity.verifiedThroughSequence ?? 0,
+      asOf: integrity.asOf ?? null,
+      pending,
+    };
+    return ok(body);
   },
   /** 输入：query type（可逗号分隔多个，重复项去重）、actor、action、traceId、from、to、limit、offset；
    *  租户取主体归属（缺省 'default'）并作为 resource 参与鉴权；返回 { items, total }（items 为读回行
@@ -259,8 +289,12 @@ const ROUTE_HANDLERS: Readonly<Record<AuditRouteOp, RouteHandler>> = {
   /** 输入：query type（可逗号分隔多个）、from、to；返回 { total, complete, ratio }，total 为 0 时
    *  ratio 为 null；失败：AUTONOMY_AUDIT_QUERY_INVALID（400）；鉴权动作 'audit.read'。 */
   'audit.completeness': async (deps, request) => {
-    deps.authorize(request.principal, 'audit.read');
+    // C-13：与 audit.autonomy 同口径——带租户 resource 鉴权，租户条件随查询下推统计，
+    // 不再是无租户约束的跨租户齐全率。
+    const tenantId = tenantOf(request.principal);
+    deps.authorize(request.principal, 'audit.read', { orgId: tenantId });
     const stats = deps.completeness({
+      tenantId,
       eventTypes: eventTypesOf(request.query),
       from: timeOf(request.query, 'from'),
       to: timeOf(request.query, 'to'),

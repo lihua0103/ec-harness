@@ -11,7 +11,10 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
+
+// P-01/CR-01：工具层 directory 白名单在本文件进程内启用，放行测试 tmpdir 工作区与进程 cwd。
+process.env.DM_WORKSPACE_ROOTS = [process.cwd(), tmpdir()].join(delimiter);
 import type { Context } from '@deepseek-ai/cordis';
 import { apply } from '../src/index.ts';
 import { DVP_PLUGIN_ID } from '../src/knowledge-seeds.js';
@@ -122,6 +125,21 @@ test('H02-02.1b 知识通道无 templateLatest 但显式 useRegistry=false 恢�
     const doc = JSON.stringify({ template: { useRegistry: false }, crossField: [] });
     const result = await runWrite(write, dir, doc);
     assert.ok(result.outputPath, '显式关闭注册表应走骨架路径并写盘');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('R13 禁骨架兜底（工具层）：注册表能解析到母本时 useRegistry=false → TEMPLATE_REGISTRY_REQUIRED', async () => {
+  const write = writeTool({ templateLatest: () => registryOf() });
+  const dir = mkdtempSync(join(tmpdir(), 'dm-dvp-r13-tool-'));
+  try {
+    const doc = JSON.stringify({ template: { useRegistry: false }, crossField: [] });
+    const result = await runWrite(write, dir, doc);
+    assert.equal(result.ok, false, '母本可用时不得退回无母本骨架');
+    assert.equal(result.code, 'TEMPLATE_REGISTRY_REQUIRED', '结构化拒绝码');
+    assert.match(String(result.detail), /母本移植|不得退回无母本骨架/, '诊断说明必须走母本移植，不提供绕过路径');
+    assert.equal(existsSync(join(dir, 'out.xlsx')), false, '零产物');
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

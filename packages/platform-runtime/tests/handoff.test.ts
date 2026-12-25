@@ -118,6 +118,20 @@ test('a handoff issued against an older revision is stale and rejected with a fu
   });
 });
 
+test('a handoff issued against a newer revision is ahead and rejected with a full record', () => {
+  const sealed = sealHandoff(draftFields(), { verdict: 'approve' });
+  const ahead = { ...sealed, sourceRevision: 8 };
+  const inspection = inspectHandoff(ahead, { expectedSchema: HANDOFF_SCHEMA, currentRevision: 7 });
+  assert.deepEqual(inspection, {
+    accepted: false,
+    reason: 'HANDOFF_SOURCE_REVISION_AHEAD',
+    handoffId: 'handoff-1',
+    sourceRevision: 8,
+    currentRevision: 7,
+  });
+  code(() => assertHandoffAcceptable(ahead, { expectedSchema: HANDOFF_SCHEMA, currentRevision: 7 }), 'HANDOFF_SOURCE_REVISION_AHEAD');
+});
+
 test('assertHandoffAcceptable raises the rejection reason as an error code', () => {
   const sealed = sealHandoff(draftFields(), { verdict: 'approve' });
   assertHandoffAcceptable(sealed, { expectedSchema: HANDOFF_SCHEMA, currentRevision: 7 });

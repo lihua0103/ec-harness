@@ -95,3 +95,34 @@ export function runApplyKnowledge(
   enqueueDispatch();
   return 'APPLIED';
 }
+
+/** 派发前重绑写回（调用方必须已开事务）：只对仍 QUEUED 且未请求取消的 Run，按读到的修订号 CAS
+ *  更新 runs.body 的 knowledge 与 snapshot.revision，并写入 refreshKey 标记；状态或修订竞争失败
+ *  返回 false 且零写入。不写 run_events（与 runApplyKnowledge 同口径：runs.body 增量更新，不从
+ *  事件重放重建）。 */
+export function runRefreshKnowledgeBinding(
+  db: PgConnection,
+  runId: string,
+  binding: RunKnowledgeBindingResult,
+  refreshKey: string,
+  now: string,
+): boolean {
+  const row = db
+    .prepare('SELECT state, revision, body FROM runs WHERE run_id=?')
+    .get(runId) as { state?: unknown; revision?: unknown; body?: unknown } | undefined;
+  if (row === undefined || String(row.state) !== 'QUEUED') return false;
+  const current = JSON.parse(String(row.body)) as RunRecord;
+  const revision = Number(row.revision);
+  if (current.snapshot.revision !== revision || current.snapshot.cancelRequested) return false;
+  const knowledge: RunKnowledgeRecord & { refreshKey: string } = { ...knowledgeOfBinding(binding), refreshKey };
+  const next: RunRecord = {
+    ...current,
+    snapshot: { ...current.snapshot, revision: revision + 1 },
+    knowledge,
+    updatedAt: now,
+  };
+  const updated = db
+    .prepare('UPDATE runs SET body=?, revision=?, updated_at=? WHERE run_id=? AND revision=?')
+    .run(canonical(next), revision + 1, now, runId, revision);
+  return Number(updated.changes) === 1;
+}

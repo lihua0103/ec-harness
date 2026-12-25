@@ -20,6 +20,9 @@ export type SheetGrid = Record<string, string[][]>;
 
 const XML_PARSER = new XMLParser({ ignoreAttributes: false, attributeNamePrefix: '@', removeNSPrefix: true, parseTagValue: false, trimValues: false, parseAttributeValue: false, processEntities: true });
 
+/** 单元格列位上界（Excel 列上限 16384）：ss:Index 无上界时巨值会把稀疏行撑成巨型数组（P-24），越界 fail-closed。 */
+const MAX_CELL_INDEX = 16384;
+
 function asArray<T>(value: T | T[] | undefined): T[] {
   return value === undefined ? [] : Array.isArray(value) ? value : [value];
 }
@@ -57,11 +60,11 @@ export function parseSpreadsheetML(buffer: Buffer): SheetGrid {
       const grid: string[] = [];
       let previous = 0;
       for (const cell of asArray(row['Cell'] as Record<string, unknown> | Record<string, unknown>[])) {
-        // ss:Index 位移：缺 Index 取上一格 Index+1；空 Cell 也占位（推进列指针）；递减/重复 fail-closed。
+        // ss:Index 位移：缺 Index 取上一格 Index+1；空 Cell 也占位（推进列指针）；递减/重复/越上界 fail-closed。
         const declared = cell['@Index'];
         const index = declared !== undefined ? Number(declared) : previous + 1;
-        if (!Number.isSafeInteger(index) || index < 1 || index <= previous) {
-          throw new EdcBuildError('ALS_CELL_INDEX_INVALID', `sheet「${name}」出现非法/回退的 ss:Index：${String(declared)}（前一格 ${previous}）`);
+        if (!Number.isSafeInteger(index) || index < 1 || index > MAX_CELL_INDEX || index <= previous) {
+          throw new EdcBuildError('ALS_CELL_INDEX_INVALID', `sheet「${name}」出现非法/回退/越界的 ss:Index：${String(declared)}（前一格 ${previous}，上限 ${MAX_CELL_INDEX}）`);
         }
         grid[index - 1] = cellText(cell);
         previous = index;

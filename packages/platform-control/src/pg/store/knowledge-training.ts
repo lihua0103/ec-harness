@@ -7,6 +7,7 @@
 import { randomUUID } from 'node:crypto';
 import type { PgConnection } from '../pg-connection.js';
 import { canonical } from '../../canonical.js';
+import { PlatformError } from '../../registry.js';
 import type { EvaluationRunRecord, EvaluationSetRecord, KnowledgeOutboxMessage,
   LearningEpisodeRecord, OutboxState } from '../../store.js';
 
@@ -170,7 +171,7 @@ export function knowledgeUsageClaim(
   nowIso: string,
   limit: number,
   claimTtlMs: number,
-): Array<{ messageId: string; runId: string; payload: string; attempts: number }> {
+): Array<{ messageId: string; runId: string; payload: string; attempts: number; claimToken: string }> {
   return conn.transaction(() => {
     knowledgeUsageReclaimStale(conn, nowIso);
     const until = new Date(Date.parse(nowIso) + claimTtlMs).toISOString();
@@ -180,17 +181,21 @@ export function knowledgeUsageClaim(
       )
       .all(nowIso, limit) as Array<{ message_id: string; run_id: string; payload: string; attempts: string | number }>;
     const claim = conn.prepare(
-      "UPDATE knowledge_usage_outbox SET state='CLAIMED', claimed_by='worker', claim_expires_at=?, updated_at=? WHERE message_id=? AND state='PENDING'",
+      "UPDATE knowledge_usage_outbox SET state='CLAIMED', claimed_by=?, claim_expires_at=?, updated_at=? WHERE message_id=? AND state='PENDING'",
     );
-    const claimed: Array<{ messageId: string; runId: string; payload: string; attempts: number }> = [];
+    const claimed: Array<{ messageId: string; runId: string; payload: string; attempts: number; claimToken: string }> = [];
     for (const row of rows) {
-      const result = claim.run(until, nowIso, row.message_id);
+      // 每次认领分配唯一 claim token（claimed_by 列承载）：完结/重试/死信必须凭同 token 写，
+      // 过期 worker 持旧 token 零命中并显式报 stale，覆盖不了新认领（C-17）。
+      const claimToken = randomUUID();
+      const result = claim.run(claimToken, until, nowIso, row.message_id);
       if (Number(result.changes) === 1) {
         claimed.push({
           messageId: row.message_id,
           runId: row.run_id,
           payload: row.payload,
           attempts: Number(row.attempts),
+          claimToken,
         });
       }
     }
@@ -198,26 +203,44 @@ export function knowledgeUsageClaim(
   });
 }
 
-export function knowledgeUsageComplete(conn: PgConnection, messageId: string, at: string): void {
-  conn
-    .prepare("UPDATE knowledge_usage_outbox SET state='DONE', updated_at=? WHERE message_id=? AND state='CLAIMED'")
-    .run(at, messageId);
+/** 认领围栏校验（C-17）：完结/重试/死信必须命中恰好一行，否则认领已被回收或易主，显式抛
+ *  KNOWLEDGE_USAGE_CLAIM_STALE 且零写入，绝不静默吞掉。 */
+const assertClaimHit = (result: { changes: number | string }, messageId: string): void => {
+  if (Number(result.changes) !== 1) throw new PlatformError('KNOWLEDGE_USAGE_CLAIM_STALE', messageId);
+};
+
+export function knowledgeUsageComplete(conn: PgConnection, messageId: string, claimToken: string, at: string): void {
+  const result = conn
+    .prepare(
+      "UPDATE knowledge_usage_outbox SET state='DONE', claimed_by=NULL, claim_expires_at=NULL, updated_at=? WHERE message_id=? AND state='CLAIMED' AND claimed_by=?",
+    )
+    .run(at, messageId, claimToken);
+  assertClaimHit(result, messageId);
 }
 
-export function knowledgeUsageRetry(conn: PgConnection, messageId: string, error: string, nextAttemptAt: string, at: string): void {
-  conn
+export function knowledgeUsageRetry(
+  conn: PgConnection,
+  messageId: string,
+  claimToken: string,
+  error: string,
+  nextAttemptAt: string,
+  at: string,
+): void {
+  const result = conn
     .prepare(
-      "UPDATE knowledge_usage_outbox SET state='PENDING', attempts=attempts+1, next_attempt_at=?, last_error=?, claimed_by=NULL, claim_expires_at=NULL, updated_at=? WHERE message_id=? AND state='CLAIMED'",
+      "UPDATE knowledge_usage_outbox SET state='PENDING', attempts=attempts+1, next_attempt_at=?, last_error=?, claimed_by=NULL, claim_expires_at=NULL, updated_at=? WHERE message_id=? AND state='CLAIMED' AND claimed_by=?",
     )
-    .run(nextAttemptAt, error.slice(0, 300), at, messageId);
+    .run(nextAttemptAt, error.slice(0, 300), at, messageId, claimToken);
+  assertClaimHit(result, messageId);
 }
 
-export function knowledgeUsageDeadLetter(conn: PgConnection, messageId: string, error: string, at: string): void {
-  conn
+export function knowledgeUsageDeadLetter(conn: PgConnection, messageId: string, claimToken: string, error: string, at: string): void {
+  const result = conn
     .prepare(
-      "UPDATE knowledge_usage_outbox SET state='DEAD', last_error=?, claimed_by=NULL, claim_expires_at=NULL, updated_at=? WHERE message_id=? AND state='CLAIMED'",
+      "UPDATE knowledge_usage_outbox SET state='DEAD', last_error=?, claimed_by=NULL, claim_expires_at=NULL, updated_at=? WHERE message_id=? AND state='CLAIMED' AND claimed_by=?",
     )
-    .run(error.slice(0, 300), at, messageId);
+    .run(error.slice(0, 300), at, messageId, claimToken);
+  assertClaimHit(result, messageId);
 }
 
 // ── 确定性评估（E2-1）─────────────────────────────────────────────────────

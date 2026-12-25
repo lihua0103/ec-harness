@@ -5,16 +5,33 @@ import type { Context } from '@deepseek-ai/cordis';
 import { KnowledgeService, type SearchOptions } from './service.js';
 import type { SafetyChecker } from './safety.js';
 import { type KnowledgeScopeDeclaration } from './scope.js';
-import type { KnowledgeContext } from './schema.js';
-import { type KnowledgeHttpSecurity } from './http.js';
+import { type KnowledgeContext } from './schema.js';
+import { type KnowledgeHttpSecurity, type KnowledgeReviewSecurity } from './http.js';
 import { type KnowledgeConsumeConfig } from './consume.js';
 import type { RunBindingResolution } from './binding.js';
 import { type ClinicalConsumer, type PinnedCitationAuthority } from './consume-plugin.js';
+import { type HybridSearchConfigInput, type EmbeddingEndpointConfigInput, type RerankEndpointConfigInput } from './embedding/index.js';
 export { createPinnedCitationAuthority, type RegisteredRunGrant } from './consume-plugin.js';
 export declare const name = "ec-platform-knowledge";
 export declare const inject: string[];
-type PluginKnowledge = Pick<KnowledgeService, 'registerContribution' | 'registerAgentManifest' | 'registerValidator' | 'importSeeds' | 'templateLatest' | 'validatorIds' | 'search' | 'searchPinnedForRun' | 'captureSafeAbstract' | 'events' | 'get' | 'validate'>;
-export declare function productionPluginKnowledge(service: KnowledgeService): PluginKnowledge;
+type PluginTemplateByShaInput = {
+    pluginId: string;
+    sha256: string;
+    includeAsset?: boolean;
+};
+type PluginTemplateLatestInput = {
+    pluginId: string;
+    orgId?: string;
+    region?: string;
+};
+interface PluginTemplateMethods {
+    templateBySha(input: PluginTemplateByShaInput): {
+        template: ReturnType<KnowledgeService['templateBySha']>;
+    };
+    templateLatest(input: PluginTemplateLatestInput): ReturnType<KnowledgeService['templateLatest']>;
+}
+type PluginKnowledge = Pick<KnowledgeService, 'registerContribution' | 'registerAgentManifest' | 'registerValidator' | 'importSeeds' | 'validatorIds' | 'search' | 'searchPinnedForRun' | 'captureSafeAbstract' | 'events' | 'get' | 'validate' | 'recordFeedback'> & PluginTemplateMethods;
+export declare function productionPluginKnowledge(service: KnowledgeService, bindingPath?: string): PluginKnowledge;
 declare module '@deepseek-ai/cordis' {
     interface Context {
         clinicalKnowledge: KnowledgeService | PluginKnowledge | ClinicalConsumer;
@@ -31,12 +48,35 @@ declare module '@deepseek-ai/cordis' {
         clinicalKnowledgeTopicVocabulary: ReadonlySet<string>;
     }
 }
+type WorkerKnowledgeService = Pick<KnowledgeService, 'readPinned'> & Partial<Pick<KnowledgeService, 'retrievalCalls' | 'learningCaseOpen' | 'recordFeedback'>>;
+interface WorkerRetrievalCallView {
+    callId: string;
+    runId: string;
+    roleId: string;
+    query: string;
+    hits: Array<{
+        knowledgeId: string;
+        revision: number;
+    }>;
+    loaded: Array<{
+        knowledgeId: string;
+        revision: number;
+    }>;
+    createdAt: string;
+}
 /**
  * The deployment chooses one binding per worker. Keep the file fixed for its lifetime,
  * revalidate expiry for each call and use the guarded readPinned path even for legacy
  * embedded snapshots. A missing scope or changed job never falls back to a live search.
  */
-export declare function createWorkerKnowledgeReader(path: string, service: Pick<KnowledgeService, 'readPinned'>, scopes: readonly KnowledgeScopeDeclaration[]): {
+export declare function createWorkerKnowledgeReader(path: string, service: WorkerKnowledgeService, scopes: readonly KnowledgeScopeDeclaration[], options?: {
+    trustDeliveredServiceBinding?: boolean;
+}): {
+    /** 绑定文件顶层 runId；缺失/损坏/空值返回空字符串，插件据此判断是否在 Run 内。 */
+    readonly runId: string;
+    /** 绑定文件的岗位维度；缺失或形状非法返回 undefined。 */
+    readonly roleId: string | undefined;
+    readonly roleVersion: string | undefined;
     /** Only the fixed job may supply missing identity fields. Never return internal bind metadata. */
     searchPinnedForRun(request: KnowledgeContext, runId: string, options?: SearchOptions): {
         reason?: import("./retrieval.js").ZeroMatchReason | undefined;
@@ -61,8 +101,11 @@ export declare function createWorkerKnowledgeReader(path: string, service: Pick<
             revision: number;
             fields: string[];
         }[] | undefined;
+        applicabilityUnknown?: Pick<import("./applicability/profile-narrowing.ts").ApplicabilityUnknown, "knowledgeId" | "revision" | "reason">[] | undefined;
         items: (import("./schema.js").KnowledgeRecord & {
             currencyUnknown?: true;
+        } & {
+            applicabilityUnknown?: true;
         } & {
             sourceCount?: 0;
             redacted?: true;
@@ -74,6 +117,24 @@ export declare function createWorkerKnowledgeReader(path: string, service: Pick<
         searchMode: "PINNED_SNAPSHOT";
         excludedReasons: Pick<import("./applicability/profile-narrowing.ts").ApplicabilityExclusion, "knowledgeId" | "revision" | "reason">[];
     };
+    /** KNW-23：非固定消费模式下按 Run 读回检索调用账（只读）；只允许读取自身绑定的 runId。 */
+    retrievalCalls(runId: string): Promise<WorkerRetrievalCallView[]>;
+    /** Phase 0 反馈账生产写入（worker 面）：插件回执按绑定文件盖章租户/项目后落服务反馈账。
+     *  文件变更、绑定失效、插件越权一律失败关闭（KNOWLEDGE_RUN_BINDING_UNAVAILABLE /
+     *  KNOWLEDGE_SCOPE_ESCALATION）；主体固定 service 种类、actorId 取绑定校验后的插件身份。 */
+    recordFeedback(context: {
+        pluginId: string;
+        projectId?: string;
+    }, _principal: {
+        actorId?: string;
+        kind?: string;
+    }, input: Parameters<KnowledgeService["recordFeedback"]>[2]): ReturnType<KnowledgeService["recordFeedback"]>;
+    /** 新开学习个案（PENDING）：按绑定文件还原受信上下文，与同进程/HTTP learningCaseOpen 同输入形状；
+     *  兼容 (context, input) 与 (principal, context, input) 两种调用。 */
+    learningCaseOpen(...callArgs: unknown[]): Promise<{
+        case: import("./learning.js").LearningCaseRecord;
+        duplicate: boolean;
+    }>;
     read(pluginId: string, topics: string[]): {
         knowledgeId: string;
         revision: number;
@@ -109,8 +170,11 @@ export declare function searchPluginPinned(ctx: Context, request: KnowledgeConte
         revision: number;
         fields: string[];
     }[] | undefined;
+    applicabilityUnknown?: Pick<import("./applicability/profile-narrowing.ts").ApplicabilityUnknown, "knowledgeId" | "revision" | "reason">[] | undefined;
     items: (import("./schema.js").KnowledgeRecord & {
         currencyUnknown?: true;
+    } & {
+        applicabilityUnknown?: true;
     } & {
         sourceCount?: 0;
         redacted?: true;
@@ -144,8 +208,11 @@ export declare function searchPluginPinned(ctx: Context, request: KnowledgeConte
         revision: number;
         fields: string[];
     }[] | undefined;
+    applicabilityUnknown?: Pick<import("./applicability/profile-narrowing.ts").ApplicabilityUnknown, "knowledgeId" | "revision" | "reason">[] | undefined;
     items: (import("./schema.js").KnowledgeRecord & {
         currencyUnknown?: true;
+    } & {
+        applicabilityUnknown?: true;
     } & {
         sourceCount?: 0;
         redacted?: true;
@@ -174,6 +241,7 @@ export interface ResolvedHttpConfig {
     host?: string;
     token?: string;
     serviceCredentials?: KnowledgeServiceCredentialConfig[];
+    reviewSecurity?: KnowledgeReviewSecurity;
 }
 export interface Config {
     /** Absolute, or relative to `DSH_HOME`. 显式传入按该路径派生 PG 命名空间（KnowledgeStore 门面命名契约）；
@@ -199,6 +267,9 @@ export interface Config {
      *  只在操作者复盘 profile 显式开启。生成面（web/worker）不开启时，模型在生成阶段无法读取候选/个案元数据，
      *  候选与个案的阅读收口到操作者复盘 principal，而不是靠提示词自律。 */
     reviewTools?: boolean;
+    /** 可信投递 service 绑定开关（默认 false）：开启后允许控制面随单投递、本地校验通过（格式/有效期/
+     *  快照摘要匹配）的 service 绑定文件作为快照投影使用；默认严格拒绝直配绑定文件充当 Run 登记。 */
+    trustDeliveredServiceBinding?: boolean;
     /** KNW-08：强制套件批准目录（默认 false；开启后未入目录的套件不登记也不参与验证）。 */
     requireApprovedValidators?: boolean;
     /** 可信授权范围（按插件）。未列出的插件不可通过工具访问知识服务。 */
@@ -215,16 +286,35 @@ export interface Config {
         token?: string;
         host?: string;
         serviceCredentials?: KnowledgeServiceCredentialConfig[];
+        /** 本地受信复核安全配置（JSON 文件）：Ed25519 公钥、独立复核 operator 凭据、
+         *  服务信任、允许的项目与在岗复核来源。密钥只在启动解析结果中。 */
+        reviewSecurity?: {
+            configFile: string;
+        };
     };
     /** D17 Worker 固定消费（跨 home/机器）：配置后本进程不建/不读本机活库，
      *  知识检索只走中心服务的 R-01 readPinned。未配置 knowledgePluginId = 应用声明不消费知识。 */
     consume?: KnowledgeConsumeConfig;
+    /** KNOWLEDGE-UPGRADE-PLAN-20261221 Phase 1（D1/D2/D5）：混合检索特征开关与 embedding/rerank 通道配置。
+     *  默认关闭（未配置 = disabled，flag off 时检索行为与现状一致）；外部端点必须 allowExternal:true +
+     *  非空 privacyApprovalRef（隐私硬门禁，失败关闭，非法形状/未审批外部端点拒绝启动）。
+     *  本单（第一批）只做配置解析与校验；search()/service.ts 检索融合接线在下一单。 */
+    hybridSearch?: HybridSearchConfigInput['hybridSearch'];
+    embedding?: EmbeddingEndpointConfigInput;
+    rerank?: RerankEndpointConfigInput;
+    /** Phase 1 评测门禁（QA-5）：召回评测基线文件路径（fixtures/knowledge/knowledge-recall-baseline-*.json）。
+     *  配置后在装配期读入并注入 KnowledgeService；hybrid flag 开启而基线缺失/不达门禁 → 服务拒绝启用
+     *  hybrid（词法 + DEGRADED，fail-closed）。文件不可读/不可解析在装配期显式失败（配置错误，不静默）。 */
+    evalBaselineFile?: string;
     /** (i) 执行端 Run 绑定随单投递：dispatch 把本 Run 的知识绑定（只含标识与摘要）写进 job
      *  目录，并经 per-run cordis patch 把该路径注入本 bundle（worker profile 中真实存在、
      *  承载快照解析器的实体）。配置后，Run 快照解析器本地未命中时同步读该文件还原绑定，
      *  与对话路径同源；缺省不启用（web 宿主本地即可解析，行为不变）。
      *  失败关闭：文件缺失/损坏/形状不符或 `runId` 与请求不符 → 绑定不可用（不静默造快照）。 */
     runBindingFile?: string;
+    /** 同 runBindingFile 的目录形态（可选）：无 runBindingFile 时按 `worker-<runId>-…/knowledge-binding.json`
+     *  查找本 Run 的绑定文件（取 mtime 最新），供未逐单注入路径的宿主回落解析；缺省不启用。 */
+    runBindingDir?: string;
     /** KNW-10 验证镜头查看者名册（可选）：只读 JSON 文件（dsh.lens-viewers/1）路径。配置后，
      *  候选仅可由名册登记的主体（按 actorId 匹配）经验证镜头读取；文件缺失/形状不符启动即失败。
      *  相对路径按 DSH_HOME 解析。未配置 = 名册端口未装配，镜头读取一律拒绝（失败关闭）。 */

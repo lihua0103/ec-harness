@@ -2,9 +2,12 @@
  *  同样输入必得同样 reportId。零依赖。 */
 import { createHash } from 'node:crypto';
 
-/** reportId = 'meter-' + sha256(排序后的 requestIds 以换行连接) 的前 16 个十六进制字符。 */
-const reportIdOf = (requestIds) =>
-  `meter-${createHash('sha256').update([...requestIds].sort().join('\n')).digest('hex').slice(0, 16)}`;
+/** reportId = 'meter-' + sha256(排序后的 requestIds 以换行连接) 的前 16 个十六进制字符。
+ *  S-12：组内全部记录缺 requestId 时退化为按 model/source/role 派生的确定性 id——同输入重导
+ *  仍得同一 reportId（幂等），不同模型/来源不再共享同一常量 id 而互相 409 冲突吞掉整组记录。 */
+const reportIdOf = (requestIds, fallbackKey) => requestIds.length > 0
+  ? `meter-${createHash('sha256').update([...requestIds].sort().join('\n')).digest('hex').slice(0, 16)}`
+  : `meter-${createHash('sha256').update(`empty\n${fallbackKey}`).digest('hex').slice(0, 16)}`;
 
 /** 把计量记录按 model 归集成上报记录。
  *
@@ -47,7 +50,7 @@ export function aggregateMeteringRecords(records, { source = 'metering-proxy', r
   return [...groups.values()]
     .sort((left, right) => left.modelId.localeCompare(right.modelId))
     .map((group) => ({
-      reportId: reportIdOf(group.requestIds),
+      reportId: reportIdOf(group.requestIds, [group.modelId, source, roleId].join('\n')),
       runId: null,
       source,
       roleId,

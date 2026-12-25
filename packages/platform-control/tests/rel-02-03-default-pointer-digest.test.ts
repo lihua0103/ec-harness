@@ -146,3 +146,79 @@ test('不带清单、不声明 ACTIVE 时保持既有放行逻辑', (t) => {
     closeFixtureDb(db);
   }
 });
+
+test('C-04: A1 档位（不可自动放行）即使声明 ACTIVE 也不置指针，回执照常落库', (t) => {
+  const { db, wiring } = fixture(t);
+  try {
+    // 生产+真实、无战绩：档位判定 A1（autoReleasable=false）。
+    const a1Config: ReleaseTierConfig = {
+      environment: 'production',
+      dataClass: 'real',
+      regulated: false,
+      tenantCap: 'A2',
+      signingRulesKnown: true,
+    };
+    const admitted = wiring.admit({
+      config: a1Config, scenario: reviewedScenario, meta, target, releaseState: 'ACTIVE',
+    });
+    assert.equal(admitted.verdict.tier, 'A1');
+    assert.equal(admitted.verdict.autoReleasable, false);
+    assert.equal(admitted.receiptId, 'receipt-rel');
+    assert.equal(admitted.pointerPromotion?.promoted, false);
+    assert.equal(admitted.pointerPromotion?.mode, 'A1');
+    assert.equal(admitted.pointerPromotion?.refusal, 'RELEASE_ADMISSION_NOT_AUTO_RELEASABLE');
+    assert.equal(readDefaultPointer(db, 'default'), null);
+  } finally {
+    closeFixtureDb(db);
+  }
+});
+
+test('C-04: A2 档位下签核分类有问题或升级门禁未过都拒绝置指针', (t) => {
+  {
+    const { db, wiring } = fixture(t);
+    try {
+      // 签核票未声明类别：置指针前分类校验发现 problem，拒绝置指针；回执照常落库。
+      const admitted = wiring.admit({
+        config: developmentSynthetic,
+        scenario: reviewedScenario,
+        meta,
+        target,
+        releaseState: 'ACTIVE',
+        signoffTickets: [{ ticketId: 't-1', gateId: 'release-qc', requiredLevel: 'signer' }],
+      });
+      assert.equal(admitted.verdict.autoReleasable, true);
+      assert.equal(admitted.pointerPromotion?.promoted, false);
+      assert.equal(admitted.pointerPromotion?.refusal, 'RELEASE_POINTER_SIGNOFF_CLASSIFICATION_INVALID');
+      assert.equal(readDefaultPointer(db, 'default'), null);
+    } finally {
+      closeFixtureDb(db);
+    }
+  }
+  {
+    const { db, wiring } = fixture(t);
+    try {
+      // 升级门禁证据缺回归记录：置指针前判定未过，拒绝改指针。
+      const admitted = wiring.admit({
+        config: developmentSynthetic,
+        scenario: reviewedScenario,
+        meta,
+        target,
+        releaseState: 'ACTIVE',
+        upgradeGate: {
+          appId: 'app.clinical',
+          fromVersion: '1.1.0',
+          toVersion: '1.2.0',
+          releaseDigest: 'sha256:release',
+          regressionRuns: [],
+          rollbackDrills: [],
+          now: meta.decidedAt,
+        },
+      });
+      assert.equal(admitted.pointerPromotion?.promoted, false);
+      assert.equal(admitted.pointerPromotion?.refusal, 'APP_UPGRADE_GATE_BLOCKED');
+      assert.equal(readDefaultPointer(db, 'default'), null);
+    } finally {
+      closeFixtureDb(db);
+    }
+  }
+});

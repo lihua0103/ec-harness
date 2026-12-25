@@ -19,6 +19,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { PgWorkerBridge } from './pg-knowledge-store.js';
+import { ensureLearningRoleColumns } from './ensure-learning-role-columns.js';
 import { resolvePgModulePath } from './pg-store-options.js';
 import {
   isLegacyKnowledgePgCandidate,
@@ -35,6 +36,11 @@ import type { PgRow } from './store/connection.js';
 const TEMPLATE_PREFIX = 'ecknw_tmpl_';
 /** 模板库构建互斥的 advisory lock 键（int4；control 包模板用不同名字与键，互不阻塞）。 */
 const TEMPLATE_LOCK_KEY = 735710001;
+/** schema 重放互斥的会话级 advisory lock（与 audit-meta.ts 同款 hashtextextended 键风格，按 schema 区分）。 */
+const SCHEMA_APPLY_LOCK_SQL =
+  "SELECT pg_advisory_lock(hashtextextended(current_schema() || ':knowledge-schema-apply', 0))";
+const SCHEMA_APPLY_UNLOCK_SQL =
+  "SELECT pg_advisory_unlock(hashtextextended(current_schema() || ':knowledge-schema-apply', 0))";
 /** 克隆撞锁（模板正被占用）的最大重试次数与退避上限。 */
 const CLONE_RETRIES = 6;
 const CLONE_BACKOFF_CAP_MS = 3200;
@@ -77,11 +83,29 @@ function pgAssetBytesPath(): string {
   return join(pgPackageRoot(), 'pg', 'asset-bytes.sql');
 }
 
-/** schema 集（knowledge-schema.sql + search-indexes.sql + asset-bytes.sql）的内容摘要前 8 位：进模板库名，任一变更自动落到新模板。 */
+/** EL-09 决策证据/收件箱增量 DDL（expand-only、可重放）：decision-evidence 写入面引用，装配必须带上。 */
+function pgEl09DecisionEvidencePath(): string {
+  return join(pgPackageRoot(), 'pg', 'migrations', 'el-09-decision-evidence.sql');
+}
+
+/** EL-09 决策范围增量 DDL（expand-only、可重放，依赖 decision-evidence 先建表）：decision-evidence 写入面引用 org_id/region_id，装配必须带上。 */
+function pgEl09DecisionScopePath(): string {
+  return join(pgPackageRoot(), 'pg', 'migrations', 'el-09-decision-scope.sql');
+}
+
+/** EL-10 经验模式增量 DDL（expand-only、可重放）：experience-pattern 写入面引用，装配必须带上。 */
+function pgEl10ExperiencePatternPath(): string {
+  return join(pgPackageRoot(), 'pg', 'migrations', 'el-10-experience-pattern.sql');
+}
+
+/** schema 集（knowledge-schema.sql + search-indexes.sql + asset-bytes.sql + el-09 evidence/scope + el-10 迁移）的内容摘要前 8 位：进模板库名，任一变更自动落到新模板。 */
 function pgSchemaDigest(): string {
   const hash = createHash('sha256').update(readFileSync(pgSchemaPath()));
   hash.update('\n--search-indexes\n').update(readFileSync(pgSearchIndexPath()));
   hash.update('\n--asset-bytes\n').update(readFileSync(pgAssetBytesPath()));
+  hash.update('\n--el-09-decision-evidence\n').update(readFileSync(pgEl09DecisionEvidencePath()));
+  hash.update('\n--el-09-decision-scope\n').update(readFileSync(pgEl09DecisionScopePath()));
+  hash.update('\n--el-10-experience-pattern\n').update(readFileSync(pgEl10ExperiencePatternPath()));
   return hash.digest('hex').slice(0, 8);
 }
 
@@ -97,9 +121,10 @@ function databaseExists(admin: PgWorkerBridge, database: string): boolean {
  *  knowledge_revisions、按 knowledge_events（含 prev_hash 唯一索引）定审计链状态；writer_lease
  *  可选（缺表跳过）不强求。 */
 const REQUIRED_EXISTING_TABLES = ['knowledge_audit_meta', 'knowledge_revisions', 'knowledge_events'] as const;
-/** 现存库 store_identity 版本兼容上限：与 src/store.ts SCHEMA_VERSION（schema-ladder v21）按值对齐
- *  （store.ts 不导出该常量，两处变更须同步）。 */
-const IDENTITY_COMPAT_MAX_VERSION = 21;
+/** 现存库 store_identity 版本兼容上限：与 src/store.ts SCHEMA_VERSION（schema-ladder v24）按值对齐
+ *  （store.ts 不导出该常量，两处变更须同步；EL-09/EL-10 走 expand-only 级外重放块不抬版，
+ *  instance-org.ts 生产版本钉死同步调整前阶梯保持 24）。 */
+const IDENTITY_COMPAT_MAX_VERSION = 24;
 
 /** 现存库只读最小完整性校验（fail closed：绝不重灌/删除损坏库，只拒绝）：必需表缺一或
  *  knowledge_events_prev_hash 索引缺席 → KNOWLEDGE_PG_SCHEMA_MISSING；store_identity 在场才读
@@ -133,18 +158,44 @@ function validateExistingSchema(pgPath: string, target: string): void {
   }
 }
 
-/** 目标库补齐 schema：缺 knowledge_revisions 表时应用一次全量 DDL（模板克隆路径通常不触发；旧库兜底）；
- *  检索索引层与资产字节列按文件头注的幂等可重放合同无条件重放——它们独立于主表存在（半成品模板
- *  与旧克隆库都靠这一步补齐），每次派生库装配多花的是几个 IF NOT EXISTS 判定的开销。 */
-function applySchemaIfMissing(bridge: PgWorkerBridge): void {
-  const head = (bridge.call('query', { sql: "SELECT to_regclass('knowledge_revisions') AS present" }) as { rows: PgRow[] }).rows;
-  if (!head[0] || head[0]!.present === null || head[0]!.present === undefined) {
+/** 现存库关键结构体检：核心表 knowledge_revisions 与审计链元数据表 knowledge_audit_meta
+ *  必须在任何补齐动作之前存在，缺失按原错误码 KNOWLEDGE_PG_SCHEMA_MISSING 拒绝（指错库或
+ *  结构损坏时静默补建会掩盖问题）。 */
+export function assertExistingCoreStructure(bridge: PgWorkerBridge): void {
+  const probe = (bridge.call('query', {
+    sql: "SELECT to_regclass('knowledge_revisions') AS knowledge_revisions, to_regclass('knowledge_audit_meta') AS knowledge_audit_meta",
+  }) as { rows: PgRow[] }).rows[0];
+  if (!probe || probe.knowledge_revisions === null || probe.knowledge_revisions === undefined
+      || probe.knowledge_audit_meta === null || probe.knowledge_audit_meta === undefined) {
+    throw new Error('KNOWLEDGE_PG_SCHEMA_MISSING');
+  }
+}
+
+/** 目标库补齐 schema：六个幂等 DDL 文件（全量建表 + 检索索引层 + 资产字节列 + EL-09 证据/范围 + EL-10 经验模式迁移）按文件头注顺序
+ *  无条件重放——新建库、模板库、旧克隆库与线上旧库都靠这一步补齐缺失的表/列/索引；
+ *  全部语句均为 IF NOT EXISTS / OR REPLACE / 条件 DO 块，可在已有数据的库上重复执行。 */
+export function applySchemaIfMissing(bridge: PgWorkerBridge): void {
+  // 多进程并发打开同一库时 DDL 重放会并发 ALTER/CREATE 撞 XX000 tuple concurrently updated；
+  // DDL 文件自带 begin/commit 不能外层再包事务，用会话级 advisory lock 串行化整段重放。
+  bridge.call('sql', { sql: SCHEMA_APPLY_LOCK_SQL });
+  try {
+    // v22 角色列与索引先于全量建表脚本：旧 learning_cases/learning_proposals 若缺 role_id，
+    // knowledge-schema.sql 里的 lc_role/lp_role CREATE INDEX 会因列不存在失败；目标表不存在时此处
+    // 跳过，随后建表脚本直接按新结构建表。
+    ensureLearningRoleColumns(bridge);
     // knowledge-schema.sql 是多语句 DDL：走无参数的简单查询协议（'sql' op），一次应用整个文件。
     bridge.call('sql', { sql: stripPsqlMeta(readFileSync(pgSchemaPath(), 'utf8')) });
+    // 五个增量文件各自幂等（可重放），按文件头注规定的顺序在其后应用；scope 依赖 evidence 先建表故紧随其后。
+    bridge.call('sql', { sql: stripPsqlMeta(readFileSync(pgSearchIndexPath(), 'utf8')) });
+    bridge.call('sql', { sql: stripPsqlMeta(readFileSync(pgAssetBytesPath(), 'utf8')) });
+    bridge.call('sql', { sql: stripPsqlMeta(readFileSync(pgEl09DecisionEvidencePath(), 'utf8')) });
+    bridge.call('sql', { sql: stripPsqlMeta(readFileSync(pgEl09DecisionScopePath(), 'utf8')) });
+    bridge.call('sql', { sql: stripPsqlMeta(readFileSync(pgEl10ExperiencePatternPath(), 'utf8')) });
+  } finally {
+    // 失败时连接可能停在 aborted 事务：先回滚再解锁；连接已销毁则吞错，不掩盖原异常。
+    try { bridge.call('sql', { sql: 'ROLLBACK' }); } catch { /* 无事务或连接已销毁 */ }
+    try { bridge.call('sql', { sql: SCHEMA_APPLY_UNLOCK_SQL }); } catch { /* 连接已销毁时锁随会话释放 */ }
   }
-  // 两个增量文件各自幂等（可重放），按文件头注规定的顺序在其后应用。
-  bridge.call('sql', { sql: stripPsqlMeta(readFileSync(pgSearchIndexPath(), 'utf8')) });
-  bridge.call('sql', { sql: stripPsqlMeta(readFileSync(pgAssetBytesPath(), 'utf8')) });
 }
 
 /** 剥离 psql 元命令行（\encoding 等）：桥的 'sql' op 走简单查询协议，不认反斜杠命令。 */
@@ -222,8 +273,15 @@ export function ensurePgKnowledgeDatabase(database: string): string {
   const admin = new PgWorkerBridge(pgPath, withKnowledgePgDatabase(base, 'postgres'));
   try {
     if (databaseExists(admin, database)) {
-      // 「库存在即供给完成」不再盲信：现存库先过只读最小完整性校验，缺表/不兼容 identity 即拒绝
-      // （fail closed，绝不重灌损坏库）；校验通过才写缓存——损坏库绝不被缓存顶替真实供给。
+      // 「库存在即供给完成」不再盲信：现存库先做关键结构体检（缺核心表/审计元表仍拒绝），
+      // 通过后再重放幂等建表脚本补齐缺失的表/列/索引（线上旧库与旧模板克隆），最后过最小完整性校验。
+      const bootstrapping = new PgWorkerBridge(pgPath, target);
+      try {
+        assertExistingCoreStructure(bootstrapping);
+        applySchemaIfMissing(bootstrapping);
+      } finally {
+        bootstrapping.close();
+      }
       validateExistingSchema(pgPath, target);
       ensuredDatabases.add(cacheKey);
       return target;

@@ -8,7 +8,13 @@ export type Operand =
   | { kind: 'number'; text: string }
   | { kind: 'string'; text: string }
   | { kind: 'null' }
-  | { kind: 'boolean'; text: string };
+  | { kind: 'boolean'; text: string }
+  /** 函数操作数：TODAY() 无参（跨字段逻辑「晚于今天」物化形态，coverage FUTURE_DATE）；
+   *  DateDiffDays(end, start) 双参（完整日历日期有向日差、不套 D1，语义契约见 date-window.ts）；
+   *  TimeDiffMinutes(endDate, endTime, startDate, startTime) 四参、MinuteOfDay(field) 单参
+   *  （时间规则原语，语义契约见 time-window.ts）。
+   *  其余 WORD() 不放行，保持既有 freeform 行为，不扩大方言面。 */
+  | { kind: 'function'; name: string; args?: Operand[] };
 
 export type LogicAst =
   | { kind: 'comparison'; left: Operand; op: string; right?: Operand }
@@ -26,11 +32,22 @@ export interface LogicParseResult {
   diagnostics: ParseDiagnostic[];
 }
 
-interface Token { kind: 'word' | 'number' | 'string' | 'op' | 'lparen' | 'rparen'; text: string; }
+interface Token { kind: 'word' | 'number' | 'string' | 'op' | 'lparen' | 'rparen' | 'comma'; text: string; }
 
 const OPS = ['>=', '<=', '!=', '<>', '≥', '≤', '≠', '<', '>', '='];
 const OP_CANON: Record<string, string> = { '>=': '>=', '<=': '<=', '!=': '!=', '<>': '!=', '≠': '!=', '≥': '>=', '≤': '<=' };
 const KEYWORDS = new Set(['and', 'or', 'not', 'null', 'true', 'false', 'is', 'missing', 'between']);
+/** 放行的带参函数白名单（大小写不敏感；语义契约见 date-window.ts / time-window.ts）：
+ *  DateDiffDays(end, start) 完整日历日期有向日差；TimeDiffMinutes(endDate, endTime, startDate, startTime)
+ *  跨午夜按日期进位的有向分钟差；MinuteOfDay(field) 时刻→当日分钟数。 */
+export const DATE_DIFF_DAYS = 'DateDiffDays';
+export const TIME_DIFF_MINUTES = 'TimeDiffMinutes';
+export const MINUTE_OF_DAY = 'MinuteOfDay';
+const FUNCTION_WHITELIST: Record<string, { name: string; arity: number; argsHint: string }> = {
+  datediffdays: { name: DATE_DIFF_DAYS, arity: 2, argsHint: '（end, start）' },
+  timediffminutes: { name: TIME_DIFF_MINUTES, arity: 4, argsHint: '（endDate, endTime, startDate, startTime）' },
+  minuteofday: { name: MINUTE_OF_DAY, arity: 1, argsHint: '（field）' },
+};
 
 function stripFireWhen(raw: string): string {
   return raw.replace(/^\s*fire\s+when\b[\s:]*/i, '').trim();
@@ -45,6 +62,7 @@ function tokenize(input: string): { tokens: Token[]; diagnostics: ParseDiagnosti
     if (/\s/.test(ch)) { i++; continue; }
     if (ch === '(') { tokens.push({ kind: 'lparen', text: '(' }); i++; continue; }
     if (ch === ')') { tokens.push({ kind: 'rparen', text: ')' }); i++; continue; }
+    if (ch === ',') { tokens.push({ kind: 'comma', text: ',' }); i++; continue; }
     if (ch === '\'' || ch === '"') {
       const end = input.indexOf(ch, i + 1);
       if (end < 0) { diagnostics.push({ code: 'UNCLOSED_STRING', message: `第 ${i} 列引号未闭合` }); break; }
@@ -57,9 +75,9 @@ function tokenize(input: string): { tokens: Token[]; diagnostics: ParseDiagnosti
       const match = /^-?(?:\d+(?:\.\d+)?|\.\d+)/.exec(input.slice(i));
       if (match) { tokens.push({ kind: 'number', text: match[0] }); i += match[0].length; continue; }
     }
-    // 词（可含内部空格：字段名 "Visit Date"、"Not Done"）。吞并连续词与词间空白，
+    // 词（可含内部空格与点号前缀：字段名 "Visit Date"、"Not Done"、"EX.EXDAT"/"AE.F0"）。吞并连续词与词间空白，
     // 边界停在操作符/括号/引号/数字；关键字仅在整词独立成段时按关键字处理（parse 阶段判定）。
-    const wordMatch = /^[A-Za-z_][A-Za-z0-9_]*(?:[ \t]+[A-Za-z_][A-Za-z0-9_]*)*/.exec(input.slice(i));
+    const wordMatch = /^[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*(?:[ \t]+[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*)*/.exec(input.slice(i));
     if (!wordMatch) {
       diagnostics.push({ code: 'UNEXPECTED_CHARACTER', message: `无法识别的字符 ${JSON.stringify(ch)} @${i}` });
       i++; continue;
@@ -163,6 +181,24 @@ class Parser {
     const lower = token.text.toLowerCase();
     if (lower === 'null') return { kind: 'null' };
     if (lower === 'true' || lower === 'false') return { kind: 'boolean', text: lower };
+    // 无参函数 TODAY()：词后紧跟空括号按函数操作数收拢，避免 `()` 落成 TRAILING_TOKENS 降级 freeform。
+    // 仅放行 TODAY：其余 `WORD()` 保持既有行为（freeform），不扩大方言面。
+    if (lower === 'today' && this.peek()?.kind === 'lparen' && this.tokens[this.pos + 1]?.kind === 'rparen') {
+      this.next(); this.next();
+      return { kind: 'function', name: 'TODAY' };
+    }
+    // 带参函数白名单（主控决议的日差/分钟差/时刻原语），逗号分隔、参数为操作数（字段保留原名）；
+    // 参数数不对或括号不配对显式报错降级，不静默。
+    const fn = FUNCTION_WHITELIST[lower];
+    if (fn && this.peek()?.kind === 'lparen') {
+      this.next();
+      const args: Operand[] = [this.parseOperand()];
+      while (this.peek()?.kind === 'comma') { this.next(); args.push(this.parseOperand()); }
+      const closing = this.next();
+      if (!closing || closing.kind !== 'rparen') throw new ParseAbort('UNBALANCED_PARENS', `${fn.name} 括号不配对`);
+      if (args.length !== fn.arity) throw new ParseAbort('FUNCTION_ARITY', `${fn.name} 需要 ${fn.arity} 个参数${fn.argsHint}`);
+      return { kind: 'function', name: fn.name, args };
+    }
     // 词组操作数：吞并后续属于同一字段名的词，直到操作符/关键字边界。
     let text = token.text;
     while (true) {
@@ -186,15 +222,34 @@ class Parser {
 
 class ParseAbort extends Error { constructor(readonly code: string, message: string) { super(message); } }
 
+/** 操作数引用的字段（含函数参数内字段：DateDiffDays(V2.SV.VISDAT, V1.VSDAT) 两个参数都收集）。 */
+function operandFields(operand: Operand): string[] {
+  if (operand.kind === 'field') return [operand.text];
+  if (operand.kind === 'function') return (operand.args ?? []).flatMap(operandFields);
+  return [];
+}
+
 function collectFields(ast: LogicAst): string[] {
   const fields: string[] = [];
   const walk = (node: LogicAst): void => {
     if (node.kind === 'logical') node.parts.forEach(walk);
-    else if (node.kind === 'comparison') { if (node.left.kind === 'field') fields.push(node.left.text); if (node.right?.kind === 'field') fields.push(node.right.text); }
-    else if (node.kind === 'operand' && node.operand.kind === 'field') fields.push(node.operand.text);
+    else if (node.kind === 'comparison') { fields.push(...operandFields(node.left)); if (node.right) fields.push(...operandFields(node.right)); }
+    else if (node.kind === 'operand') fields.push(...operandFields(node.operand));
   };
   walk(ast);
   return [...new Set(fields)];
+}
+
+/** 操作数的规范文本（渲染与用例生成的共用形态）：字段保留原名（含访视前缀与空格），函数含参数。 */
+export function operandText(operand: Operand): string {
+  switch (operand.kind) {
+    case 'field': return operand.text;
+    case 'number':
+    case 'string':
+    case 'boolean': return operand.text;
+    case 'null': return 'null';
+    case 'function': return `${operand.name}(${(operand.args ?? []).map(operandText).join(', ')})`;
+  }
 }
 
 /** 无结构回退：正则提取疑似字段名（操作符前的连续词组），保持 freeform 也有可用线索。 */

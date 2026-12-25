@@ -22,7 +22,45 @@ import {
 import { PlatformStore } from '../src/store.js';
 import { PlatformError } from '../src/registry.js';
 import type { Principal } from '../src/policy.js';
-import { draft } from './helpers.js';
+import { createScenarioRegistry } from '../src/scenarios/scenario-registry.js';
+import { parseScenario, type Scenario } from '../src/scenarios/scenario-schema.js';
+import type { ReleaseTierConfig } from '../src/config-autonomy.js';
+import { draft, withDescriptor } from './helpers.js';
+
+/** 开发+合成、不受监管、租户上限 A2：配合声明独立复核的场景，档位判定为 A2 可自动放行。 */
+const developmentSyntheticA2: ReleaseTierConfig = {
+  environment: 'development',
+  dataClass: 'synthetic',
+  regulated: false,
+  tenantCap: 'A2',
+  signingRulesKnown: true,
+};
+
+/** 生产+真实数据、不受监管、租户上限 A2 但战绩缺省 false：档位判定为 A1 不可自动放行。 */
+const productionRealA1: ReleaseTierConfig = {
+  environment: 'production',
+  dataClass: 'real',
+  regulated: false,
+  tenantCap: 'A2',
+  signingRulesKnown: true,
+};
+
+/** 场景声明了独立复核岗位（与编写岗位不同岗）：放行判定的独立性按 human-review 成立。 */
+const reviewedScenario = (appId: string): Scenario => parseScenario({
+  id: 'scenario.rel02',
+  apps: [appId],
+  inputArtifacts: ['case'],
+  deliverables: ['report'],
+  defaultFormation: 'single-direct',
+  requiredRoles: ['clinical.dm'],
+  riskLevel: 'D20',
+  coauthorStructure: {
+    leadAuthor: { roleId: 'clinical.dm', section: '统计' },
+    contributions: [{ section: '统计', contributorRoles: ['clinical.stat'], degradable: false }],
+    independentReview: { roleId: 'clinical.qa' },
+  },
+  verification: { status: 'pending' },
+});
 
 const operator: Principal = { actorId: 'session:registrar', kind: 'operator' };
 const approver: Principal = { actorId: 'session:approver', kind: 'operator' };
@@ -82,14 +120,20 @@ const auditedActions = (service: PlatformControlService): string[] =>
 
 test('REL-02: approving inside the approved audience auto-sets the default pointer without a manual step', async () => {
   const root = await mkdtemp(join(tmpdir(), 'b1b-rel02-'));
+  const registry = createScenarioRegistry({ roleExists: () => true });
+  const scenario = reviewedScenario('listing');
+  registry.register(scenario, { purpose: 'evaluation' });
   const service = new PlatformControlService(join(root, 'control.sqlite'), new OutcomeExecutor({
     status: 'succeeded', exitProven: true, cleanedUp: true,
   }), undefined, {
     requireArtifacts: false,
+    // C-04：自动置指针以放行档位判定为准——A2（可自动放行）才置指针。
+    releaseTier: developmentSyntheticA2,
+    scenarios: registry,
     releasePointerPolicy: { autoPromote: true, approvedScopes: ['default'] },
   });
   try {
-    service.registerApp(draft(), operator);
+    service.registerApp(withDescriptor(draft(), { defaultScenario: scenario.id }), operator);
     assert.equal(service.defaultRelease('listing', operator), null, 'no pointer before approval');
     const app = service.listApps('ACTIVE', operator).find((item) => item.appId === 'listing');
     assert.ok(app);
@@ -121,6 +165,57 @@ test('REL-02: an audience outside the approved scope keeps the manual A1 path an
     assert.equal(service.defaultRelease('listing', operator), null, 'outside the approved scope nothing is promoted');
     const actions = auditedActions(service);
     assert.ok(actions.includes('APP_DEFAULT_RELEASE_AUTO_PROMOTE_BLOCKED'), 'refusal is recorded as an alarm');
+    assert.ok(!actions.includes('APP_DEFAULT_RELEASE_AUTO_PROMOTED'));
+  } finally {
+    service.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('C-04: an A1 admission (no independent QC) never auto-sets the default pointer, alarm is recorded', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'b1b-rel02-a1-'));
+  // 生产+真实、无独立 QC 场景声明：档位判定 A1（autoReleasable=false），即使受众范围已批准。
+  const service = new PlatformControlService(join(root, 'control.sqlite'), new OutcomeExecutor({
+    status: 'succeeded', exitProven: true, cleanedUp: true,
+  }), undefined, {
+    requireArtifacts: false,
+    releaseTier: productionRealA1,
+    releasePointerPolicy: { autoPromote: true, approvedScopes: ['default'] },
+  });
+  try {
+    service.registerApp(draft(), operator);
+    const app = service.listApps('ACTIVE', operator).find((item) => item.appId === 'listing');
+    assert.ok(app);
+    service.approveRelease({ appId: 'listing', appVersion: '1.0.0', releaseDigest: app.releaseDigest }, approver);
+    assert.equal(service.defaultRelease('listing', operator), null, 'an A1 admission is never auto-promoted');
+    const actions = auditedActions(service);
+    assert.ok(actions.includes('APP_DEFAULT_RELEASE_AUTO_PROMOTE_BLOCKED'), 'blocked alarm carries the admission refusal');
+    assert.ok(!actions.includes('APP_DEFAULT_RELEASE_AUTO_PROMOTED'));
+    // 批准本身照常生效：A1 只挡自动置指针，不挡人工批准。
+    assert.ok(actions.includes('APP_RELEASE_APPROVED'));
+  } finally {
+    service.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('C-04: with no release admission configured, auto-promote stays off and the alarm says so', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'b1b-rel02-noad-'));
+  const service = new PlatformControlService(join(root, 'control.sqlite'), new OutcomeExecutor({
+    status: 'succeeded', exitProven: true, cleanedUp: true,
+  }), undefined, {
+    requireArtifacts: false,
+    releasePointerPolicy: { autoPromote: true, approvedScopes: ['default'] },
+  });
+  try {
+    service.registerApp(draft(), operator);
+    const app = service.listApps('ACTIVE', operator).find((item) => item.appId === 'listing');
+    assert.ok(app);
+    service.approveRelease({ appId: 'listing', appVersion: '1.0.0', releaseDigest: app.releaseDigest }, approver);
+    // 未配置放行准入时档位未知：不自动置指针（fail-closed），由人工走 setDefaultRelease。
+    assert.equal(service.defaultRelease('listing', operator), null);
+    const actions = auditedActions(service);
+    assert.ok(actions.includes('APP_DEFAULT_RELEASE_AUTO_PROMOTE_BLOCKED'));
     assert.ok(!actions.includes('APP_DEFAULT_RELEASE_AUTO_PROMOTED'));
   } finally {
     service.close();

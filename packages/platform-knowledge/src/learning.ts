@@ -84,6 +84,93 @@ export interface LearningCaseRecord {
 const boundedReference = (value: unknown): value is string =>
   typeof value === 'string' && value.length > 0 && value.length <= 200 && !/[\s\\/]/.test(value);
 
+/** 控制面标识形态（与 schema.identifier 同界：≤160、无空白）。 */
+const identifierReference = (value: unknown): value is string =>
+  typeof value === 'string' && value.length > 0 && value.length <= 160 && /^[a-zA-Z0-9][a-zA-Z0-9._:/-]*$/.test(value);
+
+/** 学习信号临床语义（v22）：岗位维度 + 产物引用/摘要 + 来源事件摘要（kind/runId）。
+ *  与结构化纠正的 ClinicalCorrection 段区分：后者含完整受控位置与前后动作。 */
+export interface LearningSignalClinicalSummary {
+  readonly kind: LearningCaseSourceEvent['kind'];
+  readonly runId: string;
+  readonly eventId?: string;
+  readonly contributor?: string;
+  readonly projectionVersion?: string;
+  readonly inputDigest?: string;
+  readonly artifactDigest?: string;
+}
+
+export interface LearningSignalClinicalSemantics {
+  readonly roleId: string;
+  readonly scenario?: string;
+  readonly roleVersion?: string;
+  readonly artifactRef: string;
+  readonly artifactDigest: string;
+  readonly clinical: LearningSignalClinicalSummary;
+}
+
+const SOURCE_EVENT_KINDS = [
+  'run.failed', 'run.unknown', 'program.revised', 'qc.completed', 'business.clarified', 'run.succeeded',
+  'decision.approved', 'revision.manual_edited', 'review.commented',
+] as const;
+const SIGNAL_CLINICAL_KEYS = new Set(['roleId', 'scenario', 'roleVersion', 'artifactRef', 'artifactDigest', 'clinical']);
+const SIGNAL_SUMMARY_KEYS = new Set(['kind', 'runId', 'eventId', 'contributor', 'projectionVersion', 'inputDigest', 'artifactDigest']);
+
+function isSignalClinicalSemantics(value: unknown): boolean {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const keys = Object.keys(value as Record<string, unknown>);
+  if (keys.length !== 1 || keys[0] !== 'clinical') return false;
+  const clinical = (value as Record<string, unknown>).clinical;
+  return Boolean(clinical) && typeof clinical === 'object' && !Array.isArray(clinical);
+}
+
+/** 来源事件摘要规范化：至少要求 kind 与 runId 且与顶层一致，其余可选标识/摘要逐项验形。 */
+function normalizeSignalSummary(value: unknown, event: Record<string, unknown>): LearningSignalClinicalSummary {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('LEARNING_CASE_SOURCE_INVALID');
+  const summary = value as Record<string, unknown>;
+  if (Object.keys(summary).some((key) => !SIGNAL_SUMMARY_KEYS.has(key))) throw new Error('LEARNING_CASE_SOURCE_INVALID');
+  if (typeof summary.kind !== 'string' || !(SOURCE_EVENT_KINDS as readonly string[]).includes(summary.kind) ||
+      summary.kind !== event.kind) throw new Error('LEARNING_CASE_SOURCE_INVALID');
+  if (!boundedReference(summary.runId) || summary.runId !== event.runId) throw new Error('LEARNING_CASE_SOURCE_INVALID');
+  for (const key of ['eventId', 'contributor', 'projectionVersion'] as const) {
+    if (summary[key] !== undefined && !identifierReference(summary[key])) throw new Error('LEARNING_CASE_SOURCE_INVALID');
+  }
+  for (const key of ['inputDigest', 'artifactDigest'] as const) {
+    if (summary[key] !== undefined && !/^[a-f0-9]{64}$/.test(String(summary[key]))) throw new Error('LEARNING_CASE_SOURCE_INVALID');
+  }
+  return Object.freeze({
+    kind: summary.kind as LearningCaseSourceEvent['kind'],
+    runId: summary.runId,
+    ...(summary.eventId !== undefined ? { eventId: summary.eventId as string } : {}),
+    ...(summary.contributor !== undefined ? { contributor: summary.contributor as string } : {}),
+    ...(summary.projectionVersion !== undefined ? { projectionVersion: summary.projectionVersion as string } : {}),
+    ...(summary.inputDigest !== undefined ? { inputDigest: summary.inputDigest as string } : {}),
+    ...(summary.artifactDigest !== undefined ? { artifactDigest: summary.artifactDigest as string } : {}),
+  });
+}
+
+/** 学习信号临床语义段：形状封闭（roleId/artifactRef/artifactDigest/摘要必填，scenario/roleVersion 可选），
+ *  规范化后冻结返回；与旧结构化纠正段分开解析，互不改变既有校验。 */
+function parseSignalClinicalSemantics(value: unknown, event: Record<string, unknown>): LearningCaseEventSemantics {
+  const semantics = value as Record<string, unknown>;
+  const fields = semantics.clinical as Record<string, unknown>;
+  if (Object.keys(fields).some((key) => !SIGNAL_CLINICAL_KEYS.has(key))) throw new Error('LEARNING_CASE_SOURCE_INVALID');
+  if (!boundedReference(fields.roleId)) throw new Error('LEARNING_CASE_SOURCE_INVALID');
+  if (typeof fields.artifactRef !== 'string' || !/^[a-f0-9]{64}$/.test(fields.artifactRef) ||
+      !boundedReference(fields.artifactDigest)) throw new Error('LEARNING_CASE_SOURCE_INVALID');
+  if (fields.scenario !== undefined && !boundedReference(fields.scenario)) throw new Error('LEARNING_CASE_SOURCE_INVALID');
+  if (fields.roleVersion !== undefined && !boundedReference(fields.roleVersion)) throw new Error('LEARNING_CASE_SOURCE_INVALID');
+  const clinical = Object.freeze({
+    roleId: fields.roleId,
+    ...(fields.scenario !== undefined ? { scenario: fields.scenario } : {}),
+    ...(fields.roleVersion !== undefined ? { roleVersion: fields.roleVersion } : {}),
+    artifactRef: fields.artifactRef,
+    artifactDigest: fields.artifactDigest,
+    clinical: normalizeSignalSummary(fields.clinical, event),
+  });
+  return Object.freeze({ clinical }) as unknown as LearningCaseEventSemantics;
+}
+
 /** WP-B：semantics 段界校验（note ≤2000 且 trim 非空；evidence.runId 必须与来源事件顶层 runId
  *  一致，引用键全部是 id/摘要形态）。不符即按既有来源事件错误码拒绝。 */
 function validSemantics(semantics: unknown, topRunId: string): semantics is LearningCaseEventSemantics {
@@ -120,8 +207,7 @@ export function parseLearningCaseSourceEvent(value: unknown, pluginId?: string):
     typeof event.contributor !== 'string' ||
     typeof event.projectionVersion !== 'string' ||
     typeof event.runId !== 'string' ||
-    !['run.failed', 'run.unknown', 'program.revised', 'qc.completed', 'business.clarified', 'run.succeeded',
-      'decision.approved', 'revision.manual_edited', 'review.commented'].includes(String(event.kind))
+    !(SOURCE_EVENT_KINDS as readonly string[]).includes(String(event.kind))
   )
     throw new Error('LEARNING_CASE_SOURCE_INVALID');
   identifier(event.eventId);
@@ -135,25 +221,31 @@ export function parseLearningCaseSourceEvent(value: unknown, pluginId?: string):
   if (event.artifactDigest !== undefined && !boundedReference(event.artifactDigest))
     throw new Error('LEARNING_CASE_SOURCE_INVALID');
   if (event.payloadVersion !== undefined && event.payloadVersion !== 2) throw new Error('LEARNING_CASE_SOURCE_INVALID');
-  if (event.semantics !== undefined && !validSemantics(event.semantics, event.runId))
-    throw new Error('LEARNING_CASE_SOURCE_INVALID');
-  let semantics = event.semantics;
-  if (semantics && 'clinical' in semantics) {
-    const evidence = semantics.evidence;
-    if (event.payloadVersion !== 2 || event.kind !== 'revision.manual_edited' ||
-      event.contributor !== 'platform-control' || event.projectionVersion !== 'l01-case/1' ||
-      !boundedReference(evidence.correctionId) || evidence.reviewId !== undefined ||
-      event.eventId !== `revision:${event.runId}:correction:${evidence.correctionId}` ||
-      evidence.inputDigest !== event.inputDigest || evidence.artifactDigest !== event.artifactDigest)
-      throw new Error('LEARNING_CASE_SOURCE_INVALID');
-    let clinical: ClinicalCorrection;
-    try {
-      clinical = parseClinicalCorrection(semantics.clinical, pluginId);
-    } catch {
-      throw new Error('LEARNING_CASE_SOURCE_INVALID');
+  let semantics: LearningCaseEventSemantics | undefined;
+  if (event.semantics !== undefined) {
+    if (isSignalClinicalSemantics(event.semantics)) {
+      semantics = parseSignalClinicalSemantics(event.semantics, event);
+    } else {
+      if (!validSemantics(event.semantics, event.runId)) throw new Error('LEARNING_CASE_SOURCE_INVALID');
+      semantics = event.semantics;
+      if ('clinical' in semantics) {
+        const evidence = semantics.evidence;
+        if (event.payloadVersion !== 2 || event.kind !== 'revision.manual_edited' ||
+          event.contributor !== 'platform-control' || event.projectionVersion !== 'l01-case/1' ||
+          !boundedReference(evidence.correctionId) || evidence.reviewId !== undefined ||
+          event.eventId !== `revision:${event.runId}:correction:${evidence.correctionId}` ||
+          evidence.inputDigest !== event.inputDigest || evidence.artifactDigest !== event.artifactDigest)
+          throw new Error('LEARNING_CASE_SOURCE_INVALID');
+        let clinical: ClinicalCorrection;
+        try {
+          clinical = parseClinicalCorrection(semantics.clinical, pluginId);
+        } catch {
+          throw new Error('LEARNING_CASE_SOURCE_INVALID');
+        }
+        if (semantics.note !== clinical.reasonCode) throw new Error('LEARNING_CASE_SOURCE_INVALID');
+        semantics = { note: clinical.reasonCode, evidence: { ...evidence }, clinical };
+      }
     }
-    if (semantics.note !== clinical.reasonCode) throw new Error('LEARNING_CASE_SOURCE_INVALID');
-    semantics = { note: clinical.reasonCode, evidence: { ...evidence }, clinical };
   }
   return {
     eventId: event.eventId,

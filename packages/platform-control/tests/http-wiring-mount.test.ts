@@ -8,6 +8,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PlatformControlService } from '../src/service.js';
+import { PlatformError } from '../src/registry.js';
 import { startWorkbenchServer, type RunningWorkbenchApi } from '../src/http.js';
 import type { Principal } from '../src/policy.js';
 import type { PlatformStore } from '../src/store.js';
@@ -201,6 +202,11 @@ test('GET /api/runs/:id/artifacts/:name/provenance 走接线模块：登记后 2
     const wiring = createCandidateProvenanceWiring({
       db: store.db,
       runGet: (runId) => store.runGet(runId),
+      // C-06：夹具按 Run 存在性核对归属（同宿主 getRun 形状）。
+      runScopeAuthorize: (principal, runId) => {
+        if (store.runGet(runId) === undefined) throw new PlatformError('RUN_NOT_FOUND', runId);
+        void principal;
+      },
       workGet: (workId) => store.workGet(workId),
       formationLatestByWork: (workId) => store.formationLatestByWork(workId),
       reviewsForRun: (runId) => store.reviewsForRun(runId),
@@ -212,6 +218,7 @@ test('GET /api/runs/:id/artifacts/:name/provenance 走接线模块：登记后 2
       db: store.db,
       sourceOf: (runId) => wiring.sourceOf(runId),
       authorize: () => undefined,
+      runScopeAuthorize: () => undefined,
       now,
     });
     service.register(run.runId, 'candidate.json', 'dev:wiring-operator');

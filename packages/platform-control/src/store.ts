@@ -15,6 +15,23 @@ import { currentRoundPgBaseUrl, isIsolatedTestRun } from './pg/isolated-test-tar
 import { PgPlatformStore } from './pg/pg-platform-store.js';
 import type { PgStoreOptions } from './pg/pg-store-options.js';
 import type { WriterLeaseOptions } from './writer-lease.js';
+import {
+  assertExplicitDecisionSchema,
+  ensureExplicitDecisionSchemaCurrent,
+  explicitDecisionSchemaDefects,
+  explicitDecisionSchemaSnapshot,
+} from './delivery/explicit-decision-schema.js';
+import {
+  assertRunAuthorizationSchema,
+  runAuthorizationSchemaDefects,
+  runAuthorizationSchemaSnapshot,
+} from './identity/run-authorization-schema.js';
+import {
+  assertNextRoundExecutionSchema,
+  ensureNextRoundExecutionSchemaCurrent,
+  nextRoundExecutionSchemaDefects,
+  nextRoundExecutionSchemaSnapshot,
+} from './delivery/next-round-execution-schema.js';
 
 export const CONTROL_APPLICATION_ID = 1162038092;
 import { canonical, approvalRevisionOf } from './canonical.js';
@@ -182,15 +199,55 @@ export interface AppRecord extends StoredAppBody {
   revokedAt?: string;
   revokeReason?: string;
 }
+export type RunAnchorSource = 'page' | 'chat' | 'formation';
+/** Run 创建时冻结的工作绑定会话锚点（只读关联）：不共享会话、不跨 home；历史 Run 缺省为 null。 */
+export interface RunAnchor {
+  workId: string;
+  bindingId: string;
+  sessionId: string;
+  source: RunAnchorSource;
+  submissionId?: string;
+  anchoredAt: string;
+}
+/** 已激活临床经验摘要条目（派发前预取，只含去项目化/脱敏字段；不改绑定 digest 与
+ *  knowledge-binding.json 的封闭形状）。适用信息（edc/scenarios/preconditions/notApplicable/
+ *  topics/claims 与泛化的 edcFamily/phase/studyType）随条目展示，供模型先核对适用条件再使用。 */
+export interface KnowledgeExcerpt {
+  knowledgeId: string;
+  revision: number;
+  title: string;
+  problemSignal?: string;
+  cause?: string;
+  method?: string;
+  scenarios?: string[];
+  edc?: string[];
+  topics?: string[];
+  preconditions?: string[];
+  notApplicable?: string[];
+  claims?: string[];
+  /** 泛化的证据属性（KNW-15 去项目化：EDC 族/分期/研究类型，不含项目名）。 */
+  edcFamily?: string;
+  phase?: string;
+  studyType?: string;
+}
+
 export interface RunRecord {
   /** Trusted server-derived context, never accepted from run input. */
   workspace?: WorkspaceRecord;
-  context?: { goal: string; previousRuns: Array<{ runId: string; input: unknown; result: RunRecord['result'] }>; truncated: boolean };
+  context?: {
+    goal: string;
+    previousRuns: Array<{ runId: string; input: unknown; result: RunRecord['result'] }>;
+    truncated: boolean;
+    /** A11：服务端从已授权 Work.batch 派生、格式校验后随 Run 创建事务冻结的结构化轮次；只经最小投影外发，不公开 context。 */
+    roundId?: string;
+  };
   /** Run 创建时绑定的知识快照（KA11）：只读摘要，在途运行不随知识更新漂移；未配置知识源时缺省。
    *  records 是实际修订集合（M1-02）：Run 可据此重放固定知识，而不只是校验一个摘要。
    *  orgId/region 是绑定时的可信租户范围（WP2）：快照按它过滤，重放按同一规则校验。
    *  LearningBinding（开发设计 §4）：release 是发布清单指针引用；preferences 是本人 ACTIVE 偏好的
-   *  受限引用（只有键与修订）——共享运行记录不暴露私有偏好正文，撤权/删除后也不得重取正文。 */
+   *  受限引用（只有键与修订）——共享运行记录不暴露私有偏好正文，撤权/删除后也不得重取正文。
+   *  excerpts 是派发前按固定绑定快照预取的已激活临床经验摘要（workerPrompt 自动注入；可选，
+   *  失败降级时缺席，不进 binding 文件与 digest 计算）。 */
   knowledge?: {
     snapshotDigest: string;
     total: number;
@@ -206,9 +263,12 @@ export interface RunRecord {
     records?: Array<{ knowledgeId: string; revision: number; contentDigest: string }>;
     release?: { releaseId: string; version: number; manifestDigest: string };
     preferences?: Array<{ key: string; pluginKey: string; revision: number }>;
+    excerpts?: KnowledgeExcerpt[];
   };
   runId: string;
   workId: string | null;
+  /** 创建时冻结的 Work 绑定会话锚点（只读关联，不共享会话）；无绑定或历史 Run 为 null。 */
+  anchor?: RunAnchor | null;
   /** KT-2 / 架构 §13 D-GAP1：Run 创建时冻结的**输入工件类型清单**（只含标签与摘要，不含正文/路径）。
    *  知识检索的槽位可满足性只按它评估；未声明时如实缺省，检索降级为 scenario/topics 排序。 */
   inputManifest?: RunInputManifest;
@@ -358,6 +418,28 @@ export interface OutboxMessage {
   lastError?: string;
   createdAt: string;
   updatedAt: string;
+}
+
+/** EL06J：dispatch outbox 围栏结算原语。仅在 `outboxSettleFenced` 拿到行锁后的同步事务内调用；
+ *  每个原语只允许命中本拍认领（CLAIMED + claimed_by），返回是否真的改了一行。 */
+export interface OutboxSettlementFence {
+  complete(): boolean;
+  retry(error: string, nextAttemptAt: string): boolean;
+  release(reason: string): boolean;
+  dead(error: string): boolean;
+  park(reason: string, nextAttemptAt: string): boolean;
+  audit(actorId: string, action: string, target: string, details: Record<string, unknown>): void;
+}
+
+/** EL06J：dispatch outbox 围栏结算端口；实现方须按 message_id+CLAIMED+claimed_by 锁行（PG 用 FOR UPDATE），
+ *  原持有者失效时零写、不记成功，并留迟到审计；回调内只允许同步结算与审计。 */
+export interface OutboxSettlementPort {
+  outboxSettleFenced(
+    messageId: string,
+    claimedBy: string,
+    actorId: string,
+    settle: (fence: OutboxSettlementFence) => void,
+  ): boolean;
 }
 
 /** L3/T04 知识捕获 outbox：终端运行事实先持久入队（消费崩溃不丢失），泵投递 + 有限重试 + 死信 + 人工重放。
@@ -709,6 +791,10 @@ export interface SubmissionRecord {
   consumedAt?: string;
   createdAt: string;
   updatedAt: string;
+  /** 登记来源：native = 原生会话/宿主提交；page = 控制面页面发起 Run 时登记的等价可审计记录。 */
+  source?: 'native' | 'page';
+  /** page 来源关联的 Run。 */
+  runId?: string;
 }
 /** 治理登记（ADR-0014 §5）的主体状态：登记缺省即 ACTIVE，只有显式撤权写入 REVOKED。 */
 export type GovernedSubjectState = 'ACTIVE' | 'REVOKED';
@@ -895,10 +981,123 @@ function facadeBaseUrl(explicit?: string): string {
 }
 
 /** 权威 PG DDL（pg/control-schema.sql，由 scripts/pg-schema/emit-pg-ddl.ts 生成）：全为
- *  CREATE TABLE IF NOT EXISTS 系幂等语句，重复应用无副作用。进程内读一次。 */
+ *  CREATE TABLE IF NOT EXISTS 系幂等语句，重复应用无副作用。进程内读一次。
+ *  增量迁移（pg/migrations/*.sql，expand-only 幂等可重放）追加在权威 schema 之后一并供给：
+ *  当前注册 EL-03（delivery_final_receipt / delivery_consumer_grants）、EL-11
+ *  （clinical_corrections）、EL-04（协作修订链/写预留/reviewAttempt）、EL-06（调度尝试/死信/
+ *  outbox 去重；先 el-06-scheduler 后 el-06-scheduler-progress，后者守护式补租户/项目列）与
+ *  EL-16（角色评测预登记租户/项目绑定列与索引）；新库经模板携带，既有库按缺席判据重放（真实
+ *  迁移加载，不以迁移文件在场当作已执行）；部分缺表缺列的旧库任一关键表/列/索引缺席即整段
+ *  重放补齐，列由迁移内 ALTER TABLE ADD COLUMN IF NOT EXISTS 补齐，旧数据不受影响（历史行缺
+ *  绑定保持 NULL，不推断、不伪造租户）。 */
 const CONTROL_PG_SCHEMA_PATH = fileURLToPath(new URL('../pg/control-schema.sql', import.meta.url));
+const CONTROL_PG_MIGRATION_PATHS = [
+  fileURLToPath(new URL('../pg/migrations/el-03-final-receipt.sql', import.meta.url)),
+  fileURLToPath(new URL('../pg/migrations/el-03-consumer-grants.sql', import.meta.url)),
+  fileURLToPath(new URL('../pg/migrations/el-11-clinical-corrections.sql', import.meta.url)),
+  fileURLToPath(new URL('../pg/migrations/el-04-collaboration.sql', import.meta.url)),
+  fileURLToPath(new URL('../pg/migrations/el-06-scheduler.sql', import.meta.url)),
+  fileURLToPath(new URL('../pg/migrations/el-06-scheduler-progress.sql', import.meta.url)),
+  fileURLToPath(new URL('../pg/migrations/el-16-role-evaluation.sql', import.meta.url)),
+  fileURLToPath(new URL('../pg/migrations/el-16-execution-facts.sql', import.meta.url)),
+  fileURLToPath(new URL('../pg/migrations/el-09-explicit-decisions.sql', import.meta.url)),
+  // EL-09/DEC2A1：后轮验证独立权威账（执行方专用写、消费者仅按 receiptId 反查；expand-only 幂等可重放）
+  fileURLToPath(new URL('../pg/migrations/el-09-next-round-authority.sql', import.meta.url)),
+  // EL-09/DEC1C3RB1A：run 授权独立原件（一 run 唯一不可变）与撤回追加账（expand-only 幂等可重放）
+  fileURLToPath(new URL('../pg/migrations/el-09-run-authorization.sql', import.meta.url)),
+  // EL-09/DEC2B2A：独立执行事实原件账（R2 生产者专用写、按事件键精确读；expand-only 幂等可重放）
+  fileURLToPath(new URL('../pg/migrations/el-09-next-round-execution.sql', import.meta.url)),
+] as const;
 let controlPgSchemaSql: string | null = null;
-const controlPgSchemaSqlText = (): string => (controlPgSchemaSql ??= readFileSync(CONTROL_PG_SCHEMA_PATH, 'utf8'));
+const controlPgSchemaSqlText = (): string => (controlPgSchemaSql ??= [
+  readFileSync(CONTROL_PG_SCHEMA_PATH, 'utf8'),
+  ...CONTROL_PG_MIGRATION_PATHS.map((path) => readFileSync(path, 'utf8')),
+].join('\n'));
+
+/** 增量迁移重放判据（与 CONTROL_PG_MIGRATION_PATHS 一一对应）：EL-03 哨兵表
+ *  delivery_final_receipts 与 delivery_outbox、EL-11 哨兵表 clinical_corrections 与
+ *  correction_decision_outbox，任一缺席即重放全量迁移文本；表全在场还要核对关键列/约束：
+ *  correction_decision_outbox.claim_token（r3 补列，早期试图缺列不会建表）、
+ *  correction_previews.run_id、回执幂等唯一索引 correction_receipts_idempotency_uq、
+ *  E5/CR07 SLA 原子去重账本 correction_sla_alerts——任一缺席同样重放（EL-03/EL-11 全为
+ *  幂等语句，部分缺列旧库由迁移内 ALTER ADD COLUMN IF NOT EXISTS 补齐，含 E5 补的
+ *  correction_previews.run_id 缺列收敛）；全部在场视为已迁移，跳过重放——避免热库上
+ *  无谓重复 DROP/CREATE 触发器（触发器缺失窗口会被并发写绕过 write-once）。 */
+const controlMigrationsUpToDate = (conn: PgConnection): boolean => {
+  const regclass = (name: string): boolean =>
+    (conn.prepare('SELECT to_regclass(?) AS oid').get(name) as { oid?: string | null } | undefined)?.oid != null;
+  const column = (table: string, name: string): boolean =>
+    conn.prepare(
+      'SELECT 1 AS one FROM information_schema.columns WHERE table_name=? AND column_name=? AND table_schema=current_schema()',
+    ).get(table, name) !== undefined;
+  return regclass('delivery_final_receipts') && regclass('delivery_outbox')
+    && regclass('delivery_consumer_grants') && regclass('delivery_consumer_grants_idempotency_uq')
+    && regclass('delivery_consumer_grants_lookup_idx') && column('delivery_consumer_grants', 'expires_at')
+    && regclass('clinical_corrections') && regclass('correction_decision_outbox')
+    && column('correction_decision_outbox', 'claim_token')
+    && column('correction_previews', 'run_id')
+    && regclass('correction_receipts_idempotency_uq')
+    && regclass('correction_sla_alerts')
+    // EL-04：协作修订链/写预留/reviewAttempt 哨兵表与幂等唯一索引
+    && regclass('collaboration_revisions') && regclass('collaboration_revisions_idempotency_uq')
+    && regclass('write_reservations') && regclass('write_reservations_idempotency_uq')
+    && regclass('review_attempts') && regclass('review_attempts_idempotency_uq')
+    // EL-06：调度表族 + el-06-scheduler-progress 的作业租约账与三表租户/项目列
+    && regclass('scheduler_job_attempts') && regclass('scheduler_dead_letters')
+    && regclass('scheduler_outbox_dedup') && regclass('scheduler_jobs')
+    && column('scheduler_job_attempts', 'tenant_id') && column('scheduler_job_attempts', 'project_id')
+    && column('scheduler_dead_letters', 'tenant_id') && column('scheduler_dead_letters', 'project_id')
+    && column('scheduler_outbox_dedup', 'tenant_id') && column('scheduler_outbox_dedup', 'project_id')
+    // EL-16：预登记留档租户/项目绑定列与绑定索引（旧库缺列/缺索引同样重放补齐）
+    && column('role_evaluation_preregistrations', 'tenant_id')
+    && column('role_evaluation_preregistrations', 'project_id')
+    && regclass('role_evaluation_preregistrations_binding')
+    // EL-16/W5A2：执行事实追加账本表与 BIND/同 kind 同 run 唯一索引（旧库缺表/缺索引同样重放补齐）
+    && regclass('role_evaluation_execution_facts')
+    && regclass('role_evaluation_execution_facts_bind_run_uq')
+    && regclass('role_evaluation_execution_facts_kind_run_uq')
+    // EL-09/DEC1A：普通决策显式账、独立 outbox 与签发关联表/唯一索引哨兵（旧库缺件同样重放补齐）
+    && regclass('explicit_decisions')
+    && regclass('explicit_decisions_retracts_uq')
+    && regclass('explicit_decision_outbox')
+    && regclass('explicit_decision_outbox_evidence_uq')
+    && regclass('explicit_decision_receipt_links')
+    && regclass('explicit_decision_receipt_links_receipt_uq')
+    // EL-09/DEC2A1：后轮权威独立账哨兵——表 + receipt/source 唯一约束索引 + evidence 反查索引
+    //（旧库缺件同样重放补齐；DEC2A2 起守卫触发器/函数实体同入哨兵：缺失/禁用/换绑/错事件/
+    // 同名弱函数体均判不就绪→重放补齐，重放后仍错由复验拒绝；判据见 explicitDecisionSchemaDefects）
+    && regclass('explicit_decision_next_round_authority')
+    && regclass('explicit_decision_next_round_authority_receipt_uq')
+    && regclass('explicit_decision_next_round_authority_source_uq')
+    && regclass('explicit_decision_next_round_authority_evidence_idx')
+    // EL-09/DEC2B2A：独立执行事实原件账哨兵——表 + execution_key/receipt 全局唯一 + source 同域唯一
+    // + evidence 反查索引（旧库缺件同样重放补齐；守卫触发器/函数实体同入哨兵：缺失/禁用/换绑/
+    // 错事件/同名弱函数体均判不就绪→重放补齐，重放后仍错由复验拒绝；判据见 nextRoundExecutionSchemaDefects）
+    && regclass('explicit_decision_next_round_execution')
+    && regclass('explicit_decision_next_round_execution_execution_key_uq')
+    && regclass('explicit_decision_next_round_execution_receipt_uq')
+    && regclass('explicit_decision_next_round_execution_source_uq')
+    && regclass('explicit_decision_next_round_execution_evidence_idx')
+    // EL-09/DEC1C3RB1A：run 授权原件/撤回账哨兵——表、唯一约束索引、查找索引（旧库缺件同样重放补齐；
+    // 守卫缺失/禁用/换绑/错事件/同名弱函数体均判不就绪→重放补齐，重放后仍缺由 assert 复验拒绝就绪）
+    && regclass('run_authorizations')
+    && regclass('run_authorizations_run_uq')
+    && regclass('run_authorizations_actor_idx')
+    && regclass('run_authorization_revocations')
+    && regclass('run_authorization_revocations_revocation_uq')
+    && regclass('run_authorization_revocations_run_uq')
+    // 哨兵只认名字不足：再核真实键定义/引用/局部条件/有效性（同名表缺内联约束、
+    // 同名非唯一/错列/错域/未验证均判不就绪，重放后由复验拒绝就绪）
+    && explicitDecisionSchemaDefects(explicitDecisionSchemaSnapshot(conn)).length === 0
+    && runAuthorizationSchemaDefects(runAuthorizationSchemaSnapshot(conn)).length === 0
+    && nextRoundExecutionSchemaDefects(nextRoundExecutionSchemaSnapshot(conn)).length === 0;
+};
+
+/** r4 测试/诊断入口：schema 策略控制库的真实 bootstrap 升级路径（同 PlatformStore 首启），
+ *  供隔离 PG 测试验收「部分缺表缺列旧库按真实闸门重放补齐」——测试不得直 exec 迁移文本当验收。 */
+export function ensureControlStoreSchemaForCheck(target: ControlStoreTarget): void {
+  ensureControlSchema(target);
+}
 
 /** 同步小睡：克隆撞并发冲突时带退避重试用（worker 桥是同步等待，不能开异步定时器）。 */
 const cloneSleepBuffer = new Int32Array(new SharedArrayBuffer(4));
@@ -924,14 +1123,36 @@ const TEMPLATE_UNLOCK_SQL = "SELECT pg_advisory_unlock(hashtext('ec-clinical/con
 const templateDatabaseName = (schemaSql: string): string =>
   `ecctl_tmpl_${createHash('sha256').update(schemaSql).digest('hex').slice(0, 8)}`;
 
+/** 已校验模板（本进程内）：key = 实例摘要 + 模板名，模板真实就绪后才登记；进程结束即失效。 */
+const verifiedTemplateDatabases = new Set<string>();
+const templateCacheKey = (url: string, template: string): string =>
+  schemaCacheKey(url.slice(0, url.lastIndexOf('/')), template);
+
+/** 模板真实就绪校验（只读目录）：早退模板同样校验，不因同名摘要假定完整，失败上抛不登记。 */
+function assertTemplateSchemaReady(url: string, template: string): void {
+  const cacheKey = templateCacheKey(url, template);
+  if (verifiedTemplateDatabases.has(cacheKey)) return;
+  const conn = new PgConnection(withDatabaseName(url, template));
+  try {
+    assertExplicitDecisionSchema(conn, `控制库模板 ${template} 的显式决策 schema 不完整`);
+  } finally {
+    conn.close();
+  }
+  verifiedTemplateDatabases.add(cacheKey);
+}
+
 /** 模板库一次性供给：缺才建（会话咨询锁内双检），建完灌权威 schema 后关闭连接保持空闲——
  *  PG 要求 TEMPLATE 源库无活动会话。 */
 function ensureTemplateDatabase(admin: PgConnection, url: string, template: string, schemaSql: string): void {
   // 模板供给检查必须在咨询锁内，防止并发进程见到已建未灌的空模板。
   admin.exec(TEMPLATE_LOCK_SQL);
   try {
-    // 双检：锁排队期间模板可能已被另一进程建好（同一 schema 摘要即同一模板）。
-    if (admin.prepare('SELECT 1 FROM pg_database WHERE datname = ?').get(template)) return;
+    // 双检：锁排队期间模板可能已被另一进程建好（同一 schema 摘要即同一模板）；
+    // 早退前同样做真实就绪校验（每进程每模板一次），残缺拒绝而不是假定完整。
+    if (admin.prepare('SELECT 1 FROM pg_database WHERE datname = ?').get(template)) {
+      assertTemplateSchemaReady(url, template);
+      return;
+    }
     try {
       admin.exec(`CREATE DATABASE "${template}"`);
     } catch (error) {
@@ -940,9 +1161,11 @@ function ensureTemplateDatabase(admin: PgConnection, url: string, template: stri
     const conn = new PgConnection(withDatabaseName(url, template));
     try {
       conn.exec(schemaSql);
+      assertExplicitDecisionSchema(conn, `控制库模板 ${template} 灌入 schema 后显式决策 schema 不完整`);
     } finally {
       conn.close();
     }
+    verifiedTemplateDatabases.add(templateCacheKey(url, template));
   } finally {
     admin.exec(TEMPLATE_UNLOCK_SQL);
   }
@@ -1043,6 +1266,28 @@ function ensureControlSchema(target: ControlStoreTarget): void {
     if (Number(row.n) === 0) {
       conn.exec(`CREATE SCHEMA IF NOT EXISTS "${schema}"`);
       conn.exec(controlPgSchemaSqlText());
+      assertExplicitDecisionSchema(conn, `隔离 schema ${schema} 首次应用后显式决策 schema 不完整`);
+      assertRunAuthorizationSchema(conn, `隔离 schema ${schema} 首次应用后 run 授权 schema 不完整`);
+      assertNextRoundExecutionSchema(conn, `隔离 schema ${schema} 首次应用后独立执行原件 schema 不完整`);
+    } else {
+      // 既有 schema：关键迁移件/显式决策真实键定义不全才重放（幂等 expand-only）；
+      // 重放不能给既有表补内联约束/校验，重放后仍残缺即抛错（不登记属主、不写缓存）。
+      ensureExplicitDecisionSchemaCurrent(
+        conn,
+        `隔离 schema ${schema}`,
+        () => controlMigrationsUpToDate(conn),
+        () => conn.exec(controlPgSchemaSqlText()),
+      );
+      // DEC1C3RB1A：重放或跳过后按真实键定义复验 run 授权 schema；仍残缺即抛错（不登记、不写缓存）。
+      assertRunAuthorizationSchema(conn, `隔离 schema ${schema}`);
+      // DEC2B2A：重放或跳过后按真实键定义复验独立执行原件 schema；仍残缺即抛错（不登记、不写缓存）。
+      ensureNextRoundExecutionSchemaCurrent(
+        conn,
+        `隔离 schema ${schema}`,
+        () => controlMigrationsUpToDate(conn),
+        () => conn.exec(controlPgSchemaSqlText()),
+      );
+      assertNextRoundExecutionSchema(conn, `隔离 schema ${schema}`);
     }
     registerSchemaOwner(conn, schema);
   } finally {
@@ -1097,6 +1342,29 @@ function ensureControlDatabase(target: ControlStoreTarget): void {
     }
   } finally {
     admin.close();
+  }
+  // 既有库（含显式绑定与历史克隆库）：关键迁移表缺席才重放增量迁移，补齐 EL-03 表族；
+  // 新克隆库随模板已带表，此探测恒真、零重放。
+  const migrated = new PgConnection(url);
+  try {
+    ensureExplicitDecisionSchemaCurrent(
+      migrated,
+      `控制库 ${target.database}`,
+      () => controlMigrationsUpToDate(migrated),
+      () => migrated.exec(controlPgSchemaSqlText()),
+    );
+    // DEC1C3RB1A：既有库重放或跳过后复验 run 授权 schema；仍残缺即抛错（不写缓存）。
+    assertRunAuthorizationSchema(migrated, `控制库 ${target.database}`);
+    // DEC2B2A：既有库补齐独立执行原件增量迁移并复验真实键定义；仍残缺即抛错（不写缓存）。
+    ensureNextRoundExecutionSchemaCurrent(
+      migrated,
+      `控制库 ${target.database}`,
+      () => controlMigrationsUpToDate(migrated),
+      () => migrated.exec(controlPgSchemaSqlText()),
+    );
+    assertNextRoundExecutionSchema(migrated, `控制库 ${target.database}`);
+  } finally {
+    migrated.close();
   }
   schemaVerifiedDatabases.add(cacheKey);
 }
@@ -1171,6 +1439,14 @@ export interface PlatformStorePort {
   baselinesForWork: PlatformStore['baselinesForWork'];
   bindingForSession: PlatformStore['bindingForSession'];
   bindingInsert: PlatformStore['bindingInsert'];
+  deliveryEligibilityAppend: PlatformStore['deliveryEligibilityAppend'];
+  deliveryFinalReceiptGet: PlatformStore['deliveryFinalReceiptGet'];
+  deliveryFinalReceiptGetByIdempotencyKey: PlatformStore['deliveryFinalReceiptGetByIdempotencyKey'];
+  deliveryFinalReceiptIssue: PlatformStore['deliveryFinalReceiptIssue'];
+  deliveryFinalReceiptLatestByArtifact: PlatformStore['deliveryFinalReceiptLatestByArtifact'];
+  deliveryFinalReceiptTransition: PlatformStore['deliveryFinalReceiptTransition'];
+  deliveryOutboxAppend: PlatformStore['deliveryOutboxAppend'];
+  deliveryRevisionAllocateMax: PlatformStore['deliveryRevisionAllocateMax'];
   bindingUpdate: PlatformStore['bindingUpdate'];
   bindingsForWork: PlatformStore['bindingsForWork'];
   clinicalJudgmentsGet: PlatformStore['clinicalJudgmentsGet'];
@@ -1285,6 +1561,7 @@ export interface PlatformStorePort {
   outboxRearmByLastError: PlatformStore['outboxRearmByLastError'];
   outboxRelease: PlatformStore['outboxRelease'];
   outboxRetry: PlatformStore['outboxRetry'];
+  outboxSettleFenced: PlatformStore['outboxSettleFenced'];
   packageGet: PlatformStore['packageGet'];
   packageInsert: PlatformStore['packageInsert'];
   packageUpdate: PlatformStore['packageUpdate'];

@@ -49,6 +49,7 @@ test('the control bundle mounts its tools and service without a worker executor'
     const fiber = ctx.plugin(Plugin, { controlPgUrl: DB_URL });
     await fiber;
     assert(ctx.platformControl);
+    assert.equal(typeof ctx.get('clinicalKnowledgeRunResolver'), 'function', 'bundle 必须向同进程知识服务提供 Run 解析器');
     for (const name of [
       'platform_control_status',
       'platform_app_register',

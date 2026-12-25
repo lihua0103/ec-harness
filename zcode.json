@@ -1,0 +1,21 @@
+{
+  "hooks": {
+    "events": {
+      "UserPromptSubmit": [
+        {
+          "hooks": [
+            {
+              "type": "process",
+              "command": "node",
+              "args": [
+                "-e",
+                "try{const s=require('node:fs').readFileSync(0,'utf8');const i=JSON.parse(s);if(!i||typeof i!=='object'||Array.isArray(i))process.exit(0);if(i.hook_event_name!=='UserPromptSubmit'||i.agent_type!=='zcode-agent')process.exit(0);const m=i.permission_mode!==undefined?i.permission_mode:i.mode;const modes=['default','yolo','guarded','edit','acceptEdits','auto','dontAsk','bypassPermissions','autoEdit','build'];if(typeof m!=='string'||!modes.includes(m))process.exit(0);const p=typeof i.prompt==='string'?i.prompt:'';if(!p)process.exit(0);const no=/(只分析|只读|只出结论|只给结论|先别改|先别修改|先不要修改|不要改|不要修改|别改|别修改|不改代码|不改文件|不修改代码|不修改文件|不改动|仅分析|仅调研|只调研|只评审|仅评审|不要动|先别动|只给方案|只要方案|仅方案|只做计划|只出计划|制定计划|先做计划|做个计划|方案即可|计划即可|咨询|问答|解释|调研|是什么|做什么的|怎么用|停止|暂停|取消|别执行|开医嘱|停医嘱|医嘱执行|下达医嘱|开具处方|处方审核|办理入院|办理出院|转科|会诊申请|挂号|收费|结算|发药|待确认|等我确认|先确认)/i;if(no.test(p))process.exit(0);const yes=/(实现|新增|添加|增加|加个|加上|加一|做个|做一|写个|写一|优化|修复|修改|改造|重构|开发|实施|继续|改成|改一下|编写|完善|支持|兼容|接入|联调|部署|发布|报错|错误|异常|失败|崩溃|闪退|卡死|坏了|不工作|用不了|打不开|没生效|没反应|不行|bug|fix|implement|add|optimi[sz]e|refactor|debug|error|crash|broken|failing)/i;if(!yes.test(p))process.exit(0);process.stdout.write(JSON.stringify({additionalContext:'按语义与限制优先，若属研发用dsh-delivery --team 主控立即真派Agent、回报再派、异议SendMessage回原人、独立验收、不得擅改权限，非研发忽略。'}))}catch(e){}"
+              ],
+              "timeoutMs": 3000
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

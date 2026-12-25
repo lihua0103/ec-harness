@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildOption } from '../src/option.js';
+import { aggregateCells, buildOption } from '../src/option.js';
 import { allDatasets, bundleOf, spec } from './fixtures.js';
 import type { ChartSpec, Layout } from '../src/spec.js';
 
@@ -213,4 +213,11 @@ test('empty data yields zero points', () => {
     slots: { category: 'site', values: [{ column: 'pages' }] },
   });
   assert.equal(buildOption(bundleOfSpec(chart), chart).points, 0);
+});
+
+test('R-14：MIN/MAX 聚合不再用展开运算符，大数组不栈溢出', () => {
+  const cells = Array.from({ length: 250000 }, (_, index) => index);
+  assert.equal(aggregateCells(cells, 'MIN'), 0);
+  assert.equal(aggregateCells(cells, 'MAX'), 249999);
+  assert.equal(aggregateCells([], 'MIN'), null);
 });

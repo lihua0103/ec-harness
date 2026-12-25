@@ -33,7 +33,7 @@ const auditRow = (overrides: Partial<AutonomyAuditRow> = {}): AutonomyAuditRow =
 const deps = (items: readonly AutonomyAuditRow[]): AuditRouteDeps => ({
   authorize: () => undefined,
   auditList: () => ({ items: [], total: 0 }),
-  integrity: () => ({ count: 0, headDigest: '0'.repeat(64), chainConsistent: true, breaks: [], anchor: 'UNCONFIRMED' }),
+  integrity: () => ({ count: 0, headDigest: '0'.repeat(64), chainConsistent: true, breaks: [], gaps: [], anchor: 'UNCONFIRMED' }),
   autonomyQuery: () => ({ items, total: items.length }),
   completeness: () => ({ total: 0, complete: 0, ratio: 0, corrupted: 0 }),
 });

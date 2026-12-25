@@ -56,6 +56,20 @@ export function isSourceRevisionStale(record: HandoffEnvelopeView, currentRevisi
   return sourceRevision < currentRevision;
 }
 
+/** 来源修订是否超前（DEV-01/FAL-06）：交接件的 sourceRevision 大于当前修订即错配，接收侧必须
+ *  拒收（HANDOFF_SOURCE_REVISION_AHEAD，与 platform-runtime accept.ts 同口径）——只拦落后方向会
+ *  放行「未来修订」。任一侧不是正整数时抛 HANDOFF_INPUT_INVALID。纯函数，无副作用。 */
+export function isSourceRevisionAhead(record: HandoffEnvelopeView, currentRevision: number): boolean {
+  if (!Number.isSafeInteger(currentRevision) || currentRevision < 1) {
+    throw revisionInvalid('currentRevision', currentRevision);
+  }
+  const sourceRevision = record?.sourceRevision;
+  if (typeof sourceRevision !== 'number' || !Number.isSafeInteger(sourceRevision) || sourceRevision < 1) {
+    throw revisionInvalid('sourceRevision', sourceRevision);
+  }
+  return sourceRevision > currentRevision;
+}
+
 /** 复核结论是否仍然有效：结论对应的修订与当前修订不同即作废（含更旧与更新两种漂移），
  *  返回 { valid: false, reason: 'REVIEW_CONCLUSION_STALE' } 要求重跑复核；相同则 valid。
  *  任一侧不是正整数时抛 HANDOFF_INPUT_INVALID。纯函数，无副作用。 */

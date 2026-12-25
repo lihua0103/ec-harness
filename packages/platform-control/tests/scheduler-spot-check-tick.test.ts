@@ -123,3 +123,33 @@ test('非法采样批量按既有校验风格抛码，合法值不抛', () => {
     '既有租约校验码保持不变',
   );
 });
+
+
+test('配置审计链完整性泵时每拍触发一次增量推进且排在派发之前', async () => {
+  const calls: string[] = [];
+  const runner = new RunScheduler(fakeService(calls), 1000, schedulerPrincipal, {
+    auditIntegrity: {
+      advance: async () => {
+        calls.push('auditIntegrity');
+        return { skipped: false, advancedRows: 0 };
+      },
+    },
+  });
+  await runner.tick();
+  assert.deepEqual(calls.slice(-2), ['auditIntegrity', 'dispatchOutbox']);
+});
+
+test('审计链完整性泵推进抛错只记本步，后续派发照常执行', async () => {
+  const calls: string[] = [];
+  const runner = new RunScheduler(fakeService(calls), 1000, schedulerPrincipal, {
+    auditIntegrity: {
+      advance: async () => {
+        calls.push('auditIntegrity');
+        throw new Error('integrity exploded');
+      },
+    },
+  });
+  await runner.tick();
+  assert.deepEqual(calls.slice(-2), ['auditIntegrity', 'dispatchOutbox']);
+  await new Promise((resolve) => setImmediate(resolve));
+});

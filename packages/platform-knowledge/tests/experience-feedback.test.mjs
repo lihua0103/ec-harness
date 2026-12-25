@@ -155,8 +155,14 @@ test('learning can be disabled at runtime without blocking the task path', async
   service.setLearningEnabled(operator, true, 'OPERATOR_REQUEST');
   assert.equal(service.learningState().enabled, true);
   service.capture(context, safeSeed('resumed.m', 'claimA'));
-  // 停用期间导入的插件种子与恢复后的新候选，都应仍在 CANDIDATE 列表里。
-  assert.equal(service.search(context, { states: ['CANDIDATE'] }).total, 2);
+  // 停用期间导入的插件种子与恢复后的新候选都仍在库。K-14：种子导入是无租户上下文的系统写入，
+  // 行归 '' 命名空间，带租户上下文不再可见（旧行归属需显式迁移）；租户看到恢复后的新候选。
+  const candidates = service.search(context, { states: ['CANDIDATE'] });
+  assert.equal(candidates.total, 1);
+  assert.deepEqual(candidates.items.map((row) => row.knowledgeId), ['resumed.m']);
+  // 无租户上下文（系统/操作者全局视图）仍能看到停用期间导入的插件种子候选：导入不被停用阻断。
+  const unscoped = service.search({ pluginId: 'demo' }, { states: ['CANDIDATE'] });
+  assert.equal(unscoped.items.some((row) => row.knowledgeId === 'seed.off'), true);
 });
 
 test('evaluation report derives measurable rates from the ledger and receipts', async (t) => {

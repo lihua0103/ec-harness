@@ -143,6 +143,10 @@ function nonEmpty(value: unknown, code: string, field: string): string {
   return value;
 }
 
+/** 数据集体量上限：超大数据集在逐行校验/聚合前拒绝（R-14；行上限与 xlsx 导入对齐）。 */
+const MAX_DATASET_ROWS = 5000;
+const MAX_DATASET_CELLS = 1000000;
+
 export function validateDataset(dataset: Dataset): Dataset {
   nonEmpty(dataset.id, 'DATASET_INVALID', 'id');
   nonEmpty(dataset.name, 'DATASET_INVALID', 'name');
@@ -156,6 +160,9 @@ export function validateDataset(dataset: Dataset): Dataset {
     if (!['number', 'text', 'date'].includes(column.type)) fail('DATASET_COLUMN_TYPE_INVALID', column.key);
   }
   if (!Array.isArray(dataset.rows)) fail('DATASET_INVALID', 'rows');
+  if (dataset.rows.length > MAX_DATASET_ROWS) fail('DATASET_ROW_LIMIT', `${dataset.rows.length}>${MAX_DATASET_ROWS}`);
+  const cells = dataset.rows.length * dataset.columns.length;
+  if (cells > MAX_DATASET_CELLS) fail('DATASET_CELL_LIMIT', `${cells}>${MAX_DATASET_CELLS}`);
   for (const row of dataset.rows) {
     if (!Array.isArray(row) || row.length !== dataset.columns.length) {
       fail('DATASET_ROW_WIDTH_MISMATCH', String(dataset.columns.length));
@@ -280,6 +287,38 @@ export interface LayoutIssue {
   detail?: string;
 }
 
+/** CSS 颜色白名单：#rgb/#rgba 十六进制或 rgb()/rgba() 数字分量，杜绝属性注入。 */
+export function isCssColor(value: unknown): boolean {
+  if (typeof value !== 'string') return false;
+  const v = value.trim();
+  if (/^#(?:[0-9a-f]{3}|[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(v)) return true;
+  return /^(?:rgb|rgba)\(\s*\d{1,3}(?:\.\d+)?%?\s*(?:,\s*\d{1,3}(?:\.\d+)?%?\s*){2,3}\)$/i.test(v);
+}
+
+/** 字号白名单：有限数字且在合理范围内。 */
+export function isCssFontSize(value: unknown): boolean {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 1 && value <= 100;
+}
+
+const DIVIDER_ALIGNS: readonly string[] = ['left', 'center', 'right'];
+
+/** R-01 修复：divider.style 全字段白名单校验，违规值整单拒绝（fail-closed）。 */
+export function dividerStyleIssues(style: DividerStyle, i: string): LayoutIssue[] {
+  if (!style || typeof style !== 'object' || Array.isArray(style)) {
+    return [{ code: 'LAYOUT_DIVIDER_STYLE_INVALID', i, detail: 'style' }];
+  }
+  const issues: LayoutIssue[] = [];
+  const check = (field: string, ok: boolean): void => {
+    if (!ok) issues.push({ code: 'LAYOUT_DIVIDER_STYLE_INVALID', i, detail: field });
+  };
+  if (style.titleColor !== undefined) check('titleColor', isCssColor(style.titleColor));
+  if (style.subTitleColor !== undefined) check('subTitleColor', isCssColor(style.subTitleColor));
+  if (style.titleSize !== undefined) check('titleSize', isCssFontSize(style.titleSize));
+  if (style.subTitleSize !== undefined) check('subTitleSize', isCssFontSize(style.subTitleSize));
+  if (style.align !== undefined) check('align', DIVIDER_ALIGNS.includes(style.align));
+  return issues;
+}
+
 /** Layout validation collects every issue instead of failing on the first one. */
 export function validateLayout(layout: Layout, specs: ChartSpec[]): LayoutIssue[] {
   const issues: LayoutIssue[] = [];
@@ -302,6 +341,7 @@ export function validateLayout(layout: Layout, specs: ChartSpec[]): LayoutIssue[
     if (item.w <= 0 || item.h <= 0) issues.push({ code: 'LAYOUT_ITEM_RECT_INVALID', i, detail: 'w/h' });
     if (item.x + item.w > layout.columns) issues.push({ code: 'LAYOUT_ITEM_OUT_OF_GRID', i });
     if (item.kind === 'chart' && !ids.has(item.specId)) issues.push({ code: 'LAYOUT_ORPHAN_SPEC', i, detail: item.specId });
+    if (item.kind === 'divider' && item.style !== undefined) issues.push(...dividerStyleIssues(item.style, i));
   }
   for (let a = 0; a < layout.items.length; a++) {
     for (let b = a + 1; b < layout.items.length; b++) {

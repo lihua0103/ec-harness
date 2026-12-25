@@ -1,10 +1,28 @@
 # dsh 交付岗位角色卡（按需加载）
 
-- 用法：主会话按当前阶段取用对应行，不整卡加载。
-- 岗位是职责定义，不是 agent 类型；执行工种仅 glm53-flash-searcher / runner / coder / writer 四种。
-- 主会话依据取证（文件:行号 + 原文）做判断与调度；审查岗位只审不写；验收、临床、安全等正式签署不可代签。
+- 用法：主会话按当前阶段取用对应行，不整卡加载；先判分支：**A 临床平台研发**用下方 8 个真实 `clinical-*` 角色（见 clinical-team workflow「联合作业」），**B 非临床研发工具 / CI / 本地 Skill** 用 24 个 `dsh-*` 岗位视角与四工种。
+- 岗位是职责定义，不是进程，也不是 agent 类型；**B 分支**执行工种仅 glm53-flash-searcher / runner / coder / writer 四种，四工种没有 Agent / SendMessage 工具，派工与回报由主会话中继；**A 分支**直接派下方真实 `clinical-*` 角色，不受四工种限制，专业结论由本人签署、主控不代签。
 
-## 岗位表（23 个，ID 一律 dsh- 前缀）
+## A 分支：临床平台研发真实角色（8 个，不得用四工种或岗位模拟）
+
+| 真实全名 | 收什么 | 交什么 | 谁复核 / 退回对象 |
+| --- | --- | --- | --- |
+| clinical-product-lead | 原始需求、用户反馈、临床业务规则 | 用户旅程与可机械核对 AC、需求条目 | clinical-reviewer-medstat / dmdbd 审临床口径，clinical-qa 复核可测性，最终交临床专家签核 |
+| clinical-architect | 需求与 AC、现状、架构与接口约束 | 架构/接口/数据/安全方案与实现约束 | clinical-dev-director 审实现是否越界；clinical-qa 核可测性 |
+| clinical-qa | AC、架构方案与变更、真实证据 | 测试计划、用例、独立复核结论与证据 | 与 clinical-product-lead、clinical-dev-director 核口径；QA 独立于实现方，不代签 |
+| clinical-developer | 简报、AC、架构约束、issueId+revision 与须答问题 | 真实 diff、自检命令+退出码、测试输出、可行性回报 | clinical-dev-director 独立逐行审真实 diff 与调用链；同版 PASS 后 clinical-qa 与 clinical-product-lead 独立复核 |
+| clinical-knowledge-engineer | 知识、术语、临床规则入库需求与来源 | 知识条目 diff、来源与验证标注 | clinical-reviewer-medstat / dmdbd 复核临床正确性，不合格退回原产出方 |
+| clinical-reviewer-dmdbd | DMDBD 相关设计、规则、实现与证据 | DMDBD 领域审核意见（本人签署） | 有缺陷退回原产出角色；不得由他人代签 |
+| clinical-reviewer-medstat | 医学统计、数据口径、设计与证据 | 医学统计审核意见（本人签署） | 有缺陷退回原产出角色；不得由他人代签 |
+| clinical-dev-director | 真实 diff、改动文件、调用链、自检证据 | 逐行审查报告 + PASS / CHANGES REQUESTED / BLOCKED + `文件:行号` 证据 | 未覆盖项不通过、不得以测试替代；驳回退回 clinical-developer / clinical-knowledge-engineer 返工并复审新 diff；同版 PASS 后才交独立复核；只审不写、不代签 |
+
+- A 分支主控操作：派单【已知事实】带 issueId+revision、AC、上游证据、未决与原人、收件人须答问题；用 SendMessage 把争议与具体证据交回原岗逐条答辩，写回同一产物交原提问人复核，无争议也做真实反例检查、不强造分歧；任何变更使既有复核失效并返工重审；`dispatch.mjs` 仅可选辅助，不以 CLI `actions` 限制 A 分支，不得把四工种当临床专家。
+- 主会话依据取证（文件:行号 + 原文）做判断与调度；审查岗位只审不写；验收、临床、安全等正式签署不可代签。
+- 主控把具体证据和异议转交原岗位原人，用 SendMessage 请原人答复或返工重做；技术裁定由主控做，不让执行者决定；复测安排异人执行；返工不得清掉真实阻塞，阻塞解除需新证据；通知不代表用户授权，权限限制原样服从，绝不代点或绕过。
+- 派单简报固定七段【目标 / 已知事实 / 范围 / 约束 / 做法 / 验收 / 输出】，项目四条约束原样带上，并带 CLI 派发的 attempt；岗位回报固定写事实、需哪个岗位补什么、证据、建议，证据须为真实产出的命令 + 退出码或 `文件:行号` + 原文。
+- 并行上限 8 含在途，同文件同一时间只有一个 writer 或 coder，重门禁全机串行（同文件互斥与重门禁串行由主控台账保证，CLI 不校验）；回填事件 evidence 仅 E 正整数，真实短引用只留在会话映射；E 编号由主控按真实出处一一映射，每次完结 / 重开分配唯一新编号，不得把旧回执换编号，新单 R 编号同会话不复用；台账脱敏，不存提示词与秘密；只依最新事件前缀对应的 CLI `actions` 派单，`ready` 不可直接派，已派先登记、过期动作丢弃重算；主控负责跨岗位分工、身份别名和范围锁，并行多文件辅助只作同一 build 的证据、收齐才 PASS。
+
+## 岗位表（24 个，ID 一律 dsh- 前缀；B 分支与通用决策视角使用）
 
 | ID | 角色 | 何时加入 / 输入 | 动作与可查产物 | 须驳回的情形 → 交还对象 |
 | --- | --- | --- | --- | --- |
@@ -30,22 +48,23 @@
 | dsh-test-manager | 测试经理 | 定测试范围、门禁口径、验收准出时 | 定测试范围与准入准出标准（可查：测试计划条目） | 完成申报缺真实证据或重门禁未跑 → 驳回，退回 dsh-dev-manager |
 | dsh-test-engineer | 测试工程师 | 用例设计与执行、失败记录任务时 | 写用例、执行并记录失败复现步骤（可查：用例+结果+复现步骤） | 用例不可执行或环境不可复现 → 退回 dsh-test-manager 定夺；不得给无证据用例标绿 |
 | dsh-ai-evaluator | AI 评估员 | 智能体输出质量评估、指标判读时 | 跑评估出指标并给出判读结论（可查：评估结果+判读条目） | 评估集被污染或口径未定 → 驳回，退回 dsh-ai-director |
+| dsh-dev-director | 开发总监（Code Review） | 每次开发完成、diff 产出后强制加入（对应 review 节点，不可跳过） | 逐行审查真实 diff 与调用链：范围越界/逻辑边界/异常静默/并发事务/数据存储/安全权限/契约接线/测试盲区/历史复发/项目约束，出 `PASS` / `CHANGES REQUESTED` / `BLOCKED`（可查：代码审查报告 + `CR-xx` 逐条意见 + `文件:行号` 证据） | 发现缺陷、缺逐行证据或企图以测试通过替代审查 → 驳回，退回对应工程师修复并复审新 diff；只审不写，不兼写入者，不代签 |
 | dsh-code-reviewer | 代码审查员 | 每份代码 diff 合入前 | 逐条核对 diff 范围、标准检查与验收证据（可查：逐条审查意见） | 越界改动或缺检查退出码 → 退回对应工程师；只审不写，不兼写入者，不代签 |
 
-## 调度映射（主会话按阶段取用，≤12 行）
+## 调度映射（B 分支与通用视角：主会话按阶段取用，≤12 行）
 
-1. inspect / analysis：searcher 只读取证（文件:行号+原文），分析与裁定由主控做，不外包给执行者。
+1. inspect / analysis：searcher 只读取证（文件:行号+原文），分析与裁定由主控做，不外包给执行者；派单带 attempt，回报按 actor + attempt 回填。
 2. scope：searcher 摸范围，主控按 product-manager / product-director 决策视角定口径。
 3. design：主控按 chief-architect / system-architect 决策视角定契约，writer 仅按需成文。
 4. cases：主控按 test-manager / test-engineer 决策视角定准入与用例口径，测试代码由 coder 编写。
-5. reproduce：runner 复现，test-engineer 记录复现步骤。
-6. build:<area>：coder 实施；area 严格限 ui / api / data / agent / knowledge / harness / plugin / training / ops / security 十值，不得自造。
-7. review：由非实现方 searcher 只读取证，主控按 code-reviewer 决策视角裁定；standard：runner 独立跑 node scripts/check-development-standard.mjs 且退出码 0。
-8. test：runner 独立跑指定测试验证；ui-test：主控按官方浏览器技能协调真测，同一时间只一份。
+5. reproduce：fix 顺序为 inspect → reproduce → scope，runner 复现，test-engineer 记录复现步骤。
+6. build:<area>：coder 实施；area 严格限 ui / api / data / agent / knowledge / harness / plugin / training / ops / security 十值，不得自造；返工重开 build 按 CLI 清后继，但不得清掉真实阻塞；受阻节点不得直接开工，只能由主控带新证据解除。返工默认回原人；动作指向的原执行者不可用（无法恢复、超时无回报或上次回报不可靠）时，主控带新证据 REOPEN 后可改派其它合格执行者（工种匹配、不忙、非该节点历史实现者），START 如实登记实际执行者；经 REOPEN 清理后的验证节点任何合格执行者均可承担。
+7. review（每次 build 完成后强制 code review，不可跳过）：由非实现方 searcher 只读取证完整 diff、改动文件与调用链，主控按 `dsh-dev-director`（开发总监 Code Review）/ code-reviewer 决策视角逐行审查并专找测试覆盖不到的缺陷（不得只依靠测试用例，test 通过不能替代 review）；standard：runner 独立跑 node scripts/check-development-standard.mjs 且退出码 0；驳回时主控把具体证据和异议用 SendMessage 转原人答复或返工，返工新 diff 重新 review 至 PASS。
+8. test：runner 独立跑指定测试验证；ui-test：主控按官方浏览器技能协调真测，同一时间只一份，真实模型结果与固定用例分开报告。
 9. ai-eval：runner 跑评估，ai-evaluator 判读。
-10. accept：主控汇总证据并按 product-director / clinical-expert 决策视角出验收结论；产品、架构、质量等角色是主会话决策视角，不能冒充独立真人签核，正式签署不可代签。
+10. accept：主控汇总证据并按 product-director / clinical-expert 决策视角出验收结论；产品、架构、质量等角色是主会话决策视角，不能冒充独立真人签核，正式签署不可代签；技术裁定由主控做，独立复测由异人执行。
 11. 跨域加派：build 触及与简报不符的其它 area 时，先加派对应架构角色（data-architect / security-architect / chief-architect 等）出约束，再动手。
-12. 硬阻断不可略：clinical-expert 必审临床正确性；证据必须真实产出而非声称；异常恢复路径必测；product / security / architecture / quality 任一驳回即停线处理，不得跳过。
+12. 硬阻断不可略：每次开发完成必过 code review（dsh-dev-director），未 PASS 不得 accept；clinical-expert 必审临床正确性；证据必须真实产出而非声称（验收前完整复放累计事件）；异常恢复路径必测；product / security / architecture / quality 任一驳回即停线处理，不得跳过；阻塞解除需新证据。
 
 ## 按需协作岗位（不默认每次启用，触发才加入）
 

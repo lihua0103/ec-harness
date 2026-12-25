@@ -26,13 +26,15 @@ export function resolveTestConcurrency(env = process.env) {
   return parsed;
 }
 
-/** 与旧 npm test 等价的参数，仅并发值来自 resolveTestConcurrency。 */
-export function buildTestArgs(concurrency) {
-  return ['--test', `--test-concurrency=${concurrency}`, '--test-timeout=180000', '--test-force-exit', 'tests/*.test.ts'];
+/** 与旧 npm test 等价的参数，仅并发值来自 resolveTestConcurrency；files 缺省全量 tests/*.test.ts。 */
+export function buildTestArgs(concurrency, files = ['tests/*.test.ts']) {
+  return ['--test', `--test-concurrency=${concurrency}`, '--test-timeout=180000', '--test-force-exit', ...files];
 }
 
 function main(argv) {
   const printOnly = argv.includes('--print-args');
+  const patterns = argv.filter((arg) => arg !== '--print-args');
+  const files = patterns.length > 0 ? patterns : ['tests/*.test.ts'];
   let concurrency;
   try {
     concurrency = resolveTestConcurrency();
@@ -41,7 +43,7 @@ function main(argv) {
     return 1;
   }
   if (printOnly) {
-    console.log(JSON.stringify({ command: process.execPath, args: [TSX_CLI, ...buildTestArgs(concurrency)] }));
+    console.log(JSON.stringify({ command: process.execPath, args: [TSX_CLI, ...buildTestArgs(concurrency, files)] }));
     return 0;
   }
   if (!existsSync(TSX_CLI)) {
@@ -55,7 +57,7 @@ function main(argv) {
     console.error(error.message);
     return 1;
   }
-  const result = spawnSync(process.execPath, [TSX_CLI, ...buildTestArgs(concurrency)], {
+  const result = spawnSync(process.execPath, [TSX_CLI, ...buildTestArgs(concurrency, files)], {
     cwd: packageRoot,
     stdio: 'inherit',
   });

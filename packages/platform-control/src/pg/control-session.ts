@@ -47,7 +47,7 @@ export function bindControlSession(query: QueryOne, deploymentOrgId: string): vo
     FROM app.rls_ledger l LEFT JOIN pg_catalog.pg_class c
       ON c.oid=pg_catalog.to_regclass(pg_catalog.format('public.%I',l.table_name)) AND c.relkind='r'
     WHERE l.store_kind='control'`);
-  if (Number(coverage?.registered) !== 121 || Number(coverage?.present) !== 121) {
+  if (Number(coverage?.registered) !== 122 || Number(coverage?.present) !== 122) {
     throw new PlatformError('CONTROL_STORE_MIGRATION_REQUIRED', '控制库缺表或登记不完整，须由迁移账户核对 ' +
       String(coverage?.missing ?? 'app.rls_ledger'));
   }

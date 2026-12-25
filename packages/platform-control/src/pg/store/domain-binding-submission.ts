@@ -57,7 +57,11 @@ export function domainUpdate(
   expectedRevision: number,
 ): boolean {
   return conn.transaction(() => {
-    const current = domainGet(conn, domain.domainId);
+    // 行锁读（PG-only 连接）：先读后改与并发 CAS 串行化，关闭丢失更新窗口。
+    const row = conn.prepare('SELECT body FROM execution_domains WHERE domain_id=? FOR UPDATE').get(domain.domainId) as
+      | Record<string, unknown>
+      | undefined;
+    const current = row === undefined ? undefined : decodeBody<ExecutionDomainRecord>(row);
     if (!current || current.revision !== expectedRevision) return false;
     const result = conn
       .prepare('UPDATE execution_domains SET owner=?,state=?,body=?,updated_at=? WHERE domain_id=?')
@@ -116,7 +120,12 @@ export function bindingUpdate(
   expectedRevision: number,
 ): boolean {
   return conn.transaction(() => {
-    const current = readBinding(conn, binding.bindingId);
+    // 行锁读（PG-only 连接）：先读后改与并发 CAS 串行化，关闭丢失更新窗口。
+    const current = decodeBody<WorkSessionBindingRecord>(
+      conn.prepare('SELECT body FROM work_session_bindings WHERE binding_id=? FOR UPDATE').get(binding.bindingId) as
+        | Record<string, unknown>
+        | undefined,
+    );
     if (!current || current.revision !== expectedRevision) return false;
     const result = conn
       .prepare('UPDATE work_session_bindings SET body=?, relation=? WHERE binding_id=?')

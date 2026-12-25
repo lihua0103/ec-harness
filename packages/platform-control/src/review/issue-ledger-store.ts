@@ -58,8 +58,16 @@ export function issueLedgerSave(
     db.prepare('INSERT INTO issue_ledgers(app_id,ledger,revision,updated_at) VALUES(?,?,?,?)')
       .run(appId, document, nextRevision, now);
   } else {
-    db.prepare('UPDATE issue_ledgers SET ledger=?, revision=?, updated_at=? WHERE app_id=?')
-      .run(document, nextRevision, now, appId);
+    // 条件更新带 revision 护栏：并发写已推进修订号时本写零命中、显式报 stale，不覆盖先提交者（C-45）。
+    const result = db
+      .prepare('UPDATE issue_ledgers SET ledger=?, revision=?, updated_at=? WHERE app_id=? AND revision=?')
+      .run(document, nextRevision, now, appId, currentRevision);
+    if (Number(result.changes) !== 1) {
+      throw new PlatformError(
+        'ISSUE_LEDGER_REVISION_STALE',
+        `台账 ${appId} 修订号不符：期望 ${String(expectedRevision)}，实际已推进`,
+      );
+    }
   }
   return nextRevision;
 }

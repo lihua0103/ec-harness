@@ -134,16 +134,21 @@ export interface RunBindingIdentity {
   bindingEpoch: number;
 }
 
+/** Run 的临床岗位：随单投递，学习个案按真实岗位归属；非临床角色不带。 */
+export interface RunBindingRole { roleId: string; roleVersion?: string }
+
 export type RunBindingResolution =
   | (RunBindingIdentity & {
       snapshot: import('./snapshot-readonly.js').KnowledgeSnapshot;
       snapshotDigest: string;
       context: KnowledgeContext;
+      role?: RunBindingRole;
       inputManifest?: import('./retrieval.js').RunInputManifest;
     })
   | {
       snapshot: import('./snapshot-readonly.js').KnowledgeSnapshot;
       context: KnowledgeContext;
+      role?: RunBindingRole;
       inputManifest?: import('./retrieval.js').RunInputManifest;
     }
   | {
@@ -152,6 +157,7 @@ export type RunBindingResolution =
       bindingEpoch?: number;
       snapshotDigest?: string;
       context: KnowledgeContext;
+      role?: RunBindingRole;
       inputManifest?: import('./retrieval.js').RunInputManifest;
     };
 
@@ -183,6 +189,7 @@ export function authoritativeRunBinding(resolved: RunBindingResolution | undefin
       return undefined;
     return {
       ...identity, snapshotDigest: resolved.snapshotDigest, context: resolved.context,
+      ...(resolved.role !== undefined ? { role: resolved.role } : {}),
       ...(resolved.inputManifest !== undefined ? { inputManifest: resolved.inputManifest } : {}),
     };
   } catch { return undefined; }

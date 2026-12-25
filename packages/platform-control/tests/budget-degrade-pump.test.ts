@@ -4,6 +4,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { canIntegrate, readySteps } from '@ec-clinical/platform-runtime';
 import type { Formation, FormationStep, PlanBudget } from '@ec-clinical/platform-runtime';
 import type {
   FormationRecord, FormationSnapshot, FormationStepPatch, FormationStepRecord,
@@ -12,7 +13,7 @@ import type { FormationAttemptOutcome, FormationStepAttemptRecord } from '../src
 import type { OrchestrationPlanRecord } from '../src/orchestration-plan-store.js';
 import type { FormationExecutorPorts, StepRunRequest } from '../src/formation-executor/formation-executor.js';
 import {
-  formationRecordOf, stepRecordsOf, type FormationStepWithLevel,
+  formationRecordOf, stepRecordsOf, toFormation, type FormationStepWithLevel,
 } from '../src/formation-executor/formation-mapping.js';
 import {
   createFormationService, type FormationServiceDeps,
@@ -323,7 +324,10 @@ test('停止顺序：按内核给出的层序排列（自修在前、可降级�
   assert.deepEqual(observed, canonical.filter((tier) => observed.includes(tier)));
 });
 
-test('预算耗尽：停止清单里的步骤落 SKIPPED，且同一次泵不为它们建 Run', async () => {
+// R12 死锁修复：可降级供稿在预算停单时落 DEGRADED（degradedTo 记补位角色）而非 SKIPPED——
+// 整合门禁只认 DONE/DEGRADED 的供稿，落 SKIPPED 会让 integrate 永远 PENDING、队形永不终态；
+// 非供稿层（此处 self-repair-1）保持 SKIPPED。同一次泵不为被停步骤建 Run。
+test('预算耗尽：可降级供稿落 DEGRADED（带补位）、非供稿停单步骤落 SKIPPED，且同一次泵不为被停步骤建 Run', async () => {
   const formation = formationOf(
     [
       stepOf('lead-1', { state: 'DONE' }),
@@ -342,12 +346,88 @@ test('预算耗尽：停止清单里的步骤落 SKIPPED，且同一次泵不为
   assert.equal(budgetAudits(audits).length, 1);
   const steps = state.snapshots.get(FORMATION_ID)?.steps ?? [];
   assert.equal(steps.find((step) => step.stepId === 'self-repair-1')?.state, 'SKIPPED');
-  assert.equal(steps.find((step) => step.stepId === 'contribute-1')?.state, 'SKIPPED');
+  assert.equal(steps.find((step) => step.stepId === 'contribute-1')?.state, 'DEGRADED');
+  assert.equal(steps.find((step) => step.stepId === 'contribute-1')?.degradedTo, 'role.lead');
   assert.equal(steps.find((step) => step.stepId === 'lead-1')?.state, 'DONE');
+  const degradedStop = (budgetAudits(audits)[0]?.details.stopped as Array<Record<string, unknown>>)
+    ?.find((item) => item.stepId === 'contribute-1');
+  assert.equal(degradedStop?.state, 'DEGRADED');
+  assert.equal(degradedStop?.degradedTo, 'role.lead');
   const launchedIds = state.runs.map((request) => request.stepId);
   assert.ok(!launchedIds.includes('self-repair-1'), `被停步骤不得建 Run，实际 ${launchedIds.join(',')}`);
   assert.ok(!launchedIds.includes('contribute-1'), `被停步骤不得建 Run，实际 ${launchedIds.join(',')}`);
   assert.equal(result.launched, state.runs.length);
+});
+
+// C-38：预算降级把（已认领、RUNNING 的）步骤置 SKIPPED 时，必须同时清 activeRunId 释放认领槽，
+// 并取消仍处 QUEUED 的步骤 Run；不再留下占槽又继续消耗资源的无主 Run。
+test('C-38：停止清单步骤置 SKIPPED 同时清 activeRunId 并取消 QUEUED 步骤 Run', async () => {
+  const formation = formationOf(
+    [
+      stepOf('lead-1', { state: 'DONE' }),
+      stepOf('self-repair-1', { attempts: 2, state: 'RUNNING', activeRunId: 'run-queued' }),
+      stepOf('contribute-1'),
+    ],
+    { 'contribute-1': 'role.lead' },
+  );
+  const state = seeded(formation);
+  const audits: AuditCall[] = [];
+  const cancelled: string[] = [];
+  const deps = depsOf(state, planRecordOf({ ...PLAN_BUDGET, maxSteps: 1 }), audits);
+  deps.runStateOf = (runId) => (runId === 'run-queued' ? 'QUEUED' : undefined);
+  deps.runStateCancel = (runId) => {
+    cancelled.push(runId);
+    return true;
+  };
+
+  await createFormationService(deps).pump(PRINCIPAL);
+
+  const skippedPatch = state.updates.find((update) => update.stepId === 'self-repair-1' && update.patch.state === 'SKIPPED');
+  assert.ok(skippedPatch !== undefined, '停止清单步骤必须落 SKIPPED');
+  assert.equal(skippedPatch.patch.activeRunId, null, '置 SKIPPED 必须同时清 activeRunId');
+  assert.deepEqual(cancelled, ['run-queued'], 'QUEUED 的步骤 Run 必须被取消');
+  assert.ok(
+    audits.some((audit) => audit.action === 'FORMATION_STEP_SKIP_RUN_QUEUED_CANCEL' && audit.target === 'run-queued'),
+    '取消留审计',
+  );
+});
+
+// R12 回归：预算耗尽停机后供稿步为 DEGRADED+degradedTo，integrate 在同一拍变就绪并被派发，
+// 队形可推进到 integrate/review，不再因 SKIPPED 供稿挂死在 INTEGRATION_INPUTS_PENDING。
+test('预算耗尽停机后 integrate 同拍就绪（供稿 DEGRADED 放行整合门禁），队形不再挂死', async () => {
+  const formation = formationOf(
+    [
+      stepOf('lead-1', { state: 'DONE' }),
+      stepOf('contribute-1', { kind: 'contribution' }),
+      stepOf('contribute-2', { kind: 'contribution' }),
+      stepOf('integrate-1', { kind: 'integration', dependsOn: ['contribute-1', 'contribute-2'] }),
+      stepOf('review-1', { kind: 'review', dependsOn: ['integrate-1'] }),
+    ],
+    { 'contribute-1': 'role.lead', 'contribute-2': 'role.lead' },
+  );
+  const state = seeded(formation);
+  const audits: AuditCall[] = [];
+
+  await createFormationService(
+    depsOf(state, planRecordOf({ ...PLAN_BUDGET, maxSteps: 1 }), audits),
+  ).pump(PRINCIPAL);
+
+  const steps = state.snapshots.get(FORMATION_ID)?.steps ?? [];
+  assert.equal(steps.find((step) => step.stepId === 'contribute-1')?.state, 'DEGRADED');
+  assert.equal(steps.find((step) => step.stepId === 'contribute-1')?.degradedTo, 'role.lead');
+  assert.equal(steps.find((step) => step.stepId === 'contribute-2')?.state, 'DEGRADED');
+  assert.equal(steps.find((step) => step.stepId === 'contribute-2')?.degradedTo, 'role.lead');
+  // 整合门禁口径：DEGRADED 供稿放行，integrate 不再 INTEGRATION_INPUTS_PENDING。
+  const after = toFormation(state.snapshots.get(FORMATION_ID)!);
+  assert.deepEqual(canIntegrate(after, 'integrate-1'), { ok: true });
+  const runningCount = after.steps.filter((step) => step.state === 'RUNNING' || step.state === 'UNKNOWN').length;
+  assert.deepEqual(
+    readySteps(after, { runningCount, maxConcurrency: 2 }).map((step) => step.stepId),
+    [],
+  );
+  const launchedIds = state.runs.map((request) => request.stepId);
+  assert.ok(launchedIds.includes('integrate-1'), `integrate 必须被派发，实际 ${launchedIds.join(',')}`);
+  assert.ok(!launchedIds.includes('review-1'), `review 须等 integrate 完成，实际 ${launchedIds.join(',')}`);
 });
 
 test('时长耗尽：maxDurationMs=1 且队形创建于很久以前时触发审计', async () => {

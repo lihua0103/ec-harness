@@ -10,9 +10,16 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
+
+// P-01/CR-01：工具层 directory 白名单在本文件进程内启用，放行测试 tmpdir 工作区与进程 cwd。
+process.env.DM_WORKSPACE_ROOTS = [process.cwd(), tmpdir()].join(delimiter);
 import type { Context } from '@deepseek-ai/cordis';
 import { apply } from '../src/index.ts';
+import { setRoleReasoningValidatorForTests } from '../src/knowledge-reasoning-bridge.js';
+
+// 平台知识包构建产物尚未含 validateRoleReasoning 导出时，用同签名本地桩隔离校验算法。
+setRoleReasoningValidatorForTests(() => ({ ok: true, issues: [] }));
 
 interface Tool {
   execute: (args: unknown, exec: unknown) => Promise<Record<string, unknown>>;
@@ -63,7 +70,16 @@ function pluginTools(over: Record<string, unknown> = {}): { tools: Map<string, T
         captured.push({ context, input });
         return { status: 'CANDIDATE', knowledgeId: 'k-1', revision: 1 };
       },
-      templateLatest: () => ({ version: 1, sha256: SYNTH_BASELINE_SHA }),
+      templateBySha: (input: { pluginId: string; sha256: string; includeAsset?: boolean }) => ({
+        template: input.sha256 === SYNTH_BASELINE_SHA
+          ? {
+            pluginId: input.pluginId,
+            version: 1,
+            sha256: input.sha256,
+            assetBase64: Buffer.from('synthetic delivered template bytes').toString('base64'),
+          }
+          : null,
+      }),
       ...over,
     },
     effect: () => {},
@@ -86,7 +102,7 @@ const VALID = {
   schemaVersion: 1,
   idempotencyKey: '11111111-1111-4111-8111-111111111111',
   applicability: ['通用判据'],
-  method: '去项目化的通用方法正文',
+  method: '若目标字段在源规则中配置为必填且存在缺失值或未来日期判定，则应先核对 ALS 字段属性、表单归属与访视适用范围，再按统一模板列位映射生成检查行，避免因列位错配造成重复规则或漏检。',
   validationStrategy: 'dm-dvp.firewhen.dialect',
   limitations: ['不适用边界'],
   syntheticCases: [{ input: 'a > b', expected: 'fire when a > b' }],

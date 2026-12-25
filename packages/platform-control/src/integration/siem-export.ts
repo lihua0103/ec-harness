@@ -19,7 +19,8 @@ export interface SiemConnectorDirectory {
 }
 
 /** 一次导出的结论：delivered 是已送出行数；throttled=true 表示被限流截断，未送行从
- *  lastSequence+1 续传；skipped 是解析失败或缺少 sequence 的坏行数（不算失败）。 */
+ *  lastSequence+1 续传；skipped 是解析失败或缺少 sequence 的坏行数（不算失败）。
+ *  headDigest（C-31）是本页链尾摘要：翻页续传时调用方原样回传，导出端校验后作下一页链初值。 */
 export interface SiemExportResult {
   connectorId: string;
   target: string;
@@ -27,6 +28,7 @@ export interface SiemExportResult {
   skipped: number;
   throttled: boolean;
   lastSequence: number;
+  headDigest?: string;
 }
 
 export interface SiemExportInput {
@@ -99,6 +101,18 @@ export async function exportAuditToSiem(input: SiemExportInput): Promise<SiemExp
     if (event === undefined) skipped += 1;
     else events.push(event);
   }
+  // C-31：从导出行取本页链尾摘要（最后一行携带的 digest，64 位 hex 才可信）；调用方翻页
+  // 续传时把它原样回传 headDigest，导出端校验后作下一页哈希链初值，跨页篡改才可发现。
+  let headDigest: string | undefined;
+  for (let i = lines.length - 1; i >= 0; i -= 1) {
+    try {
+      const row = JSON.parse(lines[i] ?? '') as { digest?: unknown };
+      if (typeof row.digest === 'string' && /^[0-9a-f]{64}$/.test(row.digest)) {
+        headDigest = row.digest;
+        break;
+      }
+    } catch { /* 坏行：继续向前找，不影响发送 */ }
+  }
   // 导出侧已按 sequence 升序，这里再排一次：坏行剔除后仍保证单调，续传游标才可信。
   events.sort((a, b) => (a.sequence as number) - (b.sequence as number));
   let delivered = 0;
@@ -136,5 +150,13 @@ export async function exportAuditToSiem(input: SiemExportInput): Promise<SiemExp
   } finally {
     await sink.close();
   }
-  return { connectorId, target, delivered, skipped, throttled, lastSequence };
+  return {
+    connectorId,
+    target,
+    delivered,
+    skipped,
+    throttled,
+    lastSequence,
+    ...(headDigest !== undefined ? { headDigest } : {}),
+  };
 }

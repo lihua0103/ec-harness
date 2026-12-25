@@ -56,21 +56,31 @@ export function confirmProjectProfile(conn: PgKnowledgeConn, input: ProfileConfi
     throw profileConfirmError('PROFILE_REVISION_INVALID', 'revision 必须为正整数');
   if (typeof input.reason !== 'string' || !input.reason.trim() || input.reason.length > 512)
     throw profileConfirmError('PROFILE_INVALID', '确认原因必须为非空且不超过 512 字符的字符串');
-  const existing = readRevision(conn, input.projectId, input.revision);
-  if (!existing) throw profileConfirmError('PROFILE_REVISION_NOT_FOUND', `档案修订不存在: ${input.projectId}@${input.revision}`);
-  const maxRevision = Number(conn.query('SELECT COALESCE(MAX(revision),0) AS max_revision FROM project_profiles WHERE project_id=?', [input.projectId])[0]?.max_revision ?? 0);
-  if (input.revision !== maxRevision)
-    throw profileConfirmError('PROFILE_REVISION_NOT_LATEST', `只有最新修订可确认: ${input.projectId}@${input.revision}`);
-  if (existing.actor === input.actor) throw profileConfirmError('PROFILE_CONFIRM_SELF_APPROVAL', '本人不能确认自己产出的档案修订');
-  if (existing.status === 'confirmed') return existing;
+  // K-15：修订存在性、最新修订与自审校验全部移入事务，UPDATE 加 status='draft' CAS 守卫——
+  // 检查与写入同事务，消除「事务外检查 + 事务内无条件 UPDATE」的 TOCTOU。
+  let confirmedInTx: ProfileRevisionRecord | undefined;
   conn.transaction(() => {
-    conn.execute("UPDATE project_profiles SET status='confirmed' WHERE project_id=? AND revision=?", [input.projectId, input.revision]);
+    const existing = readRevision(conn, input.projectId, input.revision);
+    if (!existing) throw profileConfirmError('PROFILE_REVISION_NOT_FOUND', `档案修订不存在: ${input.projectId}@${input.revision}`);
+    const maxRevision = Number(conn.query('SELECT COALESCE(MAX(revision),0) AS max_revision FROM project_profiles WHERE project_id=?', [input.projectId])[0]?.max_revision ?? 0);
+    if (input.revision !== maxRevision)
+      throw profileConfirmError('PROFILE_REVISION_NOT_LATEST', `只有最新修订可确认: ${input.projectId}@${input.revision}`);
+    if (existing.actor === input.actor) throw profileConfirmError('PROFILE_CONFIRM_SELF_APPROVAL', '本人不能确认自己产出的档案修订');
+    if (existing.status === 'confirmed') {
+      confirmedInTx = existing; // 幂等：已确认原样返回，不新增审计行。
+      return;
+    }
+    const updated = conn.execute(
+      "UPDATE project_profiles SET status='confirmed' WHERE project_id=? AND revision=? AND status='draft'",
+      [input.projectId, input.revision],
+    );
+    if (updated !== 1) throw profileConfirmError('PROFILE_CONFIRM_CONFLICT', `档案修订状态已变化，确认被拒绝: ${input.projectId}@${input.revision}`);
     conn.execute(
       'INSERT INTO profile_audit(project_id,revision,action,field,actor,reason,created_at) VALUES(?,?,?,?,?,?,?)',
       [input.projectId, input.revision, 'confirm', '', input.actor, input.reason, new Date().toISOString()],
     );
   });
-  const confirmed = readRevision(conn, input.projectId, input.revision);
+  const confirmed = confirmedInTx ?? readRevision(conn, input.projectId, input.revision);
   if (!confirmed) throw profileConfirmError('PROFILE_REVISION_NOT_FOUND', `档案修订不存在: ${input.projectId}@${input.revision}`);
   return confirmed;
 }

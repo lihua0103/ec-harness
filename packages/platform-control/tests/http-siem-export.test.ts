@@ -119,11 +119,13 @@ test('登记 siem 连接器后经路由导出：回 200，delivered 等于审计
     assert.equal(first.idempotencyKey, 'audit-event-id:1');
     // 导出行的驼峰字段进信封时落成白名单拼写。
     assert.ok(typeof first.event.created_at === 'string');
-    // after 游标续传：从最后序列之后只剩 0 行，delivered 0。
+    // after 游标续传（C-31：翻页必须回传上一页 headDigest，服务端校验后作链初值）：
+    // 从最后序列之后只剩 0 行，delivered 0。
     const resumed = await call(ctx.api, 'POST', '/api/integration/siem/export', {
       connectorId: 'connector.siem-export',
       target: ctx.target,
       after: 2,
+      headDigest: exported.body?.headDigest,
     });
     assert.equal(resumed.status, 200);
     assert.equal(resumed.body?.delivered, 0);

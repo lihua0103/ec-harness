@@ -10,6 +10,8 @@ import { PgConnection, type PgStatement } from './pg-connection.js';
 import { requireDeploymentOrgId } from './control-session.js';
 import { appendControlAuditInTransaction } from './control-audit.js';
 import { logger } from '../observability.js';
+import { applyScenarioAutonomySchema } from '../scenario-autonomy-schema.js';
+import { seedScenarioCatalog } from '../scenario-catalog.js';
 import { resolvePgConnectionString, type PgStoreOptions, type PgWriterLeaseOptions } from './pg-store-options.js';
 import * as workCrud from './store/work-crud.js';
 import * as runArtifacts from './store/run-artifacts.js';
@@ -30,7 +32,27 @@ import * as formationSteps from './store/formation-steps.js';
 import * as learningEpisodes from './store/learning-episodes.js';
 import * as roleEvaluation from './store/role-evaluation.js';
 import * as releaseReceipt from './store/release-receipt.js';
+import * as deliveryFinalReceipt from './store/delivery-final-receipt.js';
+import type {
+  DeliveryEligibilityRow,
+  DeliveryFinalReceiptIdentity,
+  DeliveryFinalReceiptIssueInput,
+  DeliveryFinalReceiptIssueOutput,
+  DeliveryOutboxRow,
+  StoredDeliveryFinalReceipt,
+} from '../delivery/final-receipt-store.js';
+import type { ReceiptStateChange } from '../delivery/final-receipt.js';
 import * as handoffIssueRecovery from './store/handoff-issue-recovery.js';
+import * as clinicalCorrections from './store/clinical-corrections.js';
+import type {
+  ClinicalCorrectionPgStorePort,
+  CorrectionAuditAppendInput,
+  CorrectionConfirmPgInput,
+  CorrectionConfirmPgOutcome,
+  CorrectionDecisionOutboxMessage,
+  CorrectionPreviewStoredRow,
+  CorrectionSlaAlertDedupeInput,
+} from '../learning/correction-pg.js';
 import { canonical } from '../canonical.js';
 import type { AppDefaultReleaseRecord, AppRecord, ArtifactRecord,
   AttemptState, AuditEntry, DeliveryPackageRecord, EvaluationRunRecord,
@@ -69,6 +91,65 @@ import type { ModelCatalogRecord } from '../models.js';
 import { currentCorrelation } from '../observability.js';
 import { PlatformError } from '../registry.js';
 import { parseKnowledgeCaseEvent } from '../knowledge-case-payload.js';
+
+/** EL03B5：模块私有签发写入器绑定（PgPlatformStore 真实构造器按 this 身份写入，外部不可注册）。
+ *  写入固定走真实 atomic + 构造时捕获的基类事务/连接，不读取 store 上可替换的写方法。 */
+interface PgFinalReceiptIssueWriter {
+  readonly connection: PgConnection;
+  issue(input: DeliveryFinalReceiptIssueInput): DeliveryFinalReceiptIssueOutput;
+}
+
+const pgFinalReceiptIssueWriters = new WeakMap<object, PgFinalReceiptIssueWriter>();
+/** 真实构造器绑定的连接与事务函数；实例/子类事后替换 this.connection 或 connection.transaction
+ *  不改变事务与签发路径。 */
+const pgPlatformBoundConnections = new WeakMap<object, PgConnection>();
+const pgPlatformBoundTransactions = new WeakMap<object, <T>(action: () => T) => T>();
+
+/** 只读查询：仅返回真实构造器为自身绑定的不可变写入器；普通对象/伪原型返回 undefined。 */
+export function pgPlatformFinalReceiptIssueWriter(store: unknown): PgFinalReceiptIssueWriter | undefined {
+  if (store === null || typeof store !== 'object') return undefined;
+  return pgFinalReceiptIssueWriters.get(store);
+}
+
+/** DEC1C3RB2AR：Run 授权签发绑定（只读窗口，非终稿写端）：连接与事务固定取真实构造器已按 this
+ *  写入的 pgPlatformBoundConnections/pgPlatformBoundTransactions，原始插入固定直调 PgPlatformStore
+ *  原型 runInsert（实例/子类覆盖不生效）。本 WeakMap 只缓存派生绑定，无注册入口。 */
+export interface PgRunAuthorizationInsertBinding {
+  readonly connection: PgConnection;
+  readonly transaction: <T>(action: () => T) => T;
+  /** 原始插入：绕过实例/子类可覆盖版本，直调原型 runInsert。 */
+  readonly runInsertOriginal: (run: RunRecord) => void;
+  /** 原始读取（DEC1C3D2B1）：固定构造绑定连接直读 runs，绕过实例/子类可覆盖的 runGet/connection。 */
+  readonly runGetOriginal: (runId: string) => RunRecord | undefined;
+}
+
+const pgRunAuthorizationInsertBindings = new WeakMap<object, PgRunAuthorizationInsertBinding>();
+
+/** 只读查询：仅真实 PgPlatformStore（真实构造器已完成连接/事务绑定）返回冻结绑定；伪对象、
+ *  普通对象与未构造实例一律 undefined（fail-closed）。绑定惰性派生，幂等返回同一对象。 */
+export function pgRunAuthorizationInsertBinding(store: unknown): PgRunAuthorizationInsertBinding | undefined {
+  if (store === null || typeof store !== 'object') return undefined;
+  const cached = pgRunAuthorizationInsertBindings.get(store);
+  if (cached !== undefined) return cached;
+  const connection = pgPlatformBoundConnections.get(store);
+  const transaction = pgPlatformBoundTransactions.get(store);
+  if (connection === undefined || transaction === undefined) return undefined;
+  const binding: PgRunAuthorizationInsertBinding = Object.freeze({
+    connection,
+    transaction,
+    runInsertOriginal: (run: RunRecord): void => {
+      PgPlatformStore.prototype.runInsert.call(store as PgPlatformStore, run);
+    },
+    runGetOriginal: (runId: string): RunRecord | undefined => {
+      // 原型 runGet 用 this.connection 与 this.decodeRun；视图只挂固定绑定连接，不取实例可变字段。
+      const view = Object.create(PgPlatformStore.prototype) as PgPlatformStore;
+      (view as unknown as { connection: PgConnection }).connection = connection;
+      return PgPlatformStore.prototype.runGet.call(view, runId);
+    },
+  });
+  pgRunAuthorizationInsertBindings.set(store, binding);
+  return binding;
+}
 
 /** 审计链追加冲突重试：最多 3 次，间隔 25/50/100ms 递增。 */
 const AUDIT_APPEND_ATTEMPTS = 3;
@@ -177,15 +258,39 @@ export class PgPlatformStore {
     this.locationLabel = pgLocationLabel(connectionString);
     this.leaseEnabled = Boolean(options.writerLease);
     this.leaseOptions = typeof options.writerLease === 'object' ? options.writerLease : {};
-    // 直写围栏：非事务上下文里的写语句先校验租约（事务入口已有校验，不重复）。
-    this.connection.fence = () => {
-      if (this.transactionDepth > 0) return;
-      this.assertWriterLeaseCurrent();
-    };
+    // 直写围栏：非事务上下文里的写语句先校验租约（事务入口已有校验，不重复）；不可事后替换。
+    Object.defineProperty(this.connection, 'fence', {
+      value: () => {
+        if (this.transactionDepth > 0) return;
+        this.assertWriterLeaseCurrent();
+      },
+      writable: false,
+      configurable: false,
+    });
+    // EL03B5：真实构造器为自身绑定同连接固定签发写入器（真实 atomic + 捕获的基类原生事务）。
+    // 不暴露注册入口；子类/实例覆盖写方法不生效，正常 PlatformStore 子类继承仍走同一写入器。
+    const baseTransaction = PgPlatformStore.prototype.transaction as <T>(action: () => T) => T;
+    const boundConnection = this.connection;
+    const boundTransaction = boundConnection.transaction.bind(boundConnection) as <T>(action: () => T) => T;
+    pgPlatformBoundConnections.set(this, boundConnection);
+    pgPlatformBoundTransactions.set(this, boundTransaction);
+    pgFinalReceiptIssueWriters.set(this, Object.freeze({
+      connection: boundConnection,
+      issue: (input: DeliveryFinalReceiptIssueInput): DeliveryFinalReceiptIssueOutput => {
+        const result = baseTransaction.call(
+          this, () => deliveryFinalReceipt.deliveryFinalReceiptIssueAtomic(boundConnection, input),
+        );
+        return result as DeliveryFinalReceiptIssueOutput;
+      },
+    }));
     try {
       if (this.leaseEnabled) this.acquireWriterLease();
       // PLT-02：启动日志写明写者租约状态（PG 默认开启；显式关闭也如实记录）。
       logger.info('writer_lease_startup', { engine: 'postgresql', enabled: this.leaseEnabled });
+      // SCN-02/03/04：store 初始化即应用场景目录/决策策略两套表，并把内置目录与队形声明
+      // 幂等 seed 落库（全为 IF NOT EXISTS / 只补缺：重复启动不报错、不重复、不复活已退役版本）。
+      applyScenarioAutonomySchema(this.connection);
+      seedScenarioCatalog(this.connection, new Date().toISOString());
     } catch (error) {
       this.connection.close();
       throw error;
@@ -338,7 +443,11 @@ export class PgPlatformStore {
    *  启用租约时事务开头的写权校验由 FencedPgConnection.transaction 入口承担（与直写共用同一判据，
    *  顶层只校验一次，嵌套与外层语句不重复查库）。 */
   transaction<T>(action: () => T): T {
-    return this.connection.transaction(() => {
+    const bound = pgPlatformBoundConnections.get(this);
+    const boundTransaction = pgPlatformBoundTransactions.get(this);
+    const connection = bound ?? this.connection;
+    const runTransaction = boundTransaction ?? ((callback: () => T): T => connection.transaction(callback));
+    return runTransaction(() => {
       this.transactionDepth++;
       try {
         return action();
@@ -454,6 +563,7 @@ export class PgPlatformStore {
         ? { idempotencyKey: String(row.idempotency_key) }
         : {}),
       model: body.model ?? null,
+    anchor: body.anchor ?? null,
       dispatchedThrough:
         row.dispatched_through === null || row.dispatched_through === undefined
           ? body.dispatchedThrough ?? null
@@ -561,6 +671,52 @@ export class PgPlatformStore {
     if (Number(result.changes) === 0) {
       this.audit(claimedBy ?? 'outbox', 'OUTBOX_LATE_RECEIPT_REJECTED', messageId, { claimedBy: claimedBy ?? null });
     }
+  }
+
+  /** EL06J：dispatch outbox 同步事务围栏。按 message_id+CLAIMED+本拍 claimed_by 用 FOR UPDATE 锁行；
+   *  原持有者失效时零写 outbox、不记成功，只在本事务内补一条迟到审计。锁内只允许同步结算与审计，
+   *  不允许 await/派发；结算原语必须恰好命中一次，否则抛错回滚（不得二次结算）。 */
+  outboxSettleFenced(
+    messageId: string,
+    claimedBy: string,
+    actorId: string,
+    settle: (fence: {
+      complete(): boolean;
+      retry(error: string, nextAttemptAt: string): boolean;
+      release(reason: string): boolean;
+      dead(error: string): boolean;
+      park(reason: string, nextAttemptAt: string): boolean;
+      audit(actorId: string, action: string, target: string, details: Record<string, unknown>): void;
+    }) => void,
+  ): boolean {
+    let settled = false;
+    this.transaction(() => {
+      const locked = this.connection
+        .prepare("SELECT message_id FROM outbox_messages WHERE message_id=? AND state='CLAIMED' AND claimed_by=? FOR UPDATE")
+        .get(messageId, claimedBy) as { message_id?: unknown } | undefined;
+      if (!locked) {
+        this.audit(actorId, 'OUTBOX_LATE_RECEIPT_REJECTED', messageId, { claimedBy });
+        return;
+      }
+      let writes = 0;
+      const apply = (write: () => boolean): boolean => {
+        if (writes > 0) throw new Error('OUTBOX_SETTLEMENT_DUPLICATE_WRITE');
+        if (!write()) throw new Error('OUTBOX_SETTLEMENT_FENCE_MISMATCH');
+        writes++;
+        return true;
+      };
+      settle({
+        complete: () => apply(() => deliveryOutbox.outboxCompleteFenced(this.connection, messageId, claimedBy)),
+        retry: (error, nextAttemptAt) => apply(() => deliveryOutbox.outboxRetryFenced(this.connection, messageId, claimedBy, error, nextAttemptAt)),
+        release: (reason) => apply(() => deliveryOutbox.outboxReleaseFenced(this.connection, messageId, claimedBy, reason)),
+        dead: (error) => apply(() => deliveryOutbox.outboxDeadLetterFenced(this.connection, messageId, claimedBy, error)),
+        park: (reason, nextAttemptAt) => apply(() => deliveryOutbox.outboxParkFenced(this.connection, messageId, claimedBy, reason, nextAttemptAt)),
+        audit: (actor, action, target, details) => this.audit(actor, action, target, details),
+      });
+      if (writes !== 1) throw new Error('OUTBOX_SETTLEMENT_MISSING_WRITE');
+      settled = true;
+    });
+    return settled;
   }
 
   private recoveryEpoch(): number {
@@ -1039,8 +1195,24 @@ export class PgPlatformStore {
     return formationDecision.formationStepsList(this.connection, formationId);
   }
 
-  /** 转发到 formationDecision.formationGet；合同说明见该文件同名函数。 */
-  formationGet(formationId: string): FormationSnapshot | undefined {
+  /** 转发到 formationDecision.formationGet；合同说明见该文件同名函数。
+   *  options.lockSteps（可选，默认不传/false 不加锁、零额外查询）：要求当前已在绑定事务内
+   *  （transactionDepth>0，与 transaction()/audit() 同判据），否则显式抛错；随后同连接参数化
+   *  按 step_id 固定序对该队形 formation_steps 命中行取行锁后再读——只锁 WHERE 命中的步骤
+   *  行，不锁全表；查询同步执行、不跨 await，锁随外层事务提交/回滚释放。
+   *  true 取 FOR SHARE 共享锁；'update' 取 FOR UPDATE 排他锁（供建单认领事务在取审计锁前
+   *  先锁步骤，避免两个并发泵共享锁升级死锁）。空/缺步骤不在此拒绝，由调用者拒绝。 */
+  formationGet(formationId: string, options?: { lockSteps?: boolean | 'update' }): FormationSnapshot | undefined {
+    if (options?.lockSteps) {
+      if (this.transactionDepth <= 0) {
+        throw new Error('formationGet(lockSteps) requires an active transaction on this store');
+      }
+      // lockClause 只取本方法内部的固定字面量（'update'→FOR UPDATE，其余→FOR SHARE），无任何外部输入参与拼接。
+      const lockClause = options.lockSteps === 'update' ? 'FOR UPDATE' : 'FOR SHARE';
+      this.connection
+        .prepare(`SELECT step_id FROM formation_steps WHERE formation_id=? ORDER BY step_id ${lockClause}`)
+        .all(formationId);
+    }
     return formationDecision.formationGet(this.connection, formationId);
   }
 
@@ -1274,6 +1446,138 @@ export class PgPlatformStore {
     return knowledgeTraining.knowledgeOutboxRetry(this.connection, messageId, claimToken, error, nextAttemptAt);
   }
 
+  // ── EL-11 临床纠错（correction_previews / clinical_corrections / correction_receipts /
+  //    correction_audit / correction_target_versions / correction_decision_outbox；合同说明见
+  //    store/clinical-corrections.ts 同名函数；确认四写由 transaction 包成单事务）────────────
+
+  clinicalCorrectionPreviewInsert(row: CorrectionPreviewStoredRow): void {
+    this.transaction(() => clinicalCorrections.clinicalCorrectionPreviewInsert(this.connection, row));
+  }
+
+  clinicalCorrectionPreviewGet(previewId: string): CorrectionPreviewStoredRow | undefined {
+    return clinicalCorrections.clinicalCorrectionPreviewGet(this.connection, previewId);
+  }
+
+  clinicalCorrectionTargetVersionGet(key: Parameters<typeof clinicalCorrections.clinicalCorrectionTargetVersionGet>[1]): ReturnType<typeof clinicalCorrections.clinicalCorrectionTargetVersionGet> {
+    return clinicalCorrections.clinicalCorrectionTargetVersionGet(this.connection, key);
+  }
+
+  clinicalCorrectionTargetVersionSet(key: Parameters<typeof clinicalCorrections.clinicalCorrectionTargetVersionSet>[1], version: Parameters<typeof clinicalCorrections.clinicalCorrectionTargetVersionSet>[2], at: string): void {
+    clinicalCorrections.clinicalCorrectionTargetVersionSet(this.connection, key, version, at);
+  }
+
+  clinicalCorrectionTargetVersionEnsure(key: Parameters<typeof clinicalCorrections.clinicalCorrectionTargetVersionEnsure>[1], version: Parameters<typeof clinicalCorrections.clinicalCorrectionTargetVersionEnsure>[2], at: string): void {
+    clinicalCorrections.clinicalCorrectionTargetVersionEnsure(this.connection, key, version, at);
+  }
+
+  /** 确认原子写：纠错记录 + 唯一幂等回执 + 审计 + 决策证据 outbox（显式 PENDING）单事务。 */
+  clinicalCorrectionConfirmAtomic(input: CorrectionConfirmPgInput): CorrectionConfirmPgOutcome {
+    return this.transaction(() => clinicalCorrections.clinicalCorrectionConfirmAtomic(this.connection, input));
+  }
+
+  clinicalCorrectionGet(correctionId: string): ReturnType<typeof clinicalCorrections.clinicalCorrectionGet> {
+    return clinicalCorrections.clinicalCorrectionGet(this.connection, correctionId);
+  }
+
+  clinicalCorrectionList(): ReturnType<typeof clinicalCorrections.clinicalCorrectionList> {
+    return clinicalCorrections.clinicalCorrectionList(this.connection);
+  }
+
+  clinicalCorrectionReceiptGet(receiptId: string): ReturnType<typeof clinicalCorrections.clinicalCorrectionReceiptGet> {
+    return clinicalCorrections.clinicalCorrectionReceiptGet(this.connection, receiptId);
+  }
+
+  clinicalCorrectionReceiptGetByIdempotencyKey(idempotencyKey: string): ReturnType<typeof clinicalCorrections.clinicalCorrectionReceiptGetByIdempotencyKey> {
+    return clinicalCorrections.clinicalCorrectionReceiptGetByIdempotencyKey(this.connection, idempotencyKey);
+  }
+
+  clinicalCorrectionReceiptList(): ReturnType<typeof clinicalCorrections.clinicalCorrectionReceiptList> {
+    return clinicalCorrections.clinicalCorrectionReceiptList(this.connection);
+  }
+
+  clinicalCorrectionEffectView(): ReturnType<typeof clinicalCorrections.clinicalCorrectionEffectView> {
+    return clinicalCorrections.clinicalCorrectionEffectView(this.connection);
+  }
+
+  clinicalCorrectionAuditAppend(row: CorrectionAuditAppendInput): void {
+    clinicalCorrections.clinicalCorrectionAuditAppend(this.connection, row);
+  }
+
+  clinicalCorrectionAuditList(): ReturnType<typeof clinicalCorrections.clinicalCorrectionAuditList> {
+    return clinicalCorrections.clinicalCorrectionAuditList(this.connection);
+  }
+
+  clinicalCorrectionDecisionOutboxClaim(nowIso: string, limit: number, claimTtlMs: number): readonly CorrectionDecisionOutboxMessage[] {
+    return clinicalCorrections.clinicalCorrectionDecisionOutboxClaim(this.connection, nowIso, limit, claimTtlMs);
+  }
+
+  clinicalCorrectionDecisionOutboxComplete(messageId: string, claimedBy: string, claimToken: string): void {
+    clinicalCorrections.clinicalCorrectionDecisionOutboxComplete(this.connection, messageId, claimedBy, claimToken);
+  }
+
+  clinicalCorrectionDecisionOutboxRetry(messageId: string, claimedBy: string, claimToken: string, error: string, nextAttemptAt: string): void {
+    clinicalCorrections.clinicalCorrectionDecisionOutboxRetry(this.connection, messageId, claimedBy, claimToken, error, nextAttemptAt);
+  }
+
+  clinicalCorrectionDecisionOutboxCounts(): ReturnType<typeof clinicalCorrections.clinicalCorrectionDecisionOutboxCounts> {
+    return clinicalCorrections.clinicalCorrectionDecisionOutboxCounts(this.connection);
+  }
+
+  // ── CR04：认领/SLA/重开持久化委托（合同说明见 store/clinical-corrections.ts 同名函数）──────
+
+  clinicalCorrectionClaimEnsure(correctionId: string, projectId: string, createdAt: string): void {
+    clinicalCorrections.clinicalCorrectionClaimEnsure(this.connection, correctionId, projectId, createdAt);
+  }
+
+  clinicalCorrectionUnclaimedView(): ReturnType<typeof clinicalCorrections.clinicalCorrectionUnclaimedView> {
+    return clinicalCorrections.clinicalCorrectionUnclaimedView(this.connection);
+  }
+
+  clinicalCorrectionClaimReopen(input: Parameters<typeof clinicalCorrections.clinicalCorrectionClaimReopen>[1]): ReturnType<typeof clinicalCorrections.clinicalCorrectionClaimReopen> {
+    return clinicalCorrections.clinicalCorrectionClaimReopen(this.connection, input);
+  }
+
+  clinicalCorrectionAttemptsOf(correctionId: string): ReturnType<typeof clinicalCorrections.clinicalCorrectionAttemptsOf> {
+    return clinicalCorrections.clinicalCorrectionAttemptsOf(this.connection, correctionId);
+  }
+
+  clinicalCorrectionIntakeAuditList(): ReturnType<typeof clinicalCorrections.clinicalCorrectionIntakeAuditList> {
+    return clinicalCorrections.clinicalCorrectionIntakeAuditList(this.connection);
+  }
+
+  /** E5/CR07：SLA 原子去重占位委托；合同说明见 store/clinical-corrections.ts 同名函数。 */
+  clinicalCorrectionSlaAlertInsertAtomic(input: CorrectionSlaAlertDedupeInput): boolean {
+    return clinicalCorrections.clinicalCorrectionSlaAlertInsertAtomic(this.connection, input);
+  }
+
+  /** EL-11 PG 纠错存储端口视图（供 createCorrectionPgLedger 装配；非 PG 替身无这些成员）。 */
+  get clinicalCorrectionPgPort(): ClinicalCorrectionPgStorePort {
+    const store = this;
+    return {
+      transaction: (action) => store.transaction(action),
+      clinicalCorrectionPreviewInsert: (row) => store.clinicalCorrectionPreviewInsert(row),
+      clinicalCorrectionPreviewGet: (previewId) => store.clinicalCorrectionPreviewGet(previewId),
+      clinicalCorrectionTargetVersionGet: (key) => store.clinicalCorrectionTargetVersionGet(key),
+      clinicalCorrectionTargetVersionSet: (key, version, at) => store.clinicalCorrectionTargetVersionSet(key, version, at),
+      clinicalCorrectionTargetVersionEnsure: (key, version, at) => store.clinicalCorrectionTargetVersionEnsure(key, version, at),
+      clinicalCorrectionConfirmAtomic: (input) => store.clinicalCorrectionConfirmAtomic(input),
+      clinicalCorrectionGet: (correctionId) => store.clinicalCorrectionGet(correctionId),
+      clinicalCorrectionList: () => store.clinicalCorrectionList(),
+      clinicalCorrectionReceiptGet: (receiptId) => store.clinicalCorrectionReceiptGet(receiptId),
+      clinicalCorrectionReceiptGetByIdempotencyKey: (idempotencyKey) => store.clinicalCorrectionReceiptGetByIdempotencyKey(idempotencyKey),
+      clinicalCorrectionReceiptList: () => store.clinicalCorrectionReceiptList(),
+      clinicalCorrectionEffectView: () => store.clinicalCorrectionEffectView(),
+      clinicalCorrectionAuditAppend: (row) => store.clinicalCorrectionAuditAppend(row),
+      clinicalCorrectionAuditList: () => store.clinicalCorrectionAuditList(),
+      clinicalCorrectionClaimEnsure: (correctionId, projectId, createdAt) => store.clinicalCorrectionClaimEnsure(correctionId, projectId, createdAt),
+      clinicalCorrectionUnclaimedView: () => store.clinicalCorrectionUnclaimedView(),
+      clinicalCorrectionClaimReopen: (input) => store.clinicalCorrectionClaimReopen(input),
+      clinicalCorrectionAttemptsOf: (correctionId) => store.clinicalCorrectionAttemptsOf(correctionId),
+      clinicalCorrectionIntakeAuditList: () => store.clinicalCorrectionIntakeAuditList(),
+      clinicalCorrectionSlaAlertInsertAtomic: (input) => store.clinicalCorrectionSlaAlertInsertAtomic(input),
+    };
+  }
+
   /** 转发到 knowledgeTraining.knowledgeOutboxDeadLetter；合同说明见该文件同名函数。 */
   knowledgeOutboxDeadLetter(messageId: string, claimToken: string | undefined, error: string): boolean {
     return knowledgeTraining.knowledgeOutboxDeadLetter(this.connection, messageId, claimToken, error);
@@ -1295,23 +1599,23 @@ export class PgPlatformStore {
   }
 
   /** 转发到 knowledgeTraining.knowledgeUsageClaim；合同说明见该文件同名函数。 */
-  knowledgeUsageClaim(nowIso: string, limit: number, claimTtlMs: number): Array<{ messageId: string; runId: string; payload: string; attempts: number }> {
+  knowledgeUsageClaim(nowIso: string, limit: number, claimTtlMs: number): Array<{ messageId: string; runId: string; payload: string; attempts: number; claimToken: string }> {
     return knowledgeTraining.knowledgeUsageClaim(this.connection, nowIso, limit, claimTtlMs);
   }
 
   /** 转发到 knowledgeTraining.knowledgeUsageComplete；合同说明见该文件同名函数。 */
-  knowledgeUsageComplete(messageId: string, at: string): void {
-    return knowledgeTraining.knowledgeUsageComplete(this.connection, messageId, at);
+  knowledgeUsageComplete(messageId: string, claimToken: string, at: string): void {
+    return knowledgeTraining.knowledgeUsageComplete(this.connection, messageId, claimToken, at);
   }
 
   /** 转发到 knowledgeTraining.knowledgeUsageRetry；合同说明见该文件同名函数。 */
-  knowledgeUsageRetry(messageId: string, error: string, nextAttemptAt: string, at: string): void {
-    return knowledgeTraining.knowledgeUsageRetry(this.connection, messageId, error, nextAttemptAt, at);
+  knowledgeUsageRetry(messageId: string, claimToken: string, error: string, nextAttemptAt: string, at: string): void {
+    return knowledgeTraining.knowledgeUsageRetry(this.connection, messageId, claimToken, error, nextAttemptAt, at);
   }
 
   /** 转发到 knowledgeTraining.knowledgeUsageDeadLetter；合同说明见该文件同名函数。 */
-  knowledgeUsageDeadLetter(messageId: string, error: string, at: string): void {
-    return knowledgeTraining.knowledgeUsageDeadLetter(this.connection, messageId, error, at);
+  knowledgeUsageDeadLetter(messageId: string, claimToken: string, error: string, at: string): void {
+    return knowledgeTraining.knowledgeUsageDeadLetter(this.connection, messageId, claimToken, error, at);
   }
 
   /** 转发到 knowledgeTraining.evaluationSetGet；合同说明见该文件同名函数。 */
@@ -2008,6 +2312,65 @@ export class PgPlatformStore {
   /** 转发到 releaseReceipt.releaseReceiptGet；合同说明见该文件同名函数。 */
   releaseReceiptGet(receiptId: string): ReleaseTierReceiptRecord | undefined {
     return releaseReceipt.releaseReceiptGet(this.connection, receiptId);
+  }
+
+  // ── EL-03 权威 FinalReceipt v1 存储端口（合同：src/delivery/final-receipt-store.ts）──
+
+  /** 该制品已分配的最大修订号（无历史为 0）；只读。 */
+  deliveryRevisionAllocateMax(identity: DeliveryFinalReceiptIdentity): number {
+    return deliveryFinalReceipt.deliveryRevisionAllocateMax(this.connection, identity);
+  }
+
+  /** 原子签发：allocation + receipt + outbox 三写在同一事务；幂等重放返回原行；冲突抛
+   *  ISSUANCE_CONFLICT / IDEMPOTENCY_KEY_REUSED / FINAL_RECEIPT_CONFLICT。跨重启重签由
+   *  唯一约束当场拒绝，修订号永不复用。 */
+  deliveryFinalReceiptIssue(input: DeliveryFinalReceiptIssueInput): DeliveryFinalReceiptIssueOutput {
+    const writer = pgPlatformFinalReceiptIssueWriter(this);
+    if (writer === undefined || writer.connection !== this.connection) {
+      throw new PlatformError('FENCE_STALE_WRITE_REJECTED', 'production-issue-writer:unbound (pg-issue)');
+    }
+    return writer.issue(input);
+  }
+
+  deliveryFinalReceiptGet(receiptId: string): StoredDeliveryFinalReceipt | undefined {
+    return deliveryFinalReceipt.deliveryFinalReceiptGet(this.connection, receiptId);
+  }
+
+  deliveryFinalReceiptGetByIdempotencyKey(idempotencyKey: string): StoredDeliveryFinalReceipt | undefined {
+    return deliveryFinalReceipt.deliveryFinalReceiptGetByIdempotencyKey(this.connection, idempotencyKey);
+  }
+
+  /** 最新一条（revision 最大，任意状态，含 REVOKED/SUPERSEDED）：撤回后最新状态可查。 */
+  deliveryFinalReceiptLatestByArtifact(identity: DeliveryFinalReceiptIdentity): StoredDeliveryFinalReceipt | undefined {
+    return deliveryFinalReceipt.deliveryFinalReceiptLatestByArtifact(this.connection, identity);
+  }
+
+  /** ACTIVE → REVOKED/SUPERSEDED；写事务内带命中行数核验，并发双迁移落后者拒绝。
+   *  迁移成功同事务追加独立审计（actor、动作区分 REVOKED/SUPERSEDED、target 回执、受信 scope、
+   *  revision、迁移时间与前后状态），不含自由理由原文（理由只留原行 revoked_reason）；
+   *  迁移失败不写审计，审计失败整个事务回滚，成功路径每次迁移恰好写一条。 */
+  deliveryFinalReceiptTransition(receiptId: string, change: ReceiptStateChange): StoredDeliveryFinalReceipt {
+    return this.transaction(() => {
+      const stored = deliveryFinalReceipt.deliveryFinalReceiptTransition(this.connection, receiptId, change);
+      this.audit(change.actor, `FINAL_RECEIPT_${change.to}`, stored.receipt.receiptId, {
+        scope: stored.receipt.scope,
+        revision: stored.receipt.revision,
+        previousState: stored.receipt.previousState,
+        state: stored.receipt.state,
+        stateChangedAt: stored.receipt.stateChangedAt,
+      });
+      return stored;
+    });
+  }
+
+  /** 资格冻结留痕：同身份+尝试幂等追加，不覆写旧判定（资格晚到不覆盖）。 */
+  deliveryEligibilityAppend(row: DeliveryEligibilityRow): { appended: boolean } {
+    return this.transaction(() => deliveryFinalReceipt.deliveryEligibilityAppend(this.connection, row));
+  }
+
+  /** 投递意图：与回执同事务（见 deliveryFinalReceiptIssue）或独立幂等追加。 */
+  deliveryOutboxAppend(row: DeliveryOutboxRow): { appended: boolean } {
+    return this.transaction(() => deliveryFinalReceipt.deliveryOutboxAppend(this.connection, row));
   }
 
   /** 转发到 releaseReceipt.releaseReceiptLatest；合同说明见该文件同名函数。 */

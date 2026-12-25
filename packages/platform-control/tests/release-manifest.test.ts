@@ -82,13 +82,15 @@ test('task topics dynamically extend declared requirements, and the structured j
   assert.doesNotMatch(floorPrompt, /fake matched guidance/);
   assert.doesNotMatch(floorPrompt, /临床角色诊断/);
   // 任务主题动态扩展：需求下限（fake-other）+ 主题命中（fake-match）同时注入，
-  // 且宣布结构化输出契约（clinical-role-judgments/1）。
+  // 且宣布结构化输出契约（clinical-role-judgment/1）。
   const topicsRun = { ...run, input: { clinicalRoleSelection: { topics: ['fake-topic'] } } } as RunRecord;
   const extendedPrompt = workerPrompt(topicsRun, plan, '/fake-workspace');
   assert.match(extendedPrompt, /fake unrelated guidance/, 'declared requirement stays in the composition');
   assert.match(extendedPrompt, /fake matched guidance/, 'task topics dynamically extend the composition');
   assert.match(extendedPrompt, /clinical-role-judgment\/1/);
-  assert.match(extendedPrompt, /建议动作/);
+  assert.doesNotMatch(extendedPrompt, /clinical-role-judgments\/1/);
+  assert.match(extendedPrompt, /每角色 claims 最多 64 条/);
+  assert.match(extendedPrompt, /suggestedActions/);
 });
 
 test('deployment assembly must carry the clinical role snapshot the verification gate sees', () => {

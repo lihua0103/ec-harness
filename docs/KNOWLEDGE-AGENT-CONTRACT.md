@@ -2,6 +2,8 @@
 
 状态：已实现 v0.1 · 2026-11-20。适用：全部纳管 DSH 插件的知识智能体定义、授权范围、快照检索、事件投影与验证回执。依据[体系设计](DSH-ENTERPRISE-KNOWLEDGE-SYSTEM.md)与[开发验收计划](DSH-ENTERPRISE-KNOWLEDGE-DELIVERY-PLAN.md)。本文描述代码合同与已实现入口；真实宿主、领域质量与部署验收须按计划另行留证。
 
+> **2026-12-21 状态增补（知识库升级 Phase 0/1）**：激活路径在「操作者验收（knowledge-accept）」之外新增 capture 后自动触发套件验证一条——仅 LOW 风险入队（`packages/platform-knowledge/src/applicability/risk.ts:19-26`），非 LOW 留 `AUTO_VALIDATION_WITHHELD_RISK`（`service.ts:834-837`）人工复核，判定仍由套件用例决定；冲突嫌疑留 `KNOWLEDGE_CONFLICT_SUSPECTED` 保持 CANDIDATE（`validation-task.ts:189-191`）。ACTIVE 条目可经评审操作撤回/替代/标冲突（`setKnowledgeReviewCandidateState`，CAS+previousState 审计）。检索新增 roleId 维（`applicability/role-narrowing.ts`）与向量混合通道（flag 默认 off）——**向量仅作检索增强信号，绝不作为验证/授权依据，检索增强不改变验证/授权权威**（[ADR-0015](adr/ADR-0015-HYBRID-RETRIEVAL-AND-AUTO-ACTIVATION.md)）。领域黄金集可外置为 `fixtures/knowledge/golden-set-20261221.json` 并由 `scripts/knowledge-recall-eval.mjs` 评测。
+
 ## 1. 智能体定义：`knowledge/manifest.json`（schemaVersion 2）
 
 一个纳管插件身份一个定义，文件位于 `<插件目录>/knowledge/manifest.json`。解析入口：`platform-knowledge` 的 `parseKnowledgeManifest`（严格校验，未知字段、空定义、断链引用一律拒绝）。

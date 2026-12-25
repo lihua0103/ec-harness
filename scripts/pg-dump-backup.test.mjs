@@ -125,3 +125,36 @@ test('pg_dump 双摘要：备份→校验→篡改拒绝', { skip: available ? f
   assert.notEqual(tampered.status, 0, '篡改后 verify 应失败');
   assert.match(`${tampered.stdout}${tampered.stderr}`, /FAIL/);
 });
+
+// S-13 定向回归：不需要真实 PG，只验证入口的路径形状与包含校验。
+test('S-13: --db 带路径成分直接拒绝（不触达输出目录）', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'pgdump-db-guard-'));
+  try {
+    for (const bad of ['../evil', 'sub/evil', '.hidden']) {
+      const result = spawnSync(process.execPath, [SCRIPT, '--db', bad, '--out', dir], { encoding: 'utf8' });
+      assert.notEqual(result.status, 0, `--db ${bad} 应被拒绝`);
+      assert.match(result.stderr, /--db 必须是单个数据库名/);
+      assert.equal(existsSync(join(dir, 'manifest.json')), false);
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('S-13: verify 拒绝 manifest 中的穿越文件名', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'pgdump-verify-guard-'));
+  try {
+    const manifest = {
+      format: 'pg-dump-backup/v1',
+      database: 'evil',
+      dump: { file: '../outside.pgdump', bytes: 1, sha256: '0'.repeat(64) },
+      content: { file: '../outside.sql.sha256', sha256: '0'.repeat(64) },
+    };
+    writeFileSync(join(dir, 'manifest.json'), JSON.stringify(manifest));
+    const result = spawnSync(process.execPath, [SCRIPT, '--verify', dir], { encoding: 'utf8' });
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /manifest\.dump\.file 必须是备份目录内的单个文件名/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

@@ -5,7 +5,7 @@
  *  才出现确认按钮；提交中禁用按钮，成功后清空已收集改派并重读快照。
  */
 import { useCallback, useEffect, useState } from 'react'
-import type { WorkbenchApi } from '../api.js'
+import { PlatformApiError, type WorkbenchApi } from '../api.js'
 import {
   computeReassign,
   type ComputeReassignInput,
@@ -69,6 +69,7 @@ export function PlanReassignPanel({ api, workId, token }: { api: WorkbenchApi; w
   const { locale } = usePreferences()
   const [loaded, setLoaded] = useState<{ workId: string; plan: PlanSnapshot } | null>(null)
   const [error, setError] = useState('')
+  const [missing, setMissing] = useState(false)
   const [changes, setChanges] = useState<readonly ReassignChange[]>([])
   const [drafts, setDrafts] = useState<Readonly<Record<string, string>>>({})
   const [preview, setPreview] = useState<ReassignOutcome | null>(null)
@@ -77,10 +78,17 @@ export function PlanReassignPanel({ api, workId, token }: { api: WorkbenchApi; w
 
   const load = useCallback(async () => {
     setError('')
+    setMissing(false)
     try {
       const plan = await api.workPlan(workId)
       setLoaded({ workId, plan })
     } catch (reason) {
+      // 尚未发起运行时控制面返回 ORCHESTRATION_PLAN_NOT_FOUND：这是空态不是故障，按静默空态显示。
+      if (reason instanceof PlatformApiError && reason.code === 'ORCHESTRATION_PLAN_NOT_FOUND') {
+        setError('')
+        setMissing(true)
+        return
+      }
       setError(reason instanceof Error ? reason.message : String(reason))
     }
   }, [api, workId])
@@ -136,12 +144,12 @@ export function PlanReassignPanel({ api, workId, token }: { api: WorkbenchApi; w
     <section className="ec-wb-card" aria-labelledby="ec-wb-plan-reassign" data-testid="plan-reassign-panel">
       <div className="ec-wb-card-head">
         <h2 id="ec-wb-plan-reassign">{t('panel.reassign.title', locale)}</h2>
-        {plan === null && !error ? <span className="ec-wb-badge">…</span> : null}
+        {plan === null && !error && !missing ? <span className="ec-wb-badge">…</span> : null}
       </div>
       {error
         ? <p className="ec-wb-error-text" role="alert">{t('panel.reassign.error', locale).replace('{message}', error)}</p>
         : plan === null
-          ? <p className="ec-wb-muted">…</p>
+          ? <p className="ec-wb-muted" role="status">{missing ? t('panel.plan.notFound', locale) : '…'}</p>
           : (
             <>
               <p className="ec-wb-muted">
@@ -161,7 +169,7 @@ export function PlanReassignPanel({ api, workId, token }: { api: WorkbenchApi; w
                       {reassignable(plan.stepStates, step.stepId)
                         ? (
                           <span className="ec-wb-row-actions">
-                            <input className="ec-wb-input" value={drafts[step.stepId] ?? ''}
+                            <input className="ec-wb-input" value={drafts[step.stepId] ?? ''} maxLength={200}
                               aria-label={t('panel.reassign.roleInputLabel', locale).replace('{stepId}', step.stepId)}
                               onChange={(event) => setDrafts((prev) => ({ ...prev, [step.stepId]: event.target.value }))} />
                             <button type="button" className="ec-wb-button" disabled={busy}

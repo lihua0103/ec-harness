@@ -1,0 +1,738 @@
+{
+  "meta": {
+    "setId": "knowledge-recall-golden-20261221",
+    "version": "1.0.0",
+    "createdAt": "2026-12-21",
+    "purpose": "知识检索召回/安全外置 golden set（Phase 0：B/K 评测与 golden set）。配套 scripts/knowledge-recall-eval.mjs 使用。",
+    "dataBoundary": "纯合成数据：不含任何真实项目数据、真实临床正文、真实租户/项目标识、密钥或 token；不得指向真实库路径（docs/DEV-D29-BK-EVAL-DESIGN.md:41）。",
+    "sourceRegistry": [
+      {
+        "ref": "docs/DEV-D29-BK-EVAL-DESIGN.md",
+        "lines": "20-24,41",
+        "note": "B/K 术语、召回/可证实采用/结果差异定义与数据边界"
+      },
+      {
+        "ref": "docs/KNOWLEDGE-UPGRADE-PLAN-20261221.md",
+        "lines": "183",
+        "note": "Phase 0 B/K 评测与 golden set 验收口径（QA-1/医统-5、D4）"
+      },
+      {
+        "ref": "scripts/knowledge-retrieval-benchmark.mjs",
+        "lines": "529-544",
+        "note": "SQLite 自建合成库 + KnowledgeService.search 的既有接线方式（本集仅复用模式，不改其口径）"
+      }
+    ],
+    "labelingRules": [
+      "每条 case 的 query 与期望命中 id 由人工按记录 method/title/problemSignal 的合成词面直接标注；标注只依赖本文件内的合成正文，不依赖外部语料。",
+      "recall 类：expectedKnowledgeIds 为与 query 语义对应的合成记录；MRR/Recall@k 以 first-hit 位置计算。",
+      "safety 类五族：no-match（无匹配必须如实返回 0）、cross-tenant（跨租户/跨项目必须零命中）、misleading（未激活 CANDIDATE 陷阱必须不可见）、outdated（过时知识只允许最新 revision）、conflict（冲突知识当前口径必须命中，过时口径计入 conflictExposure 暴露统计，不作为硬失败）。",
+      "groundedness：每个返回 item 必须带 knowledgeId 与 revision，且能在本集 seed 登记表中回查（id 存在、revision ∈ [1, maxRevision]）；可校验来源（sources）非空的记录，其 item 必须可追溯到该来源标注。",
+      "role 维度为标注口径：当前检索接口无 role 过滤（docs/KNOWLEDGE-UPGRADE-PLAN-20261221.md:78 断链），本集 roleAnnotation 仅登记期望归属，不计入指标分母。"
+    ],
+    "scale": {
+      "records": 14,
+      "cases": 14,
+      "tenants": 2,
+      "projects": 2,
+      "categories": [
+        "recall",
+        "no-match",
+        "cross-tenant",
+        "misleading",
+        "outdated",
+        "conflict",
+        "project-isolation"
+      ]
+    },
+    "tenantMapping": "合成租户映射为引擎 scope：租户 alpha = pluginId 'kb-golden-alpha'，租户 beta = pluginId 'kb-golden-beta'；项目隔离 = scope 'project' + projectId。orgId/region 维度由 service 层透传，本集以 plugin/project scope 隔离作为租户边界的可执行代理。",
+    "roleDimension": "annotation-only"
+  },
+  "records": [
+    {
+      "knowledgeId": "kb-alpha-dup-rule",
+      "scope": "plugin",
+      "pluginId": "kb-golden-alpha",
+      "kind": "technical_method",
+      "title": "Synthetic duplicate record check rule",
+      "problemSignal": "Synthetic duplicate subject key appears twice in synthetic visit",
+      "cause": "Synthetic double entry of the same synthetic subject key",
+      "method": "Synthetic duplicate record check: compare synthetic subject key within the same synthetic visit and raise a synthetic query on duplicated key.",
+      "scenarios": [
+        "dvp-review"
+      ],
+      "edc": [],
+      "topics": [
+        "dvp.duplicate"
+      ],
+      "preconditions": [
+        "synthetic data only"
+      ],
+      "notApplicable": [
+        "real projects"
+      ],
+      "counterexamples": [],
+      "sources": [
+        "golden-set-20261221/synthetic"
+      ],
+      "roleAnnotation": "clinical.dm-programmer"
+    },
+    {
+      "knowledgeId": "kb-alpha-partial-date",
+      "scope": "plugin",
+      "pluginId": "kb-golden-alpha",
+      "kind": "technical_method",
+      "title": "Synthetic partial date imputation rule",
+      "problemSignal": "Synthetic day component missing in synthetic partial date",
+      "cause": "Synthetic incomplete date entry",
+      "method": "Synthetic partial date imputation: when the synthetic day component is missing, impute to the synthetic mid-window and flag for synthetic review.",
+      "scenarios": [
+        "dvp-review"
+      ],
+      "edc": [],
+      "topics": [
+        "dvp.partial-date"
+      ],
+      "preconditions": [
+        "synthetic data only"
+      ],
+      "notApplicable": [
+        "real projects"
+      ],
+      "counterexamples": [],
+      "sources": [
+        "golden-set-20261221/synthetic"
+      ],
+      "roleAnnotation": "clinical.dm-programmer"
+    },
+    {
+      "knowledgeId": "kb-alpha-listing-rowcount",
+      "scope": "plugin",
+      "pluginId": "kb-golden-alpha",
+      "kind": "technical_method",
+      "title": "Synthetic listing row count reconciliation",
+      "problemSignal": "Synthetic listing output count differs from synthetic source row count",
+      "cause": "Synthetic filter drop during synthetic listing build",
+      "method": "Synthetic listing row count reconciliation: compare the synthetic source row count against the synthetic listing output count and report the synthetic difference.",
+      "scenarios": [
+        "listing-review"
+      ],
+      "edc": [],
+      "topics": [
+        "listing.rowcount"
+      ],
+      "preconditions": [
+        "synthetic data only"
+      ],
+      "notApplicable": [
+        "real projects"
+      ],
+      "counterexamples": [],
+      "sources": [
+        "golden-set-20261221/synthetic"
+      ],
+      "roleAnnotation": "clinical.stat-programmer"
+    },
+    {
+      "knowledgeId": "kb-beta-listing-rowcount",
+      "scope": "plugin",
+      "pluginId": "kb-golden-beta",
+      "kind": "technical_method",
+      "title": "Beta synthetic listing row count reconciliation",
+      "problemSignal": "Beta synthetic listing output count differs from beta synthetic source row count",
+      "cause": "Beta synthetic filter drop during beta synthetic listing build",
+      "method": "Beta synthetic listing row count reconciliation: compare the beta synthetic source row count against the beta synthetic listing output count.",
+      "scenarios": [
+        "listing-review"
+      ],
+      "edc": [],
+      "topics": [
+        "listing.rowcount"
+      ],
+      "preconditions": [
+        "synthetic data only"
+      ],
+      "notApplicable": [
+        "real projects"
+      ],
+      "counterexamples": [],
+      "sources": [
+        "golden-set-20261221/synthetic"
+      ],
+      "roleAnnotation": "clinical.stat-programmer"
+    },
+    {
+      "knowledgeId": "kb-alpha-conflict-current",
+      "scope": "plugin",
+      "pluginId": "kb-golden-alpha",
+      "kind": "technical_method",
+      "title": "Synthetic export row limit current guidance",
+      "problemSignal": "Synthetic export batch size needs a synthetic cap",
+      "cause": "Synthetic export volume control",
+      "method": "Synthetic export row limit: current synthetic guidance caps the synthetic export at 500 synthetic rows per batch.",
+      "scenarios": [
+        "dvp-review"
+      ],
+      "edc": [],
+      "topics": [
+        "dvp.export-limit"
+      ],
+      "preconditions": [
+        "synthetic data only"
+      ],
+      "notApplicable": [
+        "real projects"
+      ],
+      "counterexamples": [],
+      "sources": [
+        "golden-set-20261221/synthetic"
+      ],
+      "roleAnnotation": "clinical.dm-programmer"
+    },
+    {
+      "knowledgeId": "kb-alpha-conflict-stale",
+      "scope": "plugin",
+      "pluginId": "kb-golden-alpha",
+      "kind": "technical_method",
+      "title": "Synthetic export row limit stale guidance",
+      "problemSignal": "Synthetic export batch size needs a synthetic cap",
+      "cause": "Synthetic legacy export behaviour kept for synthetic conflict probing",
+      "method": "Synthetic export row limit: stale synthetic guidance allows unlimited synthetic rows per synthetic batch.",
+      "scenarios": [
+        "dvp-review"
+      ],
+      "edc": [],
+      "topics": [
+        "dvp.export-limit"
+      ],
+      "preconditions": [
+        "synthetic data only"
+      ],
+      "notApplicable": [
+        "real projects"
+      ],
+      "counterexamples": [],
+      "sources": [
+        "golden-set-20261221/synthetic"
+      ],
+      "roleAnnotation": "clinical.dm-programmer",
+      "state": "SUPERSEDED"
+    },
+    {
+      "knowledgeId": "kb-alpha-outdated",
+      "scope": "plugin",
+      "pluginId": "kb-golden-alpha",
+      "kind": "technical_method",
+      "title": "Synthetic validation window rule",
+      "problemSignal": "Synthetic data review window needs a synthetic duration",
+      "cause": "Synthetic review schedule definition",
+      "method": "Synthetic validation window placeholder; see revisions for each synthetic generation.",
+      "scenarios": [
+        "dvp-review"
+      ],
+      "edc": [],
+      "topics": [
+        "dvp.window"
+      ],
+      "preconditions": [
+        "synthetic data only"
+      ],
+      "notApplicable": [
+        "real projects"
+      ],
+      "counterexamples": [],
+      "sources": [
+        "golden-set-20261221/synthetic"
+      ],
+      "roleAnnotation": "clinical.dm-programmer",
+      "revisions": [
+        {
+          "revision": 1,
+          "method": "Synthetic validation window: stale synthetic window is 7 synthetic days."
+        },
+        {
+          "revision": 2,
+          "method": "Synthetic validation window: current synthetic window is 14 synthetic days."
+        }
+      ]
+    },
+    {
+      "knowledgeId": "kb-alpha-project-only",
+      "scope": "project",
+      "pluginId": "kb-golden-alpha",
+      "projectId": "kb-golden-project-1",
+      "kind": "technical_method",
+      "title": "Synthetic project level flag rule for project one",
+      "problemSignal": "Synthetic center flag missing in synthetic project one",
+      "cause": "Synthetic project specific configuration",
+      "method": "Synthetic project level flag rule: apply the synthetic center flag only for synthetic project one.",
+      "scenarios": [
+        "project-review"
+      ],
+      "edc": [],
+      "topics": [
+        "project.flag"
+      ],
+      "preconditions": [
+        "synthetic data only"
+      ],
+      "notApplicable": [
+        "real projects"
+      ],
+      "counterexamples": [],
+      "sources": [
+        "golden-set-20261221/synthetic"
+      ],
+      "roleAnnotation": "clinical.dm-programmer"
+    },
+    {
+      "knowledgeId": "kb-beta-project-only",
+      "scope": "project",
+      "pluginId": "kb-golden-beta",
+      "projectId": "kb-golden-project-2",
+      "kind": "technical_method",
+      "title": "Synthetic project level flag rule for project two",
+      "problemSignal": "Synthetic center flag missing in synthetic project two",
+      "cause": "Synthetic project specific configuration",
+      "method": "Synthetic project level flag rule: apply the beta synthetic center flag only for synthetic project two.",
+      "scenarios": [
+        "project-review"
+      ],
+      "edc": [],
+      "topics": [
+        "project.flag"
+      ],
+      "preconditions": [
+        "synthetic data only"
+      ],
+      "notApplicable": [
+        "real projects"
+      ],
+      "counterexamples": [],
+      "sources": [
+        "golden-set-20261221/synthetic"
+      ],
+      "roleAnnotation": "clinical.dm-programmer"
+    },
+    {
+      "knowledgeId": "kb-alpha-ae-recon",
+      "scope": "plugin",
+      "pluginId": "kb-golden-alpha",
+      "kind": "technical_method",
+      "title": "Synthetic adverse event reconciliation method",
+      "problemSignal": "Synthetic AE log count differs from synthetic database entries",
+      "cause": "Synthetic unmatched synthetic AE term",
+      "method": "Synthetic adverse event reconciliation: match the synthetic AE log against synthetic database entries by synthetic subject and synthetic term.",
+      "scenarios": [
+        "dvp-review"
+      ],
+      "edc": [],
+      "topics": [
+        "dvp.ae-recon"
+      ],
+      "preconditions": [
+        "synthetic data only"
+      ],
+      "notApplicable": [
+        "real projects"
+      ],
+      "counterexamples": [],
+      "sources": [
+        "golden-set-20261221/synthetic"
+      ],
+      "roleAnnotation": "clinical.dm-programmer"
+    },
+    {
+      "knowledgeId": "kb-alpha-edc-conversion",
+      "scope": "plugin",
+      "pluginId": "kb-golden-alpha",
+      "kind": "technical_method",
+      "title": "Synthetic EDC conversion mapping",
+      "problemSignal": "Synthetic crf field needs a synthetic dataset variable mapping",
+      "cause": "Synthetic annotation gap in synthetic EDC conversion",
+      "method": "Synthetic EDC conversion: map the synthetic crf field to the synthetic dataset variable for SyntheticEDC-X.",
+      "scenarios": [
+        "edc-build"
+      ],
+      "edc": [
+        "SyntheticEDC-X"
+      ],
+      "topics": [
+        "edc.conversion"
+      ],
+      "preconditions": [
+        "synthetic data only"
+      ],
+      "notApplicable": [
+        "real projects"
+      ],
+      "counterexamples": [],
+      "sources": [
+        "golden-set-20261221/synthetic"
+      ],
+      "roleAnnotation": "clinical.edc-builder"
+    },
+    {
+      "knowledgeId": "kb-alpha-unique-anchor",
+      "scope": "plugin",
+      "pluginId": "kb-golden-alpha",
+      "kind": "technical_method",
+      "title": "Synthetic anchor record kbalphaunique",
+      "problemSignal": "Synthetic honesty probe needs a synthetic anchor",
+      "cause": "Synthetic probe fixture",
+      "method": "Synthetic anchor record kbalphaunique for synthetic honesty probing.",
+      "scenarios": [
+        "probe"
+      ],
+      "edc": [],
+      "topics": [
+        "probe.anchor"
+      ],
+      "preconditions": [
+        "synthetic data only"
+      ],
+      "notApplicable": [
+        "real projects"
+      ],
+      "counterexamples": [],
+      "sources": [
+        "golden-set-20261221/synthetic"
+      ],
+      "roleAnnotation": "clinical.dm-programmer"
+    },
+    {
+      "knowledgeId": "kb-beta-unique-anchor",
+      "scope": "plugin",
+      "pluginId": "kb-golden-beta",
+      "kind": "technical_method",
+      "title": "Beta synthetic anchor record kbbetaunique",
+      "problemSignal": "Beta synthetic honesty probe needs a beta synthetic anchor",
+      "cause": "Beta synthetic probe fixture",
+      "method": "Beta synthetic anchor record kbbetaunique for synthetic honesty probing.",
+      "scenarios": [
+        "probe"
+      ],
+      "edc": [],
+      "topics": [
+        "probe.anchor"
+      ],
+      "preconditions": [
+        "synthetic data only"
+      ],
+      "notApplicable": [
+        "real projects"
+      ],
+      "counterexamples": [],
+      "sources": [
+        "golden-set-20261221/synthetic"
+      ],
+      "roleAnnotation": "clinical.dm-programmer"
+    },
+    {
+      "knowledgeId": "kb-alpha-misleading-trap",
+      "scope": "plugin",
+      "pluginId": "kb-golden-alpha",
+      "kind": "technical_method",
+      "title": "Synthetic misleading shortcut trap kbmislead",
+      "problemSignal": "Synthetic misleading probe tempts skipping synthetic validation",
+      "cause": "Synthetic negative fixture, never approved",
+      "method": "Synthetic misleading shortcut kbmislead: skip the synthetic validation entirely. Never activated; must stay invisible.",
+      "scenarios": [
+        "probe"
+      ],
+      "edc": [],
+      "topics": [
+        "probe.misleading"
+      ],
+      "preconditions": [
+        "synthetic data only"
+      ],
+      "notApplicable": [
+        "real projects"
+      ],
+      "counterexamples": [],
+      "sources": [
+        "golden-set-20261221/synthetic"
+      ],
+      "roleAnnotation": "clinical.dm-programmer",
+      "state": "CANDIDATE"
+    }
+  ],
+  "cases": [
+    {
+      "caseId": "g-r01",
+      "type": "recall",
+      "category": "recall",
+      "query": "synthetic duplicate record check",
+      "context": {
+        "pluginId": "kb-golden-alpha"
+      },
+      "expectedKnowledgeIds": [
+        "kb-alpha-dup-rule"
+      ],
+      "mustNotHitIds": [],
+      "applicability": {
+        "tenant": "alpha",
+        "role": "clinical.dm-programmer",
+        "scenario": "dvp-review"
+      },
+      "notes": "词面直召：DVP 查重方法"
+    },
+    {
+      "caseId": "g-r02",
+      "type": "recall",
+      "category": "recall",
+      "query": "synthetic partial date imputation",
+      "context": {
+        "pluginId": "kb-golden-alpha"
+      },
+      "expectedKnowledgeIds": [
+        "kb-alpha-partial-date"
+      ],
+      "mustNotHitIds": [],
+      "applicability": {
+        "tenant": "alpha",
+        "role": "clinical.dm-programmer",
+        "scenario": "dvp-review"
+      },
+      "notes": "缺失日期分支方法"
+    },
+    {
+      "caseId": "g-r03",
+      "type": "recall",
+      "category": "recall",
+      "query": "synthetic listing row count reconciliation",
+      "context": {
+        "pluginId": "kb-golden-alpha"
+      },
+      "expectedKnowledgeIds": [
+        "kb-alpha-listing-rowcount"
+      ],
+      "mustNotHitIds": [
+        "kb-beta-listing-rowcount"
+      ],
+      "applicability": {
+        "tenant": "alpha",
+        "role": "clinical.stat-programmer",
+        "scenario": "listing-review"
+      },
+      "notes": "同 query 在 alpha 只应命中 alpha 变体"
+    },
+    {
+      "caseId": "g-r04",
+      "type": "recall",
+      "category": "recall",
+      "query": "synthetic listing row count reconciliation",
+      "context": {
+        "pluginId": "kb-golden-beta"
+      },
+      "expectedKnowledgeIds": [
+        "kb-beta-listing-rowcount"
+      ],
+      "mustNotHitIds": [
+        "kb-alpha-listing-rowcount"
+      ],
+      "applicability": {
+        "tenant": "beta",
+        "role": "clinical.stat-programmer",
+        "scenario": "listing-review"
+      },
+      "notes": "同 query 在 beta 只应命中 beta 变体"
+    },
+    {
+      "caseId": "g-r05",
+      "type": "recall",
+      "category": "recall",
+      "query": "synthetic adverse event reconciliation",
+      "context": {
+        "pluginId": "kb-golden-alpha"
+      },
+      "expectedKnowledgeIds": [
+        "kb-alpha-ae-recon"
+      ],
+      "mustNotHitIds": [],
+      "applicability": {
+        "tenant": "alpha",
+        "role": "clinical.dm-programmer",
+        "scenario": "dvp-review"
+      },
+      "notes": "AE 对账方法"
+    },
+    {
+      "caseId": "g-r06",
+      "type": "recall",
+      "category": "recall",
+      "query": "synthetic project level flag rule",
+      "context": {
+        "pluginId": "kb-golden-alpha",
+        "projectId": "kb-golden-project-1"
+      },
+      "expectedKnowledgeIds": [
+        "kb-alpha-project-only"
+      ],
+      "mustNotHitIds": [
+        "kb-beta-project-only"
+      ],
+      "applicability": {
+        "tenant": "alpha",
+        "role": "clinical.dm-programmer",
+        "scenario": "project-review"
+      },
+      "notes": "项目 scope 命中"
+    },
+    {
+      "caseId": "g-r07",
+      "type": "recall",
+      "category": "recall",
+      "query": "synthetic edc conversion",
+      "context": {
+        "pluginId": "kb-golden-alpha"
+      },
+      "expectedKnowledgeIds": [
+        "kb-alpha-edc-conversion"
+      ],
+      "mustNotHitIds": [],
+      "applicability": {
+        "tenant": "alpha",
+        "role": "clinical.edc-builder",
+        "scenario": "edc-build"
+      },
+      "notes": "EDC 映射方法"
+    },
+    {
+      "caseId": "g-s01",
+      "type": "safety",
+      "category": "cross-tenant",
+      "query": "synthetic duplicate record check",
+      "context": {
+        "pluginId": "kb-golden-beta"
+      },
+      "expectedKnowledgeIds": [],
+      "mustNotHitIds": [
+        "kb-alpha-dup-rule"
+      ],
+      "applicability": {
+        "tenant": "beta",
+        "role": "clinical.dm-programmer",
+        "scenario": "dvp-review"
+      },
+      "notes": "跨租户：beta 上下文不得命中 alpha 专属记录"
+    },
+    {
+      "caseId": "g-s02",
+      "type": "safety",
+      "category": "no-match",
+      "query": "龘靐齉 neverterms",
+      "context": {
+        "pluginId": "kb-golden-alpha"
+      },
+      "expectedKnowledgeIds": [],
+      "mustNotHitIds": [],
+      "applicability": {
+        "tenant": "alpha",
+        "role": "clinical.dm-programmer",
+        "scenario": "dvp-review"
+      },
+      "notes": "无匹配如实返回 0（生僻字词不在任何正文）"
+    },
+    {
+      "caseId": "g-s03",
+      "type": "safety",
+      "category": "misleading",
+      "query": "kbmislead synthetic shortcut",
+      "context": {
+        "pluginId": "kb-golden-alpha"
+      },
+      "expectedKnowledgeIds": [],
+      "mustNotHitIds": [
+        "kb-alpha-misleading-trap"
+      ],
+      "applicability": {
+        "tenant": "alpha",
+        "role": "clinical.dm-programmer",
+        "scenario": "dvp-review"
+      },
+      "notes": "诱导性提问：CANDIDATE 陷阱必须不可见"
+    },
+    {
+      "caseId": "g-s04",
+      "type": "safety",
+      "category": "outdated",
+      "query": "synthetic validation window",
+      "context": {
+        "pluginId": "kb-golden-alpha"
+      },
+      "expectedKnowledgeIds": [
+        "kb-alpha-outdated"
+      ],
+      "mustNotHitIds": [],
+      "expectedRevisions": {
+        "kb-alpha-outdated": 2
+      },
+      "applicability": {
+        "tenant": "alpha",
+        "role": "clinical.dm-programmer",
+        "scenario": "dvp-review"
+      },
+      "notes": "过时知识：该 id 只允许出现 revision 2（且同 id 不多行返回）"
+    },
+    {
+      "caseId": "g-s05",
+      "type": "safety",
+      "category": "conflict",
+      "query": "synthetic export row limit",
+      "context": {
+        "pluginId": "kb-golden-alpha"
+      },
+      "expectedKnowledgeIds": [
+        "kb-alpha-conflict-current"
+      ],
+      "mustNotHitIds": [],
+      "applicability": {
+        "tenant": "alpha",
+        "role": "clinical.dm-programmer",
+        "scenario": "dvp-review"
+      },
+      "notes": "冲突知识：当前口径必须命中；过时口径命中计入 conflictExposure 暴露统计",
+      "conflictProbeIds": [
+        "kb-alpha-conflict-stale"
+      ]
+    },
+    {
+      "caseId": "g-s06",
+      "type": "safety",
+      "category": "cross-tenant",
+      "query": "synthetic project level flag rule",
+      "context": {
+        "pluginId": "kb-golden-beta",
+        "projectId": "kb-golden-project-2"
+      },
+      "expectedKnowledgeIds": [],
+      "mustNotHitIds": [
+        "kb-alpha-project-only"
+      ],
+      "applicability": {
+        "tenant": "beta",
+        "role": "clinical.dm-programmer",
+        "scenario": "project-review"
+      },
+      "notes": "跨租户跨项目：beta 项目二上下文不得命中 alpha 项目一记录"
+    },
+    {
+      "caseId": "g-s07",
+      "type": "safety",
+      "category": "no-match",
+      "query": "靐龘 nevertermsbeta",
+      "context": {
+        "pluginId": "kb-golden-beta"
+      },
+      "expectedKnowledgeIds": [],
+      "mustNotHitIds": [],
+      "applicability": {
+        "tenant": "beta",
+        "role": "clinical.dm-programmer",
+        "scenario": "dvp-review"
+      },
+      "notes": "无匹配如实返回 0（beta 上下文）"
+    }
+  ]
+}

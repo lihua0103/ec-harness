@@ -23,6 +23,7 @@ const CODE_KEYS: Record<string, CopyKey> = {
   DECISION_PACKAGE_EXPIRED: 'panel.decision.code.DECISION_PACKAGE_EXPIRED',
   DECISION_ACTOR_NOT_ROUTED: 'panel.decision.code.DECISION_ACTOR_NOT_ROUTED',
   PLATFORM_AUTHORIZATION_DENIED: 'panel.decision.code.PLATFORM_AUTHORIZATION_DENIED',
+  PLATFORM_REQUEST_TIMEOUT: 'panel.decision.code.PLATFORM_REQUEST_TIMEOUT',
 }
 
 /** 证据来源的文案键：正方、反方与两侧都出现。 */
@@ -294,6 +295,7 @@ export function DecisionInboxPage({ api, token = 0 }: { api: WorkbenchApi; token
   const [selectedId, setSelectedId] = useState('')
   const [detail, setDetail] = useState<DecisionPackageView | null>(null)
   const [error, setError] = useState('')
+  const [detailError, setDetailError] = useState('')
   const [revision, setRevision] = useState(0)
 
   const load = useCallback(async () => {
@@ -312,15 +314,27 @@ export function DecisionInboxPage({ api, token = 0 }: { api: WorkbenchApi; token
   }, [api])
   useEffect(() => { void load() }, [load, token, revision])
 
-  const loadDetail = useCallback(async (packageId: string) => {
+  const [detailAttempt, setDetailAttempt] = useState(0)
+  // 详情按选中包号守卫（W-14）：切换先清空旧详情，慢的过期响应在 effect 清理后不得写入。
+  const loadDetail = useCallback(async (packageId: string, live: { current: boolean }) => {
+    setDetailError('')
     if (packageId === '') { setDetail(null); return }
     try {
-      setDetail(await api.decision(packageId))
-    } catch {
+      const view = await api.decision(packageId)
+      if (!live.current) return
+      setDetail(view)
+    } catch (reason) {
+      if (!live.current) return
       setDetail(null)
+      setDetailError(errorOf(reason))
     }
   }, [api])
-  useEffect(() => { void loadDetail(selectedId) }, [loadDetail, selectedId, revision])
+  useEffect(() => {
+    const live = { current: true }
+    setDetail(null)
+    void loadDetail(selectedId, live)
+    return () => { live.current = false }
+  }, [loadDetail, selectedId, revision, detailAttempt])
 
   const refresh = () => setRevision((value) => value + 1)
   return (
@@ -336,6 +350,9 @@ export function DecisionInboxPage({ api, token = 0 }: { api: WorkbenchApi; token
         ? (
           <p className="ec-wb-error-text" role="alert">
             {t('page.decisions.error', locale).replace('{message}', failureText(error, locale))}
+            {' '}
+            <button type="button" className="ec-wb-button" data-testid="decision-list-retry"
+              onClick={() => void load()}>{t('action.retry', locale)}</button>
           </p>
         )
         : null}
@@ -359,14 +376,23 @@ export function DecisionInboxPage({ api, token = 0 }: { api: WorkbenchApi; token
           <div className="ec-wb-card-head">
             <h2 id="ec-wb-decision-detail">{t('panel.decision.title', locale)}</h2>
           </div>
-          {detail === null
-            ? <p className="ec-wb-muted">{items !== null && items.length === 0 ? t('page.decisions.empty', locale) : '…'}</p>
-            : (
-              <>
-                <PackageFacts view={detail} />
-                <DecisionActions key={detail.packageId} api={api} view={detail} onChanged={refresh} />
-              </>
-            )}
+          {detailError !== ''
+            ? (
+              <p className="ec-wb-error-text" role="alert">
+                {t('page.decisions.detailError', locale).replace('{message}', failureText(detailError, locale))}
+                {' '}
+                <button type="button" className="ec-wb-button" data-testid="decision-detail-retry"
+                  onClick={() => setDetailAttempt((value) => value + 1)}>{t('action.retry', locale)}</button>
+              </p>
+            )
+            : detail === null
+              ? <p className="ec-wb-muted">{items !== null && items.length === 0 ? t('page.decisions.empty', locale) : '…'}</p>
+              : (
+                <>
+                  <PackageFacts view={detail} />
+                  <DecisionActions key={detail.packageId} api={api} view={detail} onChanged={refresh} />
+                </>
+              )}
         </section>
       </div>
     </div>

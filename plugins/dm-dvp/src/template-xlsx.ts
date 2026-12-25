@@ -13,6 +13,7 @@
  *  数据边界：本模块只做盘上字节手术与样式元数据读取；回执只含行/列计数与页名，绝不回显单元格内容。
  *  固定 zip mtime：同输入产出字节一致（sha256 可复现）。 */
 import { unzipSync, zipSync, strFromU8, strToU8 } from 'fflate';
+import { inflateRawSync } from 'node:zlib';
 import type { XlsxSheet } from './xlsx-out.js';
 
 export interface TemplateSheetMapping {
@@ -35,7 +36,8 @@ export type TransplantStatus =
   | 'TRANSPLANTED'
   | 'TEMPLATE_SHEET_MISSING'
   | 'GENERATED_SHEET_MISSING'
-  | 'HEADER_ROW_UNRESOLVED';
+  | 'HEADER_ROW_UNRESOLVED'
+  | 'COLUMN_ROLE_CONFLICT';
 
 export interface TransplantReceipt {
   templateSheet: string;
@@ -57,6 +59,31 @@ export interface TransplantReceipt {
   dataRowsCleared?: number;
   /** P0-P3：旧数据行剔除失败（定位不到 sheetData），旧行保留——调用方必须进 templateIssues，无静默路径。 */
   dataRowsClearFailed?: boolean;
+  /** R8：显式/自动列映射把生成列与母本列按义务角色错配（如 IsLog→Is Required、Is Required→Query Future Date），
+   *  调用方必须阻断写盘（R7 FEC H/I/J 错位与 QNC 未落盘教训）。 */
+  columnConflicts?: string[];
+}
+
+/** 义务/业务列的角色：生成侧与母本侧表头都要能归一到同一角色，才允许映射到同一列。
+ *  换行/大小写/括号差异由正则吸收；Field Name 仅作 Manual Review 的 relatedFields 同义列。 */
+export type ObligationColumnRole =
+  | 'is-required'
+  | 'query-future-date'
+  | 'query-non-conformance'
+  | 'query-targeted-field'
+  | 'discrepancy-text'
+  | 'visits-applied';
+
+export function obligationColumnRole(header: string): ObligationColumnRole | null {
+  const text = String(header ?? '');
+  if (/query\s*non[-\s]?conformance|query\s*nok\b/i.test(text)
+    || /^query\s+(?![\s\S]*(?:future|required))[\s\S]*\(\s*true\s*\/\s*false\s*\)/i.test(text.trim())) return 'query-non-conformance';
+  if (/is\s*required/i.test(text)) return 'is-required';
+  if (/query\s*future\s*date/i.test(text)) return 'query-future-date';
+  if (/query\s*targeted\s*field|^\s*field\s*name\s*$/i.test(text)) return 'query-targeted-field';
+  if (/discrepancy\s*text/i.test(text)) return 'discrepancy-text';
+  if (/visit.*applied/i.test(text)) return 'visits-applied';
+  return null;
 }
 
 export interface TransplantResult {
@@ -287,6 +314,80 @@ function editDistanceAtMost(a: string, b: string, limit: number): boolean {
   return prev[b.length] <= limit;
 }
 
+/** 解压护栏（fail-closed）：自解析 ZIP 中央目录，按声明值预检条目数/单条目/总量上限后，
+ *  用 node:zlib 有界解压（maxOutputLength=声明值，超限抛错而非截断），并核对实际解压长度与 CRC32。
+ *  不用 fflate unzipSync：它按声明值预分配且会把谎报条目静默截断（既放大内存又不报损坏）。 */
+const MAX_TEMPLATE_ENTRIES = 2048;
+const MAX_TEMPLATE_ENTRY_BYTES = 64 * 1024 * 1024;
+const MAX_TEMPLATE_TOTAL_BYTES = 256 * 1024 * 1024;
+
+let templateCrcTable: Int32Array | undefined;
+function templateCrc32(buf: Uint8Array): number {
+  if (!templateCrcTable) {
+    templateCrcTable = new Int32Array(256);
+    for (let n = 0; n < 256; n++) {
+      let c = n;
+      for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+      templateCrcTable[n] = c;
+    }
+  }
+  let crc = -1;
+  for (const b of buf) crc = (crc >>> 8) ^ (templateCrcTable[(crc ^ b) & 0xff] ?? 0);
+  return (crc ^ -1) >>> 0;
+}
+
+function unzipTemplateWithLimits(bytes: Uint8Array): Record<string, Uint8Array> {
+  const view = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  let eocd = -1;
+  for (let i = view.length - 22; i >= 0 && i > view.length - 66_000; i--) {
+    if (view.readUInt32LE(i) === 0x06054b50) { eocd = i; break; }
+  }
+  if (eocd < 0) throw new TransplantError('TEMPLATE_NOT_XLSX');
+  const count = view.readUInt16LE(eocd + 10);
+  if (count > MAX_TEMPLATE_ENTRIES) throw new TransplantError('TEMPLATE_DECOMPRESSED_TOO_LARGE');
+  let ptr = view.readUInt32LE(eocd + 16);
+  const out: Record<string, Uint8Array> = {};
+  let total = 0;
+  for (let n = 0; n < count; n++) {
+    if (ptr + 46 > view.length || view.readUInt32LE(ptr) !== 0x02014b50) throw new TransplantError('TEMPLATE_NOT_XLSX');
+    const flags = view.readUInt16LE(ptr + 8);
+    const method = view.readUInt16LE(ptr + 10);
+    const crcExpected = view.readUInt32LE(ptr + 16);
+    const compressedSize = view.readUInt32LE(ptr + 20);
+    const originalSize = view.readUInt32LE(ptr + 24);
+    const nameLen = view.readUInt16LE(ptr + 28);
+    const extraLen = view.readUInt16LE(ptr + 30);
+    const commentLen = view.readUInt16LE(ptr + 32);
+    const localOffset = view.readUInt32LE(ptr + 42);
+    if (flags & 0x1) throw new TransplantError('TEMPLATE_NOT_XLSX');
+    if (originalSize === 0xffffffff || compressedSize === 0xffffffff || localOffset === 0xffffffff) throw new TransplantError('TEMPLATE_NOT_XLSX');
+    if (originalSize > MAX_TEMPLATE_ENTRY_BYTES) throw new TransplantError('TEMPLATE_DECOMPRESSED_TOO_LARGE');
+    if ((total += originalSize) > MAX_TEMPLATE_TOTAL_BYTES) throw new TransplantError('TEMPLATE_DECOMPRESSED_TOO_LARGE');
+    const name = view.toString('utf8', ptr + 46, ptr + 46 + nameLen);
+    if (localOffset + 30 > view.length || view.readUInt32LE(localOffset) !== 0x04034b50) throw new TransplantError('TEMPLATE_NOT_XLSX');
+    const dataStart = localOffset + 30 + view.readUInt16LE(localOffset + 26) + view.readUInt16LE(localOffset + 28);
+    if (dataStart + compressedSize > view.length) throw new TransplantError('TEMPLATE_NOT_XLSX');
+    const raw = view.subarray(dataStart, dataStart + compressedSize);
+    let data: Uint8Array;
+    if (method === 0) {
+      data = raw;
+    } else if (method === 8) {
+      try {
+        data = inflateRawSync(raw, { maxOutputLength: Math.max(originalSize, 1) });
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ERR_BUFFER_TOO_LARGE') throw new TransplantError('TEMPLATE_DECOMPRESSED_TOO_LARGE');
+        throw new TransplantError('TEMPLATE_NOT_XLSX');
+      }
+    } else {
+      throw new TransplantError('TEMPLATE_NOT_XLSX');
+    }
+    if (data.length !== originalSize || templateCrc32(data) !== crcExpected) throw new TransplantError('TEMPLATE_DECOMPRESSED_TOO_LARGE');
+    out[name] = data;
+    ptr += 46 + nameLen + extraLen + commentLen;
+  }
+  return out;
+}
+
 /** 母本移植主入口：templateBytes 为母本工作簿字节；sheets 为生成簿各页（buildSheets 输出）。 */
 export function transplantToTemplate(
   templateBytes: Uint8Array,
@@ -295,8 +396,9 @@ export function transplantToTemplate(
 ): TransplantResult {
   let template: Record<string, Uint8Array>;
   try {
-    template = unzipSync(templateBytes);
-  } catch {
+    template = unzipTemplateWithLimits(templateBytes);
+  } catch (error) {
+    if (error instanceof TransplantError) throw error;
     throw new TransplantError('TEMPLATE_NOT_XLSX');
   }
   if (!template['xl/workbook.xml']) throw new TransplantError('TEMPLATE_NOT_XLSX');
@@ -395,6 +497,42 @@ export function transplantToTemplate(
           if (hit >= 0) { genToTpl.set(g, hit); claimedTpl.add(hit); }
           else unmappedColumns.push(genHeader[g]);
         }
+        // 损坏/异体布尔表头按位回收（R7 教训）：母本字段级页布尔列表头被损坏
+        // （如 "Query Nok;156a4g0e21h (True / False)"）时语义匹配失败，生成列 9 会静默不落位。
+        // 只对「未对齐生成列与母本列同下标、双方归一后都含 truefalse」的布尔标记列按位对齐；
+        // 其他未对齐列保持不落位，由写簿层必需列门禁拒绝落盘（绝不猜位）。
+        for (let g = 0; g < genHeader.length; g++) {
+          if (genToTpl.has(g)) continue;
+          const gn = norm(genHeader[g] ?? '');
+          if (!gn.includes('truefalse')) continue;
+          if (!tplHeaderCols.includes(g) || claimedTpl.has(g)) continue;
+          const tn = tplNorms.get(g) ?? '';
+          if (!tn.includes('truefalse')) continue;
+          genToTpl.set(g, g);
+          claimedTpl.add(g);
+          const uIdx = unmappedColumns.findIndex((c) => norm(c) === gn);
+          if (uIdx >= 0) unmappedColumns.splice(uIdx, 1);
+        }
+      }
+      // R8 列角色冲突守卫：生成列与母本列只要任一侧有义务/业务角色，角色必须一致；
+      // 防止显式 map 按位置照搬把 IsLog→Is Required、Is Required→Query Future Date、QFD→QNC（R7 FEC 错位）。
+      const roleConflicts: string[] = [];
+      const genHeaderRow = generated.rows[genHeaderIdx] ?? [];
+      for (const [g, t] of genToTpl) {
+        const genText = String(genHeaderRow[g] ?? '').replace(/\s+/g, ' ').trim();
+        const tplText = String(tplHeader.cells.get(t)?.text ?? '').replace(/\s+/g, ' ').trim();
+        const genRole = obligationColumnRole(genText);
+        const tplRole = obligationColumnRole(tplText);
+        // 仅两侧表头都非空且角色不同才判冲突（合成母本缺列/空表头/超窄夹具保持原有落位语义，不误伤）。
+        if (genText !== '' && tplText !== '' && (genRole !== null || tplRole !== null) && genRole !== tplRole) {
+          roleConflicts.push(`gen[${g}]"${genText}"(${genRole ?? 'general'})→tpl[${t}]"${tplText}"(${tplRole ?? 'general'})`);
+        }
+      }
+      if (roleConflicts.length) {
+        receipt.status = 'COLUMN_ROLE_CONFLICT';
+        receipt.columnConflicts = roleConflicts;
+        receipts.push(receipt);
+        continue;
       }
       const maxMappedTpl = Math.max(-1, ...[...genToTpl.values()]);
       const maxCols = Math.min(
@@ -529,11 +667,64 @@ export const TEMPLATE_TRANSPLANT_DEFAULT_MAPPINGS: readonly TemplateSheetMapping
   { templateSheet: 'Dynamic', generatedSheet: 'Dynamic' },
 ];
 
-/** 按生成侧字段级布局解析缺省映射：'default' 11 列含 IsLog（第 7 列），母本无对应列须跳过；
- *  'als' 10 列无 IsLog，沿用 const 里的 0..9 显式落位。调用方显式传 templateMapping 时不走本函数。 */
-export function defaultTemplateMappings(fieldLevelLayout?: 'default' | 'als'): readonly TemplateSheetMapping[] {
-  if (fieldLevelLayout === 'als') return TEMPLATE_TRANSPLANT_DEFAULT_MAPPINGS;
+/** 默认 11 列布局的字段级落位 map：生成侧第 7 列 IsLog 母本无对应列，必须跳过（R6 FEC 回执教训）。 */
+const FIELD_LEVEL_DEFAULT_MAP: Record<string, number> = { '0': 0, '1': 1, '2': 2, '3': 3, '4': 4, '5': 5, '6': 6, '8': 7, '9': 8, '10': 9 };
+
+/** 母本字段级页名候选（按序）：SHC 标准名在前；V6.0/注册表实物为「Edit Checks Rave」（R13：注册表母本
+ *  只有 Edit Checks Rave、没有 Field Edit Checks，硬编码后者会把合法母本页判成 TEMPLATE_SHEET_MISSING）。 */
+export const TEMPLATE_FIELD_LEVEL_SHEET_CANDIDATES: readonly string[] = ['Field Edit Checks', 'Edit Checks Rave'];
+
+/** 读母本工作簿页名清单（workbook.xml 顺序）。解压/解析失败返回 []——调用方按「识别不到」降级，不猜页名。 */
+export function templateSheetNames(bytes: Uint8Array): string[] {
+  let template: Record<string, Uint8Array>;
+  try {
+    template = unzipTemplateWithLimits(bytes);
+  } catch {
+    return [];
+  }
+  if (!template['xl/workbook.xml']) return [];
+  const wb = strFromU8(template['xl/workbook.xml']);
+  const out: string[] = [];
+  for (const m of wb.matchAll(/<sheet\b[^>]*>/g)) {
+    const name = attr(m[0], 'name');
+    if (name) out.push(decode(name));
+  }
+  return out;
+}
+
+/** 解析母本实际字段级页名：显式 fieldLevelSheetName 优先（生成页名与母本页同名即自映射的实物形态），
+ *  其次按候选序匹配母本实际页名；都识别不到返回 undefined——调用方沿用缺省 'Field Edit Checks'，
+ *  缺页由移植回执如实报 TEMPLATE_SHEET_MISSING，不猜名。 */
+export function resolveTemplateFieldLevelSheet(bytes: Uint8Array, explicitFieldLevelSheetName?: string): string | undefined {
+  const present = new Set(templateSheetNames(bytes));
+  for (const candidate of [explicitFieldLevelSheetName, ...TEMPLATE_FIELD_LEVEL_SHEET_CANDIDATES]) {
+    if (candidate && present.has(candidate)) return candidate;
+  }
+  return undefined;
+}
+
+export interface DefaultTemplateMappingOptions {
+  /** 生成侧字段级布局：'als' 10 列无 IsLog（沿用 const 0..9 显式落位）；'default' 11 列含 IsLog（第 7 列跳过）。 */
+  fieldLevelLayout?: 'default' | 'als';
+  /** 生成侧字段级页名（template.fieldLevelSheetName）；缺省 'Edit Checks(Field Level)'。 */
+  fieldLevelSheetName?: string;
+  /** 母本侧实际字段级页名（resolveTemplateFieldLevelSheet 自动识别 Edit Checks Rave / Field Edit Checks）；缺省 'Field Edit Checks'。 */
+  templateFieldLevelSheet?: string;
+}
+
+/** 按生成侧字段级布局与母本实际页名解析缺省映射：'default' 11 列含 IsLog（第 7 列），母本无对应列须跳过；
+ *  'als' 10 列无 IsLog，沿用 const 里的 0..9 显式落位。字段级页名按「母本实际页名 + 实际生成页名」生成
+ *  （R13：注册表母本字段级页为 Edit Checks Rave 时缺省映射不再指向不存在的 Field Edit Checks）。
+ *  调用方显式传 templateMapping 时不走本函数。 */
+export function defaultTemplateMappings(options: DefaultTemplateMappingOptions = {}): readonly TemplateSheetMapping[] {
+  const generatedSheet = options.fieldLevelSheetName ?? 'Edit Checks(Field Level)';
+  const templateSheet = options.templateFieldLevelSheet ?? 'Field Edit Checks';
   return TEMPLATE_TRANSPLANT_DEFAULT_MAPPINGS.map((m) => m.templateSheet === 'Field Edit Checks'
-    ? { ...m, map: { '0': 0, '1': 1, '2': 2, '3': 3, '4': 4, '5': 5, '6': 6, '8': 7, '9': 8, '10': 9 } }
+    ? {
+      ...m,
+      templateSheet,
+      generatedSheet,
+      ...(options.fieldLevelLayout === 'als' ? {} : { map: FIELD_LEVEL_DEFAULT_MAP }),
+    }
     : m);
 }

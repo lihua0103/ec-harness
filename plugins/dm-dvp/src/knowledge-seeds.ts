@@ -9,7 +9,7 @@
 import type { SafeAbstraction, SafeSeed, CardMeta } from '@ec-clinical/platform-knowledge/safety';
 
 export const DVP_PLUGIN_ID = 'dm-dvp';
-export const DVP_SEED_VERSION = '2026.12.02.1';
+export const DVP_SEED_VERSION = '2026.12.22.1';
 
 export const METHOD_TOPICS = ['template', 'firewhen', 'protocol', 'uat', 'cases'] as const;
 export type MethodTopic = typeof METHOD_TOPICS[number];
@@ -52,6 +52,10 @@ export const DVP_SEED_TOPICS: Readonly<Record<string, readonly string[]>> = {
   // KT-1 两张场景判定卡：主题面沿用既有登记词表（不新增主题）。
   'dm-dvp.visits.conditional-required-matrix': ['template', 'writer', 'design'],
   'dm-dvp.datewindow.anchor-unit-boundary': ['template', 'firewhen'],
+  // 临床业务标准种子：统一归入 standards 主题，并保留各自最相关的既有主题。
+  'dm-dvp.standards.sdtm-naming': ['standards', 'template'],
+  'dm-dvp.standards.iso8601-ct': ['standards', 'writer', 'template'],
+  'dm-dvp.standards.coding-and-visits': ['standards', 'protocol', 'template'],
 };
 
 /** 主题名的常见别名（小写、可包含匹配）：模型常用自然语言或连字符写法。 */
@@ -163,27 +167,42 @@ export const dvpSeeds: SafeSeed[] = [
   }),
   seed('dm-dvp.firewhen.dialect', {
     applicability: [
-      'firewhen 主题：逻辑列以 fire when 谓词伪代码表达，可解析为结构化步骤',
-      'render 主题：渲染目标是中间表示，不直接写入外部系统配置',
+      '规则页书写方言按页区分：编程实现页逻辑列用 EDC 编程方言（fire when 域.字段 谓词），人工审阅页 Logic 列用字段中文名的人可读逻辑',
+      'firewhen/render 主题：中间表示的解析与渲染纪律不随页变化；渲染目标是中间表示，不直接写入外部系统配置',
     ],
     method:
-      'firewhen/render 主题方法：谓词伪代码先判定结构化或叙述性；叙述性逻辑降级为自由文本并给诊断码，'
-      + '不硬拒。缺失类算子映射为 IsMissing，其否定映射为 IsPopulated；单比较的否定可安全翻转并留痕。'
-      + 'AND 与 OR 混合嵌套时输出 NEEDS_MANUAL_GROUPING 标记，复合否定输出需人工改写标记，'
-      + '不自动改写以免语义漂移。渲染结果只是参考表示，不直接写入外部系统配置。',
+      '经验陈述：规则页逻辑列的书写方言按页选用——面向编程实现的页写 EDC 编程方言，面向人工审阅的页写字段中文名的人可读逻辑与临床含义取值，跨页套用同一方言属缺陷。'
+      + '触发信号：写出前先确认目标页；同一工作簿内不同规则页的逻辑列写法不同。'
+      + '为什么：两页读者不同——编程方言（fire when 域.字段 谓词）供系统解析与实现核对；'
+      + '字段中文名加人可读逻辑供 DM/临床人工按业务含义审阅，编程记法与裸码值都会让人工审阅失真。'
+      + '决策规则：编程页按 firewhen 纪律写——谓词伪代码先判结构化或叙述性，叙述性降级为自由文本并给诊断码，不硬拒；'
+      + '缺失类算子映射 IsMissing，其否定映射 IsPopulated；'
+      + '单比较否定在确认目标方言空值语义下翻转不改变触发行为时可翻转并留痕；空值语义不明时不翻转，留人工；'
+      + 'AND 与 OR 混合嵌套输出 NEEDS_MANUAL_GROUPING，复合否定留人工改写标记，不自动改写以免语义漂移。'
+      + '人读页 Logic 列写字段中文名的人可读逻辑：保留窗口边界、容差与行内注释；'
+      + '取值写临床含义（剂量数值、措施名、等级文字），码值只作括注或不出现在人读页；'
+      + '例外是规格明确要求写码值的列，按当前规格执行；无码值→含义对照证据时保留码值并进待确认清单，不意译。'
+      + '常见误判：把 fire when 方言写进人读页（人工无法按含义核对）；把中文叙述逻辑写进编程页（不可解析，被误判叙述性而漏实现）；'
+      + '把叙述性逻辑不分页一律降级；为对齐统计删改业务语义。'
+      + '怎样验证：按页抽样互检——编程页逻辑可被 fire-when 解析判 structured；人读页 Logic 列含字段中文名且无 fire when 前缀、无裸码值；'
+      + '两页方言互串按缺陷报告。渲染结果只是参考表示，不直接写入外部系统配置。',
     validationStrategy:
       'fire-when structured vs freeform detection; narrative logic degrades to freeform; '
       + 'is missing renders IsMissing operator; is not missing renders IsPopulated operator; '
-      + 'mixed and/or grouping flagged NEEDS_MANUAL_GROUPING',
+      + 'mixed and/or grouping flagged NEEDS_MANUAL_GROUPING; page-scoped dialect: programming page '
+      + 'parses as fire-when, human-review page keeps Chinese field-name readable logic',
     limitations: [
-      '只覆盖中间表示的解析与渲染纪律，不产出外部系统可直接执行的配置',
+      '只覆盖逻辑列书写与中间表示的解析渲染纪律，不产出外部系统可直接执行的配置',
+      '分页方言口径以当前交付规格的页定义为准；规格未声明页名时先确认再写，不臆测',
       '不携带任何项目的规则文本、字段名或目标系统名',
     ],
     syntheticCases: [
-      { input: '合成逻辑 A > 1', expected: '判定为结构化；比较算子与阈值保留' },
+      { input: '合成逻辑 A > 1（编程页）', expected: '判定为结构化；比较算子与阈值保留' },
       { input: '合成逻辑 A is not missing', expected: '渲染为 IsPopulated' },
+      { input: '合成人读页行：Logic 列写“给药日期早于入组日期 28 天以上”（字段中文名）', expected: '判为该页合法人可读形态，不改写为 fire when 方言' },
+      { input: '合成编程页行：逻辑列为中文叙述句', expected: '降级 freeform 并给诊断码，不硬拒、不代改语义' },
     ],
-    version: '1.0.0',
+    version: '1.1.0',
   }),
   seed('dm-dvp.protocol.extraction', {
     applicability: [
@@ -306,23 +325,40 @@ export const dvpSeeds: SafeSeed[] = [
     applicability: [
       'template/writer/design 主题：条目清单带访视适用列且该列要求逐条交代',
       '访视适用证据来自访视×表单矩阵、访视激活配置与事件窗口定义',
+      '访视适用列取值沿用当前规格的受控词表：跨访视恒成立填词表「全部访视」取值词（如 ALL），仅筛选期写 SCR，周期特异逐访视枚举真实访视名',
     ],
     method:
-      'template/writer/design 主题方法：访视适用列是每条都要交代的填列义务，与核查文本同级，不是可选装饰。'
-      + '判定证据按可得性取用：条目自身的访视激活配置（若有）优先，其次表单×访视矩阵推导，再由事件/窗口定义校正；'
-      + '跨表单条目取交集。证据齐全填真实访视名（概括词不算数）；个别行证据不足就留空并进待确认清单——'
-      + '既不猜名，也不因个别行缺证据放弃整列，更不整列静默留空。写簿结果按列回报空值率与空值行标识，'
-      + '整列空或部分空都要在交付汇报中处置（回填/待确认/说明依据）。',
-    validationStrategy: '合成条目在矩阵中归属两个访视时填两个真实访视名；矩阵无该表单行时留空并列入待确认清单',
+      '经验陈述：跨访视恒成立的检查，访视适用列填项目受控词表中表示「适用全部访视」的取值词（如 ALL）——这是受控词，不是含糊概括词；'
+      + '周期特异的检查逐访视枚举真实访视名；二者不混用。'
+      + '触发信号：条目清单带访视适用列，每条都要交代，与核查文本同级，不是可选装饰。'
+      + '为什么：「全部访视」取值词是受控词，表达确定语义、覆盖可核对；周期特异检查若不逐访视枚举，遗漏即语义改变；'
+      + '词表外或臆造的访视名无法与矩阵/激活配置对账。'
+      + '决策规则：检查跨访视恒成立时填词表的「全部访视」取值词（如 ALL），不逐访视枚举；周期特异的检查逐访视枚举真实访视名；二者不混用；'
+      + '仅筛选期写 SCR（语义=检查触发或数据来源仅限筛选期，按当前规格词表定义；规格未定义语义时不套用）；'
+      + '项目词表没有「全部访视」取值词时才逐访视枚举；不使用词表外或臆造的访视名；'
+      + '判定证据按可得性取用——条目自身访视激活配置（若有）优先，其次表单×访视矩阵推导，再由事件/窗口定义校正，跨表单条目取交集；'
+      + '个别行证据不足就留空并进待确认清单——既不猜名，也不因个别行缺证据放弃整列，更不整列静默留空。'
+      + '常见误判：把恒成立检查枚举成一串具体访视（遗漏即漏覆盖）；把周期特异检查写成「全部访视」取值词；取值词与具体访视清单混填；'
+      + '用词表外概括词或臆造访视名代替证据；为对齐统计改动业务语义。'
+      + '怎样验证：逐行核对检查逻辑有无访视限定——恒成立行取词表的「全部访视」取值词、筛选期行按规格语义取 SCR、周期特异行逐访视枚举且可追溯到矩阵或激活配置证据；'
+      + '写簿结果按列回报空值率与空值行标识，整列空或部分空都要在交付汇报中处置（回填/待确认/说明依据）。',
+    validationStrategy:
+      '合成条目在矩阵中归属两个访视时填两个真实访视名；矩阵无该表单行时留空并列入待确认清单；'
+      + '检查无访视限定条件时填词表的「全部访视」取值词（如 ALL）不逐访视枚举，周期特异检查逐访视枚举真实访视名，二者不混用',
     limitations: [
       '矩阵与事件定义都缺失时不推导，逐条留空并给待确认清单',
+      '与「访视取舍」类经验分工：那条管何时全覆盖、何时逐访视的判断，本条管落列的取值词；判断冲突以项目规格与证据为准',
+      'SCR 等取值词语义以当前规格词表定义为准，规格未定义语义时不套用；词表无「全部访视」取值词时逐访视枚举',
       '不携带任何项目的访视名、表单名或矩阵实例',
     ],
     syntheticCases: [
       { input: '合成条目在访视矩阵中归属 V1 与 V3', expected: '访视适用列填 V1、V3 真实访视名' },
       { input: '合成条目的表单在矩阵中无行', expected: '留空并进待确认清单，不猜访视名' },
+      { input: '合成检查不含访视限定条件（任何激活访视都触发）', expected: '访视适用列填词表的「全部访视」取值词（如 ALL），不逐访视枚举' },
+      { input: '合成检查仅比较筛选期与基线字段，规格词表已定义 SCR', expected: '访视适用列写 SCR；规格未定义 SCR 语义时不套用' },
+      { input: '合成项目词表无「全部访视」取值词', expected: '跨访视恒成立检查也逐访视枚举真实访视名，不臆造词表外取值' },
     ],
-    version: '1.0.0',
+    version: '1.1.0',
   }),
   seed('dm-dvp.classification.visit-matrix', {
     applicability: [
@@ -403,43 +439,90 @@ export const dvpSeeds: SafeSeed[] = [
   }),
   seed('dm-dvp.conventions.querytype-vocab', {
     applicability: [
-      'template 主题：Edit Checks 的查询类型列只能取已登记枚举',
-      '写出前对整列取值做词表体检',
+      'template 主题：EditChecks 页查询类型列只能取已登记枚举，且每行必填、严禁留空',
+      '写出前对整列取值做词表体检；选词按检查的本质类型决定，不按措辞或实现通道',
+      'Logic 列必须保留完整结构化比较，禁止把多条件逻辑退化成单字段 is [not] missing',
     ],
     method:
-      'template 主题方法：查询类型列的合法取值只来自已登记枚举（日期/自定义/缺失/范围，必要时派生）。'
+      '经验陈述：查询类型列整列不得留空——每行必填，留空行在写出前必须按本质类型补齐，空缺属缺陷而不是“无要求”。'
+      + '查询类型按检查的本质类型确定性选词——日期/日期时间比较（含跨字段时序与日期窗）选日期，'
+      + '非空核查选缺失，跨字段计算派生按词表派生项；连续数值区间→范围，离散取值或 AND/OR 组合→自定义，'
+      + '区间与离散并存→报待确认；本质类型无法落到已登记枚举时报未识别交人工，不硬套最近词；'
+      + '词表合规与选词正确是两件事，分别验证。'
+      + 'template 主题方法：查询类型列的合法取值只来自已登记枚举（日期/自定义/缺失/范围，必要时派生）。'
       + '把集成通道名、系统路由名或“发送至某角色”一类实现细节写进该列，属词表越界——即使语义上确实如此，'
       + '也不改变该列要求。词表越界按“未识别”报告并在写出前整列归一，不得静默保留。'
-      + '语义推断与词表合规是两件事：取值合规不代表推断正确，推断正确率需单独度量。',
-    validationStrategy: '合成规则集含一个集成通道名作为查询类型时，体检报词表越界且归一后取值落在枚举内',
+      + '逻辑退化纪律：Logic 列必须保留完整结构化比较——比较符、阈值、上下界、时间窗、AND/OR 分支原样保留；'
+      + '禁止把多条件逻辑退化成单字段 is [not] missing，退化会丢失触发条件、漏报越界与时序违规，'
+      + '属逻辑退化缺陷，不是等价改写。'
+      + '常见误判：日期窗/时序检查误标自定义或缺失；单字段阈值集合误标日期；区间与离散并存硬套其一；'
+      + '归一后词表合规但本质类型选错（合规不等于正确）；Query Type 留空不补；'
+      + '生成时把 `A 比 B 早超过 28 天或 B 缺失` 一类多条件逻辑写成 `A is not missing`。'
+      + '怎样验证：逐行按“检查本质类型→应选词”自检表核对，抽验日期比较行为日期、连续数值区间为范围、'
+      + '离散取值或组合为自定义、非空核查为缺失、并存与无法落枚举行已报待确认/未识别；'
+      + '逐行检查 Query Type 非空且落在枚举内；逐行核对 Logic 保留比较符/阈值/边界/时间窗/OR 分支，'
+      + '发现单字段 is [not] missing 顶替多条件逻辑的行按逻辑退化缺陷回改；'
+      + '推断正确率需单独度量，不能以词表合规率代替。',
+    validationStrategy:
+      '合成规则集含一个集成通道名作为查询类型时，体检报词表越界且归一后取值落在枚举内；'
+      + 'Query Type 空行记缺失缺陷，补齐后每行取值落在登记枚举内；'
+      + '日期比较行按本质类型归一为日期，连续数值区间行归一为范围，离散取值或 AND/OR 组合行归一为自定义，'
+      + '区间与离散并存报待确认，无法落到枚举报未识别交人工，不硬套最近词；'
+      + '含比较符与阈值的多条件逻辑被简化为单字段 is [not] missing 时判逻辑退化缺陷',
     limitations: [
-      '只约束词表合规，不判断该行为何应取某个具体枚举',
+      '只约束词表合规、必填与本质类型选词规则；词表本身以当前规格登记为准，不在此扩充',
       '不携带任何项目的列值实例或计数',
     ],
     syntheticCases: [
       { input: '合成查询类型列含集成通道名', expected: '报词表越界；归一后取值落在登记枚举内' },
+      { input: '合成查询类型列有一行留空', expected: '记 Query Type 空缺缺陷；补齐后取值落在登记枚举内' },
+      { input: '合成检查：两个日期字段的先后与时序窗比较', expected: '查询类型取日期，不取自定义或缺失' },
+      { input: '合成检查：单字段连续数值区间断言', expected: '查询类型取范围，不取日期' },
+      { input: '合成检查：单字段离散取值或 AND/OR 组合', expected: '查询类型取自定义，不取日期或范围' },
+      { input: '合成检查：区间与离散并存', expected: '报待确认，不硬套最近词' },
+      { input: '合成多条件逻辑：A 比 B 早超过 28 天或 B 缺失，被写成 A is not missing', expected: '判逻辑退化缺陷：比较符、阈值、时间窗与 OR 分支丢失，须回改保留完整结构化比较' },
     ],
-    version: '1.0.0',
+    version: '1.2.0',
   }),
   seed('dm-dvp.dynamic.type-map', {
     applicability: [
-      'template 主题：动态页的类型列使用目标 EDC 的登记词表形态',
-      '系统动作名与登记词表不是同一层，生成前先做词表映射',
+      'template 主题：动态页的类型列使用目标 EDC/模板适配器的登记词表形态',
+      '系统动作名与登记词表不是同一层，生成前先做动作语义映射',
+      '多 EDC 词形差异走适配器维度：Rave 公司模板实物 Type 列受试者状态动作用 Subject Status（基线实物枚举，不判混淆）',
     ],
     method:
-      'template 主题方法：动态页类型列只能取登记词表（字段/页/访视/派生/动态/新增访视等）。'
-      + '源数据常给出实现层动作名（如设置字段可见、设置表单可见、设置事件可见、设置受试者状态），'
-      + '必须先按动作语义映射到登记词表再写出；映射关系应显式留痕（动作名→词表值→支撑条数），'
-      + '无支撑的动作名不猜，报“未识别”交人工。',
-    validationStrategy: '合成动作名集合经映射后全部落在登记词表内，且映射台账逐条给出支撑条数',
+      'template 主题方法：Rave 公司模板动态页类型列只能取实物登记词表 8 枚举（拼写逐字一致、区分大小写）：'
+      + 'Dynamic Field / Dynamic Search list / Dynamic Page / Derivation / Dynamic Visit / Subject Status / Dynamic Option / Add Event。'
+      + '基线实物 Type 列使用 Subject Status（不是 Participant Status）：Subject Status 是 Rave 模板的合法登记值，'
+      + '与工作簿 Subject Status 状态定义页同源词，不得判为术语混淆或改写成其他词。'
+      + '多 EDC 词形差异由适配器维度表达：其他 EDC 适配器的本地词表（如 Participant Status）写进 Rave 模板 Type 列属越枚举，'
+      + '按阻断级诊断退回适配器映射，不擅自替换词表。'
+      + '源数据常给出实现层动作名，必须先按动作语义映射到 8 枚举再写出：'
+      + '设置字段可见/设置字段可编辑→Dynamic Field；动态检索/搜索列表→Dynamic Search list；'
+      + '设置表单可见/页可见→Dynamic Page；计算/派生→Derivation；设置访视可见/事件可见→Dynamic Visit；'
+      + '设置受试者状态→Subject Status；设置字段选项/联动选项→Dynamic Option；新增访视/新增事件→Add Event。'
+      + '全类别覆盖纪律：动态页必须逐类覆盖目标适配器词表全部 Type 对应的动态规则——'
+      + 'Derivation 承载自动填充/默认值/计算派生类，Dynamic Visit 承载访视排程/事件排程类，'
+      + 'Dynamic Field 承载字段显示/联动显隐类，Subject Status 承载受试者状态类，'
+      + 'Add Event（含更新事件动作按词表映射）承载新增/更新访视事件类；'
+      + '从 ALS/方案/CRF 全量推导动态规则后按类别归类写出，任何类别缺失、或把全部动态规则都写成 Dynamic Field 单一类，'
+      + '属覆盖缩量缺陷，不是“本项目无该类规则”（无该类规则须在交付汇报中逐类写明依据）。'
+      + '映射关系应显式留痕（动作名→词表值→支撑条数）；无支撑的动作名不猜，报“未识别”交人工，不得用相近词表值凑数。'
+      + '未映射到 8 枚举的取值按阻断级诊断处理（DYNAMIC_TYPE_UNRECOGNIZED），生成侧不做静默改写。',
+    validationStrategy: '合成动作名集合经映射后全部落在 Rave 8 枚举内，映射台账逐条给出支撑条数；Subject Status 合法，Participant Status 等其他 EDC 本地词按越枚举阻断；合成动态规则集含自动填充/访视排程/显示联动/状态/事件五类时逐类产出，只写 Dynamic Field 单一类判覆盖缩量缺陷',
     limitations: [
-      '映射以当前 EDC 的登记词表为前提，跨系统不假定同构',
-      '不携带任何项目的动作名分布实例',
+      '映射以目标模板/EDC 适配器的登记词表为前提，跨系统不假定同构',
+      '不携带任何项目的动作名分布实例或计数',
+      '动作名→枚举映射是通用语义参考，目标系统实际配置优先',
     ],
     syntheticCases: [
-      { input: '合成动作名：设置字段可见 / 设置表单可见 / 设置事件可见', expected: '分别映射到字段/页/访视级类型，全落登记词表' },
+      { input: '合成动作名：设置字段可见 / 设置表单可见 / 设置事件可见 / 设置受试者状态 / 新增事件', expected: '分别映射到 Dynamic Field / Dynamic Page / Dynamic Visit / Subject Status / Add Event，全落 Rave 8 枚举' },
+      { input: '合成合法值：Subject Status 写进 Dynamic 页 Type 列', expected: '判为 Rave 模板合法枚举，不阻断、不判混淆' },
+      { input: '合成越界类型：Participant Status 写进 Rave 模板 Dynamic 页 Type 列', expected: '报 DYNAMIC_TYPE_UNRECOGNIZED（其他 EDC 适配器本地词，不是 Rave 模板词表值），交人工按适配器映射' },
+      { input: '合成无支撑动作名：自定义路由动作', expected: '报未识别交人工，不强行映射' },
+      { input: '合成动态规则集只产出 Dynamic Field，缺自动填充/访视排程/状态/事件类', expected: '判覆盖缩量缺陷：动态页须逐类覆盖词表全部 Type 或逐类写明无该类规则的依据' },
     ],
-    version: '1.0.0',
+    version: '1.3.0',
   }),
   seed('dm-dvp.conventions.form-name-language', {
     applicability: [
@@ -520,22 +603,41 @@ export const dvpSeeds: SafeSeed[] = [
   }),
   seed('dm-dvp.manualreview.atom-structure', {
     applicability: [
-      'uat 主题：人工复核页的行粒度是“表单主题”而非“原子检查”',
-      '覆盖率与行数不能互推',
+      'uat 主题：人工复核页的行粒度是“表单主题行 + 编号原子项”，不是独立审阅事项行或原子检查行',
+      'listing 级审阅与字段级审阅不混写；覆盖率与行数不能互推',
+      '人工复核页只承载 listing 级审阅（Raw data / Data listing 输出审阅），字段级/方案条款型核对不得混入',
     ],
     method:
-      'uat 主题方法：人工复核页一行对应一个表单主题，正文用编号列出若干原子核查项，差异描述用同编号逐条对应；'
+      'uat 主题方法：人工复核页一行对应一个表单主题，正文（报告描述/差异描述）用编号列出若干原子核查项并用同编号逐条对应；'
+      + '页义以基线实物为准：不把同一表单的多个审阅事项拆成多行独立审阅事项，也不把多个表单主题合并成分组行。'
+      + 'listing 级审阅（Raw data / Data listing 输出审阅）与字段级审阅（表单字段配置核查）不混：'
+      + '字段级核查归字段级规格，listing 级审阅才写人工复核页。'
+      + '可执行清单（生成每行前逐项核对）：① 来源是 listing 级审阅（基于数据列表/Raw data/Data listing 输出的人工核查），不是方案条款或单字段配置核对；'
+      + '② 行编号采用 listing 标识形式 LISTING_<表单或主题缩写>_<序号>（如 LISTING_XX_01），不用字段级/事项级编号（如 MR-001）；'
+      + '③ Query Targeted Field（relatedFields）写“表单名 + All field”（或 listing 覆盖的字段清单），明确是 listing 级范围；'
+      + '④ Logic 列标明 Raw data（或 Rawdata）及所需计算/审查口径；'
+      + '⑤ 报告描述/差异描述聚焦 listing 输出中要人工判断的记录问题，不写方案章节条款复述或单字段（如 XX.XX）字段级配置核查。'
+      + '无 listing/Raw data/All field 语义特征的字段级方案条款型行由写簿层按 MANUAL_REVIEW_FIELD_LEVEL_NOT_LISTING 阻断，不得写盘。'
       + '把多行主题合并成主题化分组会同时改变行数与原子覆盖，二者不可互推。对比时先按表单覆盖度量主题覆盖率，'
-      + '再单独数原子细项数；行数减少不等于遗漏，行数相等也不等于原子覆盖完整。原子化重建应以本项目的复核页为事实源。',
-    validationStrategy: '合成复核页一行含三条编号细项时，原子数为三且主题覆盖按表单计一',
+      + '再单独数原子细项数；行数减少不等于遗漏，行数相等也不等于原子覆盖完整。原子化重建应以本项目的复核页为事实源，不照搬其他项目行数或答案。'
+      + '全量覆盖与范围保真纪律：listing 级行必须覆盖 ALS/方案全部 ManualReview 主题与条目，不得缩量或漏主题；'
+      + '每行逐条列出原子核查项编号、Discrepancy Text 与 Test Case Output/Not Output 标注；'
+      + 'Visits Applied To 保持 All 或完整适用访视集合，不得无证据收窄到个别访视；'
+      + '不得把 listing 级条目改写成泛化主题（丢掉原 listing 的核查范围）、混入多余条件或降级为字段级行——'
+      + '改写主题、收窄访视或混入条件都会与人工 listing 条目错配，属范围失真缺陷。',
+    validationStrategy: '合成复核页一行含三条编号细项时，原子数为三且主题覆盖按表单计一；拆成三行独立事项仍归同一表单主题；字段级方案条款行（MR-001 + 单字段点号 + 方案§）写簿阻断，listing 级行（LISTING_* + All field + Raw data）放行；listing 级行收窄访视、改写成泛化主题或混入多余条件时判范围失真缺陷',
     limitations: [
       '只定义粒度与度量口径，不判断细项业务正确性',
-      '不携带任何项目的复核页文本',
+      '不携带任何项目的复核页文本、编号实例或行数',
     ],
     syntheticCases: [
       { input: '合成复核页：一行三编号细项', expected: '原子数 3；主题覆盖按表单计 1' },
+      { input: '合成复核页：同一表单拆成三行独立审阅事项', expected: '主题覆盖仍按表单计 1；口径偏离基线主题行+编号原子项' },
+      { input: '合成 listing 级行：LISTING_XX_01 + 表单名 All field + Logic Raw data', expected: '通过 listing 级口径，放行写盘' },
+      { input: '合成字段级方案条款行：MR-001 + 单字段 XX.XX + 方案§章节描述', expected: '无 listing 语义特征，记 MANUAL_REVIEW_FIELD_LEVEL_NOT_LISTING 阻断' },
+      { input: '合成 listing 级行把适用访视从 All 收窄到单一访视、并把核查主题改写成泛化描述', expected: '判范围失真缺陷：访视范围与主题不得无证据改写，须保留 All/完整访视集合与原 listing 核查范围' },
     ],
-    version: '1.0.0',
+    version: '1.3.0',
   }),
   seed('dm-dvp.template.material-contract', {
     applicability: [
@@ -594,21 +696,100 @@ export const dvpSeeds: SafeSeed[] = [
       + '单位纪律：窗宽单位以方案原文为准（天/小时），换算只允许发生在卡内声明的固定系数处，'
       + '规则文本不内联换算后的数字——数字由消费时项目证据填充。边界：每个窗产出上、下两条边界断言，'
       + '端点是否包含按方案原文；锚点日期缺失时不判越界、产出待确认条目，不虚构区间。'
-      + '分流：越界判定落规则页（EC）；缺锚点、单位不明等情况写入边界断言行，动态页（Dynamic）不承载本判定。',
+      + '分流：越界判定落规则页（EC）；缺锚点、单位不明等情况写入边界断言行，动态页（Dynamic）不承载本判定。'
+      + '改写保真：把人可读窗口逻辑改写成机器方言或对比口径时，基准字段+方向+上下界/容差 三要素必须全部保留；'
+      + '退化成单纯先后比较（只留单边）属窗口边界丢失缺陷。'
+      + '常见误判反例：合成窗为锚点前 28 至前 1 天，只保留“早于锚点”单边，则锚点之后的窗外记录不再触发（越界漏报）；'
+      + '只保留“晚于锚点前 28 天”单边，则窗内合法记录全部误触发。',
     validationStrategy:
-      '合成锚点与窗定义下，含端点窗按原单位产出上下边界断言且边界值本身判为窗内；缺锚点时不产出越界结论并列出待确认条目',
+      '合成锚点与窗定义下，含端点窗按原单位产出上下边界断言且边界值本身判为窗内；缺锚点时不产出越界结论并列出待确认条目；'
+      + '窗口逻辑改写后仍含基准字段、方向与上下界，单边退化判为窗口边界丢失缺陷',
     limitations: [
       '仅适用于以单一锚点访视为基准的线性天/小时窗；多锚点联合窗不适用（另卡）',
       '方案未给单位时不得默认“天”，留空进待确认清单',
       '不判定锚点访视本身的日程合理性',
+      '不携带任何项目的锚点/窗定义数值、访视名或方案条款',
     ],
     syntheticCases: [
       { input: '合成锚点 V1=D0；窗=锚点后 7 至 14 天（含端点）；采集日期=D0+14', expected: '上边界断言命中（含端点），不产生越界结论' },
       { input: '合成锚点日期缺失；窗定义完整', expected: '不产出越界结论；待确认清单新增一条（原因=缺锚点）' },
       { input: '合成窗定义=±48 小时，方案单位=小时', expected: '断言按小时单位生成；规则文本不含换算成天后的数字' },
+      { input: '合成窗=锚点前 28 至前 1 天；改写仅保留“早于锚点”单边比较', expected: '判为窗口边界丢失缺陷：上下界与方向未全部保留，窗外记录越界漏报' },
+    ],
+    version: '1.1.0',
+  }, CARD_DATE_WINDOW),
+  // ── 临床业务标准种子（合成内容；来源为公开标准与公司规范，不含项目数据） ──
+  seed('dm-dvp.standards.sdtm-naming', {
+    applicability: [
+      '通用：SDTM 变量命名、域变量主题后缀与 DVP 字段 OID 命名场景',
+      '涉及 Events / Interventions / Findings 主题变量与变量名长度约束',
+    ],
+    method:
+      'SDTM 变量名由 2 位域代码前缀加主题后缀组成：Events 主题变量为 --TERM，Interventions 主题变量为 --TRT，'
+      + 'Findings 主题变量为 --TESTCD。变量名最长 8 字符，来自 SAS V5 传输文件规则。'
+      + '公司规范：DVP 字段 OID 命名遵循 SDTM 变量名（docs/DVP-TEMPLATE-SCHEMA.md:41）。'
+      + '来源：https://www.cdisc.org/standards/foundational/sdtmig/sdtm-v3-3/html；'
+      + 'https://evs.nci.nih.gov/ftp1/CDISC/SDTM/SDTM%20Terminology.txt；'
+      + 'https://www.cdisc.org/kb/articles/cdisc-published/short-history-cdisc-and-sas-transport-files',
+    validationStrategy:
+      '合成变量名按 2 位域代码前缀加主题后缀校验：Events 用 --TERM、Interventions 用 --TRT、Findings 用 --TESTCD，长度不超过 8 字符；DVP 字段 OID 采用对应 SDTM 变量名',
+    limitations: [
+      '只覆盖已核实的 SDTM 命名规则与公司 OID 口径，不替代项目变量映射规范（待临床专家确认）',
+      '未列出的域主题后缀与例外不在此推断，遇到时留待人工核实（待临床专家确认）',
+    ],
+    syntheticCases: [
+      { input: '合成字段：Events 域原始术语、Interventions 域治疗名、Findings 域检验代码', expected: '主题变量分别以 --TERM、--TRT、--TESTCD 结尾，变量名长度不超过 8 字符' },
+      { input: '合成 DVP 字段级 OID 与对应 SDTM 变量', expected: 'OID 命名遵循对应 SDTM 变量名，不另造缩写' },
     ],
     version: '1.0.0',
-  }, CARD_DATE_WINDOW),
+  }),
+  seed('dm-dvp.standards.iso8601-ct', {
+    applicability: [
+      '通用：日期时间存储格式、日期核查精度与受控术语取值场景',
+      '涉及 ISO 8601 日期时间、--STAT、SEX 性别码表与 UNIT 单位码表',
+    ],
+    method:
+      '日期时间按 ISO 8601 存储，允许完整、部分或不完整的日期时间；日期核查按可缺精度处理，'
+      + '不得假定采集日期必为完整年月日。受控术语：--STAT 取 NOT DONE 表示未做；'
+      + '性别码表 SEX 现行取值为 F、M、INTERSEX、U；单位码表 UNIT 源自 UCUM 的规范化子集。'
+      + '来源：https://www.cdisc.org/standards/foundational/sdtmig/sdtm-v3-3/html；'
+      + 'https://evs.nci.nih.gov/ftp1/CDISC/SDTM/SDTM%20Terminology.txt',
+    validationStrategy:
+      '合成日期时间含完整日期与仅年月两种形式时按 ISO 8601 存储并允许部分日期；--STAT 取 NOT DONE，SEX 取 F/M/INTERSEX/U，UNIT 取 UCUM 规范化子集内值',
+    limitations: [
+      '日期核查按可缺精度处理的口径待临床专家确认',
+      '只覆盖已核实的受控术语取值，不扩充其他码表或单位取值（待临床专家确认）',
+    ],
+    syntheticCases: [
+      { input: '合成日期字段只知年月：2026-12', expected: '按 ISO 8601 存储为部分日期；日期核查不假定必为完整日期' },
+      { input: '合成未做项与性别、单位字段', expected: '--STAT 取 NOT DONE；SEX 取值在 F/M/INTERSEX/U 内；UNIT 取值来自 UCUM 规范化子集' },
+    ],
+    version: '1.0.0',
+  }),
+  seed('dm-dvp.standards.coding-and-visits', {
+    applicability: [
+      '通用：访视域结构与访视名口径、AE/CM 编码字段链场景',
+      '涉及 SV 域 VISITNUM / VISIT、访视名自定义口径与 MedDRA 编码派生字段',
+    ],
+    method:
+      '访视信息集中在 SV 域，核心变量为 VISITNUM、VISIT；'
+      + '访视名由申办方自定义，没有 CDISC 受控术语。编码字段链：AETERM 为原始术语、'
+      + 'AEMODIFY 放为编码修改的文本、AEDECOD 为字典派生文本（MedDRA 首选术语）、AEBODSYS 为系统器官分类；'
+      + 'CMDECOD 为字典派生通用名、CMCLAS 为药物分类。'
+      + '来源：https://www.cdisc.org/standards/foundational/sdtmig/sdtm-v3-3/html；'
+      + 'https://evs.nci.nih.gov/ftp1/CDISC/SDTM/SDTM%20Terminology.txt',
+    validationStrategy:
+      '合成访视的 SV 字段含 VISITNUM、VISIT 且访视名由申办方自定义；AE 编码链按 AETERM→AEMODIFY→AEDECOD（MedDRA 首选术语）→AEBODSYS 分层，CM 编码取 CMDECOD/CMCLAS',
+    limitations: [
+      '访视名由项目自定义、无 CDISC 受控术语，项目口径待临床专家确认',
+      '编码链以已核实字段分工为准，字典版本与派生规则不在此展开（待临床专家确认）',
+    ],
+    syntheticCases: [
+      { input: '合成访视：SV 中 VISITNUM=3、VISIT 为申办方自定义访视名', expected: '保留 SV 的 VISITNUM 与 VISIT，不假定访视名属于 CDISC 受控术语' },
+      { input: '合成 AE 原始术语与编码结果字段、CM 编码字段', expected: 'AETERM 保留原始术语，AEMODIFY 放修改文本，AEDECOD 放 MedDRA 首选术语，AEBODSYS 放系统器官分类；CMDECOD 放通用名、CMCLAS 放药物分类' },
+    ],
+    version: '1.0.0',
+  }),
 ];
 
 export const dvpKnowledgeContribution = { pluginId: DVP_PLUGIN_ID, scenarioAliases: {} as Record<string, string[]> };

@@ -123,14 +123,21 @@ export interface RunBindingIdentity {
     bindDigest: string;
     bindingEpoch: number;
 }
+/** Run 的临床岗位：随单投递，学习个案按真实岗位归属；非临床角色不带。 */
+export interface RunBindingRole {
+    roleId: string;
+    roleVersion?: string;
+}
 export type RunBindingResolution = (RunBindingIdentity & {
     snapshot: import('./snapshot-readonly.js').KnowledgeSnapshot;
     snapshotDigest: string;
     context: KnowledgeContext;
+    role?: RunBindingRole;
     inputManifest?: import('./retrieval.js').RunInputManifest;
 }) | {
     snapshot: import('./snapshot-readonly.js').KnowledgeSnapshot;
     context: KnowledgeContext;
+    role?: RunBindingRole;
     inputManifest?: import('./retrieval.js').RunInputManifest;
 } | {
     bindId: string;
@@ -138,6 +145,7 @@ export type RunBindingResolution = (RunBindingIdentity & {
     bindingEpoch?: number;
     snapshotDigest?: string;
     context: KnowledgeContext;
+    role?: RunBindingRole;
     inputManifest?: import('./retrieval.js').RunInputManifest;
 };
 /** 只有历史无身份文件允许省略全部字段。部分身份或伪造的降级标志一律拒绝。 */

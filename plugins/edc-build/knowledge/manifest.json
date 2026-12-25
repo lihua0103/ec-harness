@@ -13,7 +13,8 @@
       "database-design",
       "convention",
       "parsing",
-      "als"
+      "als",
+      "standards"
     ],
     "scenarioAliases": {
       "als": [
@@ -97,6 +98,30 @@
         "parsing",
         "als"
       ]
+    },
+    {
+      "knowledgeId": "edc-build.standards.cdash-sdtm-naming",
+      "topics": [
+        "edc-build",
+        "standards",
+        "database-design"
+      ]
+    },
+    {
+      "knowledgeId": "edc-build.standards.iso8601-ct",
+      "topics": [
+        "edc-build",
+        "standards",
+        "convention"
+      ]
+    },
+    {
+      "knowledgeId": "edc-build.standards.visit-structure",
+      "topics": [
+        "edc-build",
+        "standards",
+        "database-design"
+      ]
     }
   ],
   "validators": [
@@ -145,6 +170,54 @@
         "edc-build",
         "convention"
       ]
+    },
+    {
+      "tool": "edc_build_als_diff",
+      "topics": [
+        "edc-build",
+        "database-design",
+        "als"
+      ]
+    },
+    {
+      "tool": "edc_build_from_design",
+      "topics": [
+        "edc-build",
+        "database-design",
+        "convention"
+      ]
+    },
+    {
+      "tool": "edc_build_als_normalize",
+      "topics": [
+        "edc-build",
+        "parsing",
+        "als"
+      ]
+    },
+    {
+      "tool": "edc_build_attribute_round",
+      "topics": [
+        "edc-build",
+        "database-design",
+        "convention"
+      ]
+    },
+    {
+      "tool": "edc_build_als_dictionary_rebind",
+      "topics": [
+        "edc-build",
+        "database-design",
+        "als"
+      ]
+    },
+    {
+      "tool": "edc_build_als_evidence_verify",
+      "topics": [
+        "edc-build",
+        "parsing",
+        "als"
+      ]
     }
   ],
   "noMethodKnowledge": [],
@@ -180,6 +253,38 @@
         "tool": "edc_build_benchmark",
         "topics": [
           "edc-build",
+          "convention"
+        ]
+      },
+      {
+        "tool": "edc_build_als_diff",
+        "topics": [
+          "edc-build",
+          "database-design",
+          "als"
+        ]
+      },
+      {
+        "tool": "edc_build_from_design",
+        "topics": [
+          "edc-build",
+          "database-design",
+          "convention"
+        ]
+      },
+      {
+        "tool": "edc_build_als_normalize",
+        "topics": [
+          "edc-build",
+          "parsing",
+          "als"
+        ]
+      },
+      {
+        "tool": "edc_build_attribute_round",
+        "topics": [
+          "edc-build",
+          "database-design",
           "convention"
         ]
       }

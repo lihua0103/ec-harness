@@ -117,6 +117,17 @@ test('K7 conventional-structure: uppercase form OIDs, flat visit-code folders, u
   assert.equal(result.folders[0].oid, 'SCREENIN');
 });
 
+test('K7 form OID normalization follows ^[A-Z][A-Z0-9]{0,7}$ and keeps numeric suffixes', () => {
+  const numeric = spec({});
+  numeric.forms = [
+    { ...numeric.forms[0], oid: 'lb10' },
+    { ...numeric.forms[0], oid: 'pr_4' },
+    { ...numeric.forms[0], oid: '1vs2' },
+  ];
+  const result = ruleById('conventional-structure').apply(numeric);
+  assert.deepEqual(result.forms.map((form) => form.oid), ['LB10', 'PR4', 'VS2']);
+});
+
 test('K7 idempotence: folder OIDs already visit-code shaped are kept as-is (real exports)', () => {
   const shaped = spec({});
   shaped.folders.push({ oid: 'AE', name: 'Adverse Event' }, { oid: 'C1D1', name: 'C1D1' });
@@ -193,4 +204,55 @@ test('folder OID helper truncates to 8 chars and dedupes with numeric suffix', (
   const taken = new Set<string>();
   assert.equal(folderOidOf('Screening', taken), 'SCREENIN');
   assert.equal(folderOidOf('Screening', taken), 'SCREENI1');
+});
+
+// P-28：DDMonYYYY 的 DD 保留两位（benchmark-dimensions 按 \d{2} 判定），且按真实日历校验。
+test('K6 two-digit day: leading zero kept; pseudo dates keep original (P-28)', () => {
+  assert.equal(draftNameOf('DEMO', '1', '2026-01-05'), 'DEV_DEMO_V1_05Jan2026');
+  assert.equal(draftNameOf('DEMO', '1', '2026-12-16'), 'DEV_DEMO_V1_16Dec2026');
+  // 不存在的日/月组合不造名（返回空串=保持原 draftName）。
+  assert.equal(draftNameOf('DEMO', '1', '2026-02-30'), '');
+  assert.equal(draftNameOf('DEMO', '1', '2026-04-31'), '');
+  assert.equal(draftNameOf('DEMO', '1', '2025-02-29'), '');
+  // 闰年真实存在的日期放行。
+  assert.equal(draftNameOf('DEMO', '1', '2024-02-29'), 'DEV_DEMO_V1_29Feb2024');
+});
+
+// P-19：K7 改 OID 必须同步重写所有引用结构（矩阵 formOids＋网格首列/夹列、folderRows 首列、formVisitCounts 键）。
+test('K7 syncs every structure referencing form/folder OIDs (P-19)', () => {
+  const messy = spec({});
+  messy.forms[0].oid = 'ae1';
+  messy.forms.push({ ...messy.forms[0], oid: 'VS2', fields: [] });
+  messy.folders.push({ oid: 'SCREENING_VISIT', name: 'Screening' });
+  messy.matrices = [
+    { oid: 'ALL_CRF', name: 'All_CRF', formOids: ['ae1', 'VS2'] },
+    {
+      oid: 'U_CRF', name: 'Unique_CRF', formOids: ['ae1', 'VS2'], placement: 'single-first-folder',
+      grid: { header: ['Matrix: Unique_CRF', 'SCREENING_VISIT'], rows: [['ae1', 'X'], ['VS2', 'X']] },
+    },
+  ];
+  messy.folderRows = [['SCREENING_VISIT', '1', 'Screening']];
+  messy.draftMeta.formVisitCounts = { ae1: 2, VS2: 1 };
+  const result = ruleById('conventional-structure').apply(messy);
+  assert.equal(result.forms[0].oid, 'AE1');
+  assert.deepEqual(result.matrices[0].formOids, ['AE1', 'VS2']);
+  assert.deepEqual(result.matrices[1].formOids, ['AE1', 'VS2']);
+  assert.deepEqual(result.matrices[1].grid!.header, ['Matrix: Unique_CRF', 'SCREENIN']);
+  assert.deepEqual(result.matrices[1].grid!.rows, [['AE1', 'X'], ['VS2', 'X']]);
+  assert.deepEqual(result.folderRows, [['SCREENIN', '1', 'Screening']]);
+  assert.deepEqual(result.draftMeta.formVisitCounts, { AE1: 2, VS2: 1 });
+  // 幂等：同步后的 OID 已达标，再跑一遍不变。
+  const twice = ruleById('conventional-structure').apply(structuredClone(result));
+  assert.deepEqual(twice.matrices, result.matrices);
+});
+
+// P-19：归一化后空 OID 或跨表单撞 OID 直接 fail-closed，不静默合并。
+test('K7 fails closed on empty or colliding normalized form OIDs (P-19)', () => {
+  const empty = spec({});
+  empty.forms[0].oid = '123';
+  assert.throws(() => ruleById('conventional-structure').apply(empty), /OID_EMPTY/);
+  const colliding = spec({});
+  colliding.forms.push({ ...colliding.forms[0], oid: 'vs_1', fields: [] });
+  colliding.forms[0].oid = 'VS1';
+  assert.throws(() => ruleById('conventional-structure').apply(colliding), /FORM_OID_NOT_UNIQUE/);
 });

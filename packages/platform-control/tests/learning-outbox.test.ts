@@ -490,7 +490,7 @@ test('服务重启后 DONE 事件不复活、队列无重复行', async () => {
         knowledgeScope: { mode: 'enterprise', orgId: 'acme', region: 'eu' },
       });
       reopened.setKnowledgeBindingPolicy('development-double');
-      const counts = reopened.knowledgeCaptureOutboxStatus();
+      const counts = reopened.knowledgeCaptureOutboxStatus(operator);
       assert.equal(counts.DONE, 1, 'DONE 不复活');
       assert.equal(Object.values(counts).reduce((total, count) => total + count, 0), 1, '无重复行');
       const idle = await reopened.drainKnowledgeCaptureOutbox();

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { clearInvalidView, clearPersistedView, coordinateFor, hashToView, isCoordinateCanonicalisation, readPersistedView, viewKey, viewToHash, writePersistedView, type PersistedView } from '../src/client/view-state.js'
+import { clearInvalidView, clearPersistedView, coordinateFor, hashToView, initialPageFromView, isCoordinateCanonicalisation, readPersistedView, viewKey, viewToHash, writePersistedView, type PersistedView } from '../src/client/view-state.js'
 
 /** A minimal sessionStorage stand-in matching the surface view-state.ts touches. */
 function stubStorage(): Storage {
@@ -111,6 +111,16 @@ test('deep-link hashes encode ids and refuse unknown or malformed links', () => 
   assert.equal(hashToView('not-a-hash'), null)
 })
 
+test('malformed percent-escapes read as no deep link instead of crashing the page (W-05)', () => {
+  // `decodeURIComponent('%E0%A4%A')` 抛 URIError；hashToView 必须兜底为 null。
+  assert.equal(hashToView('#/work/%E0%A4%A'), null)
+  assert.equal(hashToView('#/detail/%E0%A4%A'), null)
+  assert.equal(hashToView('#/session/%zz'), null)
+  assert.equal(hashToView('#/work/%E0%A4%A?run=run-1'), null)
+  assert.deepEqual(hashToView('#/work/w%201'), { sessionWorkId: 'w 1' })
+  assert.deepEqual(hashToView('#/detail/w%201?run=r1'), { detailWorkId: 'w 1', focusRunId: 'r1' })
+})
+
 test('the primary view key ignores the focused run so focus changes replace history', () => {
   assert.equal(viewKey({ sessionWorkId: 'work-1', focusRunId: 'run-9' }), viewKey({ sessionWorkId: 'work-1' }))
   assert.notEqual(viewKey({ sessionWorkId: 'work-1' }), viewKey({ sessionWorkId: 'work-2' }))
@@ -158,4 +168,19 @@ test('an archived #/work deep link is a canonicalisation of its #/detail coordin
   assert.equal(isCoordinateCanonicalisation('#/work/w-1', coordinateFor({ sessionWorkId: 'w-1' }), readonly), false)
   assert.equal(isCoordinateCanonicalisation('', coordinateFor({ detailWorkId: 'w-1' }), readonly), false)
   assert.equal(isCoordinateCanonicalisation('#/session/s-1', coordinateFor({ detailWorkId: 'w-1' }), readonly), false)
+})
+
+test('CR-01: initialPageFromView restores a keyed page synchronously and keeps async targets on works', () => {
+  // 键控页坐标（#/audit 等 F5）首帧就是该页，mirror 不再先写 #/works。
+  assert.equal(initialPageFromView({ page: 'audit' }), 'audit')
+  assert.equal(initialPageFromView({ page: 'settings' }), 'settings')
+  assert.equal(initialPageFromView({ page: 'works' }), 'works')
+  // 带异步目标的坐标不预置页面，走 restoring 壳。
+  assert.equal(initialPageFromView({ page: 'audit', sessionWorkId: 'w1' }), 'works')
+  assert.equal(initialPageFromView({ detailWorkId: 'w1' }), 'works')
+  assert.equal(initialPageFromView({ historySessionId: 's1' }), 'works')
+  // 非法页名/空坐标回落 works。
+  assert.equal(initialPageFromView({ page: 'bogus' }), 'works')
+  assert.equal(initialPageFromView(null), 'works')
+  assert.equal(initialPageFromView(undefined), 'works')
 })

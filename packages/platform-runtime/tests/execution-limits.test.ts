@@ -317,3 +317,17 @@ test('ORC-06 extendBudget 负数延期量即拒绝，错误码为 BUDGET_AMOUNT_
   assert.deepEqual(initial.caps, { tokens: 1000, milliseconds: 60000 });
   assert.deepEqual(initial.extensions, []);
 });
+
+test('FAL-09 同一步骤跨层命中只停一次，不重复进入停止清单（R-06）', () => {
+  const drafted = expectOk(markStep(
+    expectOk(claimStep(formation(), { stepId: 'draft', runId: 'run-draft-0' })),
+    { stepId: 'draft', runId: 'run-draft-0', outcome: 'DONE', outputRevision: 'rev-draft-0' },
+  ));
+  const first = expectOk(claimStep(drafted, { stepId: 'consult-x', runId: 'run-consult-1' }));
+  const failed = expectOk(markStep(first, { stepId: 'consult-x', runId: 'run-consult-1', outcome: 'FAILED' }));
+  const repairing = expectOk(claimStep(failed, { stepId: 'consult-x', runId: 'run-consult-2' }));
+  const plan = planDegradation(repairing, true, { consultRoleIds: ['consultant'] });
+  // consult-x 兼具会诊角色与 attempts>=2；旧实现在 consult 与 self-repair 两层各停一次。
+  assert.deepEqual(plan.stopOrder.map((stop) => stop.stepId), ['consult-x', 'feed-a']);
+  assert.deepEqual(plan.stopOrder.map((stop) => stop.tier), ['consult', 'contribution']);
+});

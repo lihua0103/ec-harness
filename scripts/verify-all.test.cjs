@@ -47,6 +47,7 @@ function fixture(t) {
   put('scripts/direct-scripts-registry.mjs', 'process.exit(0);');
   put('scripts/role-card-registration.test.mjs', 'process.exit(0);');
   put('scripts/role-card-registration-check.mjs', 'process.exit(0);');
+  put('scripts/sync-model-routes.test.cjs', 'process.exit(0);');
   put('scripts/doc-generational-gate.test.mjs', 'process.exit(0);');
   put('scripts/doc-generational-gate.mjs', 'process.exit(0);');
   put('scripts/boundary-baseline.json', JSON.stringify({ schemaVersion: 1, entries: [] }));
@@ -115,7 +116,7 @@ test('discovers all package groups, checker self-test, and separate prototype ve
   const calls = [];
   const result = await runVerification(f.root, { execute: (command, args, options) => { calls.push({ command, args, options }); return { status: 0 }; }, log() {}, error() {} });
   assert.deepEqual(result.failures, []);
-  assert.equal(calls.length, 39);
+  assert.equal(calls.length, 40);
   assert.equal(calls.filter((call) => call.args.includes('verify')).length, 4);
   assert.equal(calls.filter((call) => call.args.includes('--self-test') || call.args.includes('--selftest')).length, 4);
   assert.ok(result.targets.some((target) => target.name.includes('not product acceptance')));
@@ -136,22 +137,22 @@ for (const result of [{ status: 1 }, { status: null, signal: 'SIGTERM' }, { stat
   test(`failed child cannot pass (${result.signal || result.error?.message || result.status})`, async (t) => {
     const f = fixture(t);
     const actual = await runVerification(f.root, { execute: () => result, log() {}, error() {} });
-    assert.equal(actual.failedCommands, 35);
-    assert.equal(actual.failures.length, 35);
+    assert.equal(actual.failedCommands, 36);
+    assert.equal(actual.failures.length, 36);
   });
 }
 
 test('a thrown executor error is reported as failure', async (t) => {
   const f = fixture(t);
   const result = await runVerification(f.root, { execute() { throw new Error('cannot spawn'); }, log() {}, error() {} });
-  assert.equal(result.failedCommands, 35);
+  assert.equal(result.failedCommands, 36);
   assert.ok(result.failures.every((failure) => failure.includes('cannot spawn')));
 });
 
 test('a rejected executor promise is reported as failure, not an unhandled rejection', async (t) => {
   const f = fixture(t);
   const result = await runVerification(f.root, { execute: () => Promise.reject(new Error('spawn ENOENT')), log() {}, error() {} });
-  assert.equal(result.failedCommands, 35);
+  assert.equal(result.failedCommands, 36);
   assert.ok(result.failures.every((failure) => failure.includes('spawn ENOENT')));
 });
 
@@ -162,7 +163,7 @@ test('a vanished target process is recorded as an interrupted failure, no timeou
   // 这里注入同形结果，验证 runVerification 把它如实记进失败清单，而不是当成假跑。
   const vanished = () => ({ status: null, error: new Error('target process vanished (interrupted/crashed) without close event') });
   const result = await runVerification(f.root, { execute: vanished, log: (line) => logs.push(line), error() {} });
-  assert.equal(result.failedCommands, 35);
+  assert.equal(result.failedCommands, 36);
   assert.ok(result.failures.every((failure) => failure.includes('target process vanished (interrupted/crashed) without close event')));
   assert.deepEqual(logs.filter((line) => line.includes('descendant process')), []);
 });
@@ -176,11 +177,11 @@ test('START and DONE markers bracket every target with its captured output tail'
     error() {},
   });
   assert.deepEqual(result.failures, []);
-  assert.equal(logs.filter((line) => line.startsWith('== START ')).length, 35);
-  assert.equal(logs.filter((line) => line.startsWith('== DONE ')).length, 35);
+  assert.equal(logs.filter((line) => line.startsWith('== START ')).length, 36);
+  assert.equal(logs.filter((line) => line.startsWith('== DONE ')).length, 36);
   assert.ok(logs.includes('== START development standard check =='));
   assert.ok(logs.some((line) => /^== DONE development standard check \(exit 0, \d+m\d{2}s\) ==$/.test(line)));
-  assert.equal(logs.filter((line) => line === 'captured tail line').length, 35);
+  assert.equal(logs.filter((line) => line === 'captured tail line').length, 36);
 });
 
 test('heartbeat lines mark alive targets every 5 minutes with captured case counts, not on every 30s probe', async (t) => {
@@ -196,8 +197,8 @@ test('heartbeat lines mark alive targets every 5 minutes with captured case coun
   const result = await runVerification(f.root, { execute: probes, log: (line) => logs.push(line), error() {} });
   assert.deepEqual(result.failures, []);
   const heartbeats = logs.filter((line) => line.startsWith('[heartbeat] '));
-  assert.equal(heartbeats.filter((line) => line.endsWith(' alive 5m ✔12 ✖4')).length, 35);
-  assert.equal(heartbeats.filter((line) => line.endsWith(' alive 10m ✔20 ✖8')).length, 35);
+  assert.equal(heartbeats.filter((line) => line.endsWith(' alive 5m ✔12 ✖4')).length, 36);
+  assert.equal(heartbeats.filter((line) => line.endsWith(' alive 10m ✔20 ✖8')).length, 36);
   assert.equal(heartbeats.filter((line) => line.includes(' alive 0m')).length, 0, '30 秒的探测不打心跳');
 });
 
@@ -472,7 +473,7 @@ test('outer concurrency 6 no longer multiplies into nested test concurrency: eve
   });
   assert.deepEqual(result.failures, []);
   assert.equal(INNER_TEST_CONCURRENCY, 1);
-  assert.equal(envs.length, 35);
+  assert.equal(envs.length, 36);
   for (const env of envs) {
     assert.equal(env.EC_TEST_CONCURRENCY, '1', '内层并发压到单一预算，不再继承外层的 6');
     assert.notEqual(env.EC_TEST_CONCURRENCY, '6');
@@ -492,7 +493,7 @@ test('real subprocesses execute synthetic tooling and prototype checks without r
     log() {}, error() {},
   });
   assert.deepEqual(result.failures, []);
-  assert.equal(result.targets.length, 36);
+  assert.equal(result.targets.length, 37);
 });
 
 test('storage-contract adapter retries once when the result file is missing, but not on a real crash', async () => {
@@ -632,7 +633,7 @@ test('runGate runs the whole gate inside an isolated PG round and passes that en
     error() {},
   });
   assert.deepEqual(result.failures, []);
-  assert.equal(calls.length, 35, '全部目标都在隔离轮内执行');
+  assert.equal(calls.length, 36, '全部目标都在隔离轮内执行');
   for (const env of calls) {
     assert.equal(env.EC_TEST_PG_RUN, 'synthetic0001');
     assert.equal(env.PGHOST, '127.0.0.1');
@@ -688,7 +689,7 @@ test('shutdown/recycle failure after a fully passing run still fails the gate', 
     execute: () => ({ status: 0 }),
     log() {}, error() {},
   }), /无法确认隔离实例已停止/);
-  assert.equal(passed, 35, '目标全过也不算整体成功：运行器必须正常收尾');
+  assert.equal(passed, 36, '目标全过也不算整体成功：运行器必须正常收尾');
 });
 
 test('isolated keys beat the parent env and survive task mutation; process.env is never rewritten', async (t) => {
@@ -719,7 +720,7 @@ test('isolated keys beat the parent env and survive task mutation; process.env i
     log() {}, error() {},
   });
   assert.deepEqual(result.failures, []);
-  assert.equal(envs.length, 35);
+  assert.equal(envs.length, 36);
   for (const env of envs) {
     assert.equal(env.PGHOST, '127.0.0.1', '隔离键不被父环境或任务覆盖');
     assert.equal(env.EC_TEST_PG_RUN, 'synthetic0001');
@@ -806,7 +807,7 @@ test('a budget that never aborts leaves the round untouched — no premature tea
     log() {}, error() {},
   });
   assert.deepEqual(result.failures, []);
-  assert.equal(seen.length, 35);
+  assert.equal(seen.length, 36);
   assert.ok(seen.every((run) => run === 'synthetic0001'), '整轮都在同一隔离 PG 内');
 });
 

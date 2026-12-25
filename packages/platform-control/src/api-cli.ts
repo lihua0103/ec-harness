@@ -13,6 +13,9 @@ import { facadePgUrlForStore, type AppReleaseDraft } from './store.js';
 import { readDeployment } from './deployment.js';
 import { defaultControlStorePath, resolveControlHome, resolveControlPgUrl, resolveStorePath, type Config } from './config.js';
 import { configureControlService, openControlStore, startControlRuntime, type ControlStoreWiring } from './bootstrap.js';
+import { attachRoleEvaluationGateRuntime } from './bootstrap.js';
+import { evalPreregV1Enabled } from './training/preregistration.js';
+import type { PairedClusterBootstrapPort } from './training/role-evaluation-gate.js';
 import { TrainingLedger } from './training.js';
 import { createTrainingWiring } from './wiring/training-wiring.js';
 import { createIsolationEvidenceWiring } from './isolation/isolation-evidence-wiring.js';
@@ -227,7 +230,15 @@ try {
     registration = { actorId: 'deployment:registration', kind: 'operator', role: 'admin' };
     enterprise.start();
   } else {
-    registration = devPrincipal(process.env.PLATFORM_DEV_ACCOUNT ?? process.env.PLATFORM_DEV_PRINCIPAL);
+    // C-30：local-operator 的开发替身必须显式声明（PLATFORM_DEV_ACCOUNT / PLATFORM_DEV_PRINCIPAL），
+    // 不再静默回落默认 admin；显式启用时打印告警，提醒不得用于共享网络或生产主机。
+    const devAccount = process.env.PLATFORM_DEV_ACCOUNT ?? process.env.PLATFORM_DEV_PRINCIPAL;
+    if (devAccount === undefined || devAccount.trim() === '') {
+      console.error('local-operator 入口需要显式开发账号：设置 PLATFORM_DEV_ACCOUNT（拒绝无凭据默认 admin）。');
+      process.exit(1);
+    }
+    console.warn('警告：local-operator 开发替身已显式启用（仅限本地开发，不得用于共享网络或生产主机）。');
+    registration = devPrincipal(devAccount);
     const resolved = resolveIdentityAuthenticator({ mode: 'local-operator', developmentDouble: registration });
     authenticate = resolved.authenticate;
     identityMode = resolved.mode;
@@ -337,6 +348,20 @@ if (flag('seed')) {
 // D09/F04: the identity entry was resolved before the store/service/runtime above; nothing to do
 // here. Keeping the validation earlier means a rejected configuration cannot have already
 // reconciled runs, registered applications or started dispatch.
+
+// EL-16（CR01）：开关开启时挂评测闸运行时（评测闸 + 预登记独立留档），评测与升档门只认服务端
+// 留档判定。项目簇配对 bootstrap 统计实现来自仓库共享纯函数模块 scripts/lib/statistics
+// （src 不静态依赖脚本侧模块，经此处组合根注入；esbuild bundle 入口时一并打包解析）。
+// 挂载失败（模块缺失或校验拒绝）在启动期显式失败，不静默降级；开关关闭不挂载、零开销。
+if (evalPreregV1Enabled()) {
+  // @ts-expect-error 非包依赖的纯函数 JS 统计模块，按仓库约定只经组合根注入。
+  const statistics = await import('../../../scripts/lib/statistics/cluster-bootstrap.mjs');
+  attachRoleEvaluationGateRuntime({
+    db: service.database,
+    now: () => new Date().toISOString(),
+    bootstrap: statistics.default as PairedClusterBootstrapPort,
+  });
+}
 
 const running = await startWorkbenchServer({
   service,

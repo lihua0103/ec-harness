@@ -12,12 +12,14 @@
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { apply, createWorkerKnowledgeReader, searchPluginPinned } from '../src/cordis.ts';
 import { digest } from '../src/schema.ts';
-import { resolveRunBindingFile } from '../src/run-binding-file.ts';
+import { parseRunBindingFile, resolveRunBindingFile } from '../src/run-binding-file.ts';
+import { authoritativeRunBinding } from '../src/binding.ts';
 
 const context = { pluginId: 'dm-dvp', projectId: 'SYN-001', orgId: 'acme', region: 'eu' };
 const records = [
@@ -168,6 +170,31 @@ test('runBindingFile：调用方省略租户时以绑定租户为准；显式跨
   );
 });
 
+test('runBindingFile：插件面模板查询为单参并绑定 Run 租户（region 缺失对齐 default）', (t) => {
+  const scope = withTempRoot(t);
+  const bindingPath = join(scope.root, 'binding-template.json');
+  // 绑定 context 故意缺 region：查询按登记默认租户 default 对齐。
+  const bindContext = { pluginId: 'dm-dvp', projectId: 'SYN-001', orgId: 'default' };
+  const empty = [];
+  writeFileSync(bindingPath, JSON.stringify({
+    runId: 'run-template-1',
+    context: bindContext,
+    snapshotDigest: digest({ context: bindContext, records: empty }),
+    records: empty,
+  }));
+  const { service } = install(scope, { runBindingFile: bindingPath }, 'template.sqlite');
+  const bytes = Buffer.from('synthetic delivered template bytes');
+  const sha256 = createHash('sha256').update(bytes).digest('hex');
+  service.templateRegister(
+    { actorId: 'operator:template-test', kind: 'operator', orgId: 'default', region: 'default' },
+    { pluginId: 'dm-dvp', assetBase64: bytes.toString('base64'), sha256 },
+  );
+  const found = service.templateBySha({ pluginId: 'dm-dvp', sha256, includeAsset: true });
+  assert.equal(found?.template?.sha256, sha256);
+  assert.equal(found?.template?.assetBase64, bytes.toString('base64'));
+  assert.equal(service.templateLatest({ pluginId: 'dm-dvp' })?.sha256, sha256);
+});
+
 test('runBindingFile：Config 形状校验——非字符串/空白拒绝，未配置不装配解析器', (t) => {
   const scope = withTempRoot(t);
   for (const bad of ['', '   ', 42, null]) {
@@ -197,6 +224,41 @@ test('resolveRunBindingFile：纯读取器语义（缺失/坏/形状/runId 不�
   const bad = join(scope.root, 'bad.json');
   writeFileSync(bad, 'not json');
   assert.equal(resolveRunBindingFile(bad), undefined);
+});
+
+test('role：合法临床岗位原样带出；无 role 不带；非法 role 形状失败关闭', () => {
+  const role = { roleId: 'clinical.dm', roleVersion: '1.2.0' };
+  const parsed = parseRunBindingFile(bindingFile('run-role-1', { role }));
+  assert.ok(parsed);
+  assert.deepEqual(parsed.role, role);
+  assert.ok(Object.isFrozen(parsed.role));
+  assert.deepEqual(parseRunBindingFile(bindingFile('run-role-2', { role: { roleId: ' clinical.dm ' } }))?.role,
+    { roleId: 'clinical.dm' });
+  const withoutRole = parseRunBindingFile(bindingFile('run-role-3'));
+  assert.ok(withoutRole);
+  assert.equal(Object.hasOwn(withoutRole, 'role'), false);
+  for (const bad of [{ roleId: 42 }, { roleId: '   ' }, { roleId: 'clinical.dm', roleVersion: 7 },
+    { roleId: 'clinical.dm', roleVersion: '  ' }, null, 'clinical.dm', []]) {
+    assert.equal(parseRunBindingFile(bindingFile('run-role-4', { role: bad })), undefined, JSON.stringify(bad));
+  }
+});
+
+test('role：authoritativeRunBinding 保留 role；无 role 时结果不带 role 键', () => {
+  const identity = {
+    bindingMode: 'service', bindId: 'b-role-1', bindDigest: 'f'.repeat(64), bindingEpoch: 1,
+    expiresAt: new Date(Date.now() + 60_000).toISOString(),
+  };
+  const role = { roleId: 'clinical.dm', roleVersion: '1.2.0' };
+  const parsed = parseRunBindingFile(bindingFile('run-role-auth-1', { ...identity, role }));
+  assert.ok(parsed);
+  const authoritative = authoritativeRunBinding(parsed);
+  assert.ok(authoritative);
+  assert.deepEqual(authoritative.role, role);
+  const noRole = parseRunBindingFile(bindingFile('run-role-auth-2', identity));
+  assert.ok(noRole);
+  const authoritativeNoRole = authoritativeRunBinding(noRole);
+  assert.ok(authoritativeNoRole);
+  assert.equal(Object.hasOwn(authoritativeNoRole, 'role'), false);
 });
 
 // H01-01/REG-05：与控制面读取器共享同一组向量（fixtures/run-binding-vectors.json），

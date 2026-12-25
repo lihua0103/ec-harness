@@ -9,6 +9,9 @@
 import { randomUUID } from 'node:crypto';
 import { KnowledgeStore } from './store.js';
 import { PgKnowledgeStore } from './pg/index.js';
+import type { NextRoundAuthorityLookup } from './feedback/next-round-authority.js';
+import { isNextRoundAuthorityShape } from './feedback/next-round-authority.js';
+export { isNextRoundAuthorityShape };
 
 /** 权威库握手元数据的 schema 版本：库内 authority_store_meta.schema_version 必须等于该值，不一致即拒绝装配。 */
 import { AUTHORITY_STORE_SCHEMA_VERSION } from './pg/store/instance-org.js';
@@ -50,13 +53,24 @@ function handshakeAuthorityStore(store: PgKnowledgeStore): void {
 /** 权威存储工厂：显式 storePath → 按该路径派生 PG 命名空间的 KnowledgeStore 门面；否则解析 PG 连接串，
  *  缺配置抛 AUTHORITY_STORE_PG_REQUIRED，命中即建 PgKnowledgeStore 并握手。
  *  返回声明为 KnowledgeStore：service 构造口当前只认该类型；门面即 PgKnowledgeStore 子类，运行时实例可用 instanceof 区分。 */
-export function createKnowledgeAuthorityStore(options: KnowledgeAuthorityStoreOptions = {}): KnowledgeStore {
+export function createKnowledgeAuthorityStore(
+  options: KnowledgeAuthorityStoreOptions = {},
+  nextRoundAuthority?: NextRoundAuthorityLookup,
+): KnowledgeStore {
+  // DE-08/DE-09：下一轮验证回执独立服务端只读查证端口只经受信装配的专用参数注入；缺省保持 undefined
+  // （未接即拒，不生成任何授权/签发默认实现），形状非法一律显式拒绝（数组/函数/无方法/null 均拒）。
+  if (!isNextRoundAuthorityShape(nextRoundAuthority)) {
+    throw new Error('KNOWLEDGE_CONFIG_INVALID:nextRoundAuthority');
+  }
   if (options.storePath !== undefined) {
-    return new KnowledgeStore(options.storePath);
+    return new KnowledgeStore(options.storePath, nextRoundAuthority);
   }
   const connectionString = resolveKnowledgePgUrl(options.connectionString);
   if (connectionString === undefined) throw new Error('AUTHORITY_STORE_PG_REQUIRED');
-  const store = new PgKnowledgeStore({ connectionString });
+  const store = new PgKnowledgeStore({
+    connectionString,
+    ...(nextRoundAuthority !== undefined ? { nextRoundAuthority } : {}),
+  });
   try {
     handshakeAuthorityStore(store);
   } catch (error) {

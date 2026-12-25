@@ -2,7 +2,7 @@
  *  本模块把结构化 AST 渲染为 Rave 风格检查步骤（variable/operator/value/joiner）或通用表达式。
  *  纪律：渲染结果是配置参考（RENDER_REFERENCE_ONLY），不直接写入生产 EDC 配置；
  *  AND/OR 混合嵌套标记 NEEDS_MANUAL_GROUPING，复合 NOT 标记 NEEDS_MANUAL_REWRITE——不代做语义改写。 */
-import { parseLogic, type LogicAst, type Operand } from './firewhen.js';
+import { parseLogic, operandText, type LogicAst, type Operand } from './firewhen.js';
 import type { CrossFieldRule } from './rules.js';
 
 export type RenderTarget = 'rave-steps' | 'generic-expression';
@@ -55,6 +55,7 @@ function operandValue(operand: Operand): { value?: string | number | boolean; ri
     case 'string': return { value: operand.text };
     case 'boolean': return { value: operand.text };
     case 'field': return { rightVariable: operand.text };
+    case 'function': return { rightVariable: operandText(operand) };
     case 'null': return {};
   }
 }
@@ -65,7 +66,9 @@ function stepFromComparison(
   step: number,
   note?: string,
 ): CheckStep {
-  const variable = node.left.kind === 'field' ? node.left.text : `<literal:${node.left.kind}>`;
+  const variable = node.left.kind === 'field' ? node.left.text
+    : node.left.kind === 'function' ? operandText(node.left)
+    : `<literal:${node.left.kind}>`;
   const right = node.right;
   if (right?.kind === 'null') {
     return { step, joiner, variable, operator: NULL_OP_MAP[node.op] ?? node.op, ...(note ? { note } : {}) };
@@ -90,6 +93,9 @@ function emitSteps(ast: LogicAst, warnings: Set<string>): CheckStep[] {
     if (out.length >= MAX_STEPS) { warnings.add('TOO_MANY_COMPARISONS_TRUNCATED'); return; }
     switch (node.kind) {
       case 'comparison':
+        // 计算型操作数（如 DateDiffDays(...)）不是 Rave 步骤可配置的变量：逐字保留并标手工，
+        // 不代做语义改写（与 NEEDS_MANUAL_* 同纪律）；generic-expression 由 expression 原文承载。
+        if (node.left.kind === 'function' || node.right?.kind === 'function') warnings.add('NEEDS_MANUAL_FUNCTION_OPERAND');
         out.push(stepFromComparison(node, joiner, out.length + 1, note));
         break;
       case 'logical': {

@@ -87,13 +87,18 @@ export function staleReplicaVerdict(input: {
 }
 
 /** 异地模型路由判定（I18-02）：模型处理区域 ≠ 请求区域且请求区域不在获准副本清单时拒绝。
- *  任一侧未声明区域时返回 allow（部署未声明约束时保持既有行为，不猜测区域归属）。 */
+ *  K-12：任一侧未声明区域时无法成立驻留判定，fail-closed 拒绝（原 fail-open allow 已撤销）；
+ *  部署方必须显式声明两侧区域或把请求区域列入获准副本清单。 */
 export function decideModelRouteResidency(input: {
   entryRegion: string | undefined;
   requestRegion: string | undefined;
   approvedCopyRegions: readonly string[];
 }): SurfaceResidencyVerdict {
-  if (input.entryRegion === undefined || input.requestRegion === undefined) return { status: 'allow' };
+  if (input.entryRegion === undefined || input.requestRegion === undefined)
+    return {
+      status: 'deny',
+      reason: `异地模型路由被拒：${input.entryRegion === undefined ? '模型处理区域未声明' : '请求区域未声明'}，驻留判定无法成立（fail-closed）`,
+    };
   if (input.entryRegion === input.requestRegion) return { status: 'allow' };
   if (input.approvedCopyRegions.includes(input.requestRegion)) return { status: 'allow' };
   return {

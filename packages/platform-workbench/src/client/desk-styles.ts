@@ -202,8 +202,11 @@ export const DESK_CSS = `
 .ec-wb .ec-wb-brief-title { margin: 0; font-size: clamp(30px, 3.4vw, 40px); line-height: 1.15; letter-spacing: -.025em; font-weight: 750; color: var(--ec-ink); overflow-wrap: anywhere; }
 .ec-wb .ec-wb-brief-facts { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 13px; color: var(--ec-muted); }
 .ec-wb .ec-wb-brief-facts b { color: var(--ec-secondary); font-weight: 600; }
-/* 基准图 B1：标题下的目标句（员工录入的 goal，不是编造的结论）。 */
-.ec-wb .ec-wb-brief-goal { margin: 0; font-size: 15px; line-height: 1.6; color: var(--ec-secondary); max-width: 72ch; }
+/* 基准图 B1：标题下的目标句（员工录入的 goal，不是编造的结论）。长任务书原样保留
+   换行，超长 token 可断行，不撑破摘要页（2026-12-22）。 */
+.ec-wb .ec-wb-brief-goal { margin: 0; font-size: 15px; line-height: 1.6; color: var(--ec-secondary); max-width: 72ch; overflow-wrap: anywhere; white-space: pre-wrap; }
+/* CR-07：折叠态摘要限 2 行（与 goalTaskSummary 的 ~120 字摘要同屏），完整任务书展开后不受限。 */
+.ec-wb .ec-wb-brief-goal-summary { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .ec-wb .ec-wb-brief-actions { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin-top: 8px; }
 .ec-wb button.ec-wb-brief-enter {
   height: 44px; padding: 0 18px; display: inline-flex; align-items: center; gap: 9px; flex: none;
@@ -284,7 +287,8 @@ export const DESK_CSS = `
 /* 工作资料：主区 <1180px 时右栏不再是常驻列（三列会把对话挤到 600px 以下），改为「工作资料」按钮
    打开的浮层面板。open 态必须显式写 display——它与 closed 态的 display:none 同特异性，只靠定位
    属性盖不回去（2026-11-24 修复：此前 ≤1180px 资料整栏不可达）。 */
-.ec-wb button.ec-wb-rail-toggle { display: none; }
+/* P0 chat-first（2026-12-22）：「工作资料」按钮所有宽度可见（右栏默认收起，展开由它控制）。 */
+.ec-wb button.ec-wb-rail-toggle { display: inline-flex; align-items: center; }
 /* 右栏「工作资料」：品牌浅青表面（13 号稿），列态与面板态同源 token。 */
 .ec-wb .ec-wb-console-rail { background: var(--ec-console-rail-bg); }
 @container ec-desk (max-width: 1179.9px) {

@@ -98,10 +98,11 @@ export function recallRequestDue(conn: PgConnection, limit: number, orgId?: stri
 /** 有到期召回请求的租户清单（W4 RLS 消费拍入口）：state='PENDING' 的去重 org_id，按 org_id
  *  升序取前 limit 条——消费拍先逐租户进租户事务（app.set_tenant），事务内 recallRequestDue
  *  只会看见本租户的行（行级安全失败关闭）。到期口径与 recallRequestDue 相同。没有返回空
- *  数组。只读。 */
+ *  数组。C-19：基表带 FORCE 行级安全，未绑租户连接直接查表恒零行，故发现走专用只读视图
+ *  recall_request_due_tenants（pg/rls-policies.sql 建出，视图属主具 BYPASSRLS）。只读。 */
 export function recallRequestDueTenants(conn: PgConnection, limit: number): string[] {
   const rows = conn
-    .prepare("SELECT DISTINCT org_id FROM recall_requests WHERE state='PENDING' ORDER BY org_id LIMIT ?")
+    .prepare('SELECT org_id FROM recall_request_due_tenants ORDER BY org_id LIMIT ?')
     .all(limit) as Array<Record<string, unknown>>;
   return rows.map((row) => String(row.org_id));
 }

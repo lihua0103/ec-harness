@@ -7,11 +7,13 @@
 import { readFileSync, realpathSync, statSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
-import { inflateSync, unzlibSync } from 'fflate';
+import { inflateRawSync, inflateSync } from 'node:zlib';
 import { DvpError } from './parse.js';
 import { decodeCodes, makeFont, parseCMap, type FontEncoding } from './pdf-fonts.js';
 
 const MAX_FILE_BYTES = 32 * 1024 * 1024;
+/** 单流解压输出上限＝文件字节上限：解压炸弹（小压缩体 → 巨大明文）在此封顶，超限按解压失败计数，不静默放大内存。 */
+const MAX_INFLATE_BYTES = MAX_FILE_BYTES;
 const MAX_PAGES = 2000;
 const MAX_PAGE_CHARS = 80_000;
 const MAX_TOTAL_CHARS = 600_000;
@@ -52,7 +54,11 @@ function locate(directory: string, protocolPath: string): string {
   let stat;
   try { stat = statSync(target); } catch { throw new DvpError('PROTOCOL_NOT_FOUND', target); }
   if (stat.size > MAX_FILE_BYTES) throw new DvpError('PROTOCOL_TOO_LARGE', `${stat.size} > ${MAX_FILE_BYTES}`);
-  return target;
+  // 真实路径复核：目标本身或中间目录是符号链接时，realpath 解析后再比前缀，越界一律拒绝。
+  let real: string;
+  try { real = realpathSync(target); } catch { throw new DvpError('PROTOCOL_NOT_FOUND', target); }
+  if (real !== base && !real.startsWith(base + path.sep)) throw new DvpError('PROTOCOL_OUTSIDE_DIRECTORY', real);
+  return real;
 }
 
 function objectBoundary(text: string, start: number): { kind: 'stream' | 'endobj'; start: number; end: number } | null {
@@ -146,8 +152,9 @@ function inflateObj(obj: PdfObj, stats: ExtractStats): Uint8Array | null {
   if (!obj.stream) return null;
   if (!/FlateDecode/.test(obj.dict)) return obj.stream;
   // PDF 的 FlateDecode 是 zlib 包裹（0x78 头）；少数生产者写裸 deflate，兜底回退。
-  try { return unzlibSync(obj.stream); } catch { /* fall through to raw deflate */ }
-  try { return inflateSync(obj.stream); } catch { stats.inflateFailures++; return obj.stream; }
+  // maxOutputLength 超限/损坏均抛错：zlib 失败回退裸 deflate，再失败计 inflateFailures 并保留原始流（fail-closed）。
+  try { return inflateSync(obj.stream, { maxOutputLength: MAX_INFLATE_BYTES }); } catch { /* fall through to raw deflate */ }
+  try { return inflateRawSync(obj.stream, { maxOutputLength: MAX_INFLATE_BYTES }); } catch { stats.inflateFailures++; return obj.stream; }
 }
 
 /** 展开 ObjStm（对象流）：真实 PDF 常把页/字体对象装进压缩对象流。

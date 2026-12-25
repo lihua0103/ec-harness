@@ -30,6 +30,9 @@ export function recordChangeImpact(
 ): boolean {
   const record: KnowledgeRecord | undefined = coreCrud.get(conn, input.knowledgeId, input.revision);
   if (!record) return false;
+  // K-09：影响索引、重评请求与审计事件三处写入放同一事务；审计事件透传租户命名空间
+  // （修订行键是 COALESCE '' 口径），跨租户同名时审计抛错即整体回滚，不再部分写入。
+  const namespace = { orgId: record.orgId ?? '', region: record.region ?? '' };
   // 受影响发布：仍 CURRENT 且引用同一 knowledge@revision（releasesList 同排序同上限，读侧一致）。
   const affectedReleaseIds = record.pluginId === undefined
     ? []
@@ -43,55 +46,57 @@ export function recordChangeImpact(
         return entries.some((entry) => entry.knowledgeId === input.knowledgeId && entry.revision === (input.affectedRevision ?? input.revision));
       })
       .map((row) => String(row.release_id));
-  const written = release.impactIndexInsert(conn, {
-    orgId: record.orgId ?? 'default',
-    region: record.region ?? 'default',
-    impactId: randomUUID(),
-    knowledgeId: input.knowledgeId,
-    revision: input.revision,
-    changeKind: input.changeKind,
-    scope: {
-      audiences: [],
-      regions: record.region !== undefined ? [record.region] : [],
-      projects: record.projectId !== undefined && record.projectId !== '' ? [record.projectId] : [],
-    },
-    affectedReleaseIds,
-    status: 'PENDING_VALIDATION',
-    createdAt: new Date().toISOString(),
-  });
-  // 共享记录没有插件归属，重评队列按插件+租户过滤，因此只记影响索引、不发插件域请求。
-  if (record.pluginId !== undefined) {
-    const request: RevalidationRequestRow = {
-      requestId: randomUUID(),
-      orgId: record.orgId ?? '',
-      region: record.region ?? '',
-      pluginId: record.pluginId,
+  return conn.transaction(() => {
+    const written = release.impactIndexInsert(conn, {
+      orgId: record.orgId ?? 'default',
+      region: record.region ?? 'default',
+      impactId: randomUUID(),
       knowledgeId: input.knowledgeId,
       revision: input.revision,
-      reasonCode: 'OUTDATED',
-      note: input.changeKind,
-      requestedBy: input.actor,
-      state: 'OPEN',
+      changeKind: input.changeKind,
+      scope: {
+        audiences: [],
+        regions: record.region !== undefined ? [record.region] : [],
+        projects: record.projectId !== undefined && record.projectId !== '' ? [record.projectId] : [],
+      },
+      affectedReleaseIds,
+      status: 'PENDING_VALIDATION',
       createdAt: new Date().toISOString(),
-    };
-    const existing = conn.query(
-      "SELECT request_id FROM knowledge_revalidation_requests WHERE knowledge_id=? AND revision=? AND state='OPEN'",
-      [input.knowledgeId, input.revision],
-    )[0];
-    if (existing === undefined) {
-      conn.execute(
-        'INSERT INTO knowledge_revalidation_requests(request_id,org_id,region,plugin_id,knowledge_id,revision,reason_code,note,requested_by,state,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)',
-        [
-          request.requestId, request.orgId, request.region, request.pluginId, request.knowledgeId, request.revision,
-          request.reasonCode, request.note ?? null, request.requestedBy, request.state, request.createdAt,
-        ],
-      );
-      auditChain.event(conn, conn.anchorState, input.knowledgeId, input.revision, 'REVALIDATION_REQUESTED', {
-        requestId: request.requestId,
+    });
+    // 共享记录没有插件归属，重评队列按插件+租户过滤，因此只记影响索引、不发插件域请求。
+    if (record.pluginId !== undefined) {
+      const request: RevalidationRequestRow = {
+        requestId: randomUUID(),
+        orgId: record.orgId ?? '',
+        region: record.region ?? '',
+        pluginId: record.pluginId,
+        knowledgeId: input.knowledgeId,
+        revision: input.revision,
         reasonCode: 'OUTDATED',
+        note: input.changeKind,
         requestedBy: input.actor,
-      });
+        state: 'OPEN',
+        createdAt: new Date().toISOString(),
+      };
+      const existing = conn.query(
+        "SELECT request_id FROM knowledge_revalidation_requests WHERE knowledge_id=? AND revision=? AND org_id=? AND region=? AND state='OPEN'",
+        [input.knowledgeId, input.revision, namespace.orgId, namespace.region],
+      )[0];
+      if (existing === undefined) {
+        conn.execute(
+          'INSERT INTO knowledge_revalidation_requests(request_id,org_id,region,plugin_id,knowledge_id,revision,reason_code,note,requested_by,state,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)',
+          [
+            request.requestId, request.orgId, request.region, request.pluginId, request.knowledgeId, request.revision,
+            request.reasonCode, request.note ?? null, request.requestedBy, request.state, request.createdAt,
+          ],
+        );
+        auditChain.event(conn, conn.anchorState, input.knowledgeId, input.revision, 'REVALIDATION_REQUESTED', {
+          requestId: request.requestId,
+          reasonCode: 'OUTDATED',
+          requestedBy: input.actor,
+        }, namespace);
+      }
     }
-  }
-  return !written.duplicate;
+    return !written.duplicate;
+  });
 }

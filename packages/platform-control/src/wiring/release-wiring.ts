@@ -33,7 +33,9 @@ import {
   promoteDefaultPointer,
   readDefaultPointer,
   type GateResult,
+  type UpgradeGateEvidence,
 } from '../release/default-pointer.js';
+import type { SignoffTicket } from '../release/signoff-classification.js';
 import { checkManifestDigests, MANIFEST_DIGEST_MISMATCH } from '../release/manifest-digest-check.js';
 
 /** 工厂依赖：只取库连接；准入规则、回执写入与失效事实流都复用既有模块。 */
@@ -64,6 +66,10 @@ export interface ReleaseAdmitRequest {
   releaseState?: 'ACTIVE' | 'REVOKED';
   /** QCP-05：可选模型审阅记录；给出时只随回执留存，缺省按既有门禁判定，不新增硬门。 */
   modelReview?: ModelReview;
+  /** ENG-07：可选逐票签核声明（C-04：置指针前先分类校验，有问题即拒绝置指针）。 */
+  signoffTickets?: readonly SignoffTicket[];
+  /** ENG-08：可选升级门禁证据（C-04：置指针前先判定升级回归，未过即不改指针）。 */
+  upgradeGate?: UpgradeGateEvidence;
 }
 
 /** 放行成功后自动置指针的结果（REL-02）：promoted=false 时 refusal 给未提升原因；writeError
@@ -113,9 +119,18 @@ const compatWindowRefusalOf = (window: CompatWindowRecord | null, now: string): 
         `兼容窗不允许放行：${window.releaseId} status=${window.status} 区间=[${window.opensAt},${window.closesAt}) now=${now}`,
       );
 
-/** REL-02：ACTIVE 放行成功后按本次通过的门禁置默认指针。门禁集取准入判定与（已给出且通过的）
- *  兼容窗；读指针或写库失败只回报 writeError，不抛出、不阻断放行。releaseId 用「应用@版本」。 */
-const promoteAfterAdmission = (db: PgConnection, request: ReleaseAdmitRequest): ReleasePointerPromotion => {
+/** REL-02：ACTIVE 放行成功后按本次通过的门禁置默认指针。C-04：与批准发布侧同口径——只有
+ *  档位判定为可自动放行（A2）才置指针，A1 档保持人工；调用方给出的逐票签核与升级门禁证据
+ *  一并传入判定，有问题即拒绝置指针。门禁集取准入判定与（已给出且通过的）兼容窗；读指针或
+ *  写库失败只回报 writeError，不抛出、不阻断放行。releaseId 用「应用@版本」。 */
+const promoteAfterAdmission = (
+  db: PgConnection,
+  request: ReleaseAdmitRequest,
+  admission: ReleaseAdmission,
+): ReleasePointerPromotion => {
+  if (admission.verdict.autoReleasable !== true) {
+    return { promoted: false, mode: 'A1', refusal: 'RELEASE_ADMISSION_NOT_AUTO_RELEASABLE' };
+  }
   const gateResults: GateResult[] = [{ gateId: 'release-admission', ok: true }];
   if (request.compatWindow !== undefined) gateResults.push({ gateId: 'release-compat-window', ok: true });
   try {
@@ -124,6 +139,8 @@ const promoteAfterAdmission = (db: PgConnection, request: ReleaseAdmitRequest): 
       releaseId: `${request.target.appId}@${request.target.appVersion}`,
       currentPointer: readDefaultPointer(db, 'default')?.releaseId ?? null,
       promotedAt: request.meta.decidedAt,
+      ...(request.signoffTickets !== undefined ? { signoffTickets: request.signoffTickets } : {}),
+      ...(request.upgradeGate !== undefined ? { upgradeGate: request.upgradeGate } : {}),
     });
     if (!outcome.promoted) {
       return { promoted: false, mode: outcome.mode, ...(outcome.refusal !== undefined ? { refusal: outcome.refusal } : {}) };
@@ -168,7 +185,7 @@ export function createReleaseWiring(deps: ReleaseWiringDeps): ReleaseWiring {
       return {
         ...admission,
         receiptId: request.target.receiptId,
-        pointerPromotion: promoteAfterAdmission(db, request),
+        pointerPromotion: promoteAfterAdmission(db, request, admission),
       };
     },
     basisState(runId, action) {

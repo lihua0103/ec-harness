@@ -8,6 +8,7 @@ function identifier(value) {
 var dimensions = ["roleId", "scenario", "edc", "baseline", "visit", "form", "field", "condition"];
 var reasons = ["PROTOCOL", "METADATA", "MEDICAL_REVIEW", "QC", "EXCEPTION"];
 var keys = [...dimensions, "before", "after", "reasonCode"];
+var keysWithRoleVersion = [...keys, "roleVersion"];
 var profiles = [
   {
     pluginId: "dm-dvp",
@@ -127,8 +128,13 @@ function action(profile, value) {
   return profile.actions[value];
 }
 function parseClinicalCorrection(value, pluginId) {
-  closed(value, keys);
+  try {
+    closed(value, keys);
+  } catch {
+    closed(value, keysWithRoleVersion);
+  }
   const validated = value;
+  if (validated.roleVersion !== void 0) controlledId(validated.roleVersion);
   const profile = scopeProfile(validated, pluginId);
   if (!reasons.includes(validated.reasonCode) || validated.before === validated.after) invalid();
   action(profile, validated.before);
@@ -186,6 +192,67 @@ function compareClinicalRows(beforeRows, afterRows, pluginId, reasonCode) {
 
 // src/learning.ts
 var boundedReference = (value) => typeof value === "string" && value.length > 0 && value.length <= 200 && !/[\s\\/]/.test(value);
+var identifierReference = (value) => typeof value === "string" && value.length > 0 && value.length <= 160 && /^[a-zA-Z0-9][a-zA-Z0-9._:/-]*$/.test(value);
+var SOURCE_EVENT_KINDS = [
+  "run.failed",
+  "run.unknown",
+  "program.revised",
+  "qc.completed",
+  "business.clarified",
+  "run.succeeded",
+  "decision.approved",
+  "revision.manual_edited",
+  "review.commented"
+];
+var SIGNAL_CLINICAL_KEYS = /* @__PURE__ */ new Set(["roleId", "scenario", "roleVersion", "artifactRef", "artifactDigest", "clinical"]);
+var SIGNAL_SUMMARY_KEYS = /* @__PURE__ */ new Set(["kind", "runId", "eventId", "contributor", "projectionVersion", "inputDigest", "artifactDigest"]);
+function isSignalClinicalSemantics(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const keys2 = Object.keys(value);
+  if (keys2.length !== 1 || keys2[0] !== "clinical") return false;
+  const clinical = value.clinical;
+  return Boolean(clinical) && typeof clinical === "object" && !Array.isArray(clinical);
+}
+function normalizeSignalSummary(value, event) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("LEARNING_CASE_SOURCE_INVALID");
+  const summary = value;
+  if (Object.keys(summary).some((key) => !SIGNAL_SUMMARY_KEYS.has(key))) throw new Error("LEARNING_CASE_SOURCE_INVALID");
+  if (typeof summary.kind !== "string" || !SOURCE_EVENT_KINDS.includes(summary.kind) || summary.kind !== event.kind) throw new Error("LEARNING_CASE_SOURCE_INVALID");
+  if (!boundedReference(summary.runId) || summary.runId !== event.runId) throw new Error("LEARNING_CASE_SOURCE_INVALID");
+  for (const key of ["eventId", "contributor", "projectionVersion"]) {
+    if (summary[key] !== void 0 && !identifierReference(summary[key])) throw new Error("LEARNING_CASE_SOURCE_INVALID");
+  }
+  for (const key of ["inputDigest", "artifactDigest"]) {
+    if (summary[key] !== void 0 && !/^[a-f0-9]{64}$/.test(String(summary[key]))) throw new Error("LEARNING_CASE_SOURCE_INVALID");
+  }
+  return Object.freeze({
+    kind: summary.kind,
+    runId: summary.runId,
+    ...summary.eventId !== void 0 ? { eventId: summary.eventId } : {},
+    ...summary.contributor !== void 0 ? { contributor: summary.contributor } : {},
+    ...summary.projectionVersion !== void 0 ? { projectionVersion: summary.projectionVersion } : {},
+    ...summary.inputDigest !== void 0 ? { inputDigest: summary.inputDigest } : {},
+    ...summary.artifactDigest !== void 0 ? { artifactDigest: summary.artifactDigest } : {}
+  });
+}
+function parseSignalClinicalSemantics(value, event) {
+  const semantics = value;
+  const fields = semantics.clinical;
+  if (Object.keys(fields).some((key) => !SIGNAL_CLINICAL_KEYS.has(key))) throw new Error("LEARNING_CASE_SOURCE_INVALID");
+  if (!boundedReference(fields.roleId)) throw new Error("LEARNING_CASE_SOURCE_INVALID");
+  if (typeof fields.artifactRef !== "string" || !/^[a-f0-9]{64}$/.test(fields.artifactRef) || !boundedReference(fields.artifactDigest)) throw new Error("LEARNING_CASE_SOURCE_INVALID");
+  if (fields.scenario !== void 0 && !boundedReference(fields.scenario)) throw new Error("LEARNING_CASE_SOURCE_INVALID");
+  if (fields.roleVersion !== void 0 && !boundedReference(fields.roleVersion)) throw new Error("LEARNING_CASE_SOURCE_INVALID");
+  const clinical = Object.freeze({
+    roleId: fields.roleId,
+    ...fields.scenario !== void 0 ? { scenario: fields.scenario } : {},
+    ...fields.roleVersion !== void 0 ? { roleVersion: fields.roleVersion } : {},
+    artifactRef: fields.artifactRef,
+    artifactDigest: fields.artifactDigest,
+    clinical: normalizeSignalSummary(fields.clinical, event)
+  });
+  return Object.freeze({ clinical });
+}
 function validSemantics(semantics, topRunId) {
   if (!semantics || typeof semantics !== "object" || Array.isArray(semantics)) return false;
   const value = semantics;
@@ -209,17 +276,7 @@ function validSemantics(semantics, topRunId) {
 function parseLearningCaseSourceEvent(value, pluginId) {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("LEARNING_CASE_SOURCE_INVALID");
   const event = value;
-  if (typeof event.eventId !== "string" || typeof event.contributor !== "string" || typeof event.projectionVersion !== "string" || typeof event.runId !== "string" || ![
-    "run.failed",
-    "run.unknown",
-    "program.revised",
-    "qc.completed",
-    "business.clarified",
-    "run.succeeded",
-    "decision.approved",
-    "revision.manual_edited",
-    "review.commented"
-  ].includes(String(event.kind)))
+  if (typeof event.eventId !== "string" || typeof event.contributor !== "string" || typeof event.projectionVersion !== "string" || typeof event.runId !== "string" || !SOURCE_EVENT_KINDS.includes(String(event.kind)))
     throw new Error("LEARNING_CASE_SOURCE_INVALID");
   identifier(event.eventId);
   identifier(event.contributor);
@@ -230,21 +287,27 @@ function parseLearningCaseSourceEvent(value, pluginId) {
   if (event.artifactDigest !== void 0 && !boundedReference(event.artifactDigest))
     throw new Error("LEARNING_CASE_SOURCE_INVALID");
   if (event.payloadVersion !== void 0 && event.payloadVersion !== 2) throw new Error("LEARNING_CASE_SOURCE_INVALID");
-  if (event.semantics !== void 0 && !validSemantics(event.semantics, event.runId))
-    throw new Error("LEARNING_CASE_SOURCE_INVALID");
-  let semantics = event.semantics;
-  if (semantics && "clinical" in semantics) {
-    const evidence = semantics.evidence;
-    if (event.payloadVersion !== 2 || event.kind !== "revision.manual_edited" || event.contributor !== "platform-control" || event.projectionVersion !== "l01-case/1" || !boundedReference(evidence.correctionId) || evidence.reviewId !== void 0 || event.eventId !== `revision:${event.runId}:correction:${evidence.correctionId}` || evidence.inputDigest !== event.inputDigest || evidence.artifactDigest !== event.artifactDigest)
-      throw new Error("LEARNING_CASE_SOURCE_INVALID");
-    let clinical;
-    try {
-      clinical = parseClinicalCorrection(semantics.clinical, pluginId);
-    } catch {
-      throw new Error("LEARNING_CASE_SOURCE_INVALID");
+  let semantics;
+  if (event.semantics !== void 0) {
+    if (isSignalClinicalSemantics(event.semantics)) {
+      semantics = parseSignalClinicalSemantics(event.semantics, event);
+    } else {
+      if (!validSemantics(event.semantics, event.runId)) throw new Error("LEARNING_CASE_SOURCE_INVALID");
+      semantics = event.semantics;
+      if ("clinical" in semantics) {
+        const evidence = semantics.evidence;
+        if (event.payloadVersion !== 2 || event.kind !== "revision.manual_edited" || event.contributor !== "platform-control" || event.projectionVersion !== "l01-case/1" || !boundedReference(evidence.correctionId) || evidence.reviewId !== void 0 || event.eventId !== `revision:${event.runId}:correction:${evidence.correctionId}` || evidence.inputDigest !== event.inputDigest || evidence.artifactDigest !== event.artifactDigest)
+          throw new Error("LEARNING_CASE_SOURCE_INVALID");
+        let clinical;
+        try {
+          clinical = parseClinicalCorrection(semantics.clinical, pluginId);
+        } catch {
+          throw new Error("LEARNING_CASE_SOURCE_INVALID");
+        }
+        if (semantics.note !== clinical.reasonCode) throw new Error("LEARNING_CASE_SOURCE_INVALID");
+        semantics = { note: clinical.reasonCode, evidence: { ...evidence }, clinical };
+      }
     }
-    if (semantics.note !== clinical.reasonCode) throw new Error("LEARNING_CASE_SOURCE_INVALID");
-    semantics = { note: clinical.reasonCode, evidence: { ...evidence }, clinical };
   }
   return {
     eventId: event.eventId,

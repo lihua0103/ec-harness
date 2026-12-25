@@ -9,6 +9,12 @@ import { canonical, digest } from '../../schema.js';
 import type { KnowledgeRecord } from '../../schema.js';
 import type { CitationRecord, ReceiptPermissionRow, ReceiptRecord, ValidationRequestRow } from '../../store.js';
 import type { PgKnowledgeConn, PgRow } from './connection.js';
+import { normalizeTenantKey } from './tenant.js';
+
+/** K-08：验证证据/回执读取按修订表租户命名空间校验（EXISTS），跨租户同 id+revision 不得复用证据。 */
+function revisionTenantClause(alias: string, tenant: { orgId: string; region: string }): string {
+  return `AND EXISTS (SELECT 1 FROM knowledge_revisions kr WHERE kr.id=${alias}.knowledge_id AND kr.revision=${alias}.revision AND COALESCE(kr.org_id,'')=? AND COALESCE(kr.region,'')=?)`;
+}
 
 function decodeReceipt(row: PgRow): ReceiptRecord {
   return {
@@ -55,7 +61,7 @@ export function recordCitation(
   const changes = conn.execute(
     'INSERT INTO knowledge_citations(org_id,region,run_id,snapshot_digest,knowledge_id,revision,digest,cited_by,cited_at) VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING',
     [
-      tenant.orgId ?? 'default', tenant.region ?? 'default', value.runId, value.snapshotDigest, value.knowledgeId,
+      normalizeTenantKey(tenant.orgId), normalizeTenantKey(tenant.region), value.runId, value.snapshotDigest, value.knowledgeId,
       value.revision, value.contentDigest, value.citedBy, value.citedAt,
     ],
   );
@@ -69,8 +75,9 @@ export function citationsForRun(
 ): CitationRecord[] {
   const clauses = ['run_id=?'];
   const args: unknown[] = [runId];
-  if (tenant.orgId !== undefined) { clauses.push('org_id=?'); args.push(tenant.orgId); }
-  if (tenant.region !== undefined) { clauses.push('region=?'); args.push(tenant.region); }
+  // K-13：读取侧与写入侧共用 normalizeTenantKey，'' 旧口径不再与 'default' 落库口径分叉。
+  if (tenant.orgId !== undefined) { clauses.push('org_id=?'); args.push(normalizeTenantKey(tenant.orgId)); }
+  if (tenant.region !== undefined) { clauses.push('region=?'); args.push(normalizeTenantKey(tenant.region)); }
   return conn.query(`SELECT * FROM knowledge_citations WHERE ${clauses.join(' AND ')} ORDER BY knowledge_id,revision`, args).map((row) => ({
     runId: String(row.run_id),
     snapshotDigest: String(row.snapshot_digest),
@@ -97,17 +104,22 @@ export function validation(
   );
 }
 
-/** 某修订的全部验证证据；body 解析失败按空对象处理（与 SQLite 同口径）。 */
+/** 某修订的全部验证证据；body 解析失败按空对象处理（与 SQLite 同口径）。
+ *  K-08：带命名空间时按修订表租户校验（EXISTS），跨租户同 id+revision 不复用证据；
+ *  未提供时保持旧全局口径（仅无租户上下文的系统调用方使用）。 */
 export function validationsFor(
   conn: PgKnowledgeConn,
   knowledgeId: string,
   revision: number,
+  namespace?: { orgId: string; region: string },
 ): ValidationEvidence[] {
+  const tenantClause = namespace ? revisionTenantClause('v', namespace) : '';
+  const tenantArgs = namespace ? [namespace.orgId, namespace.region] : [];
   return conn.query(`SELECT v.id, v.body, v.candidate_digest, r.applied_at
     FROM knowledge_validations v LEFT JOIN knowledge_receipts r ON r.receipt_digest=v.id
     AND r.knowledge_id=v.knowledge_id AND r.revision=v.revision
-    WHERE v.knowledge_id=? AND v.revision=? ORDER BY v.id`, [
-    knowledgeId, revision,
+    WHERE v.knowledge_id=? AND v.revision=? ${tenantClause} ORDER BY v.id`, [
+    knowledgeId, revision, ...tenantArgs,
   ]).map((row) => {
     let body: Record<string, unknown> = {};
     try { body = JSON.parse(String(row.body)) as Record<string, unknown> } catch { body = {} }
@@ -141,11 +153,19 @@ export function validationsFor(
   });
 }
 
-/** 某目标的已应用回执；revision 缺省时取全部修订。 */
-export function receiptsFor(conn: PgKnowledgeConn, knowledgeId: string, revision?: number): ReceiptRecord[] {
+/** 某目标的已应用回执；revision 缺省时取全部修订。
+ *  K-08：带命名空间时按修订表租户校验（EXISTS），跨租户同 id 不复用回执。 */
+export function receiptsFor(
+  conn: PgKnowledgeConn,
+  knowledgeId: string,
+  revision?: number,
+  namespace?: { orgId: string; region: string },
+): ReceiptRecord[] {
+  const tenantClause = namespace ? revisionTenantClause('k', namespace) : '';
+  const tenantArgs = namespace ? [namespace.orgId, namespace.region] : [];
   const rows = revision === undefined
-    ? conn.query('SELECT * FROM knowledge_receipts WHERE knowledge_id=? ORDER BY applied_at', [knowledgeId])
-    : conn.query('SELECT * FROM knowledge_receipts WHERE knowledge_id=? AND revision=? ORDER BY applied_at', [knowledgeId, revision]);
+    ? conn.query(`SELECT * FROM knowledge_receipts k WHERE k.knowledge_id=? ${tenantClause} ORDER BY k.applied_at`, [knowledgeId, ...tenantArgs])
+    : conn.query(`SELECT * FROM knowledge_receipts k WHERE k.knowledge_id=? AND k.revision=? ${tenantClause} ORDER BY k.applied_at`, [knowledgeId, revision, ...tenantArgs]);
   return rows.map(decodeReceipt);
 }
 

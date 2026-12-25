@@ -167,9 +167,12 @@ test('the center is one native Chat stream whose session follows the rail run se
   const railEnd = source.indexOf('</aside>', railStart);
   const rail = source.slice(railStart, railEnd);
   assert.match(rail, /ec-wb-rail-transcript[\s\S]*?<RunTranscript /, 'the selected run transcript renders as a rail card');
-  assert.match(rail, /onClick=\{\(\) => \{ void openRunView\(run\) \}\}/, 'clicking a run row swaps the center to that run');
+  assert.match(rail, /onClick=\{\(\) => \{ void openRunView\(run, \{ explicit: true \}\) \}\}/, 'clicking a run row swaps the center to that run (explicit selection)');
   assert.match(rail, /onClick=\{\(\) => \{ closeRunView\(\) \}\}/, '会话对话 walks the synchronous way back');
-  assert.match(source, /onCreated=\{\(runId\) => \{ closeRunView\(\); setSelectedRunId\(runId\)/, 'a newly created run returns the center to the live chat');
+  assert.match(source, /onCreated=\{\(runId\) => \{ enterRunConversation\(runId\) \}\}/, 'a newly created run enters that run conversation target');
+  assert.match(source, /const enterRunConversation = useCallback\(\(runId: string\): void => \{[\s\S]{0,200}openRunView\(\{ runId \}, \{ explicit: true \}\)/, 'entering the run conversation opens the run target (explicit)');
+  assert.match(source, /data-conversation-target=\{conversationTargetKey\(conversationTarget\)\}/, 'the center publishes its conversation target');
+  assert.match(source, /<RunConversationView/, 'the run target renders the run conversation projection');
   // The page wires the single-slot machinery into the console.
   assert.match(source, /retainSessionById=\{retainKnownSession\}/, 'run retains go through the catalog-race-tolerant path');
   assert.match(source, /retainWorkSession=\{retainSession\}/, 'the way back retains the Work session synchronously');

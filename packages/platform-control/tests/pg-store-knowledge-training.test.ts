@@ -9,7 +9,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { PgConnection } from '../src/pg/pg-connection.js';
+import { PlatformError } from '../src/registry.js';
 import { openFixtureSchemaUrl } from './pg-fixture.js';
+
+/** 用例 ⑥ 认领 ku-1 得到的 claim token，⑦ 凭它完结（C-17 认领围栏）。 */
+let ku1Token = '';
 import {
   evaluationRunGet,
   evaluationRunInsert,
@@ -168,26 +172,35 @@ test('⑤ knowledgeUsageEnqueue：ON CONFLICT DO NOTHING 幂等', () => {
   assert.equal(Number(row.count), 1);
 });
 
-test('⑥ knowledgeUsageClaim：领取到期行并返回 payload/attempts', () => {
+test('⑥ knowledgeUsageClaim：领取到期行并返回 payload/attempts/claimToken（C-17）', () => {
   const claimed = knowledgeUsageClaim(conn, NOW, 10, 30_000);
   assert.equal(claimed.length, 1);
-  assert.deepEqual(claimed[0], { messageId: 'ku-1', runId: 'run-1', payload: '{"a":1}', attempts: 0 });
+  assert.deepEqual(claimed[0], {
+    messageId: 'ku-1', runId: 'run-1', payload: '{"a":1}', attempts: 0, claimToken: claimed[0]!.claimToken,
+  });
   const row = conn.prepare('SELECT state, claimed_by FROM knowledge_usage_outbox WHERE message_id=?').get('ku-1') as { state: string; claimed_by: string };
   assert.equal(row.state, 'CLAIMED');
-  assert.equal(row.claimed_by, 'worker');
+  assert.equal(row.claimed_by, claimed[0]!.claimToken, 'claimed_by 承载本次认领 token（C-17）');
+  ku1Token = claimed[0]!.claimToken;
 });
 
-test('⑦ knowledgeUsageComplete：CLAIMED→DONE', () => {
-  knowledgeUsageComplete(conn, 'ku-1', '2026-01-01T00:03:00.000Z');
+test('⑦ knowledgeUsageComplete：凭 claim token CLAIMED→DONE（C-17）', () => {
+  knowledgeUsageComplete(conn, 'ku-1', ku1Token, '2026-01-01T00:03:00.000Z');
   const row = conn.prepare('SELECT state, updated_at FROM knowledge_usage_outbox WHERE message_id=?').get('ku-1') as { state: string; updated_at: string };
   assert.equal(row.state, 'DONE');
   assert.equal(row.updated_at, '2026-01-01T00:03:00.000Z');
 });
 
-test('⑧ knowledgeUsageRetry：attempts+1 且回 PENDING', () => {
+test('⑧ knowledgeUsageRetry：旧 token 零写入报 stale，正确 token attempts+1 回 PENDING（C-17）', () => {
   knowledgeUsageEnqueue(conn, { messageId: 'ku-retry', runId: 'run-2', payload: null, at: NOW });
-  knowledgeUsageClaim(conn, NOW, 10, 30_000);
-  knowledgeUsageRetry(conn, 'ku-retry', 'e'.repeat(400), '2026-01-01T00:04:00.000Z', '2026-01-01T00:04:00.000Z');
+  const claimed = knowledgeUsageClaim(conn, NOW, 10, 30_000);
+  const token = claimed.find((row) => row.messageId === 'ku-retry')!.claimToken;
+  // C-17 stale 按控制面合同走 PlatformError：断言错误码而非消息文本（消息只带定位 message_id）。
+  assert.throws(
+    () => knowledgeUsageRetry(conn, 'ku-retry', 'stale-token', 'e'.repeat(400), '2026-01-01T00:04:00.000Z', '2026-01-01T00:04:00.000Z'),
+    (error: unknown) => error instanceof PlatformError && error.code === 'KNOWLEDGE_USAGE_CLAIM_STALE',
+  );
+  knowledgeUsageRetry(conn, 'ku-retry', token, 'e'.repeat(400), '2026-01-01T00:04:00.000Z', '2026-01-01T00:04:00.000Z');
   const row = conn.prepare('SELECT state, attempts, last_error FROM knowledge_usage_outbox WHERE message_id=?').get('ku-retry') as
     { state: string; attempts: string | number; last_error: string };
   assert.equal(row.state, 'PENDING');
@@ -195,9 +208,10 @@ test('⑧ knowledgeUsageRetry：attempts+1 且回 PENDING', () => {
   assert.equal(row.last_error.length, 300);
 });
 
-test('⑨ knowledgeUsageDeadLetter：CLAIMED→DEAD', () => {
-  knowledgeUsageClaim(conn, '2026-01-01T00:05:00.000Z', 10, 30_000);
-  knowledgeUsageDeadLetter(conn, 'ku-retry', 'fatal', '2026-01-01T00:05:00.000Z');
+test('⑨ knowledgeUsageDeadLetter：凭 claim token CLAIMED→DEAD（C-17）', () => {
+  const claimed = knowledgeUsageClaim(conn, '2026-01-01T00:05:00.000Z', 10, 30_000);
+  const token = claimed.find((row) => row.messageId === 'ku-retry')!.claimToken;
+  knowledgeUsageDeadLetter(conn, 'ku-retry', token, 'fatal', '2026-01-01T00:05:00.000Z');
   const row = conn.prepare('SELECT state, last_error FROM knowledge_usage_outbox WHERE message_id=?').get('ku-retry') as { state: string; last_error: string };
   assert.equal(row.state, 'DEAD');
   assert.equal(row.last_error, 'fatal');

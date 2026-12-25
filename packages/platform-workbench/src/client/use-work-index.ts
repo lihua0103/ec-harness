@@ -30,6 +30,14 @@ export interface WorkIndexFilters {
   workspaceId?: string
 }
 
+/** 工作索引是否走服务端全量查询（2026-12-22 修复，原 bug：默认 active 没走服务端，bootstrap 首页
+ *  50 条归档后客户端过滤成空列表）。状态筛选（active/archived）与任一范围/搜索条件都进服务端
+ *  游标查询；只有「全部状态 + 无任何筛选」才留在客户端 bootstrap/loadAll 路径。 */
+export function workIndexServerMode(filters: Pick<WorkIndexFilters, 'query' | 'state' | 'projectId' | 'appId' | 'batch' | 'workspaceId'>): boolean {
+  return filters.query.trim().length > 0 || filters.state !== 'all'
+    || Boolean(filters.projectId) || Boolean(filters.appId) || Boolean(filters.batch) || Boolean(filters.workspaceId)
+}
+
 export interface WorkIndexData {
   /** Visible rows in display order (server hits in server mode, projected rows otherwise). */
   rows: WorkRow[]
@@ -58,6 +66,8 @@ export interface WorkIndexData {
   /** WB-10 filter facets (state / application / project / workspace / batch buckets); null until the
    *  first read resolves — a failed read leaves it null and the filter menus simply stay empty. */
   facets: WorkFacets | null
+  /** QA-02：读取失败后的人手重试——清空错误并按当前模式重新拉取（服务端查询重跑，否则 loadAll）。 */
+  retry(): void
 }
 
 export function useWorkIndex(api: WorkbenchApi, data: WorkbenchBootstrap | null, filters: WorkIndexFilters): WorkIndexData {
@@ -111,6 +121,15 @@ export function useWorkIndex(api: WorkbenchApi, data: WorkbenchBootstrap | null,
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [api, filters.projectId])
 
+  // QA-02：显性重试令牌——服务端查询 effect 依赖它重跑；普通模式由 retry() 直接 loadAll。
+  const [reloadToken, setReloadToken] = useState(0)
+  const retry = () => {
+    setLoadError('')
+    setServerError('')
+    if (serverMode) setReloadToken((value) => value + 1)
+    else void loadAll()
+  }
+
   // Bootstrap records are fresher than anything loaded earlier, so they win on id; records only
   // present in the extended load are kept so a refresh never shrinks the list back to one page.
   const all = useMemo(() => {
@@ -125,11 +144,19 @@ export function useWorkIndex(api: WorkbenchApi, data: WorkbenchBootstrap | null,
   // E4-3: a search is a server-side query over the whole catalogue, cursor-paginated — it never
   // depends on which bootstrap page happened to be loaded. Out-of-order or stale responses are
   // dropped by their AbortController, never by comparing ids.
+  const serverNeeded = workIndexServerMode({
+    query: serverQuery,
+    state: filters.state,
+    projectId: filters.projectId,
+    appId: serverAppId,
+    batch: serverBatch,
+    workspaceId: serverWorkspaceId,
+  })
   useEffect(() => {
     setServer(null)
     setServerError('')
-    setServerBusy(Boolean(serverQuery || filters.projectId || serverAppId || serverBatch || serverWorkspaceId))
-    if (!serverQuery && !filters.projectId && !serverAppId && !serverBatch && !serverWorkspaceId) return undefined
+    setServerBusy(serverNeeded)
+    if (!serverNeeded) return undefined
     const controller = new AbortController()
     const timer = setTimeout(() => {
       setServerBusy(true)
@@ -152,7 +179,8 @@ export function useWorkIndex(api: WorkbenchApi, data: WorkbenchBootstrap | null,
         .catch((reason) => {
           if (controller.signal.aborted || (reason as Error)?.name === 'AbortError') return
           setServer(null)
-          setServerError(`${t('home.loadError')}: ${errorText(reason)}`)
+          // QA-02：网络/服务不可用给人话（errorText 统一映射），不再拼「Failed to fetch」原文。
+          setServerError(errorText(reason))
         })
         .finally(() => {
           if (!controller.signal.aborted) setServerBusy(false)
@@ -161,7 +189,7 @@ export function useWorkIndex(api: WorkbenchApi, data: WorkbenchBootstrap | null,
     return () => { controller.abort(); clearTimeout(timer) }
     // toRow/serverState derive from data and stateFilter; the query string is the real trigger.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [api, serverQuery, filters.projectId, filters.state, serverAppId, serverBatch, serverWorkspaceId])
+  }, [api, serverNeeded, serverQuery, filters.projectId, filters.state, serverAppId, serverBatch, serverWorkspaceId, reloadToken])
 
   const nextPage = useRef<AbortController | null>(null)
   useEffect(() => () => nextPage.current?.abort(), [api, serverQuery, filters.projectId, filters.state, serverAppId, serverBatch, serverWorkspaceId])
@@ -185,7 +213,7 @@ export function useWorkIndex(api: WorkbenchApi, data: WorkbenchBootstrap | null,
         ? { rows: [...prev.rows, ...page.items.map(toRow)], items: [...prev.items, ...page.items], cursor: page.nextCursor }
         : prev))
     } catch (reason) {
-      if (!request.signal.aborted) setServerError(`${t('home.loadError')}: ${errorText(reason)}`)
+      if (!request.signal.aborted) setServerError(errorText(reason))
     } finally {
       if (!request.signal.aborted) setServerBusy(false)
     }
@@ -208,14 +236,13 @@ export function useWorkIndex(api: WorkbenchApi, data: WorkbenchBootstrap | null,
         setLoadError(`${t('home.limit')} (${offset}/${total})`)
       }
     } catch (reason) {
-      setLoadError(`${t('home.loadError')}: ${errorText(reason)}`)
+      setLoadError(errorText(reason))
     } finally {
       setLoadingAll(false)
     }
   }
 
-  const serverMode = serverQuery.length > 0 || Boolean(filters.projectId) || Boolean(serverAppId) || Boolean(serverBatch)
-    || Boolean(serverWorkspaceId)
+  const serverMode = serverNeeded
   const rows = serverMode ? (server?.rows ?? []) : selectWorkRows(all.map(toRow), { query: filters.query, state: filters.state, sort: filters.sort })
   // Server hits may sit outside the bootstrap page; they must still open, so they join byId.
   const byId = useMemo(() => new Map([...all, ...(server?.items ?? [])].map((work) => [work.workId, work])), [all, server])
@@ -240,6 +267,7 @@ export function useWorkIndex(api: WorkbenchApi, data: WorkbenchBootstrap | null,
     hasMore: serverMode ? Boolean(server?.cursor) : !complete,
     loadMore,
     loadAll,
+    retry,
     facets,
   }
 }

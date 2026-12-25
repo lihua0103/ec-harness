@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { KnowledgeService, type KnowledgeStoreLike } from '../src/service.ts';
 import { digest, normalizeDraft, type KnowledgeDraft, type KnowledgeRecord } from '../src/schema.ts';
-import type { LearningCaseRecord, LearningCaseProposal, LearningCaseStatus } from '../src/learning.ts';
+import type { LearningCaseRecord, LearningCaseProposal, LearningCaseSourceEvent, LearningCaseStatus } from '../src/learning.ts';
 import { learningCaseUpdateStatus } from '../src/pg/store/learning.ts';
 import type { PgKnowledgeConn } from '../src/pg/store/connection.ts';
 
@@ -192,4 +192,29 @@ test('F07 历史纠正没有工件版本指纹，保留原案但不得提案', (
   const { case: record } = service.learningCaseOpen(ctx, { ...old, sourceEvent });
   assert.throws(() => service.captureSafeAbstract(ctx, input(record.caseId)), /LEARNING_CASE_EVIDENCE_UNVERIFIED/);
   assert.equal(service.learningCaseVisible(ctx, record.caseId).status, 'PENDING');
+});
+
+test('信号临床语义：插件开案请求形状可沉淀为提案且证据引用取 clinical.artifactRef', () => {
+  const { service } = fixture();
+  const signalContext = { ...ctx, roleId: 'clinical.dm', scenario: 'dvp.distill', roleVersion: '2.0.0' };
+  const witnessRunId = 'run-lead-1';
+  const eventId = `learning-fresh:run-c1:${randomUUID()}`;
+  const sourceEvent = {
+    eventId, contributor: 'dm-dvp', projectionVersion: 'l01-case/1', kind: 'run.succeeded',
+    runId: witnessRunId, payloadVersion: 2,
+    semantics: { clinical: {
+      roleId: 'clinical.dm', scenario: 'dvp.distill', roleVersion: '2.0.0',
+      artifactRef: 'a'.repeat(64), artifactDigest: 'artifact-v1',
+      clinical: { kind: 'run.succeeded', runId: witnessRunId, eventId, contributor: 'dm-dvp', projectionVersion: 'l01-case/1' },
+    } },
+  } as unknown as LearningCaseSourceEvent;
+  const opened = service.learningCaseOpen(signalContext, { sourceEvent, hypothesisKey: 'PENDING_ANALYSIS' });
+  assert.equal(opened.case.status, 'PENDING');
+  const captured = service.captureSafeAbstract(signalContext, input(opened.case.caseId), undefined, witnessRunId);
+  assert.equal(captured.status, 'DELIVERED');
+  const visible = service.learningCaseVisible(signalContext, opened.case.caseId);
+  assert.equal(visible.status, 'PROPOSED');
+  assert.equal(visible.proposal?.knowledgeId, captured.knowledgeId);
+  assert.throws(() => service.captureSafeAbstract(signalContext, input(opened.case.caseId), undefined, witnessRunId),
+    /LEARNING_CASE_ALREADY_PROPOSED/);
 });

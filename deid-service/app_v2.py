@@ -6,11 +6,14 @@ import re
 import time
 import hashlib
 import hmac
+import os
+import secrets
+from collections import OrderedDict
 from pathlib import Path
 from typing import List, Dict, Optional
 from dataclasses import dataclass, asdict
 
-from fastapi import FastAPI, File, UploadFile, HTTPException
+from fastapi import FastAPI, Depends, File, UploadFile, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse
 from pydantic import BaseModel
 import uvicorn
@@ -27,9 +30,68 @@ ENTITY_TYPES = {
 }
 
 # ============ 规则引擎核心 ============
-# 本地固定盐：保证对同一 (类型, 原文) 跨请求、跨实例、跨重启生成同一占位符。
-# 注意：占位符仅为一致性标签，不承担抗碰撞安全职能；生产部署如需抗彩虹表可改为持久化随机盐。
-DEID_HMAC_SALT = b"deid-service-local-mock-salt-v1"
+# 盐：优先取部署环境变量 DEID_HMAC_SALT；未配置时生成进程内随机盐，
+# 来源在 /api/health 以 salt_source 标注，不再静默使用固定弱盐（P-27）。
+def _resolve_salt(raw):
+    """解析盐：显式配置用环境值，缺失时进程随机 32 字节。返回 (salt_bytes, source)。"""
+    if raw:
+        return raw.encode("utf-8"), "environment"
+    return secrets.token_bytes(32), "process-random"
+
+
+DEID_HMAC_SALT, DEID_SALT_SOURCE = _resolve_salt(os.environ.get("DEID_HMAC_SALT"))
+
+
+def _env_int(name, default):
+    """读取整数环境变量；配置非法时显式失败，不静默回退默认。"""
+    raw = os.environ.get(name, "").strip()
+    if not raw:
+        return default
+    try:
+        return int(raw)
+    except ValueError:
+        raise SystemExit(f"环境变量 {name}={raw!r} 必须为整数")
+
+
+# 服务配置（P-27）：上传大小上限、映射条目上限、监听地址与可选 API Key
+MAX_UPLOAD_BYTES = _env_int("DEID_MAX_UPLOAD_BYTES", 10 * 1024 * 1024)
+DEID_MAX_MAPPING_ENTRIES = _env_int("DEID_MAX_MAPPING_ENTRIES", 100000)
+DEID_HOST = os.environ.get("DEID_HOST", "127.0.0.1")
+DEID_PORT = _env_int("DEID_PORT", 8088)
+DEID_API_KEY = os.environ.get("DEID_API_KEY", "").strip()
+
+
+def auth_failure(provided):
+    """鉴权判定：未配置 DEID_API_KEY 时放行（默认仅回环监听）；配置后要求 X-API-Key 匹配。"""
+    if not DEID_API_KEY:
+        return None
+    if not provided or not hmac.compare_digest(provided, DEID_API_KEY):
+        return "缺少或错误的 API Key"
+    return None
+
+
+async def require_api_key(request: Request) -> None:
+    reason = auth_failure(request.headers.get("x-api-key", ""))
+    if reason:
+        raise HTTPException(status_code=401, detail=reason)
+
+
+async def read_limited(upload, max_bytes):
+    """限量读取上传内容：超过 max_bytes 抛 413，不静默截断。"""
+    size_hint = getattr(upload, "size", None)
+    if size_hint is not None and size_hint > max_bytes:
+        raise HTTPException(status_code=413, detail=f"上传超过大小上限 {max_bytes} 字节")
+    chunks = []
+    total = 0
+    while True:
+        chunk = await upload.read(65536)
+        if not chunk:
+            break
+        total += len(chunk)
+        if total > max_bytes:
+            raise HTTPException(status_code=413, detail=f"上传超过大小上限 {max_bytes} 字节")
+        chunks.append(chunk)
+    return b"".join(chunks)
 
 # 实体头部叙述性停用词：正则前缀贪婪会把 "本研究由" 等叙述文字吞进实体，
 # 导致同一实体在不同句式中得到不同映射、破坏原文语义。逐个剥离并回退 span。
@@ -49,7 +111,8 @@ PERSON_TITLE_SUFFIXES = [
 class DeidEngine:
     def __init__(self):
         # 一致性映射表：(实体类型, 原文) -> 占位符，同一原文永远同一替换值
-        self.mapping = {}
+        # 有界 LRU：条目数上限 DEID_MAX_MAPPING_ENTRIES，超限淘汰最旧，防止长驻进程内存无界增长（P-27）
+        self.mapping = OrderedDict()
 
         # 申办方/公司名规则
         self.sponsor_patterns = [
@@ -183,6 +246,11 @@ class DeidEngine:
                 n = (n + 1) % 0xFFFFFF
                 ph = f"[{etype}_{n:x}]"
             self.mapping[key] = ph
+            # 有界淘汰：超上限按 LRU 淘汰最旧条目（P-27）
+            while len(self.mapping) > DEID_MAX_MAPPING_ENTRIES:
+                self.mapping.popitem(last=False)
+        else:
+            self.mapping.move_to_end(key)
         return self.mapping[key]
 
     def replace(self, text: str, entities: List[Dict]) -> tuple:
@@ -222,7 +290,7 @@ class TextRequest(BaseModel):
 async def index():
     return HTMLResponse(content=HTML_PAGE)
 
-@app.post("/api/deid")
+@app.post("/api/deid", dependencies=[Depends(require_api_key)])
 async def deid_text(request: TextRequest):
     if not request.text.strip():
         raise HTTPException(status_code=400, detail="文本不能为空")
@@ -240,9 +308,9 @@ async def deid_text(request: TextRequest):
         "total_entities": sum(counts.values()),
     })
 
-@app.post("/api/deid-file")
+@app.post("/api/deid-file", dependencies=[Depends(require_api_key)])
 async def deid_file(file: UploadFile = File(...)):
-    content = await file.read()
+    content = await read_limited(file, MAX_UPLOAD_BYTES)
     text = content.decode("utf-8", errors="replace")
 
     start_time = time.time()
@@ -261,7 +329,7 @@ async def deid_file(file: UploadFile = File(...)):
 
 @app.get("/api/health")
 async def health():
-    return {"status": "ok", "version": "2.0", "engine": "rule-based"}
+    return {"status": "ok", "version": "2.0", "engine": "rule-based", "salt_source": DEID_SALT_SOURCE}
 
 # ============ HTML 页面 ============
 HTML_PAGE = """<!DOCTYPE html>
@@ -579,30 +647,53 @@ HTML_PAGE = """<!DOCTYPE html>
         function displayResult(result) {
             document.getElementById('resultText').textContent = result.deidentified;
 
-            // 统计信息
+            // 统计信息：全部经 textContent/DOM 创建，响应里的类型与数值不得拼进 HTML
             const statsDiv = document.getElementById('stats');
             statsDiv.style.display = 'block';
-            let statsHtml = `
-                <strong>📊 处理统计</strong>
-                <div class="stats-grid">
-                    <div class="stat-item"><div class="count">${result.total_entities}</div><div class="label">总实体数</div></div>
-                    <div class="stat-item"><div class="count">${result.processing_time}s</div><div class="label">处理耗时</div></div>
-            `;
+            statsDiv.innerHTML = '';
+            const statsHeading = document.createElement('strong');
+            statsHeading.textContent = '📊 处理统计';
+            statsDiv.appendChild(statsHeading);
+            const statsGrid = document.createElement('div');
+            statsGrid.className = 'stats-grid';
+            const appendStat = (value, label) => {
+                const item = document.createElement('div');
+                item.className = 'stat-item';
+                const countDiv = document.createElement('div');
+                countDiv.className = 'count';
+                countDiv.textContent = String(value);
+                const labelDiv = document.createElement('div');
+                labelDiv.className = 'label';
+                labelDiv.textContent = label;
+                item.appendChild(countDiv);
+                item.appendChild(labelDiv);
+                statsGrid.appendChild(item);
+            };
+            appendStat(result.total_entities, '总实体数');
+            appendStat(`${result.processing_time}s`, '处理耗时');
             for (const [type, count] of Object.entries(result.stats)) {
                 const typeLabel = {SPONSOR:'申办方',PROJECT:'项目',PERSON:'人名',ADDRESS:'地址',DATE:'日期',ID:'编号'}[type] || type;
-                statsHtml += `<div class="stat-item"><div class="count">${count}</div><div class="label">${typeLabel}</div></div>`;
+                appendStat(count, typeLabel);
             }
-            statsHtml += '</div>';
-            statsDiv.innerHTML = statsHtml;
+            statsDiv.appendChild(statsGrid);
 
-            // 实体列表
+            // 实体列表：类型白名单 + textContent，实体文本来自文档内容，禁止拼进 HTML
+            const KNOWN_TYPES = new Set(['SPONSOR', 'PROJECT', 'PERSON', 'ADDRESS', 'DATE', 'ID', 'OTHER']);
             const entitiesDiv = document.getElementById('entities');
-            entitiesDiv.innerHTML = result.entities.map(e => `
-                <div class="entity-tag ${e.type.toLowerCase()}">
-                    <span class="type">${e.type}</span>
-                    <span>${e.text}</span>
-                </div>
-            `).join('');
+            entitiesDiv.innerHTML = '';
+            result.entities.forEach(e => {
+                const type = KNOWN_TYPES.has(e.type) ? e.type : 'OTHER';
+                const tag = document.createElement('div');
+                tag.className = `entity-tag ${type.toLowerCase()}`;
+                const typeSpan = document.createElement('span');
+                typeSpan.className = 'type';
+                typeSpan.textContent = type;
+                const textSpan = document.createElement('span');
+                textSpan.textContent = String(e.text);
+                tag.appendChild(typeSpan);
+                tag.appendChild(textSpan);
+                entitiesDiv.appendChild(tag);
+            });
         }
 
         function clearAll() {
@@ -645,7 +736,8 @@ if __name__ == "__main__":
     print("🚀 DeID Service v2.0 (规则引擎版本)")
     print("=" * 60)
     print("✅ 无需 AI 推理，毫秒级处理")
-    print("🌐 访问地址: http://localhost:8088")
+    print(f"🌐 访问地址: http://{DEID_HOST}:{DEID_PORT}")
+    print("🔐 盐来源: " + DEID_SALT_SOURCE + ("；未配置 DEID_API_KEY，仅建议本机回环访问" if not DEID_API_KEY else "；已启用 X-API-Key 认证"))
     print("📄 支持格式: TXT, MD, CSV, JSON")
     print("=" * 60)
-    uvicorn.run(app, host="0.0.0.0", port=8088)
+    uvicorn.run(app, host=DEID_HOST, port=DEID_PORT)

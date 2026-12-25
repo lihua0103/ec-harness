@@ -3,10 +3,10 @@
 -- 用法：PGPASSWORD=... psql -v ON_ERROR_STOP=1 -f rls-policies.sql
 --
 -- SQLite 退役后 PG 是唯一存储，行级安全是唯一的租户隔离手段（ADR-0007 D3），因此本文件覆盖控制面
--- 全部 121 张登记表（2026-12-17 对齐 pg/control-schema.sql），不留「以后再说」：每张表都在 app.rls_ledger
+-- 全部 122 张登记表（2026-12-17 对齐 pg/control-schema.sql），不留「以后再说」：每张表都在 app.rls_ledger
 -- 里登记一行（启用 RLS 或写明不启用的原因）。
 --  * 租户业务表（51 张）：补 org_id 列、ENABLE/FORCE RLS、建 tenant_isolation 策略。
---  * 全局登记 / 审计 / 内部协调表（70 张）：按设计不分租户行，不建 org_id、不启用 RLS，原因入台账。
+--  * 全局登记 / 审计 / 内部协调表（71 张）：按设计不分租户行，不建 org_id、不启用 RLS，原因入台账。
 --  * 租户上下文取 app.org_id；未设置时为 NULL，谓词为 NULL，任何行不可见（失败关闭）。
 --  * D2 单一写者：控制库写权限只授给 ec_control_writer 与 RLS 受限的 ec_app；知识写角色零权限。
 --  * ec_ops 仅迁移用（BYPASSRLS），按 D2 授予全表权限但默认不对业务连接开放。
@@ -174,7 +174,10 @@ declare
     'integration_write_ledger',
     -- 2026-12-13 补登记（CTL-RLS-01 对齐 12 表差额）：跨应用接力交接登记（registration_key+
     -- accepted），只由服务主体读写，不面向租户查询（与 writer_handoffs/external_handoffs 同口径）
-    'relay_handoffs'
+    'relay_handoffs',
+    -- OPS-02 审计链完整性检查点（2026-12-20）：全局单行检查点，无 org_id 不按租户分行，
+    -- 只由控制面只读 worker/服务主体读写（与 coord 同口径）
+    'audit_integrity_checkpoint'
   ];
   -- 插件 task-outbox 摄取表（owner 是插件会话标识 session.header.id，不是 org_id；无租户列）
   plugin_owner_tables text[] := array['task_state_events', 'task_state_latest'];
@@ -258,5 +261,27 @@ do $$ begin
     execute 'revoke all on all tables in schema public from ec_knowledge_writer';
   end if;
 end $$;
+
+-- 跨租户发现专用只读视图（C-19）：上面 tenant_tables 的 recall_requests / run_command_outbox
+-- 已启用并 FORCE 行级安全（using org_id = app.current_tenant()），调度/召回的消费拍在未绑定
+-- 租户连接上直接查表恒得零行，发现拍失效。发现统一改走本节视图：视图以迁移执行角色（具
+-- BYPASSRLS，见文件头角色定义）为属主，普通受限角色只能经视图读到「待办租户/org 清单」
+-- 这一个最小面，不能借它绕开基表的租户隔离。视图只暴露发现所需列且只读。
+CREATE OR REPLACE VIEW recall_request_due_tenants AS
+  SELECT DISTINCT org_id FROM recall_requests WHERE state = 'PENDING' AND org_id IS NOT NULL;
+
+CREATE OR REPLACE VIEW run_command_due_orgs AS
+  SELECT DISTINCT org_id, next_attempt_at FROM run_command_outbox
+   WHERE state = 'PENDING'
+     AND NOT (kind = 'run.bind-knowledge' AND org_id IS NULL)
+     AND org_id IS NOT NULL;
+
+-- 视图授权用不带 schema 限定的名字（与 control-schema.sql 尾部同口径）：硬编码 public. 会在
+-- 测试 schema（search_path 非 public，视图建在测试 schema）下指向不存在的对象；不带限定随
+-- search_path 解析到当前 schema（生产 search_path=public 行为不变）。
+grant select on recall_request_due_tenants to ec_app;
+grant select on run_command_due_orgs to ec_app;
+grant select on recall_request_due_tenants to ec_control_writer;
+grant select on run_command_due_orgs to ec_control_writer;
 
 commit;

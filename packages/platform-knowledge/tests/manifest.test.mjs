@@ -152,10 +152,34 @@ test('structured role judgment contract (target §6) is closed-validated and rej
   assert.equal(valid.roles.length, 1);
   assert.deepEqual(valid.roles[0].claims[0].evidence, claim.evidence);
   assert.deepEqual(parseClinicalRoleJudgments({ protocol: 'clinical-role-judgment/1', roles: [] }).roles, []);
-  // 畸形声明一律拒绝：未知字段 / 坏 verdict / 空 claim / 重复角色 / 超量。
+  // 未知多余键忽略并从规范化结果剔除（顶层 / 角色 / claim 均适用），不影响合法字段。
   const base = { protocol: 'clinical-role-judgment/1', roles: [{ id: 'clinical.dm', version: '1.0.0', verdict: 'endorse', claims: [claim] }] };
-  assert.throws(() => parseClinicalRoleJudgments({ ...base, extra: true }), /CLINICAL_ROLE_JUDGMENT_INVALID:extra/);
+  const tolerated = parseClinicalRoleJudgments({
+    ...base,
+    extra: true,
+    roles: [{ ...base.roles[0], roleNote: 'drop', claims: [{ ...claim, conflictsNote: [] }] }],
+  });
+  assert.equal('extra' in tolerated, false);
+  assert.equal('roleNote' in tolerated.roles[0], false);
+  assert.equal('conflictsNote' in tolerated.roles[0].claims[0], false);
+  assert.deepEqual(tolerated.roles[0].claims[0], claim);
+  // 模型把角色展示的 id@version 抄进 id 且版本匹配时归一化为裸 id；不匹配仍拒绝。
+  const normalizedId = parseClinicalRoleJudgments({
+    protocol: 'clinical-role-judgment/1',
+    roles: [{ id: 'clinical.dm@1.0.0', version: '1.0.0', verdict: 'endorse', claims: [] }],
+  });
+  assert.equal(normalizedId.roles[0].id, 'clinical.dm');
+  assert.equal(normalizedId.roles[0].version, '1.0.0');
+  assert.throws(() => parseClinicalRoleJudgments({
+    protocol: 'clinical-role-judgment/1',
+    roles: [{ id: 'clinical.dm@2.0.0', version: '1.0.0', verdict: 'endorse', claims: [] }],
+  }), /CLINICAL_ROLE_JUDGMENT_INVALID:id/);
+  // 畸形声明一律拒绝：坏 verdict / 空 claim / 缺失必填 / 重复角色 / 超量。
   assert.throws(() => parseClinicalRoleJudgments({ protocol: 'other/1', roles: [] }), /CLINICAL_ROLE_JUDGMENT_INVALID:protocol/);
+  assert.throws(() => parseClinicalRoleJudgments({
+    protocol: 'clinical-role-judgment/1',
+    roles: [{ id: 'r', version: '1', verdict: 'endorse' }],
+  }), /CLINICAL_ROLE_JUDGMENT_INVALID:claims/);
   assert.throws(() => parseClinicalRoleJudgments({ protocol: 'clinical-role-judgment/1', roles: [{ id: 'r', version: '1', verdict: 'unsure', claims: [] }] }), /CLINICAL_ROLE_JUDGMENT_INVALID:verdict/);
   assert.throws(() => parseClinicalRoleJudgments({
     protocol: 'clinical-role-judgment/1',
@@ -172,6 +196,18 @@ test('structured role judgment contract (target §6) is closed-validated and rej
     protocol: 'clinical-role-judgment/1',
     roles: [{ id: 'r', version: '1', verdict: 'endorse', claims: [{ ...claim, evidence: [42] }] }],
   }), /CLINICAL_ROLE_JUDGMENT_INVALID:evidence/);
+  // 单角色 20 条 claims 合法（上限 64），65 条仍拒绝。
+  const manyClaims = Array.from({ length: 20 }, (_, index) => ({ ...claim, claim: `Synthetic check ${index + 1}.` }));
+  const accepted = parseClinicalRoleJudgments({
+    protocol: 'clinical-role-judgment/1',
+    roles: [{ id: 'clinical.qc', version: '1.0.0', verdict: 'endorse', claims: manyClaims }],
+  });
+  assert.equal(accepted.roles[0].claims.length, 20);
+  const tooManyClaims = Array.from({ length: 65 }, () => claim);
+  assert.throws(() => parseClinicalRoleJudgments({
+    protocol: 'clinical-role-judgment/1',
+    roles: [{ id: 'clinical.qc', version: '1.0.0', verdict: 'endorse', claims: tooManyClaims }],
+  }), /CLINICAL_ROLE_JUDGMENT_INVALID:claims/);
 });
 
 test('fenced judgment blocks are extracted from the final reply; absent stays absent, broken blocks stay broken', () => {
@@ -186,13 +222,20 @@ test('fenced judgment blocks are extracted from the final reply; absent stays ab
   // 无块 → 如实缺省（不伪造、不失败）。
   assert.equal(extractClinicalRoleJudgments('没有结构化块的回复。'), undefined);
   assert.equal(extractClinicalRoleJudgments('```json\n{"unrelated": true}\n```'), undefined);
-  // 有块但坏 JSON → 原样上交，收口封闭校验将拒绝（不静默裁剪）。
+  // 有块但坏 JSON → 原样上交，收口封闭校验以明确的 json 码拒绝（不静默裁剪）。
   const broken = extractClinicalRoleJudgments('```json\n{"protocol":"clinical-role-judgment/1", "roles": [');
   assert.equal(typeof broken, 'string');
-  assert.throws(() => parseClinicalRoleJudgments(broken), /CLINICAL_ROLE_JUDGMENT_INVALID/);
+  assert.throws(() => parseClinicalRoleJudgments(broken), /CLINICAL_ROLE_JUDGMENT_INVALID:json/);
+  // 结构合法但字段非法 → 提取回退上交原始文本，重新校验保留具体违规字段。
+  const malformed = extractClinicalRoleJudgments('```json\n' + JSON.stringify({
+    protocol: 'clinical-role-judgment/1',
+    roles: [{ id: 'clinical.dm', version: '1.0.0', verdict: 'unsure', claims: [] }],
+  }) + '\n```');
+  assert.equal(typeof malformed, 'string');
+  assert.throws(() => parseClinicalRoleJudgments(malformed), /CLINICAL_ROLE_JUDGMENT_INVALID:verdict/);
 });
 
-test('the platform provides five shared roles and satisfies all installed business manifests', () => {
+test('the platform provides the 19 dictionary roles and satisfies all installed business manifests', () => {
   const load = (root) => {
     const manifest = parseKnowledgeManifest(JSON.parse(readFileSync(new URL(`${root}/knowledge/manifest.json`, import.meta.url), 'utf8')));
     const { version: pluginVersion } = JSON.parse(readFileSync(new URL(`${root}/package.json`, import.meta.url), 'utf8'));
@@ -204,13 +247,22 @@ test('the platform provides five shared roles and satisfies all installed busine
     ...plugins.map((plugin) => load(`../../../plugins/${plugin}`)),
   ]);
   assert.deepEqual(snapshot.roles.map((role) => role.id), [
-    'clinical.dbd', 'clinical.dm', 'clinical.medical', 'clinical.pm', 'clinical.stats',
+    'clinical.coder', 'clinical.dbd', 'clinical.dm', 'clinical.dm-lead', 'clinical.dm-programmer',
+    'clinical.edc-builder', 'clinical.medical', 'clinical.medical-writer', 'clinical.pm', 'clinical.pv',
+    'clinical.qa', 'clinical.qc', 'clinical.stat-programmer', 'clinical.stats',
+    'platform.knowledge-curator', 'platform.knowledge-engineer', 'platform.orchestrator',
+    'platform.release-manager', 'platform.validator',
   ]);
   assert.ok(snapshot.roles.every((role) => role.provider.pluginId === 'ec-platform-knowledge'));
   assert.deepEqual(snapshot.requirements.filter((role) => role.id === 'clinical.dm').map((role) => role.pluginId), [
     'dm-dvp', 'dm-listing', 'ec-clinical-dm-participants', 'ec-clinical-dm-viz',
   ]);
+  // 全部插件需求（含 2.0.0 升版）都有同 id@version 的提供方。
   assert.deepEqual(selectClinicalRoles(snapshot, {}).diagnostics, []);
+  for (const requirement of snapshot.requirements) {
+    assert.ok(snapshot.roles.some((role) => role.id === requirement.id && role.version === requirement.version),
+      `${requirement.pluginId} requires ${requirement.id}@${requirement.version}`);
+  }
 });
 
 test('a complete agent manifest parses, freezes and digests deterministically', () => {
@@ -289,5 +341,40 @@ test('a plugin bundle registration is discoverable and disposal only removes its
   } finally {
     service.close();
     rmSync(root, { recursive: true, force: true });
+  }
+});
+test('随包 manifest 的 clinicalRoles 装配 19 个字典岗位，插件声明需求版本全部可满足', () => {
+  const shipped = parseKnowledgeManifest(
+    JSON.parse(readFileSync(new URL('../knowledge/manifest.json', import.meta.url), 'utf8')),
+  );
+  const roles = shipped.clinicalRoles ?? [];
+  const expectedIds = [
+    'clinical.pm', 'clinical.dm-lead', 'clinical.dm', 'clinical.dm-programmer', 'clinical.dbd',
+    'clinical.qc', 'clinical.stats', 'clinical.medical', 'clinical.edc-builder', 'clinical.stat-programmer',
+    'clinical.coder', 'clinical.medical-writer', 'clinical.qa', 'clinical.pv',
+    'platform.orchestrator', 'platform.knowledge-curator', 'platform.knowledge-engineer',
+    'platform.validator', 'platform.release-manager',
+  ];
+  assert.equal(roles.length, 19);
+  assert.deepEqual([...new Set(roles.map((role) => role.id))].sort(), [...expectedIds].sort());
+  assert.equal(new Set(roles.map((role) => `${role.id}@${role.version}`)).size, 19);
+  // 2.0 卡覆盖的十一岗升 2.0.0；无卡八岗保持 1.0.0。
+  for (const id of ['clinical.pm', 'clinical.dm-lead', 'clinical.dm', 'clinical.dm-programmer', 'clinical.dbd',
+    'clinical.qc', 'clinical.stats', 'clinical.medical', 'clinical.edc-builder', 'clinical.stat-programmer',
+    'platform.knowledge-engineer']) {
+    assert.equal(roles.find((role) => role.id === id)?.version, '2.0.0', id);
+  }
+  for (const id of ['clinical.coder', 'clinical.medical-writer', 'clinical.qa', 'clinical.pv',
+    'platform.orchestrator', 'platform.knowledge-curator', 'platform.validator', 'platform.release-manager']) {
+    assert.equal(roles.find((role) => role.id === id)?.version, '1.0.0', id);
+  }
+  // 插件 requirements（dm-dvp/dm-listing/dm-participants/dm-viz/edc-build）逐条可满足。
+  const requirements = [
+    'clinical.dbd@2.0.0', 'clinical.dm@2.0.0', 'clinical.stats@2.0.0', 'clinical.medical@2.0.0',
+    'clinical.pm@2.0.0', 'clinical.edc-builder@2.0.0',
+  ];
+  for (const requirement of requirements) {
+    const [id, version] = requirement.split('@');
+    assert.ok(roles.some((role) => role.id === id && role.version === version), requirement);
   }
 });

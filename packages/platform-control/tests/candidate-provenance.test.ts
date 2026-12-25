@@ -293,6 +293,10 @@ const openService = (t: TestContext): {
       if (who.actorId === denied.actorId) throw new PlatformError('RUN_ACCESS_DENIED', action);
       actions.push(action);
     },
+    // C-06：夹具只认 run-1，其余按 RUN_NOT_FOUND 拒绝，模拟宿主的 Run 归属校验。
+    runScopeAuthorize: (_who, runId) => {
+      if (runId !== 'run-1') throw new PlatformError('RUN_NOT_FOUND', runId);
+    },
     now: () => new Date(Date.UTC(2026, 0, 1, 0, 0, tick++)).toISOString(),
   });
   return { service, actions, close: () => closeFixtureDb(db) };

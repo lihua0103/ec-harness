@@ -22,8 +22,11 @@ const openService = (t: TestContext): { service: ReadinessService; db: PgConnect
     db,
     workAppOf: (workId) => {
       const appId = works.get(workId);
-      return appId === undefined ? null : { appId };
+      // QA-01 口径：项目归属取自 Work 行；夹具的 Work 落在固定项目上。
+      return appId === undefined ? null : { appId, projectId: 'PRJ-COMPLETE' };
     },
+    // DEV-01：应用级动作按应用的项目归属逐域判权；本夹具授权不判资源域，给固定项目即可。
+    appProjectsOf: () => ['PRJ-COMPLETE'],
     authorize: (actor, action) => {
       if (actor.actorId === 'blocked') throw new PlatformError('WORK_NOT_AUTHORIZED', action);
     },

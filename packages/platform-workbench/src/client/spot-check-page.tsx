@@ -119,16 +119,6 @@ export function SpotCheckPage({ api, token = 0 }: { api: WorkbenchApi; token?: n
   }, [api, state, sourceKind, offset])
   useEffect(() => { void load() }, [load, token])
 
-  const loadAffected = useCallback(async (sampleId: string) => {
-    setAffectedError('')
-    try {
-      setAffected(await api.spotCheckAffected(sampleId))
-    } catch (reason) {
-      setAffected(null)
-      setAffectedError(errorOf(reason))
-    }
-  }, [api])
-
   /** 点同一行再点一次收起：展开状态与影响范围数据同时清空，避免残留上一行的事实。 */
   const toggle = (sampleId: string): void => {
     if (expanded === sampleId) {
@@ -139,8 +129,26 @@ export function SpotCheckPage({ api, token = 0 }: { api: WorkbenchApi; token?: n
     }
     setExpanded(sampleId)
     setAffected(null)
-    void loadAffected(sampleId)
   }
+
+  // 影响范围随展开行读取并按其守卫（W-14）：切换行后慢的旧响应在 effect 清理后不得写入。
+  useEffect(() => {
+    if (expanded === '') { setAffected(null); setAffectedError(''); return }
+    const live = { current: true }
+    setAffectedError('')
+    void (async () => {
+      try {
+        const view = await api.spotCheckAffected(expanded)
+        if (!live.current) return
+        setAffected(view)
+      } catch (reason) {
+        if (!live.current) return
+        setAffected(null)
+        setAffectedError(errorOf(reason))
+      }
+    })()
+    return () => { live.current = false }
+  }, [api, expanded])
 
   const hasPrevious = offset > 0
   const hasNext = offset + PAGE_LIMIT < total

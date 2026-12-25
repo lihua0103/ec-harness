@@ -44,7 +44,7 @@ test('生产装配只使用固定企业机构，门面与直接存储缺值时�
 function fixture() {
   const state = {
     eligible: true, existing: null as string | null, identity: true,
-    present: 121, secured: 51, migrated: true, bound: null as string | null,
+    present: 122, secured: 51, migrated: true, bound: null as string | null,
     closed: 0, binds: 0, businessQueries: 0,
   };
   const query = (sql: string, params: string[]): PgRow | undefined => {
@@ -52,7 +52,7 @@ function fixture() {
     if (sql.includes('AS eligible')) return { eligible: state.eligible, existing: state.existing };
     if (sql.includes('public.store_identity')) return { ready: state.identity };
     if (sql.includes('app.rls_ledger')) return {
-      registered: 121, present: state.present, tenants: 51, secured: state.secured, missing: 'project_profile',
+      registered: 122, present: state.present, tenants: 51, secured: state.secured, missing: 'project_profile',
     };
     if (sql.includes('approval_history_install')) return { ready: state.migrated };
     if (sql.includes("set_config('search_path'")) return {};

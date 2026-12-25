@@ -61,6 +61,28 @@ function happySheets(): FixtureSheet[] {
   ];
 }
 
+// P-22：可选列 exitWeek/procBeforeConsent/screeningDay 必须经 canonical 列集回映射读到。
+test('可选三列：exitWeek / procBeforeConsent / screeningDay 读取不恒空', async () => {
+  await withWorkbook([{
+    name: 'participants',
+    rows: [
+      head('participantId', 'site', 'cohort', 'arm', 'weeks', 'status', 'consentGapDays', 'adherencePct',
+        'exitWeek', 'procBeforeConsent', 'screeningDay'),
+      row('P-201', 201, 1, 'Active', 48, 'completed', 5, 90, 52, 'yes', 14),
+      row('P-202', 202, 2, 'Active', 48, 'withdrawn', 6, 88, '', '0', '7'),
+    ],
+  }], async (path) => {
+    const imported = await importParticipantsWorkbook(path);
+    const [a, b] = imported.participants;
+    assert.equal(a.exitWk, 52, 'exitWeek must be read instead of always null');
+    assert.equal(a.procBefore, true, 'procBeforeConsent must honor a truthy cell');
+    assert.equal(a.screen, 14, 'screeningDay must be read instead of always 0');
+    assert.equal(b.exitWk, null, 'blank exitWeek stays null');
+    assert.equal(b.procBefore, false, 'falsy procBeforeConsent stays false');
+    assert.equal(b.screen, 7, 'blank-free screeningDay keeps its value');
+  });
+});
+
 test('导入：九表全量 → 派生量、旗标与 provenance', async () => {
   await withWorkbook(happySheets(), async (path) => {
     const imported = await importParticipantsWorkbook(path);
@@ -209,5 +231,46 @@ test('Table1 仅有登记字段时拒绝，已有部分域也不得用演示值�
     assert.equal(data.sourceRows.aes, undefined);
     assert.ok(data.participants.every(p => !p.aes.length && p.unknownDomains.includes('safety')));
     assert.deepEqual(data.provenance.map(s => s.name), ['participants', 'labs']);
+  });
+});
+
+// P-29：错误与告警只带列名/位置/规则/错误码，不回显原始单元格值（原始值可能含受试者数据）。
+test('错误与告警不回显原始单元格值（P-29）', async () => {
+  const participantsSheet = (pid: string, ...cells: SheetCell[]): FixtureSheet => ({
+    name: 'participants',
+    rows: [
+      head('participantId', 'site', 'cohort', 'arm', 'weeks', 'status', 'consentGapDays', 'adherencePct'),
+      row(pid, 1, 1, 'Active', ...cells),
+    ],
+  });
+  const validBase = (pid: string): SheetCell[] => [10, 'active', 1, 90].map((v) => v as SheetCell);
+  // 非法 status：报错只含规则说明，不含原始值。
+  await withWorkbook([participantsSheet('P-301', 10, 'ACTIVE-XYZ', 1, 90)], async (path) => {
+    await assert.rejects(importParticipantsWorkbook(path), (error: unknown) =>
+      error instanceof VizError && error.code === 'PARTICIPANT_ROW_INVALID'
+      && /invalid status/.test(error.message) && !error.message.includes('ACTIVE-XYZ'));
+  });
+  // 非数值 weeks：报错含列名与位置，不含原始值。
+  await withWorkbook([participantsSheet('P-301', 'not-a-number', 'active', 1, 90)], async (path) => {
+    await assert.rejects(importParticipantsWorkbook(path), (error: unknown) =>
+      error instanceof VizError && error.code === 'PARTICIPANT_ROW_INVALID'
+      && /participants P-301\.weeks/.test(error.message) && !error.message.includes('not-a-number'));
+  });
+  // AE grade 越界：报错只含规则范围，不含原始值。
+  await withWorkbook([
+    participantsSheet('P-301', ...validBase('P-301')),
+    { name: 'aes', rows: [head('participantId', 'week', 'term', 'grade', 'serious'), row('P-301', 4, 'Headache', 9, 0)] },
+  ], async (path) => {
+    await assert.rejects(importParticipantsWorkbook(path), (error: unknown) =>
+      error instanceof VizError && error.code === 'PARTICIPANT_ROW_INVALID'
+      && /grade out of range/.test(error.message) && !error.message.includes('grade out of range 9'));
+  });
+  // labs 未知 analyte：告警不再回显原词。
+  await withWorkbook([
+    participantsSheet('P-301', ...validBase('P-301')),
+    { name: 'labs', rows: [head('participantId', 'analyte', 'week', 'value'), row('P-301', 'CRP-UNKNOWN-ANALYTE', 0, 5)] },
+  ], async (path) => {
+    const imported = await importParticipantsWorkbook(path);
+    assert.ok(imported.warnings.some((w) => w.includes('unknown analyte') && !w.includes('CRP-UNKNOWN-ANALYTE')));
   });
 });

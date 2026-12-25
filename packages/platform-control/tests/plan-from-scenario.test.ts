@@ -10,7 +10,6 @@ import { PlatformError } from '../src/registry.js';
 import type { Scenario } from '../src/scenarios/scenario-schema.js';
 import { SCENARIOS_V1 } from '../src/scenarios/scenarios.v1.js';
 import {
-  DEFAULT_PLAN_BUDGET,
   SCENARIO_PLAN_EXPERT_MISSING,
   SCENARIO_PLAN_REVIEWER_MISSING,
   formationScenarioInput,
@@ -64,7 +63,7 @@ test('coauthor plan parses, keeps eight steps and maps contribution steps to sub
     'integrate', 'review',
   ]);
   assert.equal(plan.budget.maxSteps, 8);
-  assert.equal(plan.budget.maxTokens, DEFAULT_PLAN_BUDGET.maxTokens);
+  assert.equal(plan.budget.maxTokens, 4000000);
   assert.deepEqual(plan.steps[0]?.dependsOn, []);
   assert.deepEqual(plan.steps[1]?.dependsOn, ['lead']);
   assert.deepEqual(plan.steps[6]?.dependsOn, ['contribute-1', 'contribute-2', 'contribute-3', 'contribute-4', 'contribute-5']);

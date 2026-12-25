@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import { PlatformApiError, WorkbenchApi as Api } from '../src/api.js';
 import {
   appendComment,
@@ -119,8 +120,8 @@ test('the query carries an assignee filter only when one is chosen', async () =>
   assert.equal(withoutFilter.has('assignee'), false);
 });
 
-test('writeFailure separates a stale revision from every other failure', () => {
-  assert.deepEqual(writeFailure(new PlatformApiError('WORK_REVISION_STALE', 409)), { stale: true, message: 'WORK_REVISION_STALE' });
+test('writeFailure separates a stale revision from every other failure (QA-01: human message)', () => {
+  assert.deepEqual(writeFailure(new PlatformApiError('WORK_REVISION_STALE', 409)), { stale: true, message: '内容已被他人修改，请刷新后重试。' });
   assert.equal(writeFailure(new PlatformApiError('WORK_TITLE_INVALID', 400)).stale, false);
   assert.deepEqual(writeFailure(new Error('boom')), { stale: false, message: 'boom' });
   assert.equal(writeFailure('raw').stale, false);
@@ -174,4 +175,20 @@ test('editRequest sends only changed fields, refuses an empty title and an unkno
 test('assignRequest trims the input and turns an empty value into an explicit unassign', () => {
   assert.deepEqual(assignRequest(' alice ', 4), { assignee: 'alice', expectedRevision: 4 });
   assert.deepEqual(assignRequest('   ', 4), { assignee: null, expectedRevision: 4 });
+});
+
+test('collab panel reads are sequence-guarded and cleared per workId so stale responses never cross works (W-04)', async () => {
+  const text = await readFile(new URL('../src/client/work-collab-panel.tsx', import.meta.url), 'utf8');
+  for (const hook of ['function useWorkRead', 'function useCommentsRead', 'function useShareRead']) {
+    const start = text.indexOf(hook);
+    assert.notEqual(start, -1, `missing ${hook}`);
+    const body = text.slice(start, start + 1400);
+    assert.match(body, /const seq = \+\+seqRef\.current/, `${hook} 必须给每次读取记序号`);
+    assert.match(body, /if \(seqRef\.current !== seq\) return/, `${hook} 的过期响应必须丢弃`);
+    assert.match(body, /useEffect\(\(\) => \{[\s\S]*?void reload\(\)[\s\S]*?\}, \[reload, token\]\)/, `${hook} 重读入口在 effect 中`);
+  }
+  // workId 切换时三个读取状态一律清空：旧工作的 scope 不得留给 submitShare 写到新工作。
+  assert.match(text, /setWork\(null\)/);
+  assert.match(text, /setItems\(null\)/);
+  assert.match(text, /setScope\(null\)/);
 });

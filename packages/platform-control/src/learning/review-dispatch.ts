@@ -20,9 +20,16 @@
 import { logger } from '../observability.js';
 import { PlatformError } from '../registry.js';
 import { KNOWLEDGE_BUNDLE_ID } from '../knowledge-binding.js';
-import { KNOWLEDGE_REVIEW_PATCH_YAML } from '../scenarios/knowledge-review.js';
+import { KNOWLEDGE_REVIEW_PATCH_YAML, KNOWLEDGE_REVIEW_SCENARIO_ID } from '../scenarios/knowledge-review.js';
 import type { Principal } from '../policy.js';
 import type { PlatformControlService } from '../service.js';
+import type { WorkRecord } from '../store.js';
+import {
+  assertTrustedCaseReplay,
+  resolveTrustedCaseBinding,
+  type TrustedCaseBinding,
+  type TrustedCaseLookup,
+} from './trusted-case-binding.js';
 import type { KnowledgeReviewDispatchPort, ReviewCaseRef, ReviewDispatchRequest } from './review-job.js';
 
 /** 知识端个案终态（LearningCaseStatus 的本地镜像，避免控制面反向依赖知识包内部类型）。 */
@@ -35,6 +42,8 @@ export interface KnowledgeReviewDispatchOptions {
   principal: Principal;
   /** 个案终态查询端口（知识端）。缺席/查询失败/查到 PENDING 一律按未完成结算（ok=false）。 */
   caseStatus?: (caseId: string, caseRef: ReviewCaseRef) => Promise<ReviewCaseTerminalStatus | undefined>;
+  /** M11：受信个案查询端口；缺席/查无/不符一律拒绝（创建 0）。 */
+  trustedCases?: TrustedCaseLookup;
   /** 结局轮询间隔与总时限；缺省 5s / 10min。超时按未完成结算，Run 仍归平台管理。 */
   pollIntervalMs?: number;
   outcomeTimeoutMs?: number;
@@ -50,7 +59,7 @@ const TERMINAL_RUN_STATES = ['SUCCEEDED', 'FAILED', 'CANCELLED', 'UNKNOWN'] as c
 const CONFIRMED_CASE_STATUSES = ['NO_REUSABLE', 'PROPOSED', 'CONFLICT'] as const;
 
 /** 派发请求校验：launchId 形状、封闭 patch、contextFile 与个案身份/租户/区域/项目/来源一致。 */
-const validateDispatchRequest = (request: ReviewDispatchRequest): void => {
+export const validateDispatchRequest = (request: ReviewDispatchRequest): void => {
   if (!LAUNCH_SHAPE.test(request.launchId)) {
     throw new PlatformError('KNOWLEDGE_REVIEW_LAUNCH_INVALID', request.launchId);
   }
@@ -58,7 +67,9 @@ const validateDispatchRequest = (request: ReviewDispatchRequest): void => {
     throw new PlatformError('KNOWLEDGE_REVIEW_PATCH_INVALID', request.launchId);
   }
   const ref = request.case;
-  for (const key of ['caseId', 'pluginId', 'orgId'] as const) {
+  // M9（CR13）：Work 级创建要求项目作用域（WorkDraft.projectId 必填）——缺 projectId 一律
+  // fail-closed，绝不造默认租户/项目（此前无 scope 建 Run 必败并留孤儿）。
+  for (const key of ['caseId', 'pluginId', 'orgId', 'projectId'] as const) {
     if (typeof ref[key] !== 'string' || !ref[key].trim()) {
       throw new PlatformError('KNOWLEDGE_REVIEW_CASE_INVALID', `${request.launchId}:${key}`);
     }
@@ -79,6 +90,71 @@ const validateDispatchRequest = (request: ReviewDispatchRequest): void => {
     || (fileSource?.kind ?? undefined) !== (refSource?.kind ?? undefined)
     || (fileSource?.runId ?? undefined) !== (refSource?.runId ?? undefined)) {
     throw new PlatformError('KNOWLEDGE_REVIEW_CONTEXT_INVALID', `${request.launchId}:sourceEvent`);
+  }
+};
+
+// M12（CR05）：已删除未接入真实路径的废守卫（assertReviewTrustedScope / trustedScopeOfRun）——
+// 真实 scope 核对由受信个案解析（resolveTrustedCaseBinding）与重放摘要核对（assertTrustedCaseReplay）承担。
+
+const WORK_SCAN_PAGE_LIMIT = 50;
+const WORK_SCAN_MAX_PAGES = 20;
+
+/** M9（CR13）：每案每版本一个 Work（与 curation 同构）：项目作用域权威在 Work 行，
+ *  createWorkRun 才能取得真实知识绑定/项目 scope，彻底避免 createRun 无 scope 必败的孤儿 Run。 */
+const findExistingReviewWork = (
+  service: PlatformControlService,
+  options: KnowledgeReviewDispatchOptions,
+  title: string,
+  projectId: string,
+): WorkRecord | undefined => {
+  let cursor: string | null = null;
+  let best: WorkRecord | undefined;
+  let exhausted = false;
+  for (let page = 0; page < WORK_SCAN_MAX_PAGES && !exhausted; page += 1) {
+    const result = service.getStorePort().workQuery({ appId: options.appId, projectId, q: title }, cursor, WORK_SCAN_PAGE_LIMIT);
+    for (const work of result.items) {
+      if (work.title !== title || work.projectId !== projectId || work.appId !== options.appId
+        || work.appVersion !== options.appVersion || work.createdBy !== options.principal.actorId) continue;
+      if (best === undefined || work.createdAt < best.createdAt) best = work;
+    }
+    if (result.nextCursor === null) exhausted = true;
+    else cursor = result.nextCursor;
+  }
+  return best;
+};
+
+const ensureReviewWork = (
+  service: PlatformControlService,
+  options: KnowledgeReviewDispatchOptions,
+  request: ReviewDispatchRequest,
+): string => {
+  const projectId = request.case.projectId;
+  if (typeof projectId !== 'string' || projectId.trim() === '') {
+    throw new PlatformError('KNOWLEDGE_REVIEW_SCOPE_MISMATCH', `${request.launchId}:projectId`);
+  }
+  const title = `kreview:${request.case.caseId}@${options.appVersion}`;
+  const existing = findExistingReviewWork(service, options, title, projectId);
+  // 持久源 Work 归属核对：命中 Work 的项目必须等于个案项目（禁止跨项目复用）。
+  if (existing !== undefined) {
+    if (existing.projectId !== projectId) {
+      throw new PlatformError('KNOWLEDGE_REVIEW_SCOPE_MISMATCH', `${request.launchId}:work-project`);
+    }
+    return existing.workId;
+  }
+  try {
+    return service.createWork(
+      { projectId, appId: options.appId, appVersion: options.appVersion, title },
+      options.principal,
+      `kreview-work:${request.case.caseId}:${options.appVersion}`,
+    ).workId;
+  } catch (error) {
+    if (!(error instanceof PlatformError) || error.code !== 'IDEMPOTENCY_KEY_CONFLICT') throw error;
+    const fallback = findExistingReviewWork(service, options, title, projectId);
+    if (fallback === undefined || fallback.projectId !== projectId) throw error;
+    logger.warn('knowledge_review.work_reused_after_idempotency_conflict', {
+      launchId: request.launchId, workId: fallback.workId,
+    });
+    return fallback.workId;
   }
 };
 
@@ -170,10 +246,16 @@ export function createKnowledgeReviewDispatch(
     // 专用复盘应用合同（派发时点复查，与 pendingCases 拉取前的准入共用同一实现）。
     ensureReviewRunnerAdmission(service, options);
     const input = { kind: 'knowledge-review', schemaVersion: 1, launchId: request.launchId, case: request.contextFile };
+    // M9（CR13）：创建前先核对持久 Work 项目归属并复用真实 Work 建 Run（不留无 scope 孤儿）。
+    // M11（CR13）：创建前经受信个案端口核 caseId/plugin/org/project/sourceEvent，缺依据零创建。
+    const binding: TrustedCaseBinding = await resolveTrustedCaseBinding(request.case, options.trustedCases, request.launchId);
+    const workId = ensureReviewWork(service, options, request);
     let runId: string;
     try {
-      runId = service.createRun(options.appId, options.appVersion, input, options.principal, {
+      runId = service.createWorkRun(workId, input, options.principal, {
+        scenario: KNOWLEDGE_REVIEW_SCENARIO_ID,
         idempotencyKey: request.launchId,
+        trustedCaseBinding: binding,
       }).runId;
     } catch (error) {
       if (!(error instanceof PlatformError) || error.code !== 'RUN_IDEMPOTENCY_CONFLICT') throw error;
@@ -191,9 +273,16 @@ export function createKnowledgeReviewDispatch(
         && prior?.launchId === request.launchId
         && priorInputsMatch(prior?.case as ReviewDispatchRequest['contextFile'] | undefined, request.contextFile);
       if (!matches) throw error;
+      if (record.workId !== null && record.workId !== workId) {
+        logger.warn('knowledge_review.dispatch_run_work_mismatch', {
+          launchId: request.launchId, runId: record.runId, runWorkId: record.workId, resolvedWorkId: workId,
+        });
+      }
       runId = record.runId;
       logger.warn('knowledge_review.dispatch_idempotent', { launchId: request.launchId, runId });
     }
+    // M11：新建/复用都核对持久内部受信绑定摘要（不依赖 deferred 后为空的 knowledge/workspace）。
+    assertTrustedCaseReplay(service.getStorePort().runGet(runId), binding, request.launchId);
     // 派发归平台：调度拍经 dispatchOutbox → dispatchRun 派发该 Run（run.create 已入 outbox）。
     return { runId, outcome: trackOutcome(runId, request.case) };
   };

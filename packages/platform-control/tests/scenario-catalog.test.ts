@@ -24,7 +24,7 @@ import type { PgConnection } from '../src/pg/pg-connection.js';
 
 const T0 = '2026-01-01T00:00:00.000Z';
 const REQUIRED_SCENARIOS = [
-  'dvp.produce', 'dvp.revise', 'listing.produce', 'listing.rerun-batch', 'participants.produce',
+  'dvp.produce', 'dvp.revise', 'listing.produce', 'listing.rerun-batch', 'participants.produce', 'edc.build', 'dvp.distill', 'edc.distill',
 ];
 
 /** 建内存库并只建场景目录两张表（不注册阶梯），调用方负责 close。 */

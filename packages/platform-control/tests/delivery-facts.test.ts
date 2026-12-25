@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { PlatformError } from '../src/registry.js';
-import type { Principal } from '../src/policy.js';
+import { AuthorizationError, type Principal } from '../src/policy.js';
 import type { DeliveryPackageState } from '../src/store.js';
 import { typedErrorCodeStatus } from '../src/http-error-status.js';
 import { applyDeliveryFactsSchema } from '../src/delivery/delivery-facts-schema.js';
@@ -29,13 +29,19 @@ const principal: Principal = { actorId: 'op-delivery', kind: 'operator' };
 const isPlatformError = (code: string) => (error: unknown) =>
   error instanceof PlatformError && error.code === code;
 
-/** 一套内存库 + 两个合成交付包 + 服务；now 每次调用前进一秒，鉴权记下被请求的动作。
- *  states 覆盖各包状态（缺省 SEALED），终态包用来验证写入门禁。 */
-const openService = (t: TestContext, states: Record<string, DeliveryPackageState> = {}): {
+/** 一套内存库 + 两个合成交付包 + 服务；now 每次调用前进一秒，鉴权记下被请求的动作与资源域。
+ *  states 覆盖各包状态（缺省 SEALED），终态包用来验证写入门禁。
+ *  C-02 修复后的鉴权口径：两个包各带归属（appId/workId/projectId），visibleProjectIds 缺省
+ *  null（部署策略明确全域读取），allowedProjects 给定时跨项目按 PLATFORM_PROJECT_ACCESS_DENIED 拒。 */
+const openService = (t: TestContext, states: Record<string, DeliveryPackageState> = {}, options: {
+  allowedProjects?: string[];
+} = {}): {
   service: DeliveryFactsService;
   db: PgConnection;
   actions: string[];
+  resources: Array<{ appId?: string; projectId?: string; workId?: string } | undefined>;
   setState(packageId: string, state: DeliveryPackageState): void;
+  setScope(projects: string[] | undefined): void;
   close(): void;
 } => {
   const db = openFixtureDb(t);
@@ -43,25 +49,46 @@ const openService = (t: TestContext, states: Record<string, DeliveryPackageState
   const packages = new Map<string, DeliveryPackageState>([
     ['pkg-1', states['pkg-1'] ?? 'SEALED'],
     ['pkg-2', states['pkg-2'] ?? 'SEALED'],
+    // QA-01：pkg-no-project 存在但项目反查不到（projectId 为 NULL），单包读写须显式拒绝。
+    ['pkg-no-project', states['pkg-no-project'] ?? 'SEALED'],
   ]);
+  const projectOf = (packageId: string): string | undefined =>
+    packageId === 'pkg-1' ? 'PRJ-1' : packageId === 'pkg-2' ? 'PRJ-2' : undefined;
   const actions: string[] = [];
+  const resources: Array<{ appId?: string; projectId?: string; workId?: string } | undefined> = [];
+  let allowed: string[] | undefined = options.allowedProjects;
   let tick = 0;
   const service = createDeliveryFactsService({
     db,
     packageOf: (packageId) => {
       const state = packages.get(packageId);
-      return state === undefined ? undefined : { packageId, state };
+      return state === undefined ? undefined : {
+        packageId,
+        state,
+        appId: `app-${packageId}`,
+        workId: `work-${packageId}`,
+        projectId: projectOf(packageId),
+      };
     },
-    authorize: (_principal, action) => {
+    authorize: (_principal, action, resource) => {
       actions.push(action);
+      resources.push(resource);
+      if (allowed !== undefined && resource?.projectId !== undefined && !allowed.includes(resource.projectId)) {
+        throw new AuthorizationError('PLATFORM_PROJECT_ACCESS_DENIED', resource.projectId);
+      }
     },
+    visibleProjectIds: () => allowed ?? null,
     now: () => new Date(Date.UTC(2026, 0, 1, 0, 0, tick++)).toISOString(),
   });
   return {
     service,
     db,
     actions,
+    resources,
     setState: (packageId, state) => packages.set(packageId, state),
+    setScope: (projects) => {
+      allowed = projects;
+    },
     close: () => closeFixtureDb(db),
   };
 };
@@ -87,8 +114,13 @@ test('四轴各自录入后分别查询，四轴各是各的值', (t) => {
       qcUat: true,
       clinicalApproval: true,
     });
-    // 鉴权动作：每次写入与读取都过一次 authorize。
-    assert.deepEqual(opened.actions, Array(4).fill('delivery.facts.record').concat(['delivery.facts.read']));
+    // 鉴权动作：每次写入与读取都先按动作、拿到包归属后再按资源域各过一次 authorize（C-02）。
+    assert.deepEqual(opened.actions, Array(8).fill('delivery.facts.record').concat(Array(2).fill('delivery.facts.read')));
+    // 第一次写入的资源域序列：先动作级（undefined），拿到归属后再带 { appId, projectId, workId }。
+    assert.deepEqual(opened.resources.slice(0, 2), [
+      undefined,
+      { appId: 'app-pkg-1', projectId: 'PRJ-1', workId: 'work-pkg-1' },
+    ]);
   } finally {
     opened.close();
   }
@@ -449,4 +481,77 @@ test('路由透传：PUT 分轴录入、GET 四轴视图、GET 按轴列包，�
   const unmatched = await call(api, 'GET', '/api/delivery-packages/pkg-1');
   assert.equal(unmatched.status, 404);
   assert.equal(unmatched.body.code, 'ROUTE_NOT_MATCHED');
+});
+
+test('C-02: 跨项目读取与写入按包归属资源域拒绝，合法项目照常放行', (t) => {
+  // 只允许 PRJ-1：pkg-2（PRJ-2）的读写都被拒；pkg-1（PRJ-1）照常。
+  const opened = openService(t, {}, { allowedProjects: ['PRJ-1'] });
+  try {
+    assert.throws(
+      () => opened.service.factsOf('pkg-2', principal),
+      (error: unknown) => error instanceof AuthorizationError && error.code === 'PLATFORM_PROJECT_ACCESS_DENIED',
+    );
+    assert.throws(
+      () => opened.service.record('pkg-2', 'qcUat', { state: 'PASSED' }, principal),
+      (error: unknown) => error instanceof AuthorizationError && error.code === 'PLATFORM_PROJECT_ACCESS_DENIED',
+    );
+    // 被拒的写入零落库。
+    assert.deepEqual(deliveryFactHistory(opened.db, 'pkg-2', 'qcUat'), []);
+    opened.service.record('pkg-1', 'qcUat', { state: 'PASSED' }, principal);
+    assert.equal(opened.service.factsOf('pkg-1', principal).facts.qcUat, 'PASSED');
+  } finally {
+    opened.close();
+  }
+});
+
+test('C-02: 受限项目范围下 byAxis 只列可见项目的包，窗口与总数按可见行重算', (t) => {
+  const opened = openService(t);
+  try {
+    opened.service.record('pkg-1', 'qcUat', { state: 'PASSED' }, principal);
+    opened.service.record('pkg-2', 'qcUat', { state: 'PASSED' }, principal);
+    // 全域读取（visibleProjectIds → null）：两个包都出现，总数与既有口径一致。
+    assert.deepEqual(
+      opened.service.byAxis('qcUat', 'PASSED', principal).items.map((item) => item.packageId),
+      ['pkg-1', 'pkg-2'],
+    );
+    // 收紧到 PRJ-1：只列 pkg-1，总数按可见行重算；窗口在可见行上重切。
+    opened.setScope(['PRJ-1']);
+    assert.deepEqual(
+      opened.service.byAxis('qcUat', 'PASSED', principal).items.map((item) => item.packageId),
+      ['pkg-1'],
+    );
+    assert.equal(opened.service.byAxis('qcUat', 'PASSED', principal).total, 1);
+    // 空可见集合：一行都不出现，也不抛错（fail-closed 而非报 5xx）。
+    opened.setScope([]);
+    assert.deepEqual(opened.service.byAxis('qcUat', 'PASSED', principal), { items: [], total: 0 });
+  } finally {
+    opened.close();
+  }
+});
+
+test('QA-01: 包归属反查不到 projectId 时显式拒绝 DELIVERY_PACKAGE_SCOPE_UNKNOWN，不按无域放行', (t) => {
+  const opened = openService(t);
+  try {
+    // pkg-no-project 存在（SEALED）但项目反查不到：读与写都不放行，受限主体拿不到无域口子。
+    assert.throws(
+      () => opened.service.factsOf('pkg-no-project', principal),
+      isPlatformError('DELIVERY_PACKAGE_SCOPE_UNKNOWN'),
+    );
+    // 读取：动作级 authorize 已过，带归属资源域的第二次 authorize 未发出。
+    assert.deepEqual(opened.actions.at(-1), 'delivery.facts.read');
+    assert.equal(opened.resources.at(-1), undefined);
+    assert.throws(
+      () => opened.service.record('pkg-no-project', 'qcUat', { state: 'PASSED' }, principal),
+      isPlatformError('DELIVERY_PACKAGE_SCOPE_UNKNOWN'),
+    );
+    // 写入同样拒绝且零写入：qcUat=PASSED 的列表里没有 pkg-no-project。
+    assert.deepEqual(opened.actions.at(-1), 'delivery.facts.record');
+    assert.equal(opened.resources.at(-1), undefined);
+    assert.equal(
+      opened.service.byAxis('qcUat', 'PASSED', principal).items.some((item) => item.packageId === 'pkg-no-project'),
+      false,
+    );
+  } finally {
+    opened.close();
+  }
 });

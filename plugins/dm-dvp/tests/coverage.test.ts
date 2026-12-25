@@ -7,9 +7,12 @@ import {
   reconcileCoverage,
   materializeUniversalRules,
   pageRulesFromSections,
+  checkCoverageAgainstInputExpectation,
+  unknownAlsAnchorRefs,
 } from '../src/coverage.ts';
 import { coerceRuleInput } from '../src/rules.ts';
 import { parseWorkbookInputJson } from '../src/input.ts';
+import { parseLogic } from '../src/firewhen.ts';
 import { writeDvpWorkbook, type RegistryTemplate } from '../src/write.ts';
 import { createHash } from 'node:crypto';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync, existsSync } from 'node:fs';
@@ -61,24 +64,171 @@ test('对账三分账：anchorRef 命中、id==ref 命中、锚漏写/锚外写�
   assert.deepEqual(withExtra.rows.find((r) => r.page === 'EditChecks')!.uncovered, ['EC-X']);
 });
 
-test('量级护栏：已写/锚点 <50% 直接 FAIL；NA 页（无锚点）不参与', () => {
+test('量级护栏 0.95：已写/锚点 <95% 直接 FAIL；无锚点页无写入 NA、有写入按锚外写 FAIL', () => {
   const manifest = parseCoverageManifest(manifestOf([
     anchor({ anchorId: 'A1', ref: 'R1' }), anchor({ anchorId: 'A2', ref: 'R2' }),
     anchor({ anchorId: 'A3', ref: 'R3' }), anchor({ anchorId: 'A4', ref: 'R4' }),
   ]));
   const sparse = reconcileCoverage(manifest, { EditChecks: [{ id: 'R1' }] });
   const row = sparse.rows.find((r) => r.page === 'EditChecks')!;
-  assert.equal(row.guardrail, 'FAIL', '1/4=25% <50%');
+  assert.equal(row.guardrail, 'FAIL', '1/4=25% <95%');
+  assert.ok(row.reasons.includes('COVERAGE_UNDERCOVERAGE'));
   assert.equal(sparse.guardrailFail, true);
   const dense = reconcileCoverage(manifest, { EditChecks: [{ id: 'R1' }, { id: 'R2' }, { id: 'R3' }, { id: 'R4' }] });
   assert.equal(dense.rows.find((r) => r.page === 'EditChecks')!.guardrail, 'PASS');
-  // 无锚点页 NA：有规则时只提示不拦截。
+  // 无锚点且无写入的页 NA 不对账。
+  const emptyPage = reconcileCoverage(manifest, { EditChecks: [{ id: 'R1' }, { id: 'R2' }, { id: 'R3' }, { id: 'R4' }] });
+  assert.equal(emptyPage.rows.find((r) => r.page === 'Dynamic')!.guardrail, 'NA');
+  // R14 口径：无锚点页写入行按锚外写 FAIL（不再静默 NA）。
   const noAnchor = reconcileCoverage(parseCoverageManifest(manifestOf([anchor({ anchorId: 'A1', ref: 'R1' })])), {
     EditChecks: [{ id: 'R1' }],
     Dynamic: [{ id: 'DY-1' }],
   });
-  assert.equal(noAnchor.rows.find((r) => r.page === 'Dynamic')!.guardrail, 'NA');
+  const dynRow = noAnchor.rows.find((r) => r.page === 'Dynamic')!;
+  assert.equal(dynRow.guardrail, 'FAIL', '无锚点页有写入=锚外写');
+  assert.deepEqual(dynRow.uncovered, ['DY-1']);
+  assert.ok(dynRow.reasons.includes('COVERAGE_UNCOVERED_ROWS'));
+  assert.equal(noAnchor.guardrailFail, true);
   assert.ok(noAnchor.notices.some((n) => n.startsWith('COVERAGE_NO_ANCHORS:Dynamic')));
+});
+
+test('R14 P0-3：uncovered>0、重复 anchorRef/id、written/anchors>1.5 一律 guardrailFail（含原因码）', () => {
+  const manifest = parseCoverageManifest(manifestOf([
+    anchor({ anchorId: 'A1', ref: 'R1' }), anchor({ anchorId: 'A2', ref: 'R2' }),
+  ]));
+  // 锚外写：2 条合法 + 1 条清单外。
+  const uncovered = reconcileCoverage(manifest, {
+    EditChecks: [{ id: 'R1', anchorRef: 'A1' }, { id: 'R2', anchorRef: 'A2' }, { id: 'EC-X', anchorRef: 'A404' }],
+  });
+  const uRow = uncovered.rows.find((r) => r.page === 'EditChecks')!;
+  assert.deepEqual(uRow.uncovered, ['EC-X']);
+  assert.equal(uRow.guardrail, 'FAIL');
+  assert.ok(uRow.reasons.includes('COVERAGE_UNCOVERED_ROWS'));
+  assert.equal(uncovered.guardrailFail, true);
+  // 重复 anchorRef：两条规则指同一锚点。
+  const dupRef = reconcileCoverage(manifest, {
+    EditChecks: [{ id: 'R1', anchorRef: 'A1' }, { id: 'EC-2', anchorRef: 'A1' }, { id: 'R2', anchorRef: 'A2' }],
+  });
+  const dRow = dupRef.rows.find((r) => r.page === 'EditChecks')!;
+  assert.equal(dRow.guardrail, 'FAIL');
+  assert.ok(dRow.reasons.includes('COVERAGE_ANCHOR_DUP'), '重复 anchorRef 必须拒');
+  // 重复 id。
+  const dupId = reconcileCoverage(manifest, {
+    EditChecks: [{ id: 'R1' }, { id: 'R1' }, { id: 'R2' }],
+  });
+  assert.ok(dupId.rows.find((r) => r.page === 'EditChecks')!.reasons.includes('COVERAGE_ANCHOR_DUP'), '重复 id 必须拒');
+  // 过量写入：4 条对 2 锚点=200% >1.5（同时重复引用锚点）。
+  const excess = reconcileCoverage(manifest, {
+    EditChecks: [
+      { id: 'R1', anchorRef: 'A1' }, { id: 'R2', anchorRef: 'A2' },
+      { id: 'EC-3', anchorRef: 'A1' }, { id: 'EC-4', anchorRef: 'A2' },
+    ],
+  });
+  const eRow = excess.rows.find((r) => r.page === 'EditChecks')!;
+  assert.equal(eRow.ratio, 2);
+  assert.equal(eRow.guardrail, 'FAIL');
+  assert.ok(eRow.reasons.includes('COVERAGE_EXCESS_ROWS'));
+  assert.equal(excess.guardrailFail, true);
+  // 过量与重复引用同源时，显式 maxRatio 只放宽倍率、不放宽重复引用（COVERAGE_ANCHOR_DUP 仍拒）。
+  assert.ok(reconcileCoverage(manifest, {
+    EditChecks: [{ id: 'R1', anchorRef: 'A1' }, { id: 'R2', anchorRef: 'A2' }, { id: 'EC-3', anchorRef: 'A1' }, { id: 'EC-4', anchorRef: 'A2' }],
+  }, { maxRatio: 2 }).rows.find((r) => r.page === 'EditChecks')!.reasons.includes('COVERAGE_ANCHOR_DUP'));
+});
+
+test('R14 P0-2 分桶回归：R14 旧清单（字段 136/743、规则 291/918）双桶 FAIL；单页缺锚/爆量 FAIL；恰达 95% 且三页为正 PASS', () => {
+  const pageAnchors = (page: string, count: number, prefix: string) => Array.from({ length: count }, (_, i) =>
+    anchor({ anchorId: `${prefix}-${i + 1}`, page, ref: `R-${prefix}-${i + 1}` }));
+  // R14 旧清单形态：136 字段锚 / 291 规则锚（EC 136 + MR 15 + DY 140）。
+  const r14 = parseCoverageManifest(manifestOf([
+    ...pageAnchors('FieldEditChecks', 136, 'F'), ...pageAnchors('EditChecks', 136, 'E'),
+    ...pageAnchors('ManualReview', 15, 'M'), ...pageAnchors('Dynamic', 140, 'D'),
+  ]));
+  const expectation = { activeFields: 743, activeChecks: 909, activeDerivations: 9 };
+  const r14Check = checkCoverageAgainstInputExpectation(r14, expectation);
+  assert.equal(r14Check.ok, false, 'R14 18%/32% 清单必须 FAIL');
+  assert.equal(r14Check.rows.find((r) => r.bucket.startsWith('FieldEditChecks'))!.guardrail, 'FAIL');
+  assert.equal(r14Check.rows.find((r) => r.bucket.startsWith('EditChecks+ManualReview+Dynamic'))!.guardrail, 'FAIL');
+  assert.match(r14Check.detail, /136 \/ 输入预期 743/);
+  assert.match(r14Check.detail, /291 \/ 输入预期 918/);
+  // 规则页缺锚（Dynamic=0）即使总量足也 FAIL。
+  const noDynamic = parseCoverageManifest(manifestOf([
+    ...pageAnchors('FieldEditChecks', 743, 'F'), ...pageAnchors('EditChecks', 500, 'E'),
+    ...pageAnchors('ManualReview', 418, 'M'),
+  ]));
+  const noDynCheck = checkCoverageAgainstInputExpectation(noDynamic, expectation);
+  assert.equal(noDynCheck.ok, false, 'Dynamic 页缺席必须 FAIL');
+  assert.ok(noDynCheck.rows.find((r) => r.bucket === 'Dynamic/page_anchors_bounds')!.reasons!.includes('COVERAGE_PAGE_ANCHORS_MISSING'));
+  // 单页爆量（Dynamic 2000 > 918×1.5=1377）FAIL。
+  const excessive = parseCoverageManifest(manifestOf([
+    ...pageAnchors('FieldEditChecks', 743, 'F'), ...pageAnchors('EditChecks', 400, 'E'),
+    ...pageAnchors('ManualReview', 20, 'M'), ...pageAnchors('Dynamic', 2000, 'D'),
+  ]));
+  const excessCheck = checkCoverageAgainstInputExpectation(excessive, expectation);
+  assert.equal(excessCheck.ok, false, 'Dynamic 爆量凑数必须 FAIL');
+  assert.ok(excessCheck.rows.find((r) => r.bucket === 'Dynamic/page_anchors_bounds')!.reasons!.includes('COVERAGE_PAGE_ANCHORS_EXCESS'));
+  // 三页为正 + 总量恰达 95% + 字段恰达 95% → PASS。
+  const okManifest = parseCoverageManifest(manifestOf([
+    ...pageAnchors('FieldEditChecks', 706, 'F'), ...pageAnchors('EditChecks', 870, 'E'),
+    ...pageAnchors('ManualReview', 1, 'M'), ...pageAnchors('Dynamic', 2, 'D'),
+  ]));
+  const okCheck = checkCoverageAgainstInputExpectation(okManifest, expectation);
+  assert.equal(okCheck.ok, true, '873/918 与 706/743 且三页为正应 PASS：' + okCheck.detail);
+});
+
+test('R14 P0-4：unknownAlsAnchorRefs 校验 source:ALS ref 命中 ALS 真实 id 集；非 ALS 源不校验', () => {
+  const expectation = {
+    activeFields: 2, activeChecks: 2, activeDerivations: 1,
+    fieldIds: ['AE.AEEND', 'AE.AESTDT'], checkIds: ['CHK_DATE', 'CHK_RANGE'], derivationIds: ['DEV_AGE'],
+  };
+  const manifest = parseCoverageManifest(manifestOf([
+    anchor({ anchorId: 'F1', page: 'FieldEditChecks', source: 'ALS', ref: 'AE.AEEND' }),
+    anchor({ anchorId: 'F2', page: 'FieldEditChecks', source: 'ALS', ref: 'AE.AESTDT' }),
+    anchor({ anchorId: 'E1', page: 'EditChecks', source: 'ALS', ref: 'CHK_DATE' }),
+    anchor({ anchorId: 'D1', page: 'Dynamic', source: 'ALS', ref: 'DEV_AGE' }),
+    anchor({ anchorId: 'M1', page: 'ManualReview', source: 'ALS', ref: 'CHK_RANGE' }),
+    anchor({ anchorId: 'P1', page: 'EditChecks', source: 'PROTOCOL', ref: '方案§4.1' }),
+  ]));
+  assert.deepEqual(unknownAlsAnchorRefs(manifest, expectation), [], '全部命中 ALS 真实 id');
+  const bad = parseCoverageManifest(manifestOf([
+    anchor({ anchorId: 'F1', page: 'FieldEditChecks', source: 'ALS', ref: 'AE.NOPE' }),
+    anchor({ anchorId: 'E1', page: 'EditChecks', source: 'ALS', ref: 'CHK_DATE' }),
+    anchor({ anchorId: 'D1', page: 'Dynamic', source: 'ALS', ref: 'FAKE_CHECK' }),
+  ]));
+  const unknown = unknownAlsAnchorRefs(bad, expectation);
+  assert.equal(unknown.length, 2, '未知字段 ref 与未知规则 ref 各一条');
+  assert.ok(unknown.some((m) => m.includes('AE.NOPE')));
+  assert.ok(unknown.some((m) => m.includes('FAKE_CHECK')));
+  assert.deepEqual(unknownAlsAnchorRefs(bad, { activeFields: 2 }), [], '未带 ALS id 集时不判（NA）');
+  // CR-02：空 id 数组（schema 未识别/零 active 行）按 NA 降级，不误报 UNKNOWN。
+  assert.deepEqual(
+    unknownAlsAnchorRefs(bad, { activeFields: 0, checkIds: [], derivationIds: [], fieldIds: [] }),
+    [],
+    '空 id 集必须 NA 降级，不得把全部 ALS 锚点误报 COVERAGE_ANCHOR_REF_UNKNOWN',
+  );
+  assert.deepEqual(unknownAlsAnchorRefs(bad, { activeFields: 0, fieldIds: [] }), [], '仅空 fieldIds 同样 NA');
+});
+
+const bulkAnchors = (count: number) => Array.from({ length: count }, (_, i) =>
+  anchor({ anchorId: `B-${i + 1}`, ref: `ALS-B${i + 1}` }));
+
+test('量级护栏 0.95 回归：208/394 分窗缩水被拒；707/744 全量通过（不得以 50% 水位自限）', () => {
+  // R13 教训：208/394≈53% 在 0.5 水位下被放行，分窗 733 行未合并。0.95 下必须直接 FAIL。
+  const shrunk = reconcileCoverage(parseCoverageManifest(manifestOf(bulkAnchors(394))), {
+    EditChecks: bulkAnchors(208).map((a) => ({ id: a.ref })),
+  });
+  const shrunkRow = shrunk.rows.find((r) => r.page === 'EditChecks')!;
+  assert.equal(shrunkRow.anchors, 394);
+  assert.equal(shrunkRow.written, 208);
+  assert.equal(shrunkRow.guardrail, 'FAIL', '208/394≈53% <95% 必须拒');
+  assert.equal(shrunk.guardrailFail, true);
+
+  const full = reconcileCoverage(parseCoverageManifest(manifestOf(bulkAnchors(744))), {
+    EditChecks: bulkAnchors(707).map((a) => ({ id: a.ref })),
+  });
+  const fullRow = full.rows.find((r) => r.page === 'EditChecks')!;
+  assert.equal(fullRow.written, 707);
+  assert.equal(fullRow.guardrail, 'PASS', '707/744≈95.03% 恰过 0.95 水位');
+  assert.equal(full.guardrailFail, false);
 });
 
 test('T1 物化：pattern 锚点产出确定性规则 IR（带 anchorRef），未声明 pattern 的留在 unmaterialized', () => {
@@ -145,16 +295,72 @@ test('写簿 coverage 门禁：护栏 FAIL 拒绝写盘；对账回执进 notice
     assert.equal(ok.coverage!.guardrailFail, false);
     assert.equal(ok.coverage!.totals.matched, 4);
     assert.ok(ok.notices.some((n) => n.startsWith('COVERAGE_RECONCILE:')));
-    // 锚外写：多写一条清单外的规则 → 逐条进 notices，不静默。
-    const extra = writeDvpWorkbook(ws.dir, join('gen', 'out2.xlsx'), JSON.stringify({
-      coverage: manifest,
-      ...JSON.parse(docWithRules(['A1', 'A2', 'A3', 'A4'])),
-      crossField: [
-        ...JSON.parse(docWithRules(['A1', 'A2', 'A3', 'A4'])).crossField,
-        { id: 'EC-EXTRA', formName: 'AE', targetField: 'AE.FX', queryType: 'Missing', discrepancyText: 'x', logic: 'AE.FX is missing' },
-      ],
-    }));
-    assert.ok(extra.notices.some((n) => n.startsWith('COVERAGE_UNCOVERED_RULES:EditChecks:EC-EXTRA')), '锚外写逐条暴露');
+    // 锚外写（R14 P0-3）：多写一条清单外的规则 → 护栏 FAIL 拒绝写盘，错误明细带 COVERAGE_UNCOVERED_ROWS。
+    let extraCode = '';
+    let extraDetail = '';
+    try {
+      writeDvpWorkbook(ws.dir, join('gen', 'out2.xlsx'), JSON.stringify({
+        coverage: manifest,
+        ...JSON.parse(docWithRules(['A1', 'A2', 'A3', 'A4'])),
+        crossField: [
+          ...JSON.parse(docWithRules(['A1', 'A2', 'A3', 'A4'])).crossField,
+          { id: 'EC-EXTRA', formName: 'AE', targetField: 'AE.FX', queryType: 'Missing', discrepancyText: 'x', logic: 'AE.FX is missing' },
+        ],
+      }));
+    } catch (error) {
+      extraCode = (error as { code?: string }).code ?? '';
+      extraDetail = (error as Error).message;
+    }
+    assert.equal(extraCode, 'COVERAGE_GUARDRAIL_FAIL', '锚外写必须拒绝写盘（R14：uncovered 只进 notices 是漏洞）');
+    assert.match(extraDetail, /COVERAGE_UNCOVERED_ROWS/, '错误明细带原因码');
+    assert.equal(existsSync(join(ws.dir, join('gen', 'out2.xlsx'))), false, '零产物');
+  } finally {
+    ws.cleanup();
+  }
+});
+
+test('R14 回归 e)：anchorFiles 索引形清单被封闭形状拒绝（COVERAGE_MANIFEST_INVALID）', () => {
+  // 架构验收 e)：清单只允许 schemaVersion/kind/roundId/anchors；锚点文件索形（anchorFiles）必须拒绝。
+  assert.throws(
+    () => parseCoverageManifest({ schemaVersion: 1, kind: 'dvp-coverage-manifest', anchorFiles: ['a.json', 'b.json'] }),
+    (e: unknown) => (e as { code?: string }).code === 'COVERAGE_MANIFEST_INVALID',
+  );
+  assert.throws(
+    () => parseCoverageManifest({ schemaVersion: 1, kind: 'dvp-coverage-manifest', anchors: [anchor({})], anchorFiles: [] }),
+    (e: unknown) => (e as { code?: string }).code === 'COVERAGE_MANIFEST_INVALID',
+  );
+});
+
+test('R14 回归 d)：写簿 uncovered>0 → COVERAGE_GUARDRAIL_FAIL；重复 anchorRef → 同拒', () => {
+  const ws = tempWorkspace();
+  try {
+    const manifest = manifestOf([
+      anchor({ anchorId: 'A1', ref: 'ALS-1' }), anchor({ anchorId: 'A2', ref: 'ALS-2' }),
+    ]);
+    const baseRules = [
+      { id: 'EC-0', formName: 'AE', targetField: 'AE.F0', queryType: 'Missing', discrepancyText: '缺失，请核查', logic: 'AE.F0 is missing', anchorRef: 'A1' },
+      { id: 'EC-1', formName: 'AE', targetField: 'AE.F1', queryType: 'Missing', discrepancyText: '缺失，请核查', logic: 'AE.F1 is missing', anchorRef: 'A2' },
+    ];
+    // 锚外写。
+    let code = '';
+    try {
+      writeDvpWorkbook(ws.dir, join('gen', 'unc.xlsx'), JSON.stringify({
+        coverage: manifest,
+        crossField: [...baseRules, { id: 'EC-X', formName: 'AE', targetField: 'AE.FX', queryType: 'Missing', discrepancyText: 'x', logic: 'AE.FX is missing' }],
+      }));
+    } catch (error) { code = (error as { code?: string }).code ?? ''; }
+    assert.equal(code, 'COVERAGE_GUARDRAIL_FAIL');
+    // 重复 anchorRef（两条规则指同一锚点 A1，A2 未命中）。
+    let dupCode = '';
+    let dupDetail = '';
+    try {
+      writeDvpWorkbook(ws.dir, join('gen', 'dup.xlsx'), JSON.stringify({
+        coverage: manifest,
+        crossField: [baseRules[0], { ...baseRules[1], anchorRef: 'A1' }],
+      }));
+    } catch (error) { dupCode = (error as { code?: string }).code ?? ''; dupDetail = (error as Error).message; }
+    assert.equal(dupCode, 'COVERAGE_GUARDRAIL_FAIL');
+    assert.match(dupDetail, /COVERAGE_ANCHOR_DUP/);
   } finally {
     ws.cleanup();
   }
@@ -219,10 +425,44 @@ test('模板注册表解析（缺陷 c）：resolveTemplate 注入时母本落�
     const explicit = JSON.stringify({ template: { templatePath: 'mother.xlsx', templateMapping: [{ templateSheet: 'Edit Checks', generatedSheet: 'Edit Checks', headerRows: 1 }] }, crossField: [{ id: 'EC-0', formName: 'AE', targetField: 'AE.F0', queryType: 'Missing', discrepancyText: '缺失，请核查', logic: 'AE.F0 is missing' }] });
     const r2 = writeDvpWorkbook(ws.dir, join('gen', 'out4.xlsx'), explicit, { resolveTemplate: () => undefined });
     assert.equal(r2.registry, undefined, '显式 templatePath 不走注册表');
-    // ④ useRegistry=false 恢复骨架路径（不触注册表）。
+    // ④ useRegistry=false 直调（不注入 resolveTemplate）恢复骨架路径——契约仅限注册表未注入场景。
     const off = JSON.stringify({ template: { useRegistry: false }, crossField: [] });
-    const r3 = writeDvpWorkbook(ws.dir, join('gen', 'out5.xlsx'), off, { resolveTemplate: () => undefined });
+    const r3 = writeDvpWorkbook(ws.dir, join('gen', 'out5.xlsx'), off);
     assert.equal(r3.registry, undefined);
+  } finally {
+    ws.cleanup();
+  }
+});
+
+test('R13 禁骨架兜底：注册表可用时 useRegistry=false 拒绝（TEMPLATE_REGISTRY_REQUIRED）；注册表为空/未注入才允许骨架', () => {
+  const ws = tempWorkspace();
+  try {
+    const registryAsset = minimalMotherWithSkeletonBase64();
+    const registryTemplate: RegistryTemplate = {
+      assetBase64: registryAsset,
+      version: 9,
+      sha256: createHash('sha256').update(Buffer.from(registryAsset, 'base64')).digest('hex'),
+      sourceProject: 'SYN-001',
+      pinnedVersion: null,
+    };
+    // ① 注册表能解析到母本 → useRegistry=false 显式拒绝，不退回骨架。
+    let code = '';
+    let detail = '';
+    try {
+      writeDvpWorkbook(ws.dir, join('gen', 'out.xlsx'), JSON.stringify({ template: { useRegistry: false }, crossField: [] }), { resolveTemplate: () => registryTemplate });
+    } catch (error) {
+      code = (error as { code?: string }).code ?? '';
+      detail = (error as Error).message;
+    }
+    assert.equal(code, 'TEMPLATE_REGISTRY_REQUIRED');
+    assert.match(detail, /母本可用|不得退回无母本骨架|母本移植/);
+    assert.equal(existsSync(join(ws.dir, join('gen', 'out.xlsx'))), false, '拒绝骨架兜底：零产物');
+    // ② 注册表为空（resolveTemplate 返回 undefined）→ useRegistry=false 骨架路径保留（既有契约）。
+    const empty = writeDvpWorkbook(ws.dir, join('gen', 'out2.xlsx'), JSON.stringify({ template: { useRegistry: false }, crossField: [] }), { resolveTemplate: () => undefined });
+    assert.equal(empty.registry, undefined);
+    // ③ 未注入 resolveTemplate（直调单测）→ 骨架路径保留。
+    const direct = writeDvpWorkbook(ws.dir, join('gen', 'out3.xlsx'), JSON.stringify({ template: { useRegistry: false }, crossField: [] }));
+    assert.equal(direct.registry, undefined);
   } finally {
     ws.cleanup();
   }
@@ -287,3 +527,15 @@ function minimalWriter() {
   };
   return { writeMinimalXlsxForPlugin };
 }
+
+test('T1 物化：FUTURE_DATE 产出可解析的 TODAY() 逻辑（不再降级 LOGIC_NOT_STRUCTURED）', () => {
+  const manifest = parseCoverageManifest(manifestOf([
+    anchor({ anchorId: 'U-FUT', source: 'UNIVERSAL', pattern: { kind: 'FUTURE_DATE', field: 'AE.AE_STARTAT' } }),
+  ]));
+  const { rules } = materializeUniversalRules(manifest);
+  assert.equal(rules.length, 1);
+  assert.equal(rules[0].logic, 'AE.AE_STARTAT > TODAY()');
+  const parsed = parseLogic(rules[0].logic);
+  assert.equal(parsed.status, 'structured', '物化逻辑必须可结构化解析');
+  assert.deepEqual(parsed.fields, ['AE.AE_STARTAT'], 'TODAY() 不误判为规则外字段');
+});

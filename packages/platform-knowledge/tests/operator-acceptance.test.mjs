@@ -43,13 +43,13 @@ async function fixture(t) {
   });
   t.after(() => { server.close(); service.close(); rmSync(root, { recursive: true, force: true }); });
   const baseUrl = `http://127.0.0.1:${address.port}`;
-  const call = async (routePath, body, kind = 'operator') => {
+  const call = async (routePath, body, kind = 'operator', subject = 'operator-test') => {
     const response = await fetch(`${baseUrl}${routePath}`, {
       method: 'POST',
       headers: {
         'content-type': 'application/json',
         authorization: `Bearer ${TOKEN}`,
-        'x-dsh-subject': 'operator-test',
+        'x-dsh-subject': subject,
         ...(kind !== undefined ? { 'x-dsh-kind': kind } : {}),
       },
       body: JSON.stringify(body ?? {}),
@@ -97,11 +97,12 @@ test('a passing spec returns ACTIVATED, unregisters the temp suite, and accept s
   assert.equal(again.json.result.outcome, 'ACTIVATED');
   assert.equal(service.get(ctx, record.knowledgeId).state, 'ACTIVE');
   // 随后审核面 accept：验证回执已满足证据闸，幂等返回 ACTIVE。
+  // K-22：执行人自审隔离对全部候选生效——验收人不得复用验证执行主体，换第二操作者验收。
   const accepted = await call('/review/candidates/accept', {
     context: { pluginId: 'p' },
     candidateId: record.knowledgeId,
     expectedRevision: record.revision,
-  });
+  }, 'operator', 'operator-reviewer');
   assert.equal(accepted.status, 200, JSON.stringify(accepted.json));
   assert.equal(accepted.json.result.lifecycle, 'ACTIVE');
 });

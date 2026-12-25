@@ -1,6 +1,27 @@
 /** 编排计划的结构化定义与解析：有版本、列步骤/角色/依赖/备选工具/证据引用/完成条件及预算。
  *  解析是封闭的（未知键即错、逐字段校验、步骤号去重）；只提供对象与解析，不做场景校验——
- *  场景、角色范围、预算上限、无环、谓词归属属派发前校验，见 plan-validate.ts。 */
+ *  场景、角色范围、预算上限、无环、谓词归属属派发前校验，见 plan-validate.ts。
+ *  冻结角色上下文（frozenRoleContext）为可选字段：旧计划无此键解析不变，有则须过专件校验。 */
+import {
+  FrozenRoleContextError,
+  verifyFrozenRoleContext,
+  type FrozenRoleContext,
+} from './frozen-role-context.js';
+
+export {
+  createFrozenRoleContext,
+  parseFrozenRoleContext,
+  verifyFrozenRoleContext,
+  frozenRoleContextDigest,
+  frozenCanonicalJson,
+  FrozenRoleContextError,
+  FROZEN_ROLE_CONTEXT_SCHEMA,
+  FROZEN_ROLE_SOURCE,
+  FROZEN_ROLE_CONTEXT_ERROR,
+  FROZEN_SUPPLIER_ROLE_ALIASES,
+  type FrozenRoleContext,
+  type FrozenRoleContextInput,
+} from './frozen-role-context.js';
 
 export interface PlanStepBudget {
   tokens: number;
@@ -39,6 +60,8 @@ export interface OrchestrationPlan {
   predicateRegistryRevision: string;
   steps: readonly PlanStep[];
   budget: PlanBudget;
+  /** 可选冻结角色上下文（dsh.frozen-role-context/1）：仅声明供材的场景随计划冻结；旧计划无此键。 */
+  frozenRoleContext?: FrozenRoleContext;
 }
 
 export class OrchestrationPlanError extends Error {
@@ -52,6 +75,7 @@ export const ORCHESTRATION_PLAN_SCHEMA = 'dsh.orchestration-plan/1';
 const PLAN_KEYS = new Set([
   'schema', 'planId', 'version', 'parentVersion', 'scenarioId',
   'triggerObservationRef', 'changeReason', 'predicateRegistryRevision', 'steps', 'budget',
+  'frozenRoleContext',
 ]);
 const STEP_KEYS = new Set([
   'stepId', 'roleId', 'dependsOn', 'inputs', 'outputs',
@@ -174,7 +198,7 @@ export function parseOrchestrationPlan(value: unknown): OrchestrationPlan {
   }
   const version = parsePositiveVersion(value.version, 'version');
   const parentVersion = parseOptionalVersion(value.parentVersion, 'parentVersion');
-  return {
+  const base: OrchestrationPlan = {
     schema: ORCHESTRATION_PLAN_SCHEMA,
     planId: parseIdentifier(value.planId, 'planId'),
     version,
@@ -186,4 +210,15 @@ export function parseOrchestrationPlan(value: unknown): OrchestrationPlan {
     steps: parseSteps(value.steps),
     budget: parsePlanBudget(value.budget),
   };
+  if (value.frozenRoleContext === undefined) return base;
+  let frozenRoleContext: FrozenRoleContext;
+  try {
+    const verified = verifyFrozenRoleContext({ ...base, frozenRoleContext: value.frozenRoleContext });
+    if (verified === undefined) throw new FrozenRoleContextError('FROZEN_ROLE_CONTEXT_INVALID', 'missing');
+    frozenRoleContext = verified;
+  } catch (error) {
+    if (error instanceof FrozenRoleContextError) throw invalid(`frozenRoleContext: ${error.message}`);
+    throw error;
+  }
+  return { ...base, frozenRoleContext };
 }

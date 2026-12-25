@@ -32,9 +32,12 @@ export {
   type EdcApplicabilityCard,
   type EdcApplicabilityReason,
   type EdcApplicabilityResult,
+  type EdcApplicabilityStatus,
   type EdcExclusion,
   type EdcFilterResult,
   type EdcProjectContext,
+  type EdcUnknownEntry,
+  type EdcUnknownSide,
 } from './edc-narrowing.js';
 export {
   buildEvidenceTags,
@@ -45,7 +48,11 @@ export {
   type EvidenceTagInput,
   type ParsedEvidenceAttributes,
 } from './evidence-tags.js';
-export { narrowCandidateByProfile, type ProfileNarrowingExclusion } from './profile-narrowing.js';
+export {
+  narrowCandidateByProfile,
+  type ApplicabilityUnknown,
+  type ProfileNarrowingExclusion,
+} from './profile-narrowing.js';
 export {
   applicabilityBoundaryOf,
   applicabilityUpdateRoute,

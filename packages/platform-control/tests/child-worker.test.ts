@@ -19,7 +19,14 @@ const job = JSON.parse(await readFile(process.argv[2], 'utf8'));
 const mode = process.env.FAKE_CHILD_MODE ?? 'success';
 const emit = (value) => process.stdout.write(JSON.stringify(value) + '\\n');
 const result = (extra = {}) => ({ type: 'result', result: { sessionId: 's1', finalResponse: 'done', finishReason: 'completed', events: [], ...extra } });
-if (mode === 'hang') {
+if (mode === 'role-judgments') {
+  const judgments = { protocol: 'clinical-role-judgment/1', roles: [{ id: 'clinical.dm', version: '1.0.0', verdict: 'concern', claims: [] }] };
+  emit(result({ finalResponse: 'Done.\\n\`\`\`json\\n' + JSON.stringify(judgments) + '\\n\`\`\`', events: [
+    { type: 'agent/inbox/spliced', data: { target: 'next-turn', start: 0, inserted: [{ id: 'i1', content: [{ type: 'text', text: job.prompt }] }] } },
+    { type: 'agent/inbox/spliced', data: { target: 'next-turn', start: 0, removedCount: 1, inserted: [] } },
+  ] }));
+  process.exit(0);
+} else if (mode === 'hang') {
   createInterface({ input: process.stdin }).on('line', (line) => {
     try { if (JSON.parse(line).type === 'cancel') process.exit(0); } catch {}
   });
@@ -62,7 +69,7 @@ const waitForTerminal = async (service: PlatformControlService, runId: string): 
 // execution-domain.test.ts. Tests that omit it keep the fail-closed UNKNOWN assertion.
 const syntheticProof: NonNullable<ChildWorkerConfig['verifyTreeStopped']> = async ({ launchId }) => ({ launchId, stopped: true });
 
-const setup = async (mode: string) => {
+const setup = async (mode: string, requireArtifacts = true) => {
   const root = await mkdtemp(join(tmpdir(), 'platform-child-'));
   const workspace = join(root, 'work');
   const dshHome = join(root, 'worker-home');
@@ -71,7 +78,7 @@ const setup = async (mode: string) => {
   const runnerPath = join(root, 'runner.mjs');
   await writeFile(runnerPath, RUNNER);
   process.env.FAKE_CHILD_MODE = mode;
-  const service = new PlatformControlService(join(root, 'control.sqlite'), null, undefined, { requireArtifacts: true });
+  const service = new PlatformControlService(join(root, 'control.sqlite'), null, undefined, { requireArtifacts });
   service.setExecutor(new ChildProcessWorkerExecutor({
     profile: 'worker',
     dshHome,
@@ -111,6 +118,23 @@ test('the child executor runs a real process, seals artifacts and records the pr
     const activities = service.getRun(run.runId, operator).activities ?? [];
     assert.ok(activities.some((activity) => activity.text === 'hello'));
     assert.equal(service.readExitEvidence(dispatched.snapshot.launchId!), true);
+  } finally {
+    delete process.env.FAKE_CHILD_MODE;
+    service.close();
+    await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  }
+});
+
+test('a manifestless child response extracts role judgments from its finalResponse', async () => {
+  const { root, service } = await setup('role-judgments', false);
+  try {
+    const run = service.createRun('listing', '1.0.0', {}, operator);
+    await service.dispatchRun(run.runId, run.snapshot.revision, supervisor);
+    assert.equal(await waitForTerminal(service, run.runId), 'SUCCEEDED', service.getRun(run.runId, operator).snapshot.reason ?? '');
+    const stored = service.clinicalRoleJudgments(run.runId, operator) as { protocol?: string; roles?: Array<{ id?: string; verdict?: string }> };
+    assert.equal(stored.protocol, 'clinical-role-judgment/1');
+    assert.equal(stored.roles?.[0]?.id, 'clinical.dm');
+    assert.equal(stored.roles?.[0]?.verdict, 'concern');
   } finally {
     delete process.env.FAKE_CHILD_MODE;
     service.close();

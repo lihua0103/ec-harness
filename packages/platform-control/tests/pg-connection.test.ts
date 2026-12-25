@@ -158,24 +158,33 @@ test('worker 崩溃恢复：未捕获异常抛 PG_BRIDGE_DEAD，reconnect 后可
   }
 });
 
-test('硬杀 worker：超时错误如实抛出，下一次调用单飞重建后自动恢复成功', (t) => {
-  // 缩短超时，验证「硬杀（worker 侧无任何钩子）→ 超时兜底 → 单飞重建」这条路径。
-  // 同一参数也作用于构造期的 connect：并发跑文件时 worker 起线程 + 连库会超过 1.5s，故取 10s。
-  const conn = new PgConnection(openFixtureSchemaUrl(t, 'sync', { schemaFiles: [] }), { callTimeoutMs: 10000 });
+test('硬杀 worker：只读查询有限重试自动恢复，写操作 fail-closed 不重试', (t) => {
+  // 分档超时：oltp 2s（并发跑文件时 connect 另用 15s 余量）。硬杀（worker 侧无钩子）只能靠超时兜底。
+  const conn = new PgConnection(openFixtureSchemaUrl(t, 'sync', { schemaFiles: [] }), {
+    timeouts: { oltp: 2000, connect: 15000 },
+    readRetry: { maxAttempts: 3, baseDelayMs: 5, maxDelayMs: 10 },
+  });
   try {
     createSchema(conn);
     assert.equal(conn.prepare('SELECT 1 AS one').get()?.one, 1);
-    const killed = Date.now();
+    // 只读：超时 → 单飞重建 → 退避抖动重试，当次调用内恢复成功。
     void conn.syncBridge.workerThread.terminate();
-    assert.throws(() => conn.prepare('SELECT 1 AS one').get(), (error: unknown) => {
-      return (error as { code?: string }).code === 'PG_BRIDGE_TIMEOUT';
-    });
-    // 兜底上限 = 超时参数 10s 再加余量（该次调用已内含单飞重建）。
-    assert.ok(Date.now() - killed < 20000, 'hard-killed worker must fail instead of hanging forever');
-    // 新合同：重建在上一次调用内完成，下一次调用自动恢复成功，无需手动 reconnect。
-    const revived = Date.now();
+    const killed = Date.now();
     assert.equal(conn.prepare('SELECT 42 AS answer').get()?.answer, 42);
-    assert.ok(Date.now() - revived < 10000, 'next call must auto-recover via the single-flight rebuild');
+    assert.ok(Date.now() - killed < 15000, '只读重试必须在有限预算内恢复');
+    // 写：超时后绝不重试；原样抛 PG_BRIDGE_TIMEOUT 并注明连接已单飞重建，写入未落库。
+    void conn.syncBridge.workerThread.terminate();
+    const writeError = (() => {
+      try {
+        conn.prepare('INSERT INTO sync_items(id,label,code) VALUES(?,?,?)').run(1, 'no-retry', 'N1');
+        return undefined;
+      } catch (error) {
+        return error as Error & { code?: string };
+      }
+    })();
+    assert.equal(writeError?.code, 'PG_BRIDGE_TIMEOUT');
+    assert.match(writeError?.message ?? '', /rebuilt/);
+    assert.equal(conn.prepare('SELECT count(*)::int AS n FROM sync_items').get()?.n, 0, '写操作超时不得被重放');
   } finally {
     conn.close();
   }

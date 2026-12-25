@@ -14,7 +14,7 @@ import {
 } from '@ec-clinical/platform-runtime';
 import { PlatformError } from '../registry.js';
 import { scanAndQuarantine } from '../autonomy/injection-scan-wiring.js';
-import { invalidateStaleReview, isSourceRevisionStale, validateHandoffSchema } from './handoff-validation.js';
+import { invalidateStaleReview, isSourceRevisionAhead, isSourceRevisionStale, validateHandoffSchema } from './handoff-validation.js';
 import type { HandoffRow } from './handoff-store.js';
 
 /** 外部交接台账接收侧的信封版本（FAL-06）：只有声明了 schemaVersion 的接收证据才进入校验，
@@ -175,13 +175,20 @@ const assertInboundEnvelope = (evidence: HandoffStageEvidence): void => {
     );
   }
   if (evidence.sourceRevision !== undefined && evidence.currentRevision !== undefined) {
-    if (isSourceRevisionStale(
-      { schemaVersion: EXTERNAL_HANDOFF_ENVELOPE_VERSION, sourceRevision: evidence.sourceRevision },
-      Number(evidence.currentRevision),
-    )) {
+    const envelopeView = { schemaVersion: EXTERNAL_HANDOFF_ENVELOPE_VERSION, sourceRevision: evidence.sourceRevision };
+    const currentRevision = Number(evidence.currentRevision);
+    // DEV-01/FAL-06：修订错配两个方向都拒收——落后 STALE、超前 AHEAD（与 platform-runtime
+    // accept.ts 的拒收码同口径），不再只拦落后方向放行「未来修订」。
+    if (isSourceRevisionStale(envelopeView, currentRevision)) {
       throw new PlatformError(
         'HANDOFF_SOURCE_REVISION_STALE',
         `sourceRevision ${String(evidence.sourceRevision)} < currentRevision ${String(evidence.currentRevision)}`,
+      );
+    }
+    if (isSourceRevisionAhead(envelopeView, currentRevision)) {
+      throw new PlatformError(
+        'HANDOFF_SOURCE_REVISION_AHEAD',
+        `sourceRevision ${String(evidence.sourceRevision)} > currentRevision ${String(evidence.currentRevision)}`,
       );
     }
   }

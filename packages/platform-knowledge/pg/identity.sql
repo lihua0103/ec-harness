@@ -3,7 +3,8 @@
 -- 用法：PGPASSWORD=... psql -v ON_ERROR_STOP=1 -f identity.sql
 -- 数值出处：packages/platform-knowledge/src/store.ts:22 APPLICATION_ID = 1162038091
 --           packages/platform-control/src/backup.ts:22 KNOWLEDGE_APPLICATION_ID = 1162038091（两处一致）
--- 知识库 SCHEMA_VERSION = 20（packages/platform-knowledge/src/store.ts:134）。
+-- 知识库 SCHEMA_VERSION：先写 20，schema-ladder.sql 按阶梯抬到当前值
+-- （packages/platform-knowledge/src/store.ts SCHEMA_VERSION，现为 22）。
 
 begin;
 

@@ -102,10 +102,13 @@ export class DecisionPackageError extends Error {
   }
 }
 
-/** 时间值归一：接受毫秒数或 ISO 时间字符串，统一返回毫秒时间戳（无法解析时为 NaN）；
- *  到期、超时与过渡映射到期的判断都走这里，避免字符串比较与单位混用。 */
-export const toEpochMs = (value: number | string): number =>
-  (typeof value === 'number' ? value : Date.parse(value));
+/** 时间值归一：接受毫秒数或 ISO 时间字符串，统一返回毫秒时间戳；无法解析（NaN/非有限数）抛
+ *  VALIDITY_INVALID 失败关闭，到期、超时与过渡映射到期的判断都走这里，避免字符串比较与单位混用。 */
+export const toEpochMs = (value: number | string): number => {
+  const ms = typeof value === 'number' ? value : Date.parse(value);
+  if (!Number.isFinite(ms)) throw new DecisionPackageError('VALIDITY_INVALID', `无法解析的时间值: ${String(value)}`);
+  return ms;
+};
 
 /** 包是否已到有效期：now 达到 validUntil 即视为到期（与到期处置同一比较口径）。 */
 const reachedValidUntil = (pkg: DecisionPackage, now: number | string): boolean =>
@@ -135,7 +138,7 @@ export function buildDecisionPackage(input: BuildDecisionPackageInput): Decision
   if (input.rejectedOptions.some((rejected) => !input.options.some((option) => option.id === rejected))) {
     throw new DecisionPackageError('REJECTED_OPTION_UNKNOWN', '被否方案必须出现在可选方案里');
   }
-  if (Date.parse(input.validUntil) <= Date.parse(input.createdAt)) {
+  if (toEpochMs(input.validUntil) <= toEpochMs(input.createdAt)) {
     throw new DecisionPackageError('VALIDITY_INVALID', '有效期必须晚于创建时间');
   }
   if (!waitPolicyValid(input.waitPolicy)) {

@@ -181,3 +181,27 @@ test('date contract: non-ISO date fails closed; missing date leaves DraftName em
   assert.equal(spec.draftMeta.draftDate, '');
   assert.ok((spec.notes ?? []).some((note) => note.includes('DraftName')));
 });
+
+// P-25：新表单必须同步落进所有已带网格的 U（Unique）视图——K5 对合规 U 网格 no-op，只写 ALL 会漏出 U_CRF。
+test('new forms land in every U view grid, not only ALL (P-25)', () => {
+  const ref = reference();
+  ref.folders = [{ oid: 'SCR', name: 'Screening' }];
+  ref.matrices = [
+    { oid: 'ALL_CRF', name: 'All_CRF', formOids: ['AE'], grid: { header: ['Matrix: All_CRF', 'SCR'], rows: [['AE', 'X']] } },
+    { oid: 'U_CRF', name: 'Unique_CRF', formOids: ['AE'], placement: 'single-first-folder', grid: { header: ['Matrix: Unique_CRF', 'SCR'], rows: [['AE', 'X']] } },
+  ];
+  const spec = compile(
+    [row(2, 'Adverse Event', 'AE'), row(3, 'Demography', 'DM', ['Screening'])],
+    [],
+    ref,
+    { ...INPUT, visitFolderMap: { Screening: 'SCR' } },
+  );
+  const all = spec.matrices.find((matrix) => matrix.oid === 'ALL_CRF')!;
+  const unique = spec.matrices.find((matrix) => matrix.oid === 'U_CRF')!;
+  assert.deepEqual(all.grid!.rows.at(-1), ['DM', 'X']);
+  // 修复前：新表单只追加进 ALL，合规 U 网格被 K5 原样保留，DM 漏出 U_CRF。
+  assert.deepEqual(unique.grid!.rows.at(-1), ['DM', 'X']);
+  assert.deepEqual(unique.formOids, ['AE', 'DM']);
+  // K5 对合规 U 网格 no-op：网格不被重建，仍带参考库表头。
+  assert.deepEqual(unique.grid!.header, ['Matrix: Unique_CRF', 'SCR']);
+});

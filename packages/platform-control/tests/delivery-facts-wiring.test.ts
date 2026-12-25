@@ -23,7 +23,9 @@ const principal: Principal = { actorId: 'op-delivery', kind: 'operator' };
 const isPlatformError = (code: string) => (error: unknown) =>
   error instanceof PlatformError && error.code === code;
 
-/** 临时目录里自建库 + 两个合成交付包；now 每次前进一秒，鉴权动作记下来备查。 */
+/** 临时目录里自建库 + 两个合成交付包；now 每次前进一秒，鉴权动作记下来备查。
+ *  C-02 修复后的装配口径：包归属（appId/workId/projectId）由 fromPackageGet 从交付包与
+ *  Work 行反查补齐；visibleProjectIds 缺省全域读取。 */
 const openWiring = (t: TestContext, states: Record<string, DeliveryPackageState> = {}): {
   wiring: DeliveryFactsWiring;
   actions: string[];
@@ -39,13 +41,17 @@ const openWiring = (t: TestContext, states: Record<string, DeliveryPackageState>
   let tick = 0;
   const wiring = createDeliveryFactsWiring({
     db,
-    packageOf: (packageId) => {
-      const state = packages.get(packageId);
-      return state === undefined ? undefined : { packageId, state };
-    },
+    packageOf: fromPackageGet(
+      (packageId) => {
+        const state = packages.get(packageId);
+        return state === undefined ? undefined : { packageId, state, appId: `app-${packageId}`, workId: `work-${packageId}` };
+      },
+      (workId) => (workId === 'work-pkg-1' ? 'PRJ-1' : workId === 'work-pkg-2' ? 'PRJ-2' : undefined),
+    ),
     authorize: (_principal, action) => {
       actions.push(action);
     },
+    visibleProjectIds: () => null,
     now: () => new Date(Date.UTC(2026, 0, 1, 0, 0, tick++)).toISOString(),
   });
   return {
@@ -88,7 +94,8 @@ test('未匹配路径返回 null，匹配路径返回 { status, body }', async (
       knowledgeState: false, audienceRelease: false, qcUat: true, clinicalApproval: false,
     });
     assert.equal(view.records.length, 1);
-    assert.deepEqual(opened.actions, ['delivery.facts.record']);
+    // C-02：动作级与资源域鉴权各一次。
+    assert.deepEqual(opened.actions, ['delivery.facts.record', 'delivery.facts.record']);
   } finally {
     opened.close();
   }
@@ -128,7 +135,10 @@ test('facts.get 逐轴完备性，响应不含总体结论字段', async (t) => 
       assert.equal(forbidden in view, false, `视图不得带 ${forbidden}`);
       assert.equal(forbidden in view.facts, false, `四轴事实不得带 ${forbidden}`);
     }
-    assert.deepEqual(opened.actions, Array(2).fill('delivery.facts.record').concat(['delivery.facts.read']));
+    assert.deepEqual(
+      opened.actions,
+      Array(4).fill('delivery.facts.record').concat(Array(2).fill('delivery.facts.read')),
+    );
   } finally {
     opened.close();
   }
@@ -161,12 +171,15 @@ test('byAxis 缺 state 抛 DELIVERY_FACT_QUERY_INVALID，给 state 时返回分�
   }
 });
 
-test('fromPackageGet 只映射 packageId 与 state，未命中保持 undefined', (t) => {
-  // 记录带其余列（store 的 packageGet 形状），适配器只取两列。
-  const records: Record<string, { packageId: string; state: DeliveryPackageState; workId: string }> = {
-    'pkg-1': { packageId: 'pkg-1', state: 'WITHDRAWN', workId: 'w-1' },
+test('fromPackageGet 保留包归属（appId/workId + Work 行反查的 projectId），未命中保持 undefined', (t) => {
+  // 记录带其余列（store 的 packageGet 形状），适配器保留鉴权用的归属列（C-02）。
+  const records: Record<string, { packageId: string; state: DeliveryPackageState; appId: string; workId: string }> = {
+    'pkg-1': { packageId: 'pkg-1', state: 'WITHDRAWN', appId: 'app-1', workId: 'w-1' },
+    'pkg-2': { packageId: 'pkg-2', state: 'SEALED', appId: 'app-2', workId: 'w-orphan' },
   };
-  const packageOf = fromPackageGet((packageId) => records[packageId]);
-  assert.deepEqual(packageOf('pkg-1'), { packageId: 'pkg-1', state: 'WITHDRAWN' });
+  const packageOf = fromPackageGet((packageId) => records[packageId], (workId) => (workId === 'w-1' ? 'PRJ-1' : undefined));
+  assert.deepEqual(packageOf('pkg-1'), { packageId: 'pkg-1', state: 'WITHDRAWN', appId: 'app-1', workId: 'w-1', projectId: 'PRJ-1' });
+  // Work 反查不到项目时归属如实缺：projectId 键不带（不落 undefined 键），服务按不可见处理（fail-closed）。
+  assert.deepEqual(packageOf('pkg-2'), { packageId: 'pkg-2', state: 'SEALED', appId: 'app-2', workId: 'w-orphan' });
   assert.equal(packageOf('pkg-missing'), undefined);
 });

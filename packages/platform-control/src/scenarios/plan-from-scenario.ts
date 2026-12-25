@@ -6,7 +6,21 @@ import type {
   PlanBudget,
   PlanStep,
 } from '@ec-clinical/platform-runtime';
+import {
+  createFrozenRoleContextStrict,
+  hasFrozenRoleContext,
+  isFrozenRoleContextError,
+  verifyFrozenRoleContextStrict,
+  type FrozenOrchestrationPlan,
+  type FrozenRoleContextLike,
+} from './frozen-role-runtime.js';
 import { PlatformError } from '../registry.js';
+import {
+  EDC_ROLE_MIXED,
+  edcStableDigest,
+  resolveEdcBuildRoles,
+  type EdcBuildRoleResolution,
+} from './edc-build-roles.js';
 import { formationForScenario, type FormationId } from './formations.js';
 import type { Scenario } from './scenario-schema.js';
 
@@ -225,6 +239,85 @@ const planBudget = (overrides: Partial<PlanBudget> | undefined, stepCount: numbe
   return { ...merged, maxSteps: Math.max(merged.maxSteps, stepCount) };
 };
 
+/** EL-14：供材/执行分列伴随件（纯重建结果，无缓存、可序列化）。
+ *  planKey 是冻结身份键：绑定冻结场景供材声明与计划（planId/version/scenarioId/步骤），
+ *  供消费方核对同一性；结果整体深冻结，防止被后续改写。 */
+export interface EdcBuildFrozenCompanion extends EdcBuildRoleResolution {
+  readonly planKey: string;
+}
+
+const deepFreeze = <T>(value: T): T => {
+  if (value !== null && typeof value === 'object') {
+    Object.freeze(value);
+    for (const entry of Object.values(value as Record<string, unknown>)) deepFreeze(entry);
+  }
+  return value;
+};
+
+/** 不可变场景版本指纹：完整场景对象的规范 JSON 摘要（JSON 往返后同一）。 */
+const scenarioVersionDigest = (scenario: Scenario): string =>
+  edcStableDigest(JSON.parse(JSON.stringify(scenario)));
+
+/** 由冻结场景声明与真实计划校验供材/执行分列伴随件：只认随计划冻结的 frozenRoleContext，
+ *  必须与冻结场景同版（scenario id 与完整场景规范摘要一致）、与真实步骤分列一致；
+ *  历史计划无冻结件时不可用现行场景重建（fail-closed），供材不得混入执行步骤。
+ *  未声明供材的旧场景返回 undefined，保持兼容。 */
+export function edcBuildRolesFrom(scenario: Scenario, plan: OrchestrationPlan): EdcBuildFrozenCompanion | undefined {
+  const supplierRoles = scenario.supplyRoles;
+  if (supplierRoles === undefined) return undefined;
+  if (scenario.id !== 'edc.build') return fail(EDC_ROLE_MIXED, `${scenario.id}:supplyRoles`);
+  if (plan.scenarioId !== scenario.id) {
+    return fail(EDC_ROLE_MIXED, `${scenario.id}:plan scenario mismatch ${plan.scenarioId}`);
+  }
+  if (!hasFrozenRoleContext(plan)) {
+    return fail(EDC_ROLE_MIXED, `${scenario.id}:frozenRoleContext missing`);
+  }
+  let context: FrozenRoleContextLike | undefined;
+  try {
+    context = verifyFrozenRoleContextStrict(plan);
+  } catch (error) {
+    // 冻结件错配/篡改映射为 EDC_ROLE_MIXED；旧运行时缺能力等显式 PlatformError 原样上抛。
+    if (isFrozenRoleContextError(error)) {
+      const detail = error instanceof Error ? error.message : String(error);
+      return fail(EDC_ROLE_MIXED, `${scenario.id}:frozenRoleContext ${detail}`);
+    }
+    throw error;
+  }
+  if (context === undefined) return fail(EDC_ROLE_MIXED, `${scenario.id}:frozenRoleContext missing`);
+  const scenarioDigest = scenarioVersionDigest(scenario);
+  if (context.scenarioId !== scenario.id || context.scenarioDigest !== scenarioDigest) {
+    return fail(EDC_ROLE_MIXED, `${scenario.id}:frozen scenario mismatch`);
+  }
+  if (context.supplierRoles.length !== supplierRoles.length
+    || context.supplierRoles.some((roleId, index) => roleId !== supplierRoles[index])) {
+    return fail(EDC_ROLE_MIXED, `${scenario.id}:frozen supplier mismatch`);
+  }
+  const executionRoles = [...new Set(plan.steps.map((step) => step.roleId))];
+  if (executionRoles.length === 0) return fail(EDC_ROLE_MIXED, `${scenario.id}:executionRoles`);
+  const resolved = resolveEdcBuildRoles({
+    frozenPlan: { scenarioId: scenario.id, supplierRoles: context.supplierRoles, executionRoles: context.executionRoles },
+  });
+  // 消费校验：解析结果须与冻结件及真实步骤逐项一致，供材不得出现在执行角色中。
+  if (resolved.source !== 'frozen-plan'
+    || resolved.scenarioId !== scenario.id
+    || resolved.supplierRoles.length !== context.supplierRoles.length
+    || resolved.supplierRoles.some((roleId, index) => roleId !== context.supplierRoles[index])
+    || resolved.executionRoles.length !== context.executionRoles.length
+    || resolved.executionRoles.some((roleId, index) => roleId !== context.executionRoles[index])
+    || resolved.executionRoles.some((roleId) => context.supplierRoles.includes(roleId))) {
+    return fail(EDC_ROLE_MIXED, `${scenario.id}:frozen plan mismatch`);
+  }
+  const planKey = edcStableDigest({
+    scenarioId: scenario.id,
+    scenarioDigest,
+    supplierRoles: context.supplierRoles,
+    planId: plan.planId,
+    version: plan.version,
+    steps: plan.steps,
+  });
+  return deepFreeze({ ...resolved, planKey });
+}
+
 /** 入口：按场景队形生成计划；计划字段与步骤全部取本模块的固定口径。
  *  ORC-06：场景声明了预算时，单步预算与计划总量上限取场景声明；显式入参仍优先。 */
 export function planFromScenario(input: PlanFromScenarioInput): OrchestrationPlan {
@@ -244,7 +337,7 @@ export function planFromScenario(input: PlanFromScenarioInput): OrchestrationPla
       : { maxTokens: scenarioBudget.maxTotalTokens, maxDurationMs: scenarioBudget.maxWallMs }),
     ...(input.budget ?? {}),
   };
-  return {
+  const basePlan: OrchestrationPlan = {
     schema: 'dsh.orchestration-plan/1',
     planId: input.planId,
     version: input.version,
@@ -255,6 +348,38 @@ export function planFromScenario(input: PlanFromScenarioInput): OrchestrationPla
     steps,
     budget: planBudget(budgetOverrides, steps.length),
   };
+  // 生成时真冻结：声明了供材的场景把场景版本指纹与供材/执行分列随计划冻结（校验与生成分离，
+  // 由 runtime 专件 createFrozenRoleContext 生成、verifyFrozenRoleContext 校验）；旧无供材场景不产出。
+  let plan: FrozenOrchestrationPlan = basePlan;
+  if (input.scenario.supplyRoles !== undefined) {
+    if (input.scenario.id !== 'edc.build') return fail(EDC_ROLE_MIXED, `${input.scenario.id}:supplyRoles`);
+    const executionRoles = [...new Set(steps.map((step) => step.roleId))];
+    if (executionRoles.length === 0) return fail(EDC_ROLE_MIXED, `${input.scenario.id}:executionRoles`);
+    try {
+      const frozenRoleContext = createFrozenRoleContextStrict({
+        scenarioId: input.scenario.id,
+        scenarioDigest: scenarioVersionDigest(input.scenario),
+        supplierRoles: input.scenario.supplyRoles,
+        executionRoles,
+        planWithoutContext: basePlan as unknown as Record<string, unknown>,
+      });
+      plan = { ...basePlan, frozenRoleContext };
+    } catch (error) {
+      // 冻结件生成被拒映射 EDC_ROLE_MIXED；旧运行时缺能力等显式 PlatformError 原样上抛。
+      if (isFrozenRoleContextError(error)) {
+        const detail = error instanceof Error ? error.message : String(error);
+        return fail(EDC_ROLE_MIXED, `${input.scenario.id}:${detail}`);
+      }
+      throw error;
+    }
+  }
+  // 生产生成即校验：声明了供材的场景必须能从冻结件验出匹配伴随件，否则 fail-closed。
+  const companion = edcBuildRolesFrom(input.scenario, plan);
+  if (input.scenario.supplyRoles !== undefined
+    && (companion === undefined || companion.scenarioId !== plan.scenarioId || companion.planKey.length === 0)) {
+    return fail(EDC_ROLE_MIXED, `${plan.scenarioId}:companion`);
+  }
+  return plan;
 }
 
 /** 建队形入参：可降级供稿步骤 → 补位岗位 roleId（runtime degradeStep 把该值写入 degradedTo）。

@@ -159,7 +159,11 @@ export function workQuery(
 /** 整体覆盖一条 Work；expectedRevision 不符抛 WORK_REVISION_STALE 且零写入，成功更新后修订号加一。 */
 export function workUpdate(conn: PgConnection, work: WorkRecord, expectedRevision?: number): void {
   conn.transaction(() => {
-    const current = workGet(conn, work.workId);
+    // 行锁读（PG-only 连接）：先读后写与并发更新串行化，关闭丢失更新窗口。
+    const row = conn.prepare('SELECT body FROM works WHERE work_id=? FOR UPDATE').get(work.workId) as
+      | { body: string }
+      | undefined;
+    const current: WorkRecord | undefined = row ? (JSON.parse(row.body) as WorkRecord) : undefined;
     if (expectedRevision !== undefined) {
       if (!current) throw new Error('WORK_NOT_FOUND');
       if (workRevisionOf(current) !== expectedRevision) {

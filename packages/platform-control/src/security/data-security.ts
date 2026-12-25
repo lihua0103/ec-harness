@@ -22,8 +22,14 @@ export interface DataSecurityConfig {
 /** 进程级缺省开关的环境变量名；显式配置优先于它。 */
 export const DATA_SECURITY_ENV = 'PLATFORM_DATA_SECURITY_DESENSITIZE';
 
-/** 缺省关闭：未声明开关的既有部署行为不变。 */
-export const DEFAULT_DATA_SECURITY_CONFIG: DataSecurityConfig = Object.freeze({ desensitize: false });
+/** 映射密钥的部署注入环境变量名（C-22）：设置后进程缺省密钥由它派生，跨进程/重启映射一致；
+ *  未设置保持进程级随机值（非生产部署的既有行为）。 */
+export const DATA_SECURITY_KEY_ENV = 'PLATFORM_DATA_SECURITY_KEY';
+
+/** 缺省开关（C-22）：生产缺省开启（出口脱敏 fail-closed），非生产保持关闭以不改变既有开发行为。 */
+export const DEFAULT_DATA_SECURITY_CONFIG: DataSecurityConfig = Object.freeze({
+  desensitize: process.env.NODE_ENV === 'production',
+});
 
 /** 键名归一化：小写、去掉 `_` 与 `-` 后精确比对。 */
 const normalizeKey = (key: string): string => key.toLowerCase().replace(/[_-]/g, '');
@@ -64,9 +70,33 @@ export interface DesensitizerOptions {
 
 const DEFAULT_KEY = randomBytes(32);
 
+/** CR-03：生产缺钥告警文本——生产（NODE_ENV=production）且未注入 DATA_SECURITY_KEY_ENV 时，
+ *  进程缺省密钥退化为随机值，脱敏映射跨进程/重启不一致。非生产或已注入返回 null。纯函数，便于测试。 */
+export function productionDataSecurityKeyWarning(env: NodeJS.ProcessEnv = process.env): string | null {
+  if (env.NODE_ENV !== 'production') return null;
+  if (env[DATA_SECURITY_KEY_ENV]?.trim()) return null;
+  return `PLATFORM_DATA_SECURITY: ${DATA_SECURITY_KEY_ENV} is not set in production; the default redaction key falls back to a per-process random value, so field mappings are not stable across processes or restarts. Inject ${DATA_SECURITY_KEY_ENV} for consistent reversible redaction.`;
+}
+
+/** 进程缺省密钥（C-22）：优先取部署注入的 DATA_SECURITY_KEY_ENV（派生稳定，跨进程/重启
+ *  映射一致）；未注入保持进程级随机值。首次取定后缓存，进程内不再随环境变量漂移。
+ *  CR-03：生产未注入时首次取定即发一次进程告警，缺钥不再静默。 */
+let resolvedDefaultKey: Buffer | undefined;
+const defaultKey = (): Buffer => {
+  if (resolvedDefaultKey === undefined) {
+    const injected = process.env[DATA_SECURITY_KEY_ENV];
+    resolvedDefaultKey = injected === undefined || injected.trim() === ''
+      ? DEFAULT_KEY
+      : createHash('sha256').update(injected.trim()).digest();
+    const warning = productionDataSecurityKeyWarning();
+    if (warning !== null) process.emitWarning(warning);
+  }
+  return resolvedDefaultKey;
+};
+
 /** 密钥归一到 32 字节摘要；调用方只给密钥材料，不给字节流。 */
 const keyBytes = (key: string | Buffer | undefined): Buffer =>
-  key === undefined ? DEFAULT_KEY : createHash('sha256').update(key).digest();
+  key === undefined ? defaultKey() : createHash('sha256').update(key).digest();
 
 /** 按 (密钥, 整串, 块序号) 派生字节流：同一输入稳定，块与块之间互不相关。 */
 const keystream = (key: Buffer, value: string): ((index: number) => number) => {
@@ -212,14 +242,15 @@ export function redactForExport(value: unknown, config?: DataSecurityConfig): un
 const TRUE_FLAGS: ReadonlySet<string> = new Set(['1', 'true', 'yes', 'on']);
 const FALSE_FLAGS: ReadonlySet<string> = new Set(['0', 'false', 'no', 'off']);
 
-/** 环境变量开关：未设置或无法识别时返回 undefined（不抛错，日志出口不得因配置中断操作）。 */
+/** 环境变量开关（C-22）：未设置返回 undefined；无法识别显式抛 PLATFORM_CONFIG_INVALID——
+ *  配置错误静默回落关闭会让受保护字段原样漏出（fail-open），不允许。 */
 const envFlag = (): boolean | undefined => {
   const raw = process.env[DATA_SECURITY_ENV];
   if (raw === undefined) return undefined;
   const value = raw.trim().toLowerCase();
   if (TRUE_FLAGS.has(value)) return true;
   if (FALSE_FLAGS.has(value)) return false;
-  return undefined;
+  throw new PlatformError('PLATFORM_CONFIG_INVALID', `${DATA_SECURITY_ENV}=${raw}`);
 };
 
 /** 开关判定：显式配置优先，其次环境变量，最后缺省关闭。 */

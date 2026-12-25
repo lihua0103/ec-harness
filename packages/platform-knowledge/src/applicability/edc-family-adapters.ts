@@ -194,6 +194,7 @@ export function createConcreteEdcAdapter(
     for (const record of records) {
       const { card } = toApplicabilityCard(record);
       const result = narrowByEdc(card, project);
+      // ARCH-07 三态：已知适用与未知（EDC_UNKNOWN）保留进 kept，已知不适用进 excluded。
       if (result.applicable) kept.push(record);
       else excluded.push({ record, reason: result.reason });
     }

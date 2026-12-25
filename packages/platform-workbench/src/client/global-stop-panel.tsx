@@ -153,6 +153,35 @@ function ReleaseForm({ api, busy, onBusy, onDone }: {
   )
 }
 
+/** 全局停止紧凑横幅：挂在每页 shell 顶部，仅激活时占一行；完整面板在「平台设置」页。
+ *
+ *  只读一次状态：激活显示横幅，未激活或读取失败渲染 null（失败静默——横幅缺席好过误报）。
+ *  token 变化（切页/切会话）重读；卸载后丢弃结果，避免 stale setState。
+ */
+export function GlobalStopBanner({ api, onOpenSettings, token = 0 }: {
+  api: WorkbenchApi
+  onOpenSettings(): void
+  token?: number | string
+}) {
+  const { locale } = usePreferences()
+  const [active, setActive] = useState(false)
+  useEffect(() => {
+    let cancelled = false
+    void api.globalStop()
+      .then((view) => { if (!cancelled) setActive(view.active) })
+      .catch(() => { /* 读取失败：不显示横幅 */ })
+    return () => { cancelled = true }
+  }, [api, token])
+  if (!active) return null
+  return (
+    <div className="ec-wb-global-stop-banner" role="status" data-testid="global-stop-banner">
+      <strong>{t('panel.globalStop.title', locale)}</strong>
+      <span>{t('panel.globalStop.banner', locale)}</span>
+      <button type="button" className="ec-wb-button" onClick={onOpenSettings}>{t('settings.title', locale)}</button>
+    </div>
+  )
+}
+
 /** 全局停止面板：读取状态，激活时显示醒目横幅与解除表单，未激活时显示触发表单。 */
 export function GlobalStopPanel({ api, token = 0 }: { api: WorkbenchApi; token?: number }) {
   const { locale } = usePreferences()

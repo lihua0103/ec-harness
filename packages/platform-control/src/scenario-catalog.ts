@@ -26,6 +26,9 @@ const SCENARIO_NAMES: Readonly<Record<string, string>> = {
   'listing.produce': 'Listing 生成',
   'listing.rerun-batch': 'Listing 换批复跑',
   'participants.produce': '参与者档案图表生成',
+  'edc.build': 'EDC 构建',
+  'dvp.distill': 'DVP 经验学习',
+  'edc.distill': 'EDC 构建经验学习',
 };
 
 /** 首批五个场景（SCN-02）：从既有声明派生，避免两处取值漂移；名称取自架构 §4.6 的场景清单。 */
@@ -266,4 +269,69 @@ export function formationDeclarationGet(
     'SELECT * FROM formation_declaration WHERE formation_id=? AND scenario_id=? ORDER BY version DESC LIMIT 1',
   ).get(formationId, scenarioId);
   return row ? decodeDeclarationRow(row) : undefined;
+}
+
+/** 内置队形声明记录：目录场景 × 默认队形的一份可落库声明（SCN-02/07）。 */
+export interface BuiltinFormationDeclaration {
+  formationId: FormationId;
+  scenarioId: string;
+  version: number;
+  declaration: Record<string, unknown>;
+  coauthorStructure?: CoauthorDeclaration;
+}
+
+/** dvp.produce 的合著声明（SCN-02）：从 SCENARIOS_V1 的合著结构派生，保持单一来源——
+ *  主笔数据编程员、五个供稿行（数据管理员/数据库设计师×2/生物统计师/医学审核员）、
+ *  独立复核独立 QC、首行由数据管理负责人裁决，与架构 §4.6 的表逐行一致。 */
+export const DVP_PRODUCE_COAUTHOR_DECLARATION: CoauthorDeclaration = (() => {
+  const structure = SCENARIOS_V1.find((scenario) => scenario.id === 'dvp.produce')!.coauthorStructure!;
+  return {
+    leadAuthor: { roleId: structure.leadAuthor.roleId, section: structure.leadAuthor.section },
+    contributions: structure.contributions.map((row) => ({
+      section: row.section,
+      contributorRoles: [...row.contributorRoles],
+      ...(row.arbitrationRole !== undefined ? { arbitrationRole: row.arbitrationRole } : {}),
+      degradable: row.degradable,
+    })),
+    independentReview: { roleId: structure.independentReview!.roleId },
+  };
+})();
+
+/** 内置队形声明（SCN-02）：每个目录场景按其默认队形各登记一份；声明格式走七种队形的封闭键集。 */
+export const BUILTIN_FORMATION_DECLARATIONS: readonly BuiltinFormationDeclaration[] = [
+  {
+    formationId: 'coauthor', scenarioId: 'dvp.produce', version: 1,
+    declaration: { formationId: 'coauthor', ...DVP_PRODUCE_COAUTHOR_DECLARATION },
+    coauthorStructure: DVP_PRODUCE_COAUTHOR_DECLARATION,
+  },
+  {
+    formationId: 'production-qc', scenarioId: 'dvp.revise', version: 1,
+    declaration: { formationId: 'production-qc', producerRoleId: 'clinical.dm', reviewerRoleId: 'clinical.qc' },
+  },
+  {
+    formationId: 'production-qc', scenarioId: 'listing.produce', version: 1,
+    declaration: { formationId: 'production-qc', producerRoleId: 'clinical.dm', reviewerRoleId: 'clinical.qc' },
+  },
+  {
+    formationId: 'single-direct', scenarioId: 'listing.rerun-batch', version: 1,
+    declaration: { formationId: 'single-direct', roleId: 'clinical.dm', selfChecks: ['listing_output 业务键与批次一致性核对'] },
+  },
+  {
+    formationId: 'production-qc', scenarioId: 'participants.produce', version: 1,
+    declaration: { formationId: 'production-qc', producerRoleId: 'clinical.pm', reviewerRoleId: 'clinical.qc' },
+  },
+];
+
+/** 内置目录与声明的幂等 seed（store 初始化调用）：只补缺，不覆盖已有行——重复启动不报错、
+ *  不重复、不复活已退役版本，created_at 保持首次登记值。声明写入走 formationDeclarationPut
+ *  的封闭格式校验。 */
+export function seedScenarioCatalog(db: PgConnection, now: string): void {
+  for (const entry of SCENARIO_CATALOG_V1) {
+    if (scenarioCatalogGet(db, entry.scenarioId) === undefined) scenarioCatalogPut(db, entry, now);
+  }
+  for (const record of BUILTIN_FORMATION_DECLARATIONS) {
+    if (formationDeclarationGet(db, record.formationId, record.scenarioId) === undefined) {
+      formationDeclarationPut(db, { ...record, createdAt: now });
+    }
+  }
 }

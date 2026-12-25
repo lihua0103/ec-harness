@@ -1,5 +1,6 @@
 export * from './plan.js';
 export * from './run.js';
+export * from './knowledge/guidance-snapshot.js';
 export * from './decision/index.js';
 export * from './handoff/index.js';
 export * from './orchestration/index.js';

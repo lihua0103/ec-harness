@@ -64,6 +64,49 @@ test('channel isolation still applies after env resolution', () => {
   }
 });
 
+test('production deployment rejects plaintext secret values and only accepts env: refs', () => {
+  const previous = process.env.NODE_ENV;
+  process.env.SYNTH_KNOWLEDGE_TOKEN = 'employee-token';
+  process.env.NODE_ENV = 'production';
+  try {
+    // 三个已知 secret 字段一律拒绝明文。
+    for (const field of ['knowledgeServiceToken', 'knowledgeServiceRouteToken', 'knowledgeServiceValidatorToken'] as const) {
+      invalid({
+        ...base,
+        knowledgeServiceUrl: 'http://127.0.0.1:4310',
+        [field]: 'plaintext-token',
+      }, field);
+    }
+    // env: 引用形态在生产模式仍然放行并在校验期就地解析。
+    const config = validateConfig({
+      ...base,
+      knowledgeServiceUrl: 'http://127.0.0.1:4310',
+      knowledgeServiceToken: 'env:SYNTH_KNOWLEDGE_TOKEN',
+    });
+    assert.equal(config.knowledgeServiceToken, 'employee-token');
+  } finally {
+    if (previous === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = previous;
+    delete process.env.SYNTH_KNOWLEDGE_TOKEN;
+  }
+});
+
+test('non-production keeps plaintext secret compatibility for local assembly', () => {
+  const previous = process.env.NODE_ENV;
+  delete process.env.NODE_ENV;
+  try {
+    const config = validateConfig({
+      ...base,
+      knowledgeServiceUrl: 'http://127.0.0.1:4310',
+      knowledgeServiceToken: 'local-plaintext-token',
+    });
+    assert.equal(config.knowledgeServiceToken, 'local-plaintext-token');
+  } finally {
+    if (previous === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = previous;
+  }
+});
+
 test('serviceIdentity: a valid configuration passes through with fields intact', () => {
   const config = validateConfig({
     ...base,

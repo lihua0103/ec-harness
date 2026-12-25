@@ -3,6 +3,7 @@
 // （checklists、decisionRights、dataVisibility 等）一律留空数组，保持结构完整，不编造内容。
 // 核验事实：业务与 QA 核验尚未发生，verification 一律 pending。
 import type { ClinicalRoleCardV2 } from './card-v2.js';
+import { standardsForRole } from '../clinical-standards.js';
 
 // 与首批卡（role-cards.v2.ts）同一平台提供方口径。
 const PLATFORM_PROVIDER = {
@@ -30,4 +31,5 @@ export const ROLE_CARD_EDC_BUILDER_V2: ClinicalRoleCardV2 = {
   priority: 100,
   provider: PLATFORM_PROVIDER,
   verification: { status: 'pending' },
+  standards: standardsForRole('clinical.edc-builder').map((standard) => standard.id),
 };

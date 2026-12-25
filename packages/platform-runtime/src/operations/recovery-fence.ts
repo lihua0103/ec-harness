@@ -61,41 +61,59 @@ export function createRecoveryFence(input: { epoch: number; writers: readonly st
 }
 
 /** 开始恢复（SERVING → DRAINING）：先停发，代次加一（单调权威只增不减），并清空上一轮核对状态。
- *  仅 SERVING 阶段可开始，否则抛 RECOVERY_FENCE_INCOMPLETE。 */
-export function beginRecovery(fence: RecoveryFence, at: number): void {
+ *  仅 SERVING 阶段可开始，否则抛 RECOVERY_FENCE_INCOMPLETE。不改动入参，返回新冻结栅栏。 */
+export function beginRecovery(fence: RecoveryFence, at: number): RecoveryFence {
   if (fence.phase !== 'SERVING') {
     throw new RecoveryFenceError('RECOVERY_FENCE_INCOMPLETE', `仅 SERVING 阶段可开始恢复，当前 ${fence.phase}`);
   }
-  fence.epoch += 1;
-  fence.fencedWriters = new Set<string>();
-  fence.externalChecked = false;
-  fence.unknownCount = 0;
-  fence.updatedAt = at;
-  fence.phase = 'DRAINING';
+  return Object.freeze({
+    epoch: fence.epoch + 1,
+    phase: 'DRAINING',
+    writers: fence.writers,
+    fencedWriters: new Set<string>(),
+    externalChecked: false,
+    unknownCount: 0,
+    updatedAt: at,
+  });
 }
 
-/** 确认一个写入口已安装栅栏；未知写入口抛 RECOVERY_WRITER_UNKNOWN。
- *  全部写入口确认后越过 FENCED 进入 RECOVERING（外部效果核对与新代次验权阶段）。 */
-export function confirmWriterFenced(fence: RecoveryFence, writerId: string): void {
+/** 确认一个写入口已安装栅栏；未知写入口抛 RECOVERY_WRITER_UNKNOWN，仅 DRAINING 阶段可确认
+ *  （其余阶段抛 RECOVERY_FENCE_INCOMPLETE）。全部写入口确认后越过 FENCED 进入 RECOVERING
+ *  （外部效果核对与新代次验权阶段）。不改动入参，返回新冻结栅栏。 */
+export function confirmWriterFenced(fence: RecoveryFence, writerId: string): RecoveryFence {
   if (!fence.writers.includes(writerId)) {
     throw new RecoveryFenceError('RECOVERY_WRITER_UNKNOWN', `未知写入口: ${writerId}`);
   }
-  fence.fencedWriters = new Set([...fence.fencedWriters, writerId]);
-  if (fence.fencedWriters.size === fence.writers.length) fence.phase = 'RECOVERING';
+  if (fence.phase !== 'DRAINING') {
+    throw new RecoveryFenceError('RECOVERY_FENCE_INCOMPLETE', `仅 DRAINING 阶段可确认写入口栅栏，当前 ${fence.phase}`);
+  }
+  const fencedWriters = new Set([...fence.fencedWriters, writerId]);
+  return Object.freeze({
+    ...fence,
+    fencedWriters,
+    phase: fencedWriters.size === fence.writers.length ? 'RECOVERING' : fence.phase,
+  });
 }
 
-/** 记录外部效果核对结果；unknownCount 须为非负整数，否则抛 RECOVERY_FENCE_INCOMPLETE。 */
-export function recordExternalCheck(fence: RecoveryFence, result: ExternalCheckResult): void {
+/** 记录外部效果核对结果；unknownCount 须为非负整数、且仅 RECOVERING 阶段可记录，
+ *  否则抛 RECOVERY_FENCE_INCOMPLETE。不改动入参，返回新冻结栅栏。 */
+export function recordExternalCheck(fence: RecoveryFence, result: ExternalCheckResult): RecoveryFence {
   if (!isNonNegativeInteger(result.unknownCount)) {
     throw new RecoveryFenceError('RECOVERY_FENCE_INCOMPLETE', `unknownCount 必须为非负整数: ${String(result.unknownCount)}`);
   }
-  fence.externalChecked = result.checked;
-  fence.unknownCount = result.unknownCount;
+  if (fence.phase !== 'RECOVERING') {
+    throw new RecoveryFenceError('RECOVERY_FENCE_INCOMPLETE', `仅 RECOVERING 阶段可记录外部效果核对，当前 ${fence.phase}`);
+  }
+  return Object.freeze({ ...fence, externalChecked: result.checked, unknownCount: result.unknownCount });
 }
 
-/** 恢复服务（→ SERVING）：须全部写入口已确认栅栏、外部效果已核对且未知事项为 0；
- *  任一不满足抛 RECOVERY_FENCE_INCOMPLETE，不得带栅栏缺口恢复服务。 */
-export function resumeServing(fence: RecoveryFence): void {
+/** 恢复服务（→ SERVING）：仅 RECOVERING 阶段可恢复，且须全部写入口已确认栅栏、外部效果已核对
+ *  且未知事项为 0；任一不满足抛 RECOVERY_FENCE_INCOMPLETE，不得带栅栏缺口恢复服务。
+ *  不改动入参，返回新冻结栅栏。 */
+export function resumeServing(fence: RecoveryFence): RecoveryFence {
+  if (fence.phase !== 'RECOVERING') {
+    throw new RecoveryFenceError('RECOVERY_FENCE_INCOMPLETE', `仅 RECOVERING 阶段可恢复服务，当前 ${fence.phase}`);
+  }
   const allFenced = fence.fencedWriters.size === fence.writers.length;
   if (!allFenced || !fence.externalChecked || fence.unknownCount !== 0) {
     throw new RecoveryFenceError(
@@ -104,7 +122,7 @@ export function resumeServing(fence: RecoveryFence): void {
         `外部核对 ${String(fence.externalChecked)}，未知事项 ${String(fence.unknownCount)}`,
     );
   }
-  fence.phase = 'SERVING';
+  return Object.freeze({ ...fence, phase: 'SERVING' });
 }
 
 /** 复验许可代次：当前代次且 SERVING → ALLOWED；旧代次回执 → RECONCILE_ONLY（只供对账）；

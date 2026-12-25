@@ -38,13 +38,14 @@ function tableExists(conn: PgKnowledgeConn, name: string): boolean {
   );
 }
 
-/** 记录对当前上下文可见（与 SQLite 口同一规则；NULL 租户旧行保留本地兼容可见性）。 */
+/** 记录对当前上下文可见（K-14：租户键精确匹配——NULL/'' 旧行归入无租户命名空间，
+ *  只对无租户上下文可见，不再对任意上下文 fail-open）。 */
 function visibleRow(
   row: Pick<RevisionRow, 'scope' | 'plugin_id' | 'project_id' | 'org_id' | 'region'>,
   context: KnowledgeContext,
 ): boolean {
-  if (row.org_id !== null && row.org_id !== undefined && row.org_id !== (context.orgId ?? null)) return false;
-  if (row.region !== null && row.region !== undefined && row.region !== (context.region ?? null)) return false;
+  if (String(row.org_id ?? '') !== String(context.orgId ?? '')) return false;
+  if (String(row.region ?? '') !== String(context.region ?? '')) return false;
   return (
     row.scope === 'shared' ||
     (row.plugin_id === context.pluginId && (row.scope === 'plugin' || row.project_id === (context.projectId ?? null)))
@@ -92,17 +93,20 @@ function snapshotFromRelease(
     seen.add(entry.knowledgeId);
     if (
       withdrawnTable &&
-      conn.query('SELECT 1 AS present FROM knowledge_release_withdrawals WHERE knowledge_id=? AND revision=?', [
-        entry.knowledgeId,
-        entry.revision,
-      ]).length > 0
+      conn.query(
+        'SELECT 1 AS present FROM knowledge_release_withdrawals WHERE knowledge_id=? AND revision=? AND org_id=? AND region=?',
+        [entry.knowledgeId, entry.revision, tenantKey.orgId, tenantKey.region],
+      ).length > 0
     ) {
       continue; // 合法撤回，不算指针损坏
     }
     allWithdrawn = false;
+    // 修订回表按租户命名空间精确取行（K-14：NULL/'' 旧行只在无租户命名空间可见）；
+    // 同 (id,revision) 他租户行（kr_namespace 允许并存）不得回表。
     const row = conn.query(
-      'SELECT id,revision,digest,state,scope,plugin_id,project_id,org_id,region FROM knowledge_revisions WHERE id=? AND revision=?',
-      [entry.knowledgeId, entry.revision],
+      `SELECT id,revision,digest,state,scope,plugin_id,project_id,org_id,region FROM knowledge_revisions
+       WHERE id=? AND revision=? AND COALESCE(org_id,'')=? AND COALESCE(region,'')=?`,
+      [entry.knowledgeId, entry.revision, tenantKey.orgId, tenantKey.region],
     )[0] as unknown as RevisionRow | undefined;
     if (!row) continue;
     if (row.state !== 'ACTIVE' || row.digest !== entry.contentDigest) continue;
@@ -110,8 +114,8 @@ function snapshotFromRelease(
     if (
       revalidationTable &&
       conn.query(
-        "SELECT 1 AS present FROM knowledge_revalidation_requests WHERE knowledge_id=? AND revision=? AND state='OPEN'",
-        [entry.knowledgeId, entry.revision],
+        "SELECT 1 AS present FROM knowledge_revalidation_requests WHERE knowledge_id=? AND revision=? AND org_id=? AND region=? AND state='OPEN'",
+        [entry.knowledgeId, entry.revision, tenantKey.orgId, tenantKey.region],
       ).length > 0
     ) {
       continue; // H03-02：待重验不可消费
@@ -119,22 +123,35 @@ function snapshotFromRelease(
     refs.push({ knowledgeId: row.id, revision: Number(row.revision), contentDigest: row.digest });
   }
   // P0-10：并入当前 project 域 ACTIVE 条目（清单未覆盖的 project 专属方法不丢失）。
+  // 与清单条目同一撤回/待重验闸门（K-03）：已撤回或 OPEN 重验的 project 条目不得并入快照。
   if (context.projectId !== undefined && tableExists(conn, 'knowledge_revisions')) {
+    const withdrawExclude = withdrawnTable
+      ? `AND NOT EXISTS (SELECT 1 FROM knowledge_release_withdrawals w
+           WHERE w.knowledge_id=r.id AND w.revision=r.revision AND w.org_id=? AND w.region=?)`
+      : '';
+    const revalExclude = revalidationTable
+      ? `AND NOT EXISTS (SELECT 1 FROM knowledge_revalidation_requests rr
+           WHERE rr.knowledge_id=r.id AND rr.revision=r.revision AND rr.org_id=? AND rr.region=? AND rr.state='OPEN')`
+      : '';
     const projectRows = conn.query(
       `SELECT id, revision, digest FROM knowledge_revisions r WHERE r.state='ACTIVE'
          AND r.scope='project' AND r.plugin_id=? AND r.project_id=?
-         AND (r.org_id IS NULL OR r.org_id=?) AND (r.region IS NULL OR r.region=?)
+         AND COALESCE(r.org_id,'')=? AND COALESCE(r.region,'')=?
+         ${withdrawExclude}
+         ${revalExclude}
          AND NOT EXISTS (
            SELECT 1 FROM knowledge_revisions newer WHERE newer.id=r.id AND newer.revision>r.revision
              AND newer.state='ACTIVE' AND newer.scope='project' AND newer.plugin_id=r.plugin_id
-             AND newer.project_id=r.project_id AND (newer.org_id IS NULL OR newer.org_id=?)
-             AND (newer.region IS NULL OR newer.region=?))
+             AND newer.project_id=r.project_id AND COALESCE(newer.org_id,'')=?
+             AND COALESCE(newer.region,'')=?)
          ORDER BY r.id`,
       [
         context.pluginId,
         context.projectId,
         tenantKey.orgId,
         tenantKey.region,
+        ...(withdrawExclude ? [tenantKey.orgId, tenantKey.region] : []),
+        ...(revalExclude ? [tenantKey.orgId, tenantKey.region] : []),
         tenantKey.orgId,
         tenantKey.region,
       ],
@@ -172,22 +189,22 @@ export function readSnapshot(conn: PgKnowledgeConn, context: KnowledgeContext): 
     const tenants: string[] = [];
     const args: unknown[] = [context.pluginId, context.pluginId, context.projectId ?? ''];
     if (columns.has('org_id') && context.orgId !== undefined) {
-      tenants.push('(r.org_id=? OR r.org_id IS NULL)');
+      tenants.push("COALESCE(r.org_id,'')=?");
       args.push(context.orgId);
     }
     if (columns.has('region') && context.region !== undefined) {
-      tenants.push('(r.region=? OR r.region IS NULL)');
+      tenants.push("COALESCE(r.region,'')=?");
       args.push(context.region);
     }
     const tenantClause = tenants.length ? `AND ${tenants.join(' AND ')}` : '';
     const innerTenants: string[] = [];
     const innerArgs: unknown[] = [];
     if (columns.has('org_id') && context.orgId !== undefined) {
-      innerTenants.push('(newer.org_id=? OR newer.org_id IS NULL)');
+      innerTenants.push("COALESCE(newer.org_id,'')=?");
       innerArgs.push(context.orgId);
     }
     if (columns.has('region') && context.region !== undefined) {
-      innerTenants.push('(newer.region=? OR newer.region IS NULL)');
+      innerTenants.push("COALESCE(newer.region,'')=?");
       innerArgs.push(context.region);
     }
     const innerTenantClause = innerTenants.length ? `AND ${innerTenants.join(' AND ')}` : '';

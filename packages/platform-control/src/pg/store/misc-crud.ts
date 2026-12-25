@@ -610,10 +610,11 @@ export function approvalPut(
     );
   }
   const next: ReleaseApprovalRecord = { ...record, revision: expectedRevision + 1 };
+  // 条件更新带 revision 护栏：并发写已推进修订号时本写零命中、显式报 stale，不覆盖先提交者。
   const result = conn
     .prepare(
       `UPDATE release_approvals SET approval_id=?, release_digest=?, state=?, body=?, updated_at=?, revision=?
-         WHERE app_id=? AND app_version=?`,
+         WHERE app_id=? AND app_version=? AND revision=?`,
     )
     .run(
       next.approvalId,
@@ -624,11 +625,14 @@ export function approvalPut(
       next.revision,
       next.appId,
       next.appVersion,
+      expectedRevision,
     );
   if (Number(result.changes) !== 1) {
     throw new PlatformError(
       'APP_APPROVAL_REVISION_STALE',
-      `审批 ${record.appId}@${record.appVersion} 修订号不符：期望 ${String(expectedRevision)}，实际不存在`,
+      `审批 ${record.appId}@${record.appVersion} 修订号不符：期望 ${String(expectedRevision)}，实际 ${String(
+        approvalRevisionOf(approvalGet(conn, record.appId, record.appVersion) ?? next),
+      )}`,
     );
   }
 }

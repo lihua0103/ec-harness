@@ -203,3 +203,26 @@ export function autonomyAuditCount(db: PgConnection, query: AutonomyAuditFilterQ
   const row = db.prepare(`SELECT COUNT(*) AS count FROM autonomy_audit_events${clause}`).get(...values);
   return Number(row?.count ?? 0);
 }
+
+/** 四要素齐全率的 SQL 聚合口径（C-13）：不再全表载入 JS 统计。total 为命中行数；complete 为
+ *  actor/level/outcome 非空文本、basis 非空数组（canonicalJson 的 '[]' 之外）、且 trace_id 不带
+ *  audit-recorder 的 :defaults= 兜底留痕标记（留痕要素按合同视为不齐全）的行数。corrupted 在
+ *  SQL 口径恒为 0（document NOT NULL；行级损坏由完整性检查点的逐行校验负责，不走本读口）。
+ *  条件全部下推 SQL，租户条件经 buildWhere 同口径生效。只读。 */
+export function autonomyAuditCompletenessStats(
+  db: PgConnection,
+  query: AutonomyAuditFilterQuery = {},
+): { total: number; complete: number; corrupted: number } {
+  const { clause, values } = buildWhere(query);
+  const row = db.prepare(
+    `SELECT COUNT(*) AS "total",
+       COALESCE(SUM(CASE WHEN actor IS NOT NULL AND actor <> ''
+          AND autonomy_level IS NOT NULL AND autonomy_level <> ''
+          AND outcome IS NOT NULL AND outcome <> ''
+          AND basis IS NOT NULL AND basis <> '' AND basis <> '[]'
+          AND (trace_id IS NULL OR trace_id NOT LIKE '%:defaults=%')
+         THEN 1 ELSE 0 END), 0) AS "complete"
+     FROM autonomy_audit_events${clause}`,
+  ).get(...values) as { total: number | string; complete: number | string } | undefined;
+  return { total: Number(row?.total ?? 0), complete: Number(row?.complete ?? 0), corrupted: 0 };
+}

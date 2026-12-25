@@ -2,7 +2,8 @@
  *  并判定「依赖该证据的放行遇缺项不授予」。
  *
  *  只依赖注入的最小端口（库、来源事实、鉴权与时钟），不持 PlatformStore：取数由挂接层在 sourceOf 里完成，
- *  本模块只做八段判定与存取。register 是内部调用、不做鉴权；两个读方法各过一次 authorize('run.read')。
+ *  本模块只做八段判定与存取。register 是内部调用、不做鉴权；两个读方法先过 authorize('run.read')，
+ *  再经 runScopeAuthorize 按 Run 归属核对项目/租户范围（C-06）。
  *  视图只给八段各自的状态、原因与原始事实，不给任何总体结论字段。
  *  http.ts 与 service.ts 的挂接由后续任务完成。 */
 import type { PgConnection } from '../pg/pg-connection.js';
@@ -38,6 +39,9 @@ export interface CandidateProvenanceServiceDeps {
   /** 某次运行的原始来源事实：取不到（无此运行）返回 null 或 undefined。 */
   sourceOf(runId: string): ProvenanceSource | null | undefined;
   authorize(principal: Principal, action: PlatformAction): void;
+  /** C-06：按 Run 归属做带项目/租户范围的 run.read 鉴权（解析 Run 并核对其可见性）；
+   *  Run 不存在或主体越权即抛，绝不放行跨项目来源链读取。 */
+  runScopeAuthorize(principal: Principal, runId: string): void;
   now(): string;
   /** 登记成功后的出口：宿主可据此发 knowledge 信号；不传即不发（默认 no-op）。 */
   onRegistered?(input: { runId: string; artifactName: string; actor: string }): void;
@@ -118,11 +122,15 @@ export function createCandidateProvenanceService(
 
     provenanceOf(runId, artifactName, principal) {
       deps.authorize(principal, 'run.read');
+      // C-06：再按 Run 归属核对项目/租户范围，杜绝只凭无范围 run.read 跨项目读取来源链。
+      deps.runScopeAuthorize(principal, runId);
       return requireRow(runId, artifactName);
     },
 
     gateOf(runId, artifactName, principal, required) {
       deps.authorize(principal, 'run.read');
+      // C-06：放行判定同样先核对 Run 归属；Run 不存在或越权即抛，绝不因记录缺失而默认授予。
+      deps.runScopeAuthorize(principal, runId);
       const names = segmentsOf(required);
       const row = store.get(runId, artifactName);
       return provenanceGate(row?.record ?? null, names);

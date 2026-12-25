@@ -411,13 +411,24 @@ const BASE_CSS = `
 .ec-wb .ec-wb-lens { flex: 1 0 100%; min-width: 0; display: grid; justify-items: start; gap: 6px; }
 .ec-wb .ec-wb-review-detail { box-sizing: border-box; width: 100%; min-width: 0; border: 1px solid var(--ec-line-soft); padding: 12px; border-radius: 8px; }
 .ec-wb .ec-wb-review-detail p { white-space: pre-wrap; line-height: 1.6; margin: 6px 0 10px; }
-.ec-wb .ec-wb-row-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+/* 窄右栏通用行修复（2026-12-22）：row-main 可伸缩（基准 140px），100% 宽输入框放在
+   可收缩的 actions 里曾把它压成 6px 逐字竖排。行允许换行——放得下保持一行，放不下
+   actions 落到下一行，文案始终横向可读。 */
+.ec-wb .ec-wb-row-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1 1 140px; overflow-wrap: anywhere; }
 .ec-wb .ec-wb-row-main strong { font-size: 12px; font-weight: 620; color: var(--ec-ink); overflow-wrap: anywhere; }
 /* The rail's run rows carry the primary label the employee reads; the generic row-main size
    (used by dense tables elsewhere) is too small there. */
 .ec-wb .ec-wb-run-row .ec-wb-row-main strong { font-size: 12px; }
 .ec-wb .ec-wb-run-row .ec-wb-row-main small { font-size: 12px; }
-.ec-wb .ec-wb-row-actions { display: flex; align-items: center; gap: 8px; flex: none; flex-wrap: wrap; }
+.ec-wb .ec-wb-row-actions { display: flex; align-items: center; gap: 8px; flex: 0 1 auto; max-width: 100%; flex-wrap: wrap; }
+.ec-wb .ec-wb-row-actions .ec-wb-input, .ec-wb .ec-wb-row-actions .ec-wb-select { width: auto; flex: 1 1 110px; min-width: 0; }
+.ec-wb .ec-wb-row-actions .ec-wb-button { flex: none; }
+/* 「工作协作」摘要行的目标全文（内部长任务书）曾把卡片撑到数千 px 高：目标文本限 4 行
+   折叠（完整内容仍可经「编辑标题与目标」查看）。 */
+.ec-wb .ec-wb-collab-goal-text {
+  display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden;
+  overflow-wrap: anywhere; white-space: pre-wrap;
+}
 /* Works-list rows answer hover with their 详情 action; the state badge stays visible. Touch
    devices (no hover) and keyboard focus always keep the action reachable. */
 @media (hover: hover) {
@@ -428,7 +439,7 @@ const BASE_CSS = `
 }
 .ec-wb .ec-wb-row-button:focus-within .ec-wb-row-actions .ec-wb-button,
 .ec-wb .ec-wb-work-row:focus-within .ec-wb-work-tail .ec-wb-button { opacity: 1; }
-.ec-wb .ec-wb-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 9px 2px; border-top: 1px solid var(--ec-line-soft); }
+.ec-wb .ec-wb-row { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; padding: 9px 2px; border-top: 1px solid var(--ec-line-soft); }
 .ec-wb .ec-wb-row:first-of-type { border-top: 0; }
 .ec-wb .ec-wb-rows { display: flex; flex-direction: column; }
 /* Inline action form inside a delivery-package row (E1-3): wraps under the row head and keeps
@@ -447,6 +458,18 @@ const BASE_CSS = `
 .ec-wb .ec-wb-finding-table { width: 100%; border-collapse: collapse; font-size: 12px; }
 .ec-wb .ec-wb-finding-table th { text-align: left; font-weight: 600; color: var(--ec-secondary); padding: 4px 8px 4px 0; border-bottom: 1px solid var(--ec-line-soft); }
 .ec-wb .ec-wb-finding-table td { padding: 4px 8px 4px 0; border-bottom: 1px solid var(--ec-line-soft); color: var(--ec-ink); overflow-wrap: anywhere; }
+/* 审计检索页两张表：列宽固定 + 横向滚动，details 长 JSON 不再挤短列成竖排；只作用于审计页类。 */
+.ec-wb .ec-wb-table-scroll { overflow-x: auto; min-width: 0; max-width: 100%; }
+.ec-wb .ec-wb-audit-table { table-layout: fixed; width: 100%; min-width: 1104px; }
+.ec-wb .ec-wb-audit-table.ec-wb-audit-autonomy { min-width: 1144px; }
+.ec-wb .ec-wb-audit-table th, .ec-wb .ec-wb-audit-table td { overflow-wrap: normal; }
+.ec-wb .ec-wb-audit-table th { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ec-wb .ec-wb-audit-table td.ec-wb-audit-clip { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; vertical-align: top; }
+.ec-wb .ec-wb-audit-table td.ec-wb-audit-details-cell { vertical-align: top; }
+.ec-wb .ec-wb-audit-details {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; line-height: 1.45;
+  white-space: pre-wrap; overflow-wrap: anywhere; max-height: 6em; overflow-y: auto;
+}
 .ec-wb .ec-wb-metric-list { margin: 0; padding: 0 0 0 16px; font-size: 12px; color: var(--ec-ink); }
 .ec-wb button.ec-wb-button {
   border: 1px solid var(--ec-line-strong); background: var(--ec-white); color: var(--ec-secondary);
@@ -488,6 +511,12 @@ const BASE_CSS = `
 }
 .ec-wb .ec-wb-error p { color: var(--ec-danger); font-size: 12px; overflow-wrap: anywhere; }
 .ec-wb .ec-wb-error-text { color: var(--ec-danger); font-size: 12px; overflow-wrap: anywhere; }
+.ec-wb .ec-wb-global-stop-banner {
+  flex: none; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 8px 16px;
+  background: var(--ec-danger-weak); border-bottom: 1px solid var(--ec-danger); font-size: 12px; color: var(--ec-ink);
+}
+.ec-wb .ec-wb-global-stop-banner strong { color: var(--ec-danger); }
+.ec-wb .ec-wb-global-stop-banner span { flex: 1; min-width: 0; }
 .ec-wb .ec-wb-facts { display: grid; grid-template-columns: minmax(84px, max-content) minmax(0, 1fr); gap: 6px 12px; font-size: 12px; margin: 0; }
 .ec-wb .ec-wb-facts dt { color: var(--ec-muted); }
 .ec-wb .ec-wb-facts dd { margin: 0; color: var(--ec-secondary); overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
@@ -604,6 +633,10 @@ const BASE_CSS = `
 .ec-wb .ec-wb-pill[data-tone="muted"]::before { background: var(--ec-muted); }
 .ec-wb .ec-wb-console-actions { display: flex; align-items: center; gap: 8px; flex: none; flex-wrap: wrap; }
 .ec-wb .ec-wb-console-body { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) clamp(288px, 21vw, 360px); gap: 16px; padding: 14px 24px 12px; overflow: hidden; }
+/* P0 chat-first（2026-12-22）：右栏所有宽度默认收起——closed 时单列居中、资料栏隐藏；
+   展开由「工作资料」按钮（所有宽度可见）控制。 */
+.ec-wb .ec-wb-console-body[data-desk-rail="closed"] { grid-template-columns: minmax(0, 1fr); }
+.ec-wb .ec-wb-console-body[data-desk-rail="closed"] .ec-wb-console-rail { display: none; }
 .ec-wb .ec-wb-console-thread { min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
 .ec-wb .ec-wb-console-rail { min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: 14px; padding-right: 2px; }
 .ec-wb .ec-wb-fact-line { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; font-size: 12px; padding: 7px 0; border-bottom: 1px solid var(--ec-line-soft); }
@@ -636,6 +669,36 @@ const BASE_CSS = `
 .ec-wb .ec-wb-transcript-item.is-reasoning p { color: var(--ec-muted); font-size: 12px; }
 .ec-wb .ec-wb-transcript-item.is-final { border-color: var(--ec-line-strong); background: var(--ec-green-weak); }
 .ec-wb .ec-wb-transcript-item pre { margin: 8px 0 0; font-size: 12px; line-height: 1.5; color: var(--ec-secondary); background: var(--ec-soft); border: 1px solid var(--ec-line); border-radius: 6px; padding: 8px 10px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 220px; overflow: auto; }
+
+/* 会话流的 chat 形态（P0 2026-12-22）：用户气泡右对齐、AI 消息左对齐；工具过程合并成
+   紧凑折叠条，状态/步骤为人话分隔；内部 JSON 只出现在显式展开的技术详情里。 */
+.ec-wb .ec-wb-chat-stream { display: flex; flex-direction: column; gap: 10px; padding: 2px 4px 12px; }
+.ec-wb .ec-wb-chat-row { display: flex; }
+.ec-wb .ec-wb-chat-row.is-user { justify-content: flex-end; }
+.ec-wb .ec-wb-chat-bubble {
+  max-width: min(560px, 92%); border: 1px solid var(--ec-line); border-radius: 12px; padding: 8px 12px;
+  background: var(--ec-white); font-size: 12.5px; line-height: 1.6; color: var(--ec-ink);
+  overflow-wrap: anywhere; white-space: pre-wrap;
+}
+.ec-wb .ec-wb-chat-bubble.is-user { background: var(--ec-green-weak); border-color: var(--ec-line-strong); }
+.ec-wb .ec-wb-chat-bubble.is-reasoning { color: var(--ec-muted); background: #f2effa; }
+.ec-wb .ec-wb-chat-bubble.is-final { background: var(--ec-green-weak); border-color: var(--ec-line-strong); }
+.ec-wb .ec-wb-chat-bubble.is-failure { border-color: var(--ec-danger); background: var(--ec-danger-weak); }
+.ec-wb .ec-wb-chat-bubble-body.is-collapsed { max-height: 132px; overflow: hidden; }
+.ec-wb .ec-wb-chat-bubble .ec-wb-text-link { margin-top: 4px; }
+.ec-wb .ec-wb-chat-divider { text-align: center; font-size: 12px; color: var(--ec-muted); overflow-wrap: anywhere; }
+.ec-wb .ec-wb-chat-tool-block { display: flex; flex-direction: column; gap: 6px; max-width: min(560px, 92%); }
+.ec-wb button.ec-wb-chat-tool {
+  display: inline-flex; align-items: center; gap: 8px; align-self: flex-start;
+  border: 1px solid var(--ec-amber-line); border-radius: 999px; background: var(--ec-amber-weak);
+  color: var(--ec-amber); padding: 4px 12px; font: inherit; font-size: 12px; font-weight: 600; cursor: pointer;
+}
+.ec-wb .ec-wb-chat-tool-detail { margin: 0; font-size: 12px; line-height: 1.5; color: var(--ec-secondary); background: var(--ec-soft); border: 1px solid var(--ec-line); border-radius: 6px; padding: 8px 10px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 220px; overflow: auto; }
+.ec-wb .ec-wb-chat-tech { margin-top: 6px; }
+.ec-wb .ec-wb-chat-tech summary { cursor: pointer; font-size: 12px; color: var(--ec-secondary); }
+.ec-wb .ec-wb-chat-tech pre { margin: 6px 0 0; font-size: 12px; line-height: 1.5; color: var(--ec-secondary); background: var(--ec-soft); border: 1px solid var(--ec-line); border-radius: 6px; padding: 8px 10px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 220px; overflow: auto; }
+.ec-wb .ec-wb-chat-file { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--ec-secondary); overflow-wrap: anywhere; }
+.ec-wb .ec-wb-run-overview-summary { overflow-wrap: anywhere; }
 
 /* ── Responsive ─────────────────────────────────────────────────────────── */
 @media (min-width: 1600px) {
@@ -718,7 +781,16 @@ const BASE_CSS = `
 .ec-wb .ec-wb-freshness { display: flex; gap: 8px; align-items: center; font-size: 12px; color: var(--ec-muted); }
 .ec-wb .ec-wb-freshness button { border: 0; background: none; color: var(--ec-primary); font: inherit; cursor: pointer; text-decoration: underline; }
 .ec-wb .ec-wb-console-center { display: flex; flex-direction: column; gap: 8px; min-width: 0; min-height: 0; }
-.ec-wb .ec-wb-console-center > .ec-wb-console-thread { flex: 1; min-height: 0; }
+/* 2026-12-22 中心列修复：工作 goal 是内部长任务书，运行总览的自然高度曾把会话流
+   (.ec-wb-console-thread) 挤到 0 高、RunConversationView 整个被裁掉。总览封顶并内部
+   滚动、空间紧张时先收缩（flex 0 1 auto），thread 保底 260px——首屏始终是可读的会话流。 */
+.ec-wb .ec-wb-run-overview { flex: 0 1 auto; min-height: 0; max-height: min(34vh, 320px); overflow: auto; }
+.ec-wb .ec-wb-console-center > .ec-wb-console-thread { flex: 1; min-height: 260px; }
+/* CR-01：极矮容器（≤400px 高）里 260px 保底会溢出，降为 160px。 */
+@media (max-height: 400px) {
+  .ec-wb .ec-wb-console-center > .ec-wb-console-thread { min-height: 160px; }
+  .ec-wb .ec-wb-run-overview { max-height: 140px; }
+}
 .ec-wb .ec-wb-run-unavailable { display: flex; flex-direction: column; gap: 2px; border: 1px solid var(--ec-danger); background: var(--ec-danger-weak); color: var(--ec-ink); border-radius: 8px; padding: 8px 12px; font-size: 12px; }
 .ec-wb .ec-wb-run-unavailable strong { color: var(--ec-danger); }
 .ec-wb .ec-wb-bind-steps { display: flex; flex-wrap: wrap; gap: 6px; list-style: none; margin: 0 0 8px; padding: 0; }

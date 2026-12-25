@@ -60,7 +60,18 @@ function zipStored(files: Array<{ name: string; data: Buffer }>): Buffer {
 }
 
 function escapeXml(value: string): string {
-  return value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+  return value
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&apos;');
+}
+
+/** Excel 工作表名硬约束：[]:*?/\ 非法且长度 ≤31；先清洗再进 XML 属性（R-10）。 */
+function sanitizeSheetName(value: string): string {
+  const cleaned = value.replace(/[\[\]:*?\/\\]/g, ' ').trim();
+  return (cleaned || 'Sheet1').slice(0, 31);
 }
 
 function columnName(index: number): string {
@@ -107,7 +118,7 @@ export function buildXlsx(rows: SheetCell[][], sheetName = 'Sheet1'): Buffer {
     {
       name: 'xl/workbook.xml',
       data: Buffer.from(
-        `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="${escapeXml(sheetName)}" sheetId="1" r:id="rId1"/></sheets></workbook>`,
+        `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="${escapeXml(sanitizeSheetName(sheetName))}" sheetId="1" r:id="rId1"/></sheets></workbook>`,
         'utf8',
       ),
     },

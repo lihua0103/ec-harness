@@ -33,7 +33,11 @@ const HOST = process.env.PGHOST ?? 'localhost';
 const PORT = process.env.PGPORT ?? '5432';
 const USER = process.env.PGUSER ?? 'postgres';
 const DB = process.env.PGDATABASE ?? 'eczh_bigram';
-const PASSWORD = process.env.PGPASSWORD ?? '123456';
+const PASSWORD = process.env.PGPASSWORD;
+if (!PASSWORD) {
+  console.error('缺少 PGPASSWORD 环境变量（基准脚本不做默认口令回退）');
+  process.exit(2);
+}
 
 const ROWS = 30000;
 const ROUNDS = 3;

@@ -82,6 +82,18 @@ export function appLabel(apps, appId, appVersion) {
   const app = (apps ?? []).find((item) => item.appId === appId && item.appVersion === appVersion);
   return app?.descriptor?.displayName || `${appId}@${appVersion}`;
 }
+/** 问答选项契约（api.ts）：`{label}` 对象或裸字符串都合法；字符串选项不得渲染成空。 */
+export function optionLabel(option) {
+  if (typeof option === 'string') return option;
+  return option?.label ?? '';
+}
+/** 封存成果的下载路径：每段编码；`.`/`..` 段直接拒绝（浏览器会按 URL 规范折叠路径，
+ *  编码挡不住越界），非法名返回 null，与平台版 reports.ts 的 artifactDownloadPath 同口径。 */
+export function artifactDownloadHref(runId, name) {
+  const segments = String(name ?? '').split('/').filter((segment) => segment.length > 0);
+  if (segments.length === 0 || segments.some((segment) => segment === '.' || segment === '..')) return null;
+  return `/api/runs/${encodeURIComponent(runId)}/artifacts/${segments.map((segment) => encodeURIComponent(segment)).join('/')}/download`;
+}
 export function executorLabel(status) {
   if (!status) return { label: '控制面未连接', tone: 'failure', note: '无法读取平台状态。' };
   if (status.executor === 'not-configured') {

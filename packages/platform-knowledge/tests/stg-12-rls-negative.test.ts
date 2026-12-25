@@ -1,6 +1,6 @@
 // STG-12：启用行级安全的租户业务表「跨租户读写被拒」负测（真实 PostgreSQL，统一建库入口 createFixtureDatabase 建 ecpknw_ 族临时库）。
 // 覆盖 pg/rls-policies.sql tenant_tables 的全部表（25 张原有 + KNW-03/PLT-01 追加的 work_baselines /
-// work_baseline_bindings 和处置账，共 28 张）：以租户 A 写入一行后切到租户 B，断言 SELECT 不可见、
+// work_baseline_bindings 和处置账，共 28 张；KG5 r1 AC3 再追加 knowledge_revision_holds，共 29 张）：以租户 A 写入一行后切到租户 B，断言 SELECT 不可见、
 // UPDATE / DELETE 影响 0 行；再切回 A 断言该行仍在。
 // 另有三条绕过路径负测：①直连（整会话以受限角色身份，不经事务内 set local role）、
 // ②表 owner / 超级用户直连的防线（FORCE RLS + 服务角色无 BYPASSRLS/SUPERUSER，目录断言逐表核对）、
@@ -128,6 +128,8 @@ const TABLES: Array<{ table: string; insert: string }> = [
   // KNW-03 / PLT-01：Work 基线与角色上下文登记（rls-policies.sql tenant_tables 后补的两张，之前漏在负测之外）。
   { table: 'work_baselines', insert: `insert into public.work_baselines (work_id, baseline_version, source_run_id, projection_digest, created_at, org_id) values ('w1', 1, 'run1', 'pd1', ${TS}, 'A')` },
   { table: 'work_baseline_bindings', insert: `insert into public.work_baseline_bindings (work_id, baseline_version, role_id, binding_ref, context_digest, created_at, org_id) values ('w1', 1, 'role-1', 'br1', 'cd1', ${TS}, 'A')` },
+  // KG5 r1 AC3：修订挂起（hold）登记，随修订 (org_id,region,knowledge_id,revision) 归属租户。
+  { table: 'knowledge_revision_holds', insert: `insert into public.knowledge_revision_holds (org_id, region, knowledge_id, revision, held, version) values ('A', 'r', 'k1', 1, true, 1)` },
 ];
 
 // 未在隔离包装器环境（EC_TEST_PG_RUN 未设置）时逐用例 skip 并打印原因，不伪造通过；绝不探测/连接既有实例。

@@ -14,10 +14,11 @@ import type {
   FormationAttemptOutcome, FormationStepAttemptRecord,
 } from '../src/formation-attempt-store.js';
 import {
-  dispatchStepRuns, formationOf, formationStepView, isFormationComplete, launchReadySteps,
-  onStepRunTerminal, resolveStepUnknown, startFormation,
-  type FormationExecutorPorts, type StepRunRequest, type StepRunResult,
+  applyCollaborationContinuation, dispatchStepRuns, formationOf, formationStepView, isFormationComplete,
+  launchReadySteps, onStepRunTerminal, resolveStepUnknown, startFormation,
+  type CollaborationContinuationPorts, type FormationExecutorPorts, type StepRunRequest, type StepRunResult,
 } from '../src/formation-executor/formation-executor.js';
+import { createFormationPorts } from '../src/formation-executor/formation-ports.js';
 import { formationForScenario } from '../src/scenarios/formations.js';
 import { formationScenarioInput, planFromScenario } from '../src/scenarios/plan-from-scenario.js';
 import { SCENARIOS_V1 } from '../src/scenarios/scenarios.v1.js';
@@ -92,13 +93,14 @@ const patchedStep = (current: FormationStepRecord, patch: FormationStepPatch): F
   ...(patch.outputRevision !== undefined ? { outputRevision: patch.outputRevision } : {}),
   ...(patch.inputRevision !== undefined ? { inputRevision: patch.inputRevision } : {}),
   ...(patch.degradedTo !== undefined ? { degradedTo: patch.degradedTo } : {}),
+  ...(patch.attempts !== undefined ? { attempts: patch.attempts } : {}),
   updatedAt: patch.updatedAt,
 });
 
 /** 按状态构造端口；scenarioOf 只认已登记的场景号，extraScenarios 供合著用例追加登记。 */
-const createPorts = (state: FakeState, extraScenarios: readonly FormationScenarioInput[] = []): FormationExecutorPorts => {
+const createPorts = (state: FakeState, extraScenarios: readonly FormationScenarioInput[] = []): FormationExecutorPorts & CollaborationContinuationPorts => {
   const scenarios = [SCENARIO, ...extraScenarios];
-  const ports: FormationExecutorPorts = {
+  const ports: FormationExecutorPorts & CollaborationContinuationPorts = {
     formationInsert(formation: FormationRecord, steps: readonly FormationStepRecord[]): void {
       state.snapshots.set(formation.formationId, {
         formation,
@@ -114,6 +116,16 @@ const createPorts = (state: FakeState, extraScenarios: readonly FormationScenari
       const index = snapshot.steps.findIndex((step) => step.stepId === stepId);
       const current = snapshot.steps[index];
       if (current === undefined) return false;
+      snapshot.steps[index] = patchedStep(current, patch);
+      return true;
+    },
+    formationStepCas(formationId, stepId, patch, expected) {
+      const snapshot = state.snapshots.get(formationId);
+      const index = snapshot?.steps.findIndex((step) => step.stepId === stepId) ?? -1;
+      const current = snapshot?.steps[index];
+      if (snapshot === undefined || index < 0 || current === undefined) return false;
+      if (current.state !== expected.state || current.attempts !== expected.attempts
+        || current.activeRunId !== expected.activeRunId) return false;
       snapshot.steps[index] = patchedStep(current, patch);
       return true;
     },
@@ -181,8 +193,8 @@ const setup = (): { state: FakeState; ports: FormationExecutorPorts } => {
 };
 
 /** 取指定步骤的运行时形态；队形必须存在。 */
-const stepOf = (ports: FormationExecutorPorts, stepId: string) => {
-  const formation = formationOf(ports, FORMATION_ID);
+const stepOf = (ports: FormationExecutorPorts, stepId: string, formationId = FORMATION_ID) => {
+  const formation = formationOf(ports, formationId);
   assert.ok(formation !== undefined, '队形必须存在');
   const step = formation.steps.find((item) => item.stepId === stepId);
   assert.ok(step !== undefined, `步骤 ${stepId} 必须存在`);
@@ -365,4 +377,185 @@ test('isFormationComplete：全部步骤到终态才为真', () => {
   const afterReview = formationOf(ports, FORMATION_ID);
   assert.ok(afterReview !== undefined);
   assert.equal(isFormationComplete(afterReview), true);
+});
+
+/** K9 真实合著拓扑夹具：用真实 executor 推进到 integrate DONE（review 仍 PENDING）。 */
+const coauthorAtIntegrated = () => {
+  const target = SCENARIOS_V1.find((item) => item.id === 'dvp.produce');
+  assert.ok(target !== undefined, '内置场景 dvp.produce 必须存在');
+  const plan = planFromScenario({ scenario: target, planId: 'plan.coauthor.k9', version: 1 });
+  const state = createState();
+  const ports = createPorts(state, [formationScenarioInput(target, plan)]);
+  const fid = 'formation.coauthor.k9';
+  startFormation(ports, {
+    formationId: fid, workId: 'work.executor', plan, formationKind: formationForScenario(target),
+    initiator: { actorId: 'operator.executor', kind: 'operator' },
+  });
+  for (let guard = 0; guard < 20; guard += 1) {
+    const snapshot = state.snapshots.get(fid);
+    if (snapshot?.steps.find((step) => step.stepId === 'integrate')?.state === 'DONE') break;
+    const runs = launchReadySteps(ports, fid).filter((runId) => !runId.includes(':review:'));
+    assert.ok(runs.length > 0);
+    for (const runId of runs) {
+      state.results.set(runId, { outcome: 'DONE', outputRevision: 1 });
+      assert.equal(onStepRunTerminal(ports, runId), 'SETTLED');
+    }
+  }
+  return { state, ports, fid };
+};
+
+test('K9/K10 旧非协作队形不受影响：integrate DONE 后无续作重开时 review 仍按依赖就绪放行，SKIPPED/CANCELLED 不误阻', () => {
+  const { state, ports, fid } = coauthorAtIntegrated();
+  assert.equal(stepOf(ports, 'integrate', fid).state, 'DONE');
+  assert.equal(stepOf(ports, 'lead', fid).state, 'DONE');
+  assert.equal(stepOf(ports, 'review', fid).state, 'PENDING');
+  // K10/CR03：同轮其它步骤为真正终态 SKIPPED/CANCELLED 时不得误阻独立复核。
+  const snapshot = state.snapshots.get(fid);
+  assert.ok(snapshot !== undefined);
+  const skipped = snapshot.steps.find((step) => step.stepId === 'contribute-1');
+  const cancelled = snapshot.steps.find((step) => step.stepId === 'contribute-2');
+  assert.ok(skipped !== undefined && cancelled !== undefined);
+  skipped.state = 'SKIPPED';
+  cancelled.state = 'CANCELLED';
+  assert.deepEqual(launchReadySteps(ports, fid), [`${fid}:review:1`]);
+});
+
+test('K9 主笔续作门禁：重开主笔 PENDING 后只派主笔新 attempt（同岗=整合岗位），物化完成前不派 review', () => {
+  const { state, ports, fid } = coauthorAtIntegrated();
+  const leadRole = stepOf(ports, 'lead', fid).roleId;
+  assert.equal(stepOf(ports, 'integrate', fid).roleId, leadRole, '真实拓扑 integrate 与主笔同岗');
+  const opened = applyCollaborationContinuation(ports, fid, 'lead');
+  assert.equal(opened.opened, true);
+  assert.equal(opened.reason, 'OPENED');
+  assert.equal(opened.stepId, 'lead');
+  assert.equal(opened.attempt, 2);
+  assert.equal(stepOf(ports, 'lead', fid).attempts, 1, '重开不改 attempts，由 claimStep 原子递增');
+  assert.equal(applyCollaborationContinuation(ports, fid, 'lead').reason, 'ALREADY_OPEN', '重复请求不多开');
+  const launched = launchReadySteps(ports, fid);
+  assert.deepEqual(launched, [`${fid}:lead:2`]);
+  assert.equal(state.runs.get(launched[0] ?? '')?.request.roleId, leadRole);
+  assert.equal(state.runs.get(launched[0] ?? '')?.request.attempt, 2);
+  assert.equal(stepOf(ports, 'review', fid).state, 'PENDING');
+  assert.deepEqual(launchReadySteps(ports, fid), [], '主笔续作运行中不派独立复核');
+  state.results.set(launched[0] ?? '', { outcome: 'DONE', outputRevision: 2 });
+  assert.equal(onStepRunTerminal(ports, launched[0] ?? ''), 'SETTLED');
+  assert.deepEqual(launchReadySteps(ports, fid), [`${fid}:review:1`], '主笔续作 DONE 后才放行 review');
+});
+
+test('K9 续作重开守卫：取消/STOPPED/非合法终态/补丁未命中均拒绝且不改状态', () => {
+  const { state, ports, fid } = coauthorAtIntegrated();
+  const snapshot = state.snapshots.get(fid);
+  assert.ok(snapshot !== undefined);
+  snapshot.formation.cancelRequested = 1;
+  assert.equal(applyCollaborationContinuation(ports, fid, 'lead').reason, 'FORMATION_INACTIVE');
+  snapshot.formation.cancelRequested = 0;
+  snapshot.formation.state = 'STOPPED';
+  assert.equal(applyCollaborationContinuation(ports, fid, 'lead').reason, 'FORMATION_INACTIVE');
+  snapshot.formation.state = 'ACTIVE';
+  assert.equal(applyCollaborationContinuation(ports, fid, 'review').reason, 'ALREADY_OPEN');
+  const leadRow = snapshot.steps.find((step) => step.stepId === 'lead');
+  assert.ok(leadRow !== undefined);
+  leadRow.state = 'FAILED';
+  assert.equal(applyCollaborationContinuation(ports, fid, 'lead').reason, 'STATE_NOT_REOPENABLE');
+  leadRow.state = 'DONE';
+  const rejecting = { formationGet: ports.formationGet, formationStepCas: () => false };
+  assert.equal(applyCollaborationContinuation(rejecting, fid, 'lead').reason, 'CAS_CONFLICT');
+  assert.equal(stepOf(ports, 'lead', fid).state, 'DONE');
+  // K10/CR04：CAS 冲突后重读发现并发者已把目标置为进行中 → 幂等返回 ALREADY_OPEN（不叠加 attempt）。
+  const racing = {
+    formationGet: ports.formationGet,
+    formationStepCas: () => {
+      leadRow.state = 'PENDING';
+      return false;
+    },
+  };
+  assert.equal(applyCollaborationContinuation(racing, fid, 'lead').reason, 'ALREADY_OPEN');
+  assert.equal(stepOf(ports, 'lead', fid).attempts, 1);
+});
+
+test('K12 修订计划复核门禁：reviewReadyOf=false 暂不派复核，undefined=非计划兼容放行，true=放行', () => {
+  const blocked = coauthorAtIntegrated();
+  const gated: FormationExecutorPorts = { ...blocked.ports, reviewReadyOf: () => false };
+  assert.deepEqual(launchReadySteps(gated, blocked.fid), [], '最新物化未完成/目标不符暂不派复核');
+  assert.equal(stepOf(blocked.ports, 'review', blocked.fid).state, 'PENDING');
+  const compat = coauthorAtIntegrated();
+  assert.deepEqual(launchReadySteps(compat.ports, compat.fid), [`${compat.fid}:review:1`], '非计划队形不误阻');
+  const ready = coauthorAtIntegrated();
+  const cleared: FormationExecutorPorts = { ...ready.ports, reviewReadyOf: () => true };
+  assert.deepEqual(launchReadySteps(cleared, ready.fid), [`${ready.fid}:review:1`], '物化与目标核对通过后放行');
+});
+
+test('K15 协作形态复核门：reviewReadyOf=false 不派发且不建复核 Run；undefined 仅普通兼容放行', () => {
+  const blocked = coauthorAtIntegrated();
+  let created = 0;
+  const gated: FormationExecutorPorts = {
+    ...blocked.ports,
+    createStepRun: (request) => { created += 1; return blocked.ports.createStepRun(request); },
+    reviewReadyOf: () => false,
+  };
+  assert.deepEqual(launchReadySteps(gated, blocked.fid), []);
+  assert.equal(created, 0, '被拦时不建步骤 Run');
+  assert.equal(stepOf(blocked.ports, 'review', blocked.fid).state, 'PENDING');
+  const allowed = coauthorAtIntegrated();
+  const compat: FormationExecutorPorts = { ...allowed.ports, reviewReadyOf: () => undefined };
+  assert.deepEqual(launchReadySteps(compat, allowed.fid), [`${allowed.fid}:review:1`], '普通无计划队形兼容放行');
+});
+
+test('K13 formation-ports 透传 reviewReadyOf：未注入无端口（非计划兼容），注入后原样透传', () => {
+  const calls: Array<[string, string]> = [];
+  const ports = createFormationPorts({
+    reviewReadyOf: (formationId: string, stepId: string) => { calls.push([formationId, stepId]); return false; },
+  } as never, {});
+  assert.equal(ports.reviewReadyOf?.('f-1', 'review'), false);
+  assert.deepEqual(calls, [['f-1', 'review']]);
+  assert.equal(createFormationPorts({} as never, {}).reviewReadyOf, undefined);
+});
+
+/** K16 混批夹具：在 K9 合著拓扑（review 已就绪）上追加第二个就绪复核步骤，构成同批多复核步骤。 */
+const withSecondReview = () => {
+  const fixture = coauthorAtIntegrated();
+  const snapshot = fixture.state.snapshots.get(fixture.fid);
+  assert.ok(snapshot !== undefined);
+  const review = snapshot.steps.find((step) => step.stepId === 'review');
+  assert.ok(review !== undefined);
+  (snapshot.formation as { maxConcurrency: number }).maxConcurrency = 4;
+  snapshot.steps.push({
+    ...review, stepId: 'review-2', position: (review.position ?? 0) + 1, state: 'PENDING', attempts: 0,
+  });
+  return fixture;
+};
+
+test('K16 复核门审计抛错混批：先统一预检全部复核门，抛错上抛且本批零创建；false 只暂缓该步', () => {
+  const throwing = withSecondReview();
+  const runsBefore = throwing.state.runs.size;
+  const attemptsBefore = throwing.state.attempts.length;
+  let created = 0;
+  const calls: string[] = [];
+  const throwingPorts: FormationExecutorPorts = {
+    ...throwing.ports,
+    createStepRun: (request) => { created += 1; return throwing.ports.createStepRun(request); },
+    reviewReadyOf: (_formationId, stepId) => {
+      calls.push(stepId);
+      if (stepId === 'review-2') throw new PlatformError('COLLAB_REVIEW_AUDIT_FAILED', 'audit store offline');
+      return true;
+    },
+  };
+  assert.throws(() => launchReadySteps(throwingPorts, throwing.fid), (error: unknown) =>
+    error instanceof PlatformError && error.code === 'COLLAB_REVIEW_AUDIT_FAILED');
+  assert.deepEqual(calls, ['review', 'review-2'], '按原顺序预检全部复核门');
+  assert.equal(created, 0, '复核门抛错时本批零创建（不得先建前面复核步骤 Run）');
+  assert.equal(throwing.state.runs.size, runsBefore);
+  assert.equal(throwing.state.attempts.length, attemptsBefore);
+  assert.equal(stepOf(throwing.ports, 'review', throwing.fid).state, 'PENDING');
+  assert.equal(stepOf(throwing.ports, 'review-2', throwing.fid).state, 'PENDING');
+
+  // 反测：复核门 false 只暂缓该步，其余预检通过的可派步骤按原顺序创建（不越过阻塞也不误停全批）。
+  const gated = withSecondReview();
+  const gatedPorts: FormationExecutorPorts = {
+    ...gated.ports,
+    reviewReadyOf: (_formationId, stepId) => stepId === 'review',
+  };
+  assert.deepEqual(launchReadySteps(gatedPorts, gated.fid), [`${gated.fid}:review:1`]);
+  assert.equal(stepOf(gated.ports, 'review', gated.fid).state, 'RUNNING');
+  assert.equal(stepOf(gated.ports, 'review-2', gated.fid).state, 'PENDING');
 });

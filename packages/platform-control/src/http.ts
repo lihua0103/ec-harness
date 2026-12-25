@@ -12,6 +12,9 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { extname, isAbsolute, relative, resolve, sep } from 'node:path';
 import { runScenarioOf } from './scenarios/scenario-match.js';
+import { stripInternalRunFields } from './runs.js';
+import { FORMATION_IDS, type FormationId } from './scenarios/formations.js';
+import type { CoauthorDeclaration } from './scenario-catalog.js';
 import { PlatformControlService, effectiveAdmissionLabels } from './service.js';
 import type { RunFinding } from './service.js';
 import type { FormationStartInput } from './formation-executor/formation-service.js';
@@ -26,7 +29,15 @@ import type { BasisInvalidationEvent } from './autonomy/decision-outcome.js';
 import { PlatformError, identifier } from './registry.js';
 import { typedErrorCode, typedErrorCodeStatus } from './http-error-status.js';
 import { handleWorkCollabRequest, matchWorkCollabRoute } from './collaboration/work-collab-routes.js';
+import { runCollabViewRecordsOf } from './collaboration/run-collab-view.js';
+import { runCollabSourcesOf } from './collaboration/revision-wiring.js';
+import type { CollabQcReport, CollabReceiptRecord } from './collaboration/collab-view.js';
+import { handleRunCollabViewRequest, matchRunCollabViewRoute } from './collaboration/run-collab-route.js';
+import { createFinalReceiptRoutes } from './delivery/final-receipt-routes.js';
+import { finalReceiptServiceEnabled } from './delivery/final-receipt-wiring.js';
+import type { FinalReceiptEvidenceSources } from './delivery/final-receipt-evidence.js';
 import { handleIssueRequest, matchIssueRoute } from './api-data/issue-answer-routes.js';
+import { handleRunFreezeRequest, matchRunFreezeRoute } from './observation/run-freeze-route.js';
 import { knowledgeCitationsDisplayOf } from './api-data/knowledge-citation-input.js';
 import { createAuditWiring } from './wiring/audit-wiring.js';
 import {
@@ -38,6 +49,7 @@ import { createChangeReportWiring } from './wiring/change-report-wiring.js';
 import { createCandidateProvenanceWiring } from './wiring/candidate-provenance-wiring.js';
 import { createHandoffWiring, type HandoffStorePorts } from './wiring/handoff-wiring.js';
 import { createReadinessWiring } from './wiring/readiness-wiring.js';
+import { workProjectsByApp } from './delivery/readiness-store.js';
 import { createRoleEvaluationWiring, type RoleEvaluationWiringDeps } from './wiring/role-evaluation-wiring.js';
 import { createSpotCheckWiring } from './wiring/spot-check-wiring.js';
 import type { FormationSnapshot } from './formation-store.js';
@@ -156,6 +168,15 @@ export interface WorkbenchApiOptions {
 const MAX_BODY = 1024 * 1024;
 /** REG-03①：模板母本经 base64 上行，沿用知识服务同一上限（base64 字符上限 + JSON 包装余量）。 */
 const TEMPLATE_BODY_MAX = TEMPLATE_MAX_BASE64_CHARS + 2_000_000;
+/** KG5 AC3：候选隔离理由封闭枚举——与权威服务 revision-hold 的 REVISION_HOLD_REASON_CODES 同域。
+ *  权威服务仍是语义裁决方；控制面网关仅做同域先行校验（CR-02 fail-closed，非法 400 不转发）。 */
+const REVIEW_HOLD_REASON_CODES: ReadonlySet<string> = new Set([
+  'TEST_ARTIFACT',
+  'EMPTY_PAYLOAD',
+  'VERIFIED_DUPLICATE',
+  'DISPROVED',
+  'RELEASE_HOLD',
+]);
 const MIME: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
@@ -191,8 +212,15 @@ export const publicAppSummary = (app: AppRecord) => ({
 });
 export const publicRun = (record: RunRecord) => {
   // Run input and prior-work context are exposed only through their authorized scoped views.
-  const { input: _input, context: _context, ...rest } = record;
-  return rest;
+  const { input: _input, context, ...rest } = record as RunRecord & Record<string, unknown>;
+  const anchor = record.anchor ?? null;
+  // A11：最小投影只带服务端冻结的结构化 roundId（不公开 context 其他字段；缺省 null）。
+  const contextObject = context !== null && typeof context === 'object' && !Array.isArray(context)
+    ? context as { roundId?: unknown } : undefined;
+  const roundId = typeof contextObject?.roundId === 'string' ? contextObject.roundId : null;
+  // M12（CR03）：输出去除全部内部键（含嵌套）——不靠入参白名单；roundId 保留。
+  const safe = stripInternalRunFields(rest);
+  return { ...safe, anchor, sessionId: anchor?.sessionId ?? record.result?.sessionId ?? null, roundId };
 };
 /** D26: identity-shaped fields a request body must never carry. The authorization re-review
  *  context (role/actor/org) is derived from the authenticated Principal by the gateway; a body
@@ -261,7 +289,8 @@ const json = (res: ServerResponse, status: number, body: unknown): void => {
   res.end(text);
 };
 
-const errorStatus = (error: unknown): number => {
+/** PlatformError → HTTP 状态码（DEV-01b/DEV-03b：导出仅供错误码映射回归测试直接断言）。 */
+export const errorStatus = (error: unknown): number => {
   if (error instanceof AuthorizationError) return 403;
   if (error instanceof PlatformError) {
     // Historical capture records remain readable, but the unsafe replay protocol is retired.
@@ -274,6 +303,12 @@ const errorStatus = (error: unknown): number => {
     if (error.code === 'ORCHESTRATION_PLAN_REPAIR_REQUIRED') return 422;
     // PLT-01：基线投影与库内事实不符是与当前状态冲突（409），后缀规则会把它误判成请求体非法。
     if (error.code === 'PROJECTION_MISMATCH') return 409;
+    // DEV-01b：就绪条件的归属反查不到（应用未登记任何项目 / Work 行缺失或 projectId 为 NULL）
+    // 是 fail-closed 的鉴权拒绝（403），后缀规则会把它误判成请求非法（400）。
+    if (error.code === 'READINESS_SCOPE_UNKNOWN') return 403;
+    // DEV-03b：受限项目范围的全量可见行扫描超页数预算是部署容量护栏（503）：请求本身合法，
+    // 服务拒绝无界扫描，需收窄过滤或扩大预算；落 409/400 会误导调用方原样重试。
+    if (error.code === 'DELIVERY_FACTS_SCAN_LIMIT') return 503;
     if (/_NOT_FOUND$|_NOT_BOUND$/.test(error.code)) return 404;
     if (/_ACCESS_DENIED$|_AUTHORIZATION_DENIED$/.test(error.code)) return 403;
     if (/_TOO_LARGE$/.test(error.code)) return 413;
@@ -309,12 +344,20 @@ const knowledgeCodeOf = (error: unknown): string | null => {
   return match ? match[1] : null;
 };
 const knowledgeErrorStatus = (code: string): number => {
-  if (['KNOWLEDGE_SERVICE_PRESENTATION_DENIED', 'KNOWLEDGE_REVIEW_NOT_ALLOWED', 'KNOWLEDGE_VALIDATION_FORBIDDEN'].includes(code)) return 403;
+  if (['KNOWLEDGE_SERVICE_PRESENTATION_DENIED', 'KNOWLEDGE_REVIEW_NOT_ALLOWED', 'KNOWLEDGE_VALIDATION_FORBIDDEN',
+    // KG5：持有中的修订拒绝处置（FORBIDDEN_CODES）、清点主体缺租户授权（/inventory-facts 路由闸）
+    // ——治理面显式拒绝与权威服务同按 403 传递，不得静默折成 400。
+    'KNOWLEDGE_REVIEW_CANDIDATE_HELD', 'KNOWLEDGE_INVENTORY_TENANT_REQUIRED'].includes(code)) return 403;
   if (/TEMPLATE_FORBIDDEN|TEMPLATE_TENANT_MISMATCH/.test(code)) return 403;
   if (code === 'TEMPLATE_ASSET_TOO_LARGE') return 413;
   if (/_NOT_FOUND$|_UNAVAILABLE$/.test(code) && code !== 'KNOWLEDGE_SERVICE_UNAVAILABLE') return 404;
-  if (code === 'KNOWLEDGE_SERVICE_UNAVAILABLE' || code === 'PREFERENCE_SERVICE_UNAVAILABLE') return 503;
-  if (/REVISION_STALE$|VERSION_STALE$|_ALREADY_|_CONFLICT$|_WITHDRAW_CONFLICT$/.test(code)) return 409;
+  if (code === 'KNOWLEDGE_SERVICE_UNAVAILABLE' || code === 'PREFERENCE_SERVICE_UNAVAILABLE'
+    // KG5：底层连接缺席（UNAVAILABLE_CODES 同族）——隔离台账不可写按部署降级 503，不得回落 400。
+    || code === 'KNOWLEDGE_HOLD_STORE_UNSUPPORTED') return 503;
+  // KNOWLEDGE_HOLD_VERSION_STALE 走下面 VERSION_STALE$ 后缀规则；KNOWLEDGE_HOLD_NOT_HELD 是恢复时
+  // 无生效隔离行的拒绝（KG5-SVC r3 CONFLICT_CODES 新码）——均与权威服务同按 409。
+  if (code === 'KNOWLEDGE_HOLD_NOT_HELD'
+    || /REVISION_STALE$|VERSION_STALE$|_ALREADY_|_CONFLICT$|_WITHDRAW_CONFLICT$/.test(code)) return 409;
   return 400;
 };
 const errorBody = (error: unknown): { ok: false; code: string; detail: string } => {
@@ -482,10 +525,83 @@ export function createWorkbenchServer(options: WorkbenchApiOptions): Server {
       audit(actor: string, action: string, target: string, details: unknown): void;
     };
     policy?: PlatformPolicy;
+    /** REV-DSH r4-AP：FinalReceipt 显式受信来源（来源链/消费授权；装配侧注入，非请求自报）。 */
+    finalReceiptSources?: FinalReceiptEvidenceSources;
   };
   /** 接线只装配一次：构造幂等（建表均 IF NOT EXISTS），handle 复用同一组端口。
    *  库或策略取不到时返回 null，各族都不挂载、请求仍走 404，不伪造可用性。 */
   let evaluationWiring: ReturnType<typeof createRoleEvaluationWiring> | undefined;
+  /** REV-DSH r4-AP：run 级版本级权威记录（终稿回执/独立 QC 封存）——按 producer_run_id 与
+   *  attempt 联动从 delivery_final_receipts 读同版事实；库缺席或行缺席返回空数组，
+   *  协作投影按缺项诊断如实展示，不本地拼接、不伪造内容。 */
+  const collabReceiptRecordsOfRun = (runId: string): CollabReceiptRecord[] => {
+    const db = bridge.store?.db;
+    if (db === undefined) return [];
+    const rows = db.prepare(
+      'SELECT receipt_id, receipt_type, revision, artifact_id, state, terminal_state, created_at, artifact_sha256 FROM delivery_final_receipts WHERE producer_run_id=? ORDER BY revision ASC, created_at ASC',
+    ).all(runId) as Array<Record<string, unknown>>;
+    return rows.map((row) => ({
+      receiptId: String(row.receipt_id),
+      receiptType: String(row.receipt_type) as CollabReceiptRecord['receiptType'],
+      revision: Number(row.revision),
+      artifactId: String(row.artifact_id),
+      state: String(row.state) as CollabReceiptRecord['state'],
+      terminalState: String(row.terminal_state) as CollabReceiptRecord['terminalState'],
+      createdAt: String(row.created_at),
+      artifact: { sha256: String(row.artifact_sha256) },
+    }));
+  };
+  const collabQcReportsOfRun = (runId: string): CollabQcReport[] => {
+    const db = bridge.store?.db;
+    if (db === undefined) return [];
+    const rows = db.prepare(
+      "SELECT qc.receipt_id, qc.revision, qc.artifact_sha256, qc.created_at FROM delivery_final_receipts qc WHERE qc.receipt_type='qc' AND qc.state='ACTIVE' AND qc.review_attempt_id IN (SELECT fr.review_attempt_id FROM delivery_final_receipts fr WHERE fr.producer_run_id=?) ORDER BY qc.revision ASC, qc.created_at ASC",
+    ).all(runId) as Array<Record<string, unknown>>;
+    return rows.map((row) => ({
+      qcId: String(row.receipt_id),
+      revision: Number(row.revision),
+      sha256: String(row.artifact_sha256),
+      outcome: 'APPROVED' as const,
+      at: String(row.created_at),
+    }));
+  };
+  /** REV-DSH r4-AP2：FinalReceipt 受信来源装配——显式注入（own property）优先；未注入时默认
+   *  调用 service.finalReceiptSources()（服务端冻结计划/运行记录解析，禁请求自报/按项目猜）。 */
+  const finalReceiptSourcesOf = (): FinalReceiptEvidenceSources | undefined => {
+    const candidate = (service as unknown as { finalReceiptSources?: unknown }).finalReceiptSources;
+    if (candidate === undefined) return undefined;
+    if (typeof candidate === 'function') {
+      return (candidate as () => FinalReceiptEvidenceSources).call(service);
+    }
+    return candidate as FinalReceiptEvidenceSources;
+  };
+  /** REV-DSH r4-AP：FinalReceipt v1 签发/消费/撤回路由（EL-03/04）。开关未开、库或策略缺席
+   *  一律不挂载（null → 上层 404），不伪造可用性；门复核与授权在各路由内部完成。 */
+  let finalReceiptRoutes: ReturnType<typeof createFinalReceiptRoutes> | null | undefined;
+  const finalReceiptRoutesOf = () => {
+    if (finalReceiptRoutes !== undefined) return finalReceiptRoutes;
+    const store = bridge.store;
+    const policy = bridge.policy;
+    if (store === undefined || policy === undefined || !finalReceiptServiceEnabled()) {
+      finalReceiptRoutes = null;
+      return finalReceiptRoutes;
+    }
+    const sources = finalReceiptSourcesOf();
+    const auditFn = (store as { audit?: unknown }).audit;
+    const audit = typeof auditFn === 'function'
+      ? (actor: string, action: string, target: string, details: unknown) =>
+        (auditFn as (actor: string, action: string, target: string, details: unknown) => void).call(store, actor, action, target, details)
+      : undefined;
+    finalReceiptRoutes = createFinalReceiptRoutes({
+      store,
+      db: store.db,
+      authorize: (principal, action, resource) => policy.authorize(principal, action, resource),
+      ...(sources !== undefined ? { sources } : {}),
+      ...(audit !== undefined ? { audit } : {}),
+      now: () => new Date().toISOString(),
+    });
+    return finalReceiptRoutes;
+  };
   let mounted: {
     audit: ReturnType<typeof createAuditWiring>;
     deliveryFacts: ReturnType<typeof createDeliveryFactsWiring>;
@@ -515,13 +631,21 @@ export function createWorkbenchServer(options: WorkbenchApiOptions): Server {
       }),
       deliveryFacts: createDeliveryFactsWiring({
         db: store.db,
-        packageOf: fromPackageGet((packageId) => store.packageGet(packageId)),
+        // C-01/C-02 修复后鉴权按包归属（appId/projectId/workId）判域：projectId 由 Work 行反查，
+        // 不由请求提交；跨项目按轴列表按可见项目过滤（visibleProjects 为空集即全不可见）。
+        packageOf: fromPackageGet(
+          (packageId) => store.packageGet(packageId),
+          (workId) => store.workGet(workId)?.projectId,
+        ),
         authorize,
+        visibleProjectIds: (principal) => policy.visibleProjects?.(principal) ?? null,
         now,
       }),
       readiness: createReadinessWiring({
         db: store.db,
         workGet: (workId) => store.workGet(workId),
+        // DEV-01：应用级登记/读条件的项目域从 Work 行反查，不由请求提交。
+        appProjectsOf: (appId) => workProjectsByApp(store.db, appId),
         authorize,
         now,
       }),
@@ -548,7 +672,9 @@ export function createWorkbenchServer(options: WorkbenchApiOptions): Server {
       }),
       // 差异报告与候选工件来源登记都落在 runs 分支内部，转调在 runs 子路径之后（见下）。
       changeReport: createChangeReportWiring({
-        runGet: (runId) => store.runGet(runId),
+        // C-01 修复：Run 读取走 service.getRun（含 authorizeRunScope 的 Run 归属鉴权），
+        // 不再按裸 runId 直读库；主体由接线层随取数传入。
+        runGet: (runId, principal) => service.getRun(runId, principal),
         findings: (runId) => store.findings(runId),
         db: store.db,
         authorize,
@@ -557,6 +683,11 @@ export function createWorkbenchServer(options: WorkbenchApiOptions): Server {
       candidateProvenance: createCandidateProvenanceWiring({
         db: store.db,
         runGet: (runId) => store.runGet(runId),
+        // C-06 修复：读来源链/放行判定前按 Run 归属鉴权（解析 Run 并走 authorizeRunScope），
+        // 不再只凭无范围的 run.read 直接查 artifact_provenance。
+        runScopeAuthorize: (principal, runId) => {
+          service.getRun(runId, principal);
+        },
         workGet: (workId) => store.workGet(workId),
         formationLatestByWork: (workId) => store.formationLatestByWork(workId),
         reviewsForRun: (runId) => store.reviewsForRun(runId),
@@ -830,7 +961,12 @@ export function createWorkbenchServer(options: WorkbenchApiOptions): Server {
       if (typeof after !== 'number' || !Number.isSafeInteger(after) || after < 0) {
         throw new PlatformError('INTEGRATION_SINK_INPUT_INVALID', 'after 须为非负整数');
       }
-      const exported = service.auditExport(principal, { after, limit });
+      // C-31：翻页续链——调用方回传上一页的 headDigest，缺失时服务端 fail-closed 拒绝。
+      const exported = service.auditExport(principal, {
+        after,
+        limit,
+        ...(typeof body.headDigest === 'string' && body.headDigest !== '' ? { headDigest: body.headDigest } : {}),
+      });
       json(res, 200, await exportAuditToSiem({
         connectors,
         connectorId: body.connectorId,
@@ -1281,6 +1417,75 @@ export function createWorkbenchServer(options: WorkbenchApiOptions): Server {
         ));
         return;
       }
+      // 知识候选状态处置（撤回/替代/冲突标记）：与 accept 同一审核面写口径；state/reason 校验
+      // 与审计事件都在权威服务内，这里只做非空防呆后转发，拒绝码原样透传不静默。
+      if (segments.length === 5 && segments[4] === 'state' && method === 'POST') {
+        const body = objectBody(await readBody(req));
+        const candidateId = String(body.candidateId ?? '');
+        const state = String(body.state ?? '');
+        const reason = String(body.reason ?? '');
+        if (!candidateId) throw new PlatformError('REQUEST_JSON_INVALID', 'candidateId');
+        if (!state) throw new PlatformError('REQUEST_JSON_INVALID', 'state');
+        if (!reason) throw new PlatformError('REQUEST_JSON_INVALID', 'reason');
+        json(res, 200, await service.setKnowledgeReviewCandidateState(principal, {
+          candidateId,
+          expectedRevision: typeof body.expectedRevision === 'number' ? body.expectedRevision : 0,
+          state,
+          reason,
+          ...(typeof body.code === 'string' && body.code !== '' ? { code: body.code } : {}),
+        }));
+        return;
+      }
+    }
+    // ── KG5 r1：审核面只读清点（脱敏聚合，GET）与候选隔离处置（写口径同 accept/state，POST）。
+    //  租户不来自请求体：清点 body 恒空，隔离命令只带命令字段；鉴权/审计在 service 内完成，
+    //  拒绝码原样透传不静默。 ──
+    if (segments[1] === 'knowledge' && segments[2] === 'review' && segments[3] === 'inventory') {
+      if (segments.length === 4 && method === 'GET') {
+        json(res, 200, await service.knowledgeReviewInventory(principal));
+        return;
+      }
+    }
+    if (segments[1] === 'knowledge' && segments[2] === 'review' && segments[3] === 'hold') {
+      if (segments.length === 4 && method === 'POST') {
+        const body = objectBody(await readBody(req));
+        const knowledgeId = String(body.knowledgeId ?? '');
+        // CR-02（KG5 r2 UI 审查）：全部命令字段在网关先行失败关闭，非法一律 400，禁静默补值——
+        // revision 正安全整数（须等于当前修订）、expectedVersion 非负安全整数（无隔离行为 0）、
+        // held 必须 JSON 布尔（缺省强转 false 会把误发隔离静默变「恢复」）、reasonCode 封闭枚举
+        //（与权威服务 revision-hold REVISION_HOLD_REASON_CODES 同域，语义裁决仍在权威服务）、
+        // evidenceRef 必填且封闭格式（拒绝路径/网址/邮箱/空白）。
+        if (!knowledgeId) throw new PlatformError('REQUEST_JSON_INVALID', 'knowledgeId');
+        // typeof 先收窄再校验：body 字段是 unknown，Number.isSafeInteger 不缩窄类型，直接透传给
+        // number 形参会带出 any/unknown（r2 类型审查）。revision 正安全整数、expectedVersion 非负。
+        const revision = body.revision;
+        if (typeof revision !== 'number' || !Number.isSafeInteger(revision) || revision < 1) {
+          throw new PlatformError('REQUEST_JSON_INVALID', 'revision');
+        }
+        const expectedVersion = body.expectedVersion;
+        if (typeof expectedVersion !== 'number' || !Number.isSafeInteger(expectedVersion) || expectedVersion < 0) {
+          throw new PlatformError('REQUEST_JSON_INVALID', 'expectedVersion');
+        }
+        const held = body.held;
+        if (typeof held !== 'boolean') throw new PlatformError('REQUEST_JSON_INVALID', 'held');
+        const reasonCode = body.reasonCode;
+        if (typeof reasonCode !== 'string' || !REVIEW_HOLD_REASON_CODES.has(reasonCode)) {
+          throw new PlatformError('REQUEST_JSON_INVALID', 'reasonCode');
+        }
+        const evidenceRef = body.evidenceRef;
+        if (typeof evidenceRef !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,95}$/.test(evidenceRef)) {
+          throw new PlatformError('REQUEST_JSON_INVALID', 'evidenceRef');
+        }
+        json(res, 200, await service.setKnowledgeReviewCandidateHold(principal, {
+          knowledgeId,
+          revision,
+          expectedVersion,
+          held,
+          reasonCode,
+          evidenceRef,
+        }));
+        return;
+      }
     }
     // ── U-05 审核面回执：读取验收回执台账与 CSV 导出（鉴权沿用审核面 candidates） ──
     if (segments[1] === 'knowledge' && segments[2] === 'review' && segments[3] === 'receipts') {
@@ -1334,7 +1539,8 @@ export function createWorkbenchServer(options: WorkbenchApiOptions): Server {
       return;
     }
     if (segments[1] === 'learning' && segments[2] === 'capture-outbox' && method === 'GET' && segments.length === 3) {
-      json(res, 200, { counts: service.knowledgeCaptureOutboxStatus() });
+      // C-34：outbox 状态读取不再无授权——观测面按主体 metrics.read 校验（服务端收口）。
+      json(res, 200, { counts: service.knowledgeCaptureOutboxStatus(principal) });
       return;
     }
     // ── D26：outbox 对账（滞留/重复投影）与派发死信重放 ──
@@ -1542,12 +1748,55 @@ export function createWorkbenchServer(options: WorkbenchApiOptions): Server {
       json(res, 201, service.putDecisionPolicyRule(record, principal));
       return;
     }
-    // ORC-07：缺陷模式验证与责任岗位预检清单。
+    // SCN-02/04：场景目录读取面——列出现役目录、按应用 × 工件 × 声明场景做匹配（默认队形带标注）。
+    if (segments[1] === 'scenario-catalog' && segments.length === 2 && method === 'GET') {
+      json(res, 200, service.listScenarioCatalog(principal));
+      return;
+    }
+    if (segments[1] === 'scenario-catalog' && segments[2] === 'match' && segments.length === 3 && method === 'GET') {
+      const declaredScenarioId = url.searchParams.get('declaredScenarioId');
+      const appDefaultScenarioId = url.searchParams.get('appDefaultScenarioId');
+      json(res, 200, { item: service.matchScenario({
+        appId: identifier(url.searchParams.get('appId')),
+        inputArtifactTypes: url.searchParams.getAll('inputArtifact'),
+        ...(declaredScenarioId ? { declaredScenarioId } : {}),
+        ...(appDefaultScenarioId ? { appDefaultScenarioId } : {}),
+      }, principal) });
+      return;
+    }
+    // SCN-02/03：队形声明的读取与写入面——格式封闭校验与审计在服务方法内。
+    if (segments[1] === 'formation-declarations' && segments.length === 2 && method === 'GET') {
+      const formationId = identifier(url.searchParams.get('formationId'));
+      const scenarioId = identifier(url.searchParams.get('scenarioId'));
+      const item = FORMATION_IDS.some((formation) => formation.id === formationId)
+        ? service.getFormationDeclaration(formationId as FormationId, scenarioId, principal)
+        : undefined;
+      json(res, 200, { item: item ?? null });
+      return;
+    }
+    if (segments[1] === 'formation-declarations' && segments.length === 2 && method === 'PUT') {
+      const body = objectBody(await readBody(req));
+      const formationId = identifier(body.formationId);
+      if (!FORMATION_IDS.some((formation) => formation.id === formationId)) {
+        throw new PlatformError('REQUEST_JSON_INVALID', 'formationId');
+      }
+      json(res, 201, { item: service.putFormationDeclaration({
+        formationId: formationId as FormationId,
+        scenarioId: identifier(body.scenarioId),
+        version: Number(body.version),
+        declaration: body.declaration,
+        ...(body.coauthorStructure !== undefined
+          ? { coauthorStructure: body.coauthorStructure as CoauthorDeclaration }
+          : {}),
+      }, principal) });
+      return;
+    }
+    // ORC-07：缺陷模式验证与责任岗位预检清单。C-43：verifierRoleId 由服务端主体解析，
+    // 请求体不再传入/自填验证岗位。
     if (segments[1] === 'defect-patterns' && segments.length === 4 && segments[3] === 'verify' && method === 'POST') {
       const body = objectBody(await readBody(req));
       json(res, 200, {
         item: service.verifyDefectPattern(segments[2], {
-          verifierRoleId: identifier(body.verifierRoleId),
           accepted: body.accepted === true,
           note: typeof body.note === 'string' ? body.note : '',
         }, principal),
@@ -1738,6 +1987,8 @@ export function createWorkbenchServer(options: WorkbenchApiOptions): Server {
         ...(url.searchParams.get('target') ? { target: url.searchParams.get('target') as string } : {}),
         ...(numeric(url.searchParams.get('after')) !== undefined ? { after: numeric(url.searchParams.get('after')) as number } : {}),
         ...(numeric(url.searchParams.get('limit')) !== undefined ? { limit: numeric(url.searchParams.get('limit')) as number } : {}),
+        // C-31：翻页续链——上一页返回的 headDigest 原样回传，服务端校验后作链初值。
+        ...(url.searchParams.get('headDigest') ? { headDigest: url.searchParams.get('headDigest') as string } : {}),
       });
       const text = result.lines.length ? `${result.lines.join('\n')}\n` : '';
       res.writeHead(200, {
@@ -2008,7 +2259,13 @@ export function createWorkbenchServer(options: WorkbenchApiOptions): Server {
         return;
       }
       if (segments.length === 4 && segments[3] === 'runs' && method === 'GET') {
-        json(res, 200, service.runsForWork(segments[2], offset(), limit(), principal));
+        const page = service.runsForWork(segments[2], offset(), limit(), principal);
+        json(res, 200, { ...page, items: page.items.map(publicRun) });
+        return;
+      }
+      // 只读派生投影：工作会话↔Run 运行视图（即时派生，不落第二权威表、不写回会话日志）。
+      if (segments.length === 6 && segments[3] === 'runs' && segments[5] === 'conversation' && method === 'GET') {
+        json(res, 200, service.runConversation(segments[2], segments[4], principal));
         return;
       }
       if (segments.length === 4 && segments[3] === 'runs' && method === 'POST') {
@@ -2016,8 +2273,17 @@ export function createWorkbenchServer(options: WorkbenchApiOptions): Server {
         if (!('input' in body)) throw new PlatformError('REQUEST_JSON_INVALID', 'input');
         // D26：D20 的场景/风险等级、幂等键与授权复核上下文在此接线；身份只来自 Principal。
         assertNoIdentityInBody(body);
+        // CR-04（2026-12-22 主控裁定）：发起来源（source）白名单透传——会话追问的 composer 携带
+        // source:'chat'（服务端据此落库审计/血缘）；'page'/缺省走服务端默认；其他值显式拒绝，
+        // 不静默降级（service.ts 对非法 source 仍会再校验一次）。
+        let chatSource: { source?: 'chat' } = {};
+        if (body.source !== undefined) {
+          if (body.source === 'chat') chatSource = { source: 'chat' };
+          else if (body.source !== 'page') throw new PlatformError('RUN_ANCHOR_SOURCE_INVALID', String(body.source));
+        }
         const admission = admissionOptions(body);
         const run = service.createWorkRun(segments[2], body.input, principal, {
+          ...chatSource,
           ...(body.modelSelectionId !== undefined
             ? { modelSelectionId: body.modelSelectionId as string }
             : {}),
@@ -2354,6 +2620,32 @@ export function createWorkbenchServer(options: WorkbenchApiOptions): Server {
         return;
       }
     }
+    if (segments[1] === 'clinical-corrections') {
+      // EL-11：临床纠错 v1（CLINICAL_CORRECTION_V1 默认关）。授权口径与旧纠错入口一致（work.edit），
+      // 身份/项目范围一律服务端绑定；旧 ORC-08 /api/runs/:id/corrections 路径原样保留，不降权。
+      authorizeAdmin('work.edit');
+      if (segments.length === 3 && segments[2] === 'guard' && method === 'POST') {
+        json(res, 200, service.guardClinicalCaptureV1(principal, objectBody(await readBody(req))));
+        return;
+      }
+      if (segments.length === 3 && segments[2] === 'preview' && method === 'POST') {
+        json(res, 200, service.previewClinicalCorrectionV1(principal, objectBody(await readBody(req))));
+        return;
+      }
+      if (segments.length === 3 && segments[2] === 'confirm' && method === 'POST') {
+        json(res, 200, service.confirmClinicalCorrectionV1(principal, objectBody(await readBody(req))));
+        return;
+      }
+      if (segments.length === 3 && segments[2] === 'effect' && method === 'GET') {
+        const projectId = url.searchParams.get('projectId') ?? undefined;
+        json(res, 200, { items: service.clinicalCorrectionEffectViewV1(principal, projectId) });
+        return;
+      }
+      if (segments.length === 3 && segments[2] === 'sla' && method === 'POST') {
+        json(res, 200, service.clinicalCorrectionSlaEvaluateV1(principal, objectBody(await readBody(req))));
+        return;
+      }
+    }
     if (segments[1] === 'runs') {
       if (segments.length === 5 && segments[3] === 'corrections' && segments[4] === 'preview' && method === 'POST') {
         authorizeAdmin('work.edit');
@@ -2401,9 +2693,36 @@ export function createWorkbenchServer(options: WorkbenchApiOptions): Server {
         json(res, 200, publicRun(service.reconcileUnknown(segments[2], principal)));
         return;
       }
+      // (c) 手动重绑：权限同 run.dispatch，重绑该 Run 并把派发 outbox 死信恢复待投递。
+      if (segments.length === 4 && segments[3] === 'rebind' && method === 'POST') {
+        json(res, 200, await service.rebindRunKnowledge(segments[2], principal));
+        return;
+      }
       if (segments.length === 4 && segments[3] === 'producer-view' && method === 'GET') {
         // QCP-02：生产者侧源 Run 可见面——无推理痕迹与基准件；发现回流只带缺陷描述与定位。
         json(res, 200, service.producerRunView(segments[2], principal));
+        return;
+      }
+      // EL-13 工作台协作视图（只读聚合，不写）：先服务端 run/work 同租户读取授权（getRun/getWork），
+      // 再投影装配；两开关独立（WORKBENCH_COLLAB_VIEW→summary、CLINICAL_CORRECTION_V1→canCorrect）；
+      // 版本级权威记录（回执/QC/学习/意见按 run 读取）服务读取方法装配前如实缺项诊断，不伪造内容。
+      if (matchRunCollabViewRoute(method, segments) !== null) {
+        json(res, 200, handleRunCollabViewRequest(
+          {
+            recordsOf: (reader, runId) => {
+              const sources = runCollabSourcesOf(bridge.store?.db, runId);
+              return runCollabViewRecordsOf(service, reader, runId, () => authorizeAdmin('work.edit'), {
+                revisionsOf: () => sources.revisionsOf(),
+                opinionsOf: () => sources.opinionsOf(),
+                receiptsOf: () => sources.receiptsOf(),
+                qcReportsOf: () => sources.qcReportsOf(),
+                learningStatesOf: () => sources.learningStatesOf(),
+              });
+            },
+          },
+          segments[2],
+          { principal },
+        ).body);
         return;
       }
       if (segments.length === 3 && method === 'GET') {
@@ -2454,7 +2773,13 @@ export function createWorkbenchServer(options: WorkbenchApiOptions): Server {
         req.on('close', stop);
         res.on('close', stop);
         try {
-          unsubscribe = service.activityStream(segments[2], after, principal, send);
+          const unsubscribeNow = service.activityStream(segments[2], after, principal, send);
+          unsubscribe = unsubscribeNow;
+          // C-33：订阅返回前客户端可能已断开（stopped 已置位）——立即退订，waiter 不残留泄漏。
+          if (stopped) {
+            unsubscribeNow();
+            unsubscribe = undefined;
+          }
         } catch {
           stop();
         }
@@ -2682,6 +3007,33 @@ export function createWorkbenchServer(options: WorkbenchApiOptions): Server {
           return;
         }
       }
+      // EL-01 冻结运行证据只读查询（GET /api/runs/:runId/run-freeze）：真实主体经 getRun 做
+      // run.read 与项目范围授权；受信数据源只取服务端 RunRecord（项目/租户/可信项目工作区）并校验
+      // 冻结记录 binding，请求只带 roundId/digest 过滤标识，不接受文件路径；不写控制面库。
+      if (matchRunFreezeRoute(method, segments) !== null) {
+        const answer = handleRunFreezeRequest({
+          authorizeRun: (runId) => {
+            const run = service.getRun(runId, principal);
+            return {
+              runId: run.runId,
+              projectId: run.workspace?.projectId ?? null,
+              // A11：禁止 default 兜底与 goal 解析；缺结构化 roundId/tenantId 由路由 fail-closed 拒绝。
+              tenantId: run.knowledge?.orgId ?? null,
+              roundId: typeof run.context?.roundId === 'string' ? run.context.roundId : null,
+              workspaceRoot: run.workspace ? (run.workspace.executionDirectory ?? run.workspace.directory) : null,
+            };
+          },
+          env: process.env,
+        }, {
+          method,
+          segments,
+          query: url.searchParams,
+        });
+        if (answer !== null) {
+          json(res, answer.status, answer.body);
+          return;
+        }
+      }
       // ── E8/E9 运行知识引用与模型路由事实（鉴权在 service 方法内） ──
       if (segments.length === 4 && segments[3] === 'knowledge-citations' && method === 'GET') {
         json(res, 200, await service.runKnowledgeCitations(principal, segments[2]));
@@ -2786,7 +3138,7 @@ export function createWorkbenchServer(options: WorkbenchApiOptions): Server {
       if (store && policy) {
         evaluationWiring ??= createRoleEvaluationWiring({
           store, db: store.db, now: () => new Date().toISOString(),
-          authorize: (user, action) => policy.authorize(user, action),
+          authorize: (user, action, resource) => policy.authorize(user, action, resource),
           ...(scoreWitness === undefined ? {} : { scoreWitness }),
           ...(seenCaseIds === undefined ? {} : { seenCaseIds }),
         });
@@ -2798,6 +3150,37 @@ export function createWorkbenchServer(options: WorkbenchApiOptions): Server {
       }
       json(res, 404, { ok: false, code: 'API_ROUTE_NOT_FOUND', detail: url.pathname });
       return;
+    }
+    // REV-DSH r4-AP/AP3：FinalReceipt v1 签发/消费/撤回与消费授权账本（consumer-grants）
+    //    同族独立挂载（EL-03/04）；开关未开或存储/策略缺席时路由为 null，落兜底 404。
+    if (segments[1] === 'delivery'
+      && (segments[2] === 'final-receipts' || segments[2] === 'consumer-grants')) {
+      const routes = finalReceiptRoutesOf();
+      if (routes !== null) {
+        const reply = await routes.handle(method, segments, url.searchParams, () => readBody(req), principal);
+        if (reply !== null) {
+          json(res, reply.status, reply.body);
+          return;
+        }
+      }
+    }
+    // DEC1C3D3：普通显式决策撤回路由（撤回半部真实桥；record 缺独立知识源，显式拒绝不放行）。
+    //    库或策略缺席不挂载（404）；生产装配失败显式抛错，不伪造成功。
+    if (segments[1] === 'delivery' && segments[2] === 'explicit-decisions') {
+      const store = bridge.store;
+      const policy = bridge.policy;
+      if (store !== undefined && policy !== undefined) {
+        const { createExplicitDecisionProductionHttpRoutes } = await import('./delivery/explicit-decision-production.js');
+        const routes = createExplicitDecisionProductionHttpRoutes({
+          store,
+          authorize: (principal, action, resource) => policy.authorize(principal, action, resource),
+        });
+        const reply = await routes.handle(method, segments, url.searchParams, () => readBody(req), principal);
+        if (reply !== null) {
+          json(res, reply.status, reply.body);
+          return;
+        }
+      }
     }
     // ── 已建接线模块的转调（DLV-03/07/08、OPS-02、抽检四端点）：放在既有分支之后、
     //    兜底 404 之前，既有路径的命中顺序与响应不变（/api/audit/export 仍先命中上面的分支）。
@@ -2928,7 +3311,8 @@ export async function startWorkbenchServer(options: WorkbenchApiOptions & { port
   const server = createWorkbenchServer(options);
   await new Promise<void>((resolveListen, reject) => {
     server.once('error', reject);
-    server.listen({ port: options.port ?? 0, host: '::', ipv6Only: false }, () => resolveListen());
+    // C-30：默认只监听回环——控制面不是公网服务，多网卡主机上不再向局域网暴露管理接口。
+    server.listen({ port: options.port ?? 0, host: '127.0.0.1' }, () => resolveListen());
   });
   const address = server.address();
   const port = typeof address === 'object' && address ? address.port : 0;

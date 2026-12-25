@@ -178,7 +178,7 @@ test('the page keeps the focused run through the archived detail and the boot re
   assert.match(text, /const work = await resolveWork\(workId\)/)
   assert.match(text, /if \(intent.current\(\)\) openDetail\(work, runId\)/)
   // Deep links are ids only and the page mirrors the coordinate back to the hash.
-  assert.match(text, /hashToView\(globalThis\.location\?\.hash \?\? ''\) \?\? readPersistedView\(\)/)
+  assert.match(text, /const fromHash = hashToView\(globalThis\.location\?\.hash \?\? ''\)\n\s+savedViewRef\.current = fromHash \?\? readPersistedView\(\)/)
   assert.match(text, /if \(view\.sessionWorkId\) void openWork\(view\.sessionWorkId, \{ focusRunId: view\.focusRunId, silent: true \}\)/)
 })
 
@@ -309,5 +309,14 @@ test('reconnect: a transient read failure keeps a manual retry and claims nothin
   // Both are honest, and neither is rendered as a success.
   for (const state of [deliverableState({ access: transient }), deliverableState({ access: denied })]) {
     assert.doesNotMatch(state.label, /成功|通过/)
+  }
+})
+
+test('the review panel remounts per run so a stale read can never approve the wrong run (W-03)', async () => {
+  const text = await source('../src/client/WorkbenchPage.tsx')
+  const sites = text.match(/<ReviewPanel\b[\s\S]*?\/>/g) ?? []
+  assert.equal(sites.length, 2, '两处 ReviewPanel 渲染点都必须按 run 隔离')
+  for (const site of sites) {
+    assert.match(site, /key=\{selectedRun\.runId\}/, '每个渲染点都必须带 key={selectedRun.runId}')
   }
 })

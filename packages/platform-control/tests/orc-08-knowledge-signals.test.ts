@@ -98,6 +98,7 @@ const openProvenance = (
     db,
     sourceOf: (runId) => (runId === run.runId ? ({ runId } as unknown as ProvenanceSource) : undefined),
     authorize: () => {},
+    runScopeAuthorize: () => {},
     now: () => '2026-12-11T00:00:00.000Z',
     ...(onRegistered === undefined ? {} : { onRegistered }),
   });
@@ -146,6 +147,7 @@ test('装配层：接线把 onRegistered 透传给登记服务，登记成功后
   const wiring = createCandidateProvenanceWiring({
     db,
     runGet: (runId) => (runId === registeredRun.runId ? registeredRun : undefined),
+    runScopeAuthorize: () => {},
     workGet: () => undefined,
     formationLatestByWork: () => undefined,
     reviewsForRun: () => [],

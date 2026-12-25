@@ -34,7 +34,9 @@ const cases = fixture.cases.map((entry) => {
     const viaKnowledge = knowledgeRegistry.adapterFor(entry.family).narrow([card], entry.project);
     const actual = {
       kept: result.applicable,
+      status: result.status,
       reason: result.reason,
+      ...(result.unknownSide !== undefined ? { unknownSide: result.unknownSide } : {}),
       mapping,
       keptViaKnowledgeRegistry: viaKnowledge.kept.length === 1,
     };
@@ -42,6 +44,8 @@ const cases = fixture.cases.map((entry) => {
       && actual.kept === entry.expect.kept
       && actual.keptViaKnowledgeRegistry === entry.expect.kept
       && actual.reason === entry.expect.reason
+      && (entry.expect.status === undefined || actual.status === entry.expect.status)
+      && (entry.expect.unknownSide === undefined || actual.unknownSide === entry.expect.unknownSide)
       && (entry.expect.unmapped === undefined
         || JSON.stringify(mapping.unmappedFields) === JSON.stringify(entry.expect.unmapped));
     return { id: entry.id, family: entry.family, expected: entry.expect, actual, pass };

@@ -6,10 +6,11 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { unzipSync, zipSync, strFromU8 } from 'fflate';
-import { transplantToTemplate, TEMPLATE_TRANSPLANT_DEFAULT_MAPPINGS, TransplantError, workbookSheetRowValues, workbookSheetStats } from '../src/template-xlsx.js';
+import { transplantToTemplate, TEMPLATE_TRANSPLANT_DEFAULT_MAPPINGS, TEMPLATE_FIELD_LEVEL_SHEET_CANDIDATES, TransplantError, workbookSheetRowValues, workbookSheetStats, resolveTemplateFieldLevelSheet, templateSheetNames } from '../src/template-xlsx.js';
 import { writeDvpWorkbook } from '../src/write.js';
 import { DvpError } from '../src/parse.js';
 import { InputError } from '../src/input.js';
+import { makeWorkbook } from './fixtures/make-xlsx.js';
 
 function ecRow(id: string): Record<string, unknown> {
   return {
@@ -279,8 +280,14 @@ test('KT-0c 回执=最终文件：页清单/行数从落盘文件读回，治理
     assert.ok(gov?.includes('Cover'), '治理页归入保留清单');
     assert.ok(!gov?.includes('Dynamic'), '数据页不得混入治理页清单');
     assert.ok(data?.includes('Dynamic'), '数据页未映射显式列出');
-    // 保真度只报最终文件里存在的页（本测试无义务列数据，保真条目为空）。
-    assert.deepEqual(result.columnFidelity.map((f) => f.sheet), []);
+    // 保真度只报最终文件里存在的页；本测试生成侧 3 个字段级布尔编码义务列未在母本落位，
+    // 按 FR-008 合成 ALL_EMPTY 条目（declared=false，不触发硬门禁），不再静默当作无义务列。
+    assert.equal(result.columnFidelity.length, 3);
+    for (const entry of result.columnFidelity) {
+      assert.equal(entry.sheet, 'Field Edit Checks');
+      assert.equal(entry.status, 'ALL_EMPTY');
+      assert.equal(entry.declared, false, '母本未声明该列：合成条目 declared=false');
+    }
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -310,7 +317,7 @@ test('KT-0c 失败映射页剔除旧母本数据行并汇总 templateIssues；DA
       template: { templatePath: 'mother.xlsx' },
       crossField: [ecRow('EC-R01')],
       fieldLevel: [{ changeMark: { action: 'Add', version: 'V2.0' }, formOid: 'AE', formName: 'Adverse Event', fieldOid: 'AEEND', preText: 'End Date', controlType: 'DateTime', dataFormat: 'dd MMM yyyy', isLog: false, isRequired: true, queryFutureDate: false, queryNonConformance: false }],
-      manualReview: [{ id: 'MR-01', visits: 'All', formName: 'AE', reportDescription: 'desc', discrepancyText: 'disc', logic: 'fire when x' }],
+      manualReview: [{ id: 'LISTING_AE_01', visits: 'All', formName: 'AE', relatedFields: 'AE\nAll field', reportDescription: 'Listing raw data review.', discrepancyText: 'disc', logic: 'Raw data' }],
       dynamic: [{ id: 'DY-01', formName: 'AE', fieldName: 'FLD', type: 'Dynamic Field', visits: 'All' }],
     });
     // 剔除失败（DATA_ROWS_CLEAR_FAILED）即阻断写盘：绝不产出必需页不完整的候选件（零产物）。
@@ -324,6 +331,121 @@ test('KT-0c 失败映射页剔除旧母本数据行并汇总 templateIssues；DA
       '阻断原因含剔除/映射失败',
     );
     assert.equal(existsSync(join(dir, 'out.xlsx')), false, '零产物：不得落盘');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('模板解压护栏：谎报 originalSize 的条目显式拒绝，不消费被截断的母本内容', () => {
+  const big = new Uint8Array(2_000_000).fill(65);
+  const bytes = Buffer.from(zipSync({ 'a.bin': [big, { level: 6 }] }));
+  // 伪造中央目录(+24)与本地头(+22)的解压后长度为 1000（实际 2MB）；fflate 会按声明值静默截断。
+  for (let i = 0; i < bytes.length - 4; i++) {
+    if (bytes.readUInt32LE(i) === 0x02014b50) bytes.writeUInt32LE(1000, i + 24);
+    if (bytes.readUInt32LE(i) === 0x04034b50) bytes.writeUInt32LE(1000, i + 22);
+  }
+  assert.throws(
+    () => transplantToTemplate(new Uint8Array(bytes), [], []),
+    (e: unknown) => e instanceof TransplantError && e.code === 'TEMPLATE_DECOMPRESSED_TOO_LARGE',
+  );
+});
+
+// ── R13：字段级母本页名自动映射（注册表母本字段级页为 Edit Checks Rave，无 Field Edit Checks 页）──
+
+/** DXP 实物 ALS 字段级 10 列表头（含损坏的 J 列头，与 r8 夹具同款）。 */
+const ALS_FIELD_HEADERS = [
+  'Add/Delete/Update\n (applicable for database amendment)', 'FormOID', 'Form Name', 'FieldOID', 'PreText',
+  'ControlType', 'DataFormat', 'Is\nRequired\n(True/False)', 'Query\nFuture\nDate\n(True / False)',
+  'Query\nNok;156a4g0e21h\n(True / False)',
+];
+
+const EC_HEADERS_SYNTH = ['Unique ID (provided by DBD)', 'Add/Delete/Update', 'Visit(s) Applied To', 'Form Name', 'Query Targeted Field', 'Related Field', 'Query Type', 'Discrepancy Text Message', 'Logic'];
+const MR_HEADERS_SYNTH = ['Unique ID (provided by DBD)', 'Add/Delete/Update (applicable for database amendment)', 'Visits Applied To', 'Form Name', 'Query Targeted Field', 'Report Description', 'Discrepancy Text Message', 'Logic'];
+const DYN_HEADERS_SYNTH = ['Unique ID (provide by DBD)', 'Add/Delete/Update (applicable for database amendment)', 'CRF Page / Domain Name', 'Field Name', 'Type', 'Visits Applied To', 'Discrepancy Text Message', 'Condition ( For internal use)'];
+
+/** 合成母本：数据页用母本页名命名（fieldSheetName），每页表头 + 空骨架行（移植后零残留）。 */
+function buildNamedMother(fieldSheetName: string): Buffer {
+  return makeWorkbook([
+    { name: 'Edit Checks', rows: [EC_HEADERS_SYNTH, new Array(EC_HEADERS_SYNTH.length).fill('')] },
+    { name: fieldSheetName, rows: [ALS_FIELD_HEADERS, new Array(ALS_FIELD_HEADERS.length).fill('')] },
+    { name: 'Manual Review', rows: [MR_HEADERS_SYNTH, new Array(MR_HEADERS_SYNTH.length).fill('')] },
+    { name: 'Dynamic', rows: [DYN_HEADERS_SYNTH, new Array(DYN_HEADERS_SYNTH.length).fill('')] },
+  ]);
+}
+
+const fieldRowSynth = (oid: string): Record<string, unknown> => ({
+  changeMark: { action: 'Add', version: 'V2.0' }, formOid: 'AE', formName: 'Adverse Event', fieldOid: oid,
+  preText: 'End Date', controlType: 'DateTime', dataFormat: 'dd MMM yyyy',
+  isLog: false, isRequired: true, queryFutureDate: false, queryNonConformance: false,
+});
+const fullDocument = (template: Record<string, unknown>): string => JSON.stringify({
+  template,
+  crossField: [{ id: 'EC-A1', visits: 'All', formName: 'Adverse Event', targetField: 'AE End Date', relatedFields: ['AE Start Date'], queryType: 'Date', discrepancyText: 'End date precedes start date.', logic: 'fire when AE End Date < AE Start Date' }],
+  fieldLevel: [fieldRowSynth('AEEND'), fieldRowSynth('AESTDT')],
+  manualReview: [{ id: 'LISTING_AE_01', visits: 'All', formName: 'AE', relatedFields: 'AE\nAll field', reportDescription: 'Listing raw data review.', discrepancyText: 'Review duplicates.', logic: 'Raw data' }],
+  dynamic: [{ id: 'DY-01', formName: 'AE', fieldName: 'VSPOS', type: 'Dynamic Field', visits: 'All', discrepancyText: 'Position updates per visit.' }],
+});
+
+test('templateSheetNames/resolveTemplateFieldLevelSheet：按母本实际页名识别字段级页，识别不到返回 undefined 不猜名', () => {
+  const rave = buildNamedMother('Edit Checks Rave');
+  assert.deepEqual(templateSheetNames(new Uint8Array(rave)), ['Edit Checks', 'Edit Checks Rave', 'Manual Review', 'Dynamic']);
+  assert.equal(resolveTemplateFieldLevelSheet(new Uint8Array(rave)), 'Edit Checks Rave', '母本无 Field Edit Checks 页时识别 Edit Checks Rave');
+  assert.equal(resolveTemplateFieldLevelSheet(new Uint8Array(rave), 'Edit Checks Rave'), 'Edit Checks Rave', '显式 fieldLevelSheetName 命中母本页优先');
+  const standard = buildNamedMother('Field Edit Checks');
+  assert.equal(resolveTemplateFieldLevelSheet(new Uint8Array(standard)), 'Field Edit Checks', '标准名优先');
+  const unknown = buildNamedMother('Field Level Checks');
+  assert.equal(resolveTemplateFieldLevelSheet(new Uint8Array(unknown)), undefined, '候选名都不存在时返回 undefined（缺页由移植回执如实报）');
+  assert.equal(resolveTemplateFieldLevelSheet(new Uint8Array([0, 1, 2, 3])), undefined, '坏字节返回 undefined，不抛错不猜名');
+  assert.ok(TEMPLATE_FIELD_LEVEL_SHEET_CANDIDATES.includes('Edit Checks Rave'));
+});
+
+test('R13 缺省映射自动识别：母本页 Edit Checks Rave + 无 templateMapping → 按实际页名落位，不再 TEMPLATE_SHEET_MISSING', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dm-dvp-r13-autofec-'));
+  try {
+    writeFileSync(join(dir, 'mother.xlsx'), buildNamedMother('Edit Checks Rave'));
+    // 不传 templateMapping/fieldLevelSheetName/fieldLevelLayout（R13 lead 的默认调用形态）。
+    const result = writeDvpWorkbook(dir, 'out.xlsx', fullDocument({ templatePath: 'mother.xlsx' }));
+    assert.ok(result.template, '走母本移植');
+    const field = result.template.receipts.find((r) => r.generatedSheet === 'Edit Checks(Field Level)');
+    assert.equal(field?.templateSheet, 'Edit Checks Rave', '缺省映射按母本实际字段级页名落位');
+    assert.equal(field?.status, 'TRANSPLANTED');
+    assert.equal(field?.dataRows, 2);
+    assert.ok(result.template.receipts.filter((r) => r.templateSheet !== 'Version History').every((r) => r.status === 'TRANSPLANTED'), '四个数据页全部移植成功（Version History 母本缺页属 optional 不阻断）');
+    assert.ok(result.templateIssues === undefined, '无映射失败问题');
+    const rows = workbookSheetRowValues(new Uint8Array(readFileSync(join(dir, 'out.xlsx'))), 'Edit Checks Rave');
+    assert.deepEqual(rows.slice(1).map((r) => r.cells.get(7)), ['TRUE', 'TRUE'], 'H=Is Required 落位');
+    assert.deepEqual(rows.slice(1).map((r) => r.cells.get(9)), ['FALSE', 'FALSE'], 'J=Query Nok(QNC) 落位');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('R13 显式 fieldLevelSheetName（V6.0 形态）：生成页名 Edit Checks Rave 与母本页同名自映射', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dm-dvp-r13-selfmap-'));
+  try {
+    writeFileSync(join(dir, 'mother.xlsx'), buildNamedMother('Edit Checks Rave'));
+    const result = writeDvpWorkbook(dir, 'out.xlsx', fullDocument({
+      templatePath: 'mother.xlsx', fieldLevelSheetName: 'Edit Checks Rave', fieldLevelLayout: 'als',
+    }));
+    const field = result.template?.receipts.find((r) => r.generatedSheet === 'Edit Checks Rave');
+    assert.equal(field?.templateSheet, 'Edit Checks Rave', '同名页自映射');
+    assert.equal(field?.status, 'TRANSPLANTED');
+    assert.equal(field?.mappedColumns, 10, 'als 10 列全部落位');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('R13 fail-closed：母本字段级页名不在候选集时缺省映射如实报缺页并拒绝落盘，不猜名', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dm-dvp-r13-unknown-'));
+  try {
+    writeFileSync(join(dir, 'mother.xlsx'), buildNamedMother('Field Level Checks'));
+    assert.throws(
+      () => writeDvpWorkbook(dir, 'out.xlsx', fullDocument({ templatePath: 'mother.xlsx' })),
+      (e: unknown) => e instanceof DvpError && e.code === 'TEMPLATE_DATA_RESIDUE_REFUSED',
+      '识别不到字段级母本页 → 缺页映射失败 → 拒绝落盘',
+    );
+    assert.equal(existsSync(join(dir, 'out.xlsx')), false, '零产物');
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

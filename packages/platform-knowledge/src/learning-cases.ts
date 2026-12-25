@@ -6,7 +6,9 @@ import type { KnowledgeStore } from './store.js';
 import type { KnowledgeContext } from './schema.js';
 import type { KnowledgeDraft, KnowledgeRecord } from './schema.js';
 import type { KnowledgePrincipal } from './identity-scope.js';
-import type { LearningCaseRecord, LearningCaseSourceEvent, LearningCaseStatus } from './learning.js';
+import type {
+  LearningCaseEventSemantics, LearningCaseRecord, LearningCaseSourceEvent, LearningCaseStatus,
+} from './learning.js';
 import { parseLearningCaseSourceEvent } from './learning.js';
 import { validateContext, identifier, normalizeDraft, digest } from './schema.js';
 
@@ -146,10 +148,20 @@ export function learningCaseDispose(
   });
 }
 
+// 信号临床语义落库为单键 clinical，类型上不携带 evidence。
+type CaseSemanticsWithOptionalEvidence = Omit<LearningCaseEventSemantics, 'evidence' | 'clinical'> & {
+  evidence?: LearningCaseEventSemantics['evidence'];
+  clinical?: LearningCaseEventSemantics['clinical'] & { artifactRef?: string };
+};
+
 // 旧案没有版本化工件定位，保留原账只供核对。需从获授权 Run 重新记录纠正后方可复用。
 export function requireVerifiedCorrection(record: LearningCaseRecord): void {
   const { semantics } = record.sourceEvent;
-  if (semantics?.clinical && !semantics.evidence.artifactRef)
+  if (!semantics?.clinical) return;
+  // 两种落库形状：旧结构化语义证据引用在 semantics.evidence，信号临床语义在 semantics.clinical。
+  const shape = semantics as CaseSemanticsWithOptionalEvidence;
+  const artifactRef = shape.evidence?.artifactRef ?? shape.clinical?.artifactRef;
+  if (typeof artifactRef !== 'string' || artifactRef.trim() === '')
     throw new Error('LEARNING_CASE_EVIDENCE_UNVERIFIED');
 }
 
@@ -205,7 +217,10 @@ export function proposeFromCase(
   // 仅 PENDING 个案可提案：PROPOSED 已绑定候选，NO_REUSABLE/CONFLICT 是显式处置结局
   //（可先经 learningCaseDispose(…,'PENDING') 复位再提案，处置留台账）。
   if (source.status !== 'PENDING') throw new Error(source.status === 'PROPOSED' ? 'LEARNING_CASE_ALREADY_PROPOSED' : 'LEARNING_CASE_NOT_OPEN');
-  const candidate = capture(context, {
+  // 提案候选去项目化：capture 只收插件/租户范围；projectId/scenario/role 维度留在个案与提案台账，
+  // 不进 capture 上下文（capture 白名单本就拒绝这些键，带 projectId 的上下文会让提案死于形状错）。
+  const captureContext = { pluginId: context.pluginId, orgId: context.orgId, region: context.region };
+  const candidate = capture(captureContext, {
     ...normalized,
     eventRef: {
       kind: source.sourceEvent.kind,
@@ -214,6 +229,8 @@ export function proposeFromCase(
       at: new Date().toISOString(),
     },
   });
+  // 幂等台账带岗位维度（取自个案来源事件临床段；缺省不写，旧行为不变）。
+  const clinical = source.sourceEvent.semantics?.clinical;
   store.learningProposalInsert({
     orgId: context.orgId,
     region: context.region,
@@ -223,6 +240,10 @@ export function proposeFromCase(
     revision: candidate.revision,
     contentDigest: candidate.contentDigest,
     draftDigest,
+    ...(clinical ? {
+      roleId: clinical.roleId, scenario: clinical.scenario,
+      ...(clinical.roleVersion !== undefined ? { roleVersion: clinical.roleVersion } : {}),
+    } : {}),
   });
   store.learningCaseUpdateStatus(source.caseId, 'PROPOSED', {
     knowledgeId: candidate.knowledgeId,

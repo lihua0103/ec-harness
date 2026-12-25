@@ -5,6 +5,39 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
+// P-23 回归：URL 白名单在触达浏览器前生效。
+test('design url guard rejects file://, non-loopback http and embedded credentials', async () => {
+  const rejected = (error: unknown): boolean =>
+    error instanceof Error && (error as { code?: string }).code === 'DESIGN_URL_NOT_ALLOWED';
+  await assert.rejects(extractDesignCharts({ url: 'file:///C:/design.html', executablePath: 'unused' }), rejected);
+  await assert.rejects(extractDesignCharts({ url: 'http://internal.example/design.html', executablePath: 'unused' }), rejected);
+  await assert.rejects(extractDesignCharts({ url: 'https://user:pass@internal.example/design.html', executablePath: 'unused' }), rejected);
+});
+// CR-05 回归：https 目标必须在部署白名单 DM_DESIGN_ALLOWED_HOSTS 内；未配置即全拒（fail-closed），
+// 白名单未命中拒绝、命中放行（守卫通过后因无可执行浏览器在本地失败，不再报 DESIGN_URL_NOT_ALLOWED）；
+// 本机 http 回环保持既有口径，不要求白名单。
+test('design url guard requires DM_DESIGN_ALLOWED_HOSTS for https targets', async (t) => {
+  const rejected = (error: unknown): boolean =>
+    error instanceof Error && (error as { code?: string }).code === 'DESIGN_URL_NOT_ALLOWED';
+  const passedGuard = (error: unknown): boolean =>
+    error instanceof Error && (error as { code?: string }).code !== 'DESIGN_URL_NOT_ALLOWED';
+  const previous = process.env.DM_DESIGN_ALLOWED_HOSTS;
+  t.after(() => {
+    if (previous === undefined) delete process.env.DM_DESIGN_ALLOWED_HOSTS;
+    else process.env.DM_DESIGN_ALLOWED_HOSTS = previous;
+  });
+  delete process.env.DM_DESIGN_ALLOWED_HOSTS;
+  await assert.rejects(extractDesignCharts({ url: 'https://internal.example/design.html', executablePath: 'unused' }), rejected);
+  process.env.DM_DESIGN_ALLOWED_HOSTS = 'trusted.example, internal.example';
+  await assert.rejects(extractDesignCharts({ url: 'https://other.example/design.html', executablePath: 'unused' }), rejected);
+  await assert.rejects(extractDesignCharts({ url: 'https://internal.example/design.html', executablePath: 'unused' }), passedGuard);
+  const { url, close } = await serve('<!doctype html><title>loopback</title>');
+  try {
+    await assert.rejects(extractDesignCharts({ url, executablePath: 'unused' }), passedGuard);
+  } finally {
+    await close();
+  }
+});
 import { readFileSync } from 'node:fs';
 import type { AddressInfo } from 'node:net';
 import { extractDesignCharts, pairDesignCharts } from '../src/design.js';

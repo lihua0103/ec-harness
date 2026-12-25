@@ -298,3 +298,46 @@ test('不出现结论性字样，也不提供任何裁决或处置入口', async
     await page.close()
   }
 })
+
+/** W-14：展开行的影响范围读取按展开行守卫——切行后晚到的旧响应不得写入，收起即清空。 */
+test('影响范围随展开行守卫：切行后晚到的旧响应不得写入，收起即清空', async () => {
+  const calls: Array<Record<string, unknown>> = []
+  const pendingBySample = new Map<string, (view: unknown) => void>()
+  const affectedOf = (runId: string, packageId: string) => ({
+    runs: [{ runId, workId: `work-${runId}`, state: 'SUCCEEDED' }],
+    packages: [{ packageId, workId: null, state: 'SEALED' }],
+  })
+  const api = {
+    spotChecks: async (filter: Record<string, unknown>) => {
+      calls.push(filter)
+      return { items: SAMPLES, total: SAMPLES.length }
+    },
+    spotCheckAffected: async (sampleId: string) => {
+      if (sampleId === 'sample-2') return affectedOf('run-2', 'package-2')
+      return new Promise((resolve) => { pendingBySample.set(sampleId, resolve) })
+    },
+  }
+  const page = await renderPage(api)
+  try {
+    // 展开第一行（sample-1）：其影响范围读取挂起。
+    await click(page, 'button[aria-expanded="false"]')
+    assert.equal(page.html.includes('spot-check-affected-runs'), false, 'sample-1 的读取仍在途，不画空表')
+    // 切到第二行（sample-2）：其影响范围即时返回。
+    await click(page, 'button[aria-expanded="false"]')
+    assert.ok(page.html.includes('run-2'), 'sample-2 的影响范围已显示')
+    assert.equal(page.html.includes('run-1'), false, '切行后 sample-1 的事实不得残留')
+    // sample-1 的过期响应此时才到：不得覆盖当前展开行。
+    const resolveStale = pendingBySample.get('sample-1')
+    assert.ok(resolveStale, 'sample-1 的读取必须在途')
+    await harness.act(async () => { resolveStale(affectedOf('run-1', 'package-1')) })
+    await harness.act(async () => {})
+    assert.equal(page.html.includes('run-1'), false, '过期响应不得写入当前展开行')
+    assert.ok(page.html.includes('run-2'), '当前行事实保持不变')
+    // 再点同一行收起：展开状态与影响范围同时清空。
+    await click(page, 'button[aria-expanded="true"]')
+    assert.equal(page.html.includes('spot-check-affected-runs'), false, '收起后影响范围清空')
+    assert.equal(page.html.includes('run-2'), false, '收起后不得残留当前行事实')
+  } finally {
+    await page.close()
+  }
+})

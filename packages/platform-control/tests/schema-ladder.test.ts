@@ -45,3 +45,12 @@ test('阶梯 DDL 与权威 control-schema.sql 同源（表集合一致，列级�
     assert.ok(controlTables.has(table), `阶梯表 \${table} 必须存在于权威 control-schema.sql`);
   }
 });
+
+test('CR-06：C-19 跨租户发现视图纳入受管迁移（control-schema 与阶梯都幂等建出）', () => {
+  for (const [name, sql] of [['control-schema', controlSql], ['schema-ladder', ladderSql]] as const) {
+    assert.match(sql, /CREATE OR REPLACE VIEW recall_request_due_tenants AS/i,
+      `${name} 必须幂等建出 recall_request_due_tenants`);
+    assert.match(sql, /CREATE OR REPLACE VIEW run_command_due_orgs AS/i,
+      `${name} 必须幂等建出 run_command_due_orgs`);
+  }
+});

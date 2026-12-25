@@ -119,6 +119,16 @@ const validateIdentity = (identity: ReleaseIdentity): void => {
       throw new PlanError('PLAN_IDENTITY_INVALID', `contract ${ref.version}`);
     }
   }
+  // EL-07/J3：计划内的角色指引快照摘要必须能由内容独立复算（与 platform-knowledge
+  // createClinicalRoleSnapshot 同一公式），不信任随计划自报的 digest 字段。
+  if (identity.clinicalRoles !== undefined) {
+    const snapshot = identity.clinicalRoles;
+    if (snapshot.version !== '1') throw new PlanError('PLAN_IDENTITY_INVALID', 'clinicalRoles version');
+    const recomputed = createHash('sha256')
+      .update(JSON.stringify({ version: snapshot.version, roles: snapshot.roles, requirements: snapshot.requirements }))
+      .digest('hex');
+    if (recomputed !== snapshot.digest) throw new PlanError('PLAN_IDENTITY_INVALID', 'clinicalRoles digest');
+  }
 };
 
 /** Resolve every requirement and each provider's transitive dependencies to exactly one provider. */

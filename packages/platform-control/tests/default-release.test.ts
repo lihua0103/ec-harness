@@ -347,7 +347,8 @@ test('W2: /api/workbench ships bounded app summaries; catalog and default-releas
 
     // The employee home no longer ships full declarations — bounded summaries only.
     const home = await fetch(`${api.url}/api/workbench`).then((res) => res.json()) as { apps: Array<Record<string, unknown>> };
-    assert.equal(home.apps.length, 2, 'ACTIVE 发布都在员工首页');
+    assert.equal(home.apps.length, 1, '同一应用只下发最新 ACTIVE 发布');
+    assert.equal(home.apps[0]?.appVersion, '1.0.0');
     for (const app of home.apps) {
       assert.equal('descriptor' in app, false, '不下发完整声明');
       assert.deepEqual(Object.keys(app).sort(), ['appId', 'appVersion', 'displayName', 'listingTypes', 'planDigest', 'releaseDigest', 'state']);

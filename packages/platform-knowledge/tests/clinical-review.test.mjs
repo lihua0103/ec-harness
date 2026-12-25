@@ -140,3 +140,102 @@ test('legacy ACTIVE without an independent business review cannot be re-publishe
       sourceDigest: digest(sourceEvent), contentDigest: get().contentDigest },
   })), /CLINICAL_PATTERN_EVIDENCE_MISMATCH/);
 });
+
+function signalSourceEvent(suffix = 'signal') {
+  const runId = `run-signal-${suffix}`;
+  const eventId = `learning-fresh:${runId}:evt-1`;
+  const artifactRef = digest(`signal-ref-${suffix}`);
+  const artifactDigest = digest(`signal-digest-${suffix}`);
+  return {
+    eventId, contributor: 'dm-dvp', projectionVersion: 'l01-case/1', kind: 'run.succeeded', runId,
+    payloadVersion: 2,
+    semantics: {
+      clinical: {
+        roleId: 'clinical.dm-programmer', scenario: 'dvp.distill', roleVersion: '2.0.0',
+        artifactRef, artifactDigest,
+        clinical: { kind: 'run.succeeded', runId, eventId, contributor: 'dm-dvp', projectionVersion: 'l01-case/1' },
+      },
+    },
+  };
+}
+
+async function signalFixture(t, suffix = 'signal') {
+  const service = new KnowledgeService(':memory:');
+  t.after(() => service.close());
+  service.registerValidatorFactory(ctx.pluginId, 'test-case-suite', suite);
+  const sourceEvent = signalSourceEvent(suffix);
+  const { caseId } = service.learningCaseOpen(ctx, { sourceEvent, hypothesisKey: 'PENDING_ANALYSIS' }).case;
+  const proposal = service.captureSafeAbstract(ctx, {
+    schemaVersion: 1, sourceCaseId: caseId, idempotencyKey: randomUUID(),
+    abstraction: {
+      applicability: ['Synthetic strings only'], method: 'Convert labels to uppercase',
+      validationStrategy: 'Uppercase labels preserve digits', limitations: ['ASCII input only'],
+      syntheticCases: [{ input: 'a', expected: 'A' }], version: '1.0.0',
+    },
+  }, author.actorId);
+  assert.equal(proposal.status, 'DELIVERED', proposal.code);
+  await service.drainValidationTasks({ executorId: validator.actorId });
+  const { knowledgeId, revision } = proposal;
+  const get = () => service.get(ctx, knowledgeId, revision);
+  const list = (principal = reviewer) => service.reviewCandidates(principal, ctx, { candidateId: knowledgeId });
+  const accept = (principal = reviewer) => service.acceptReviewCandidate(principal, ctx, knowledgeId, revision);
+  return { service, get, list, accept, caseId, knowledgeId, revision, sourceEvent };
+}
+
+test('learning-signal clinical source: no correctionId required, reviewer activates ACTIVE and idempotent re-accept succeeds', async t => {
+  const { service, get, list, accept, sourceEvent } = await signalFixture(t, 'ok');
+  const inputs = [];
+  service.setClinicalReviewAuthority(input => {
+    inputs.push(input);
+    assert.ok(Object.isFrozen(input) && Object.isFrozen(input.clinical));
+    return grant;
+  });
+  assert.throws(() => accept({ ...reviewer, kind: 'agent' }), /KNOWLEDGE_REVIEW_NOT_ALLOWED/);
+  assert.throws(() => accept(author), /KNOWLEDGE_REVIEW_NOT_ALLOWED/);
+  assert.deepEqual(list(author), []);
+  const view = accept();
+  assert.equal(view.lifecycle, 'ACTIVE');
+  assert.equal(get().state, 'ACTIVE');
+  assert.ok(inputs.length >= 1);
+  for (const input of inputs) {
+    assert.equal(Object.hasOwn(input, 'correctionId'), false);
+    assert.equal(input.roleId, 'clinical.dm-programmer');
+    assert.equal(input.scenario, 'dvp.distill');
+    assert.equal(input.roleVersion, '2.0.0');
+    assert.equal(input.artifactRef, sourceEvent.semantics.clinical.artifactRef);
+    assert.equal(input.artifactDigest, sourceEvent.semantics.clinical.artifactDigest);
+    assert.equal(input.clinical.roleId, 'clinical.dm-programmer');
+    assert.equal(input.clinical.artifactRef, sourceEvent.semantics.clinical.artifactRef);
+    assert.equal(input.clinical.clinical.kind, 'run.succeeded');
+    assert.equal(input.clinical.clinical.runId, sourceEvent.runId);
+  }
+  const again = accept();
+  assert.equal(again.lifecycle, 'ACTIVE');
+  assert.equal(again.acceptedEvents.length, 1);
+  assert.throws(() => accept(author), /KNOWLEDGE_REVIEW_NOT_ALLOWED/);
+  assert.throws(() => accept({ ...reviewer, kind: 'service' }), /KNOWLEDGE_REVIEW_NOT_ALLOWED/);
+});
+
+test('learning-signal clinical source rejects missing roleId and tampered artifactRef', async t => {
+  const missingRole = await signalFixture(t, 'missing-role');
+  missingRole.service.setClinicalReviewAuthority(() => grant);
+  const missingEvent = structuredClone(missingRole.sourceEvent);
+  delete missingEvent.semantics.clinical.roleId;
+  missingRole.service.store.getConnection().execute(
+    'UPDATE learning_cases SET source_event=? WHERE case_id=?', [JSON.stringify(missingEvent), missingRole.caseId],
+  );
+  assert.deepEqual(missingRole.list(), []);
+  assert.throws(() => missingRole.accept(), /KNOWLEDGE_REVIEW_NOT_ALLOWED/);
+  assert.equal(missingRole.get().state, 'CANDIDATE');
+
+  const tampered = await signalFixture(t, 'tampered-ref');
+  tampered.service.setClinicalReviewAuthority(() => grant);
+  const tamperedEvent = structuredClone(tampered.sourceEvent);
+  tamperedEvent.semantics.clinical.artifactRef = digest('tampered-artifact-ref');
+  tampered.service.store.getConnection().execute(
+    'UPDATE learning_cases SET source_event=? WHERE case_id=?', [JSON.stringify(tamperedEvent), tampered.caseId],
+  );
+  assert.deepEqual(tampered.list(), []);
+  assert.throws(() => tampered.accept(), /KNOWLEDGE_REVIEW_NOT_ALLOWED/);
+  assert.equal(tampered.get().state, 'CANDIDATE');
+});

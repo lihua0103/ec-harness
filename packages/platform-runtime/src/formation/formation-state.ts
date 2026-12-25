@@ -11,7 +11,7 @@ export type StepOutcome = 'DONE' | 'FAILED' | 'UNKNOWN' | 'CANCELLED';
 
 export type FormationErrorCode =
   | 'STEP_NOT_FOUND' | 'STEP_NOT_READY' | 'STEP_SLOT_OCCUPIED' | 'STEP_ATTEMPT_EXHAUSTED'
-  | 'STALE_ATTEMPT_SUBMISSION' | 'RESOLUTION_EVIDENCE_REQUIRED' | 'STEP_NOT_UNKNOWN'
+  | 'STALE_ATTEMPT_SUBMISSION' | 'RESOLUTION_EVIDENCE_REQUIRED' | 'STEP_NOT_UNKNOWN' | 'STEP_NOT_RUNNING'
   | 'INTEGRATION_INPUTS_PENDING' | 'INTEGRATION_REVISION_MISMATCH'
   | 'STEP_NOT_DEGRADABLE' | 'DEGRADATION_NOT_APPROVED' | 'DEGRADATION_NOT_PENDING'
   | 'STEPS_NOT_TERMINAL' | 'REVIEW_STALE' | 'REVIEW_FAILED_NOT_RELEASABLE' | 'SOURCE_LIST_INCOMPLETE';
@@ -202,6 +202,10 @@ const inferStepKinds = (steps: readonly PlanStep[], order: readonly string[]): M
 
 /** 由编排计划与场景信息构造冻结的队形：全部步骤 PENDING、零次尝试、无降级记录、未请求取消。 */
 export function createFormation(plan: OrchestrationPlan, scenario: FormationScenarioInput): Formation {
+  // 零步骤计划推导不出主笔/复核次序，空队形会绕过全部步骤门禁直达收尾：构造期 fail-closed 拒绝。
+  if (plan.steps.length < 1) {
+    throw new FormationError('FORMATION_PLAN_INVALID', '计划至少需要一个步骤');
+  }
   if (!Number.isSafeInteger(scenario.maxConcurrency) || scenario.maxConcurrency < 1) {
     throw new FormationError('FORMATION_SCENARIO_INVALID', 'maxConcurrency 必须是不小于 1 的整数');
   }

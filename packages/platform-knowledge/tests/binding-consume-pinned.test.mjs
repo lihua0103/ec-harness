@@ -358,7 +358,10 @@ test('G03 中心检索和受信岗位引用，未命中、错岗位和过时版�
     const tools = new Map();
     const ports = new Map([['clinicalPinnedCitationAuthority', authorize]]);
     apply({ get: k => ports.get(k), provide: (k,v) => ports.set(k,v), tools: { register: tool => tools.set(tool.name, tool) } },
-      { runBindingFile:path, consume: { baseUrl:'http://127.0.0.1:' + center.port, token:'svc-token',
+      { runBindingFile:path,
+        // K-20：固定消费模式必须声明 scopes（空 scopes 一律不可用，fail-closed）——按 Job 授予声明。
+        scopes: [{ pluginId: context.pluginId, orgId: context.orgId, region: context.region, projectIds: [context.projectId] }],
+        consume: { baseUrl:'http://127.0.0.1:' + center.port, token:'svc-token',
         knowledgePluginId:context.pluginId, principal:{actorId,orgId:context.orgId,region:context.region} } });
     const cite = async extra => JSON.parse(await tools.get('platform_knowledge_cite').execute({
       runId, refsJson: JSON.stringify(records), ...extra,

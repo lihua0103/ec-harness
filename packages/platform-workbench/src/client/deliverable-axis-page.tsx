@@ -119,21 +119,27 @@ export function DeliverableAxisPage({ api, token = 0, packageId: initialPackageI
   const [data, setData] = useState<DeliveryPackageFactsView | null>(null)
   const [error, setError] = useState('')
 
-  const load = useCallback(async () => {
-    if (!packageId) {
-      setData(null)
-      setError('')
-      return
-    }
+  // 查询按生效守卫（W-12）：换包先清空旧事实，慢的过期响应在 effect 清理后不得写入。
+  const load = useCallback(async (live: { current: boolean }) => {
+    if (!packageId) return
     setError('')
     try {
-      setData(await api.deliveryPackageFacts(packageId))
+      const facts = await api.deliveryPackageFacts(packageId)
+      if (!live.current) return
+      setData(facts)
     } catch (reason) {
+      if (!live.current) return
       setData(null)
       setError(errorOf(reason))
     }
   }, [api, packageId])
-  useEffect(() => { void load() }, [load, token])
+  useEffect(() => {
+    const live = { current: true }
+    setData(null)
+    setError('')
+    void load(live)
+    return () => { live.current = false }
+  }, [load, token])
 
   return (
     <div className="ec-wb-page" data-testid="facts-page">

@@ -103,3 +103,46 @@ test('total counts only the filtered rows and offset pages within that filter', 
   assert.equal(page.total, 3);
   assert.deepEqual(page.items.map((item) => item.sequence), [2]);
 });
+
+
+test('unfiltered total is cached for the TTL window while page items stay fresh', async (t) => {
+  const { db } = await fixture(t);
+  seedMixed(db);
+  const now = 10_000;
+  const first = listOperationAudit(db, {}, { now: () => now, totalCacheTtlMs: 5_000 });
+  assert.equal(first.total, 6);
+  appendAudit(db, 'PROJECT_CREATED', 'project-c');
+  const cached = listOperationAudit(db, {}, { now: () => now + 100, totalCacheTtlMs: 5_000 });
+  assert.equal(cached.total, 6, 'TTL 内沿用缓存总数');
+  assert.equal(cached.items.length, 7, '页数据实时，不受 total 缓存影响');
+  const refreshed = listOperationAudit(db, {}, { now: () => now + 5_000, totalCacheTtlMs: 5_000 });
+  assert.equal(refreshed.total, 7, 'TTL 过后重新统计');
+  const disabled = listOperationAudit(db, {}, { now: () => now + 5_100, totalCacheTtlMs: 0 });
+  assert.equal(disabled.total, 7);
+  appendAudit(db, 'PROJECT_CREATED', 'project-d');
+  assert.equal(listOperationAudit(db, {}, { now: () => now + 5_200, totalCacheTtlMs: 0 }).total, 8, 'ttl=0 关闭缓存');
+});
+
+test('filtered total is counted per query (never served from the unfiltered cache)', async (t) => {
+  const { db } = await fixture(t);
+  seedMixed(db);
+  const options = { now: () => 1_000, totalCacheTtlMs: 10_000 };
+  assert.equal(listOperationAudit(db, {}, options).total, 6);
+  appendAudit(db, 'PROJECT_CREATED', 'project-c');
+  assert.equal(listOperationAudit(db, { action: 'PROJECT_CREATED' }, options).total, 4);
+});
+
+test('page and total reads run without explicit transaction round trips', async (t) => {
+  const { db } = await fixture(t);
+  seedMixed(db);
+  const execs: string[] = [];
+  const spy = {
+    prepare: (sql: string) => db.prepare(sql),
+    exec: (sql: string) => { execs.push(sql); return db.exec(sql); },
+    isTransaction: false,
+  } as unknown as PgConnection;
+  const page = listOperationAudit(spy, {});
+  assert.equal(page.total, 6);
+  assert.equal(page.items.length, 6);
+  assert.deepEqual(execs, [], '不再发 BEGIN/COMMIT');
+});

@@ -41,13 +41,14 @@ export function releaseInsert(conn: PgKnowledgeConn, record: KnowledgeReleaseRec
 
 export function releaseGet(conn: PgKnowledgeConn, releaseId: string, includeWithdrawals = false): KnowledgeReleaseRecord | undefined {
   // 单条 SQL 同时读取发布状态和逐条撤回事实，避免清单逐项往返或跨快照拼接。
-  const sql = includeWithdrawals ? `
+    const sql = includeWithdrawals ? `
     SELECT r.*, COALESCE((
       SELECT jsonb_agg(jsonb_build_object('knowledgeId', e.item->>'knowledgeId', 'revision', e.item->'revision') ORDER BY e.pos)
         FROM jsonb_array_elements(r.entries::jsonb) WITH ORDINALITY AS e(item, pos)
        WHERE EXISTS (
          SELECT 1 FROM knowledge_release_withdrawals w
           WHERE w.knowledge_id = e.item->>'knowledgeId' AND w.revision = (e.item->>'revision')::bigint
+            AND w.org_id = r.org_id AND w.region = r.region
        )
     ), '[]'::jsonb)::text AS withdrawn_entries
     FROM knowledge_releases r WHERE r.release_id=?`
@@ -146,10 +147,14 @@ export function releaseWithdraw(conn: PgKnowledgeConn, releaseId: string, entrie
     });
     for (const entry of entries) {
       conn.execute(
-        'INSERT INTO knowledge_release_withdrawals(release_id,knowledge_id,revision,reason,code,withdrawn_at) VALUES(?,?,?,?,?,?) ON CONFLICT DO NOTHING',
-        [releaseId, entry.knowledgeId, entry.revision, reason, code, withdrawnAt],
+        'INSERT INTO knowledge_release_withdrawals(release_id,org_id,region,knowledge_id,revision,reason,code,withdrawn_at) VALUES(?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING',
+        [releaseId, orgId, region, entry.knowledgeId, entry.revision, reason, code, withdrawnAt],
       );
-      const maxRev = conn.query('SELECT MAX(revision) AS rev FROM knowledge_revisions WHERE id=?', [entry.knowledgeId])[0];
+      // 水位只取本租户命名空间（K-14：有租户精确匹配，'' 上下文经 COALESCE 匹配 ''/NULL 旧行），不取全库最高修订。
+      const maxRev = conn.query(
+        "SELECT MAX(revision) AS rev FROM knowledge_revisions WHERE id=? AND COALESCE(org_id,'')=? AND COALESCE(region,'')=?",
+        [entry.knowledgeId, orgId, region],
+      )[0];
       const watermark = maxRev?.rev === null || maxRev?.rev === undefined ? entry.revision : Number(maxRev.rev);
       // cache_invalidated=false：库内无发布指针/条目缓存与按发布建立的检索索引，撤回靠台账读取期失效。
       conn.execute(
@@ -191,10 +196,14 @@ export function releaseTombstones(conn: PgKnowledgeConn, releaseId?: string): Re
   ).map(decodeReleaseTombstone);
 }
 
-export function releaseWithdrawal(conn: PgKnowledgeConn, knowledgeId: string, revision: number): { releaseId: string; reason: string; code: RevocationCode } | undefined {
-  const row = conn.query('SELECT release_id,reason,code FROM knowledge_release_withdrawals WHERE knowledge_id=? AND revision=? LIMIT 1', [
-    knowledgeId, revision,
-  ])[0];
+/** 撤回判定（store.ts releaseWithdrawal 同契约）：带租户命名空间时按 (org_id,region) 精确归属，
+ *  不带时保持全局视图（仅无租户上下文的调用方使用；存量未回填行按 '' 归属）。 */
+export function releaseWithdrawal(conn: PgKnowledgeConn, knowledgeId: string, revision: number, tenant?: { orgId?: string; region?: string }): { releaseId: string; reason: string; code: RevocationCode } | undefined {
+  const sql = tenant === undefined
+    ? 'SELECT release_id,reason,code FROM knowledge_release_withdrawals WHERE knowledge_id=? AND revision=? LIMIT 1'
+    : 'SELECT release_id,reason,code FROM knowledge_release_withdrawals WHERE knowledge_id=? AND revision=? AND org_id=? AND region=? LIMIT 1';
+  const args = tenant === undefined ? [knowledgeId, revision] : [knowledgeId, revision, tenant.orgId ?? '', tenant.region ?? ''];
+  const row = conn.query(sql, args)[0];
   return row
     ? { releaseId: String(row.release_id), reason: String(row.reason), code: (row.code === null ? 'OTHER' : String(row.code)) as RevocationCode }
     : undefined;

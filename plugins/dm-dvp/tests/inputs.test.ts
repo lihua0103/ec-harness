@@ -5,7 +5,8 @@ import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { readInputWorkbook, scanInputs } from '../src/inputs.js';
+import { readInputWorkbook, scanInputs, deriveAlsInputExpectation } from '../src/inputs.js';
+import { AlsDialectError } from '../src/als-input-dialect.js';
 import { DvpError } from '../src/parse.js';
 import { makeWorkbook } from './fixtures/make-xlsx.js';
 
@@ -286,5 +287,71 @@ test('includeAlsSummary reads only sheet inventory plus the row-1 header per she
   // Default stays content-free.
   const plain = await scanInputs(directory);
   assert.equal(plain.alsSummaries.length, 0);
+  rmSync(directory, { recursive: true, force: true });
+});
+
+test('ALS 独立计数跨空窗继续：空窗不终止、单次开簿复用（P-11 回归）', async () => {
+  const gap = Array.from({ length: 2000 }, () => [] as string[]);
+  const directory = withFiles({
+    'als.xlsx': makeWorkbook([
+      {
+        name: 'Fields',
+        rows: [
+          ['FieldOID', 'FormOID', 'FieldActive'],
+          ['F1', 'FORM_A', 'true'],
+          ...gap,
+          ['F2', 'FORM_A', 'true'],
+        ],
+      },
+    ]),
+  });
+  const expectation = await deriveAlsInputExpectation(directory);
+  assert.ok(expectation);
+  assert.deepEqual(expectation.sources, ['als.xlsx']);
+  assert.equal(expectation.activeFields, 2, '第 1001–2000 行整窗为空也不终止扫描；第 2003 行仍被独立计数');
+});
+
+test('r10-L：Rave 已提供表缺必需键结构拒（不再静默空集）', async () => {
+  const directory = withFiles({
+    'als.xlsx': makeWorkbook([
+      { name: 'Fields', rows: [['FormOID', 'FieldActive'], ['FORM_A', 'true']] },
+    ]),
+  });
+  await assert.rejects(
+    deriveAlsInputExpectation(directory),
+    (error: unknown): boolean => error instanceof AlsDialectError && error.code === 'ALS_EXPECTATION_KEY_MISSING' && error.message.includes('fieldoid'),
+  );
+  rmSync(directory, { recursive: true, force: true });
+});
+
+test('r10-L：Rave 活动标志——明确假值与空值跳过（真零合法），陌生非空值整簿结构拒', async () => {
+  const skipFalsy = withFiles({
+    'als.xlsx': makeWorkbook([
+      { name: 'Fields', rows: [
+        ['FormOID', 'FieldOID', 'FieldActive'],
+        ['FORM_A', 'F.OFF0', '0'],
+        ['FORM_A', 'F.OFFNO', '否'],
+        ['FORM_A', 'F.OFFF', 'f'],
+        ['FORM_A', 'F.OFFEMPTY', ''],
+        ['FORM_A', 'F.ON', 'true'],
+      ] },
+    ]),
+  });
+  const expectation = await deriveAlsInputExpectation(skipFalsy);
+  assert.deepEqual(expectation?.fieldIds, ['FORM_A.F.ON'], '假值词表 {false,0,no,n,f,否} 与空值跳过，truthy 保持');
+  rmSync(skipFalsy, { recursive: true, force: true });
+
+  const directory = withFiles({
+    'als.xlsx': makeWorkbook([
+      { name: 'Fields', rows: [
+        ['FormOID', 'FieldOID', 'FieldActive'],
+        ['FORM_A', 'F.WILD', 'maybe'],
+      ] },
+    ]),
+  });
+  await assert.rejects(
+    deriveAlsInputExpectation(directory),
+    (error: unknown): boolean => error instanceof AlsDialectError && error.code === 'ALS_EXPECTATION_ACTIVE_FLAG_INVALID',
+  );
   rmSync(directory, { recursive: true, force: true });
 });

@@ -150,7 +150,26 @@ function chargeOne(conn: PgConnection, demand: QuotaDemand, now: string): void {
   ).run(demand.scopeKind, demand.scopeId, demand.dimension, demand.amount, now);
 }
 
-/** 多维扣减：先读策略与用量判定，全部放行才在同一事务里记账；超限返回背压码。 */
+/** CR-01：demands 锁序——按 (scopeKind, scopeId, dimension) 全序排序后再补零行 + FOR UPDATE，
+ *  并发 admit 的加锁顺序与调用方传参顺序无关，消除交叉持锁死锁（PG 40P01）。纯函数。 */
+export const sortedQuotaDemands = (demands: readonly QuotaDemand[]): QuotaDemand[] =>
+  [...demands].sort((left, right) =>
+    left.scopeKind.localeCompare(right.scopeKind)
+    || left.scopeId.localeCompare(right.scopeId)
+    || left.dimension.localeCompare(right.dimension));
+
+/** CR-01：PG 死锁（40P01）→ 可重试平台码 QUOTA_LOCK_RETRYABLE；其余错误原样返回 null 由
+ *  调用方重抛。纯函数，便于测试。 */
+export const quotaLockErrorOf = (error: unknown): PlatformError | null => {
+  const code = error instanceof Error ? (error as Error & { code?: string }).code : undefined;
+  return code === '40P01'
+    ? new PlatformError('QUOTA_LOCK_RETRYABLE', `quota lock deadlock: ${(error as Error).message.slice(0, 200)}`)
+    : null;
+};
+
+/** 多维扣减：判定与记账同一事务内完成（C-15）。每个 demand 先补插零用量行（ON CONFLICT DO
+ *  NOTHING）再按行锁读用量，并发 admit 串行化：不可能同时读到同一份「未超限」各自累加。
+ *  CR-01：加锁与记账一律按 sortedQuotaDemands 的全序进行，40P01 映射为 QUOTA_LOCK_RETRYABLE。 */
 export function quotaAdmit(
   conn: PgConnection,
   demands: readonly QuotaDemand[],
@@ -158,27 +177,48 @@ export function quotaAdmit(
   now: string,
 ): QuotaAdmissionOutcome {
   if (demands.length === 0) return { admitted: true, refusals: [], charged: [] };
-  const checks: QuotaCheck[] = [];
-  const missing: string[] = [];
-  for (const demand of demands) {
-    identifier(demand.scopeId);
-    const policy = quotaPolicyGet(conn, demand.scopeKind, demand.scopeId, demand.dimension);
-    if (policy === null) {
-      missing.push(`QUOTA_POLICY_MISSING:${demand.scopeKind}/${demand.scopeId}/${demand.dimension}`);
-      continue;
-    }
-    checks.push({
-      ...demand, limitValue: policy.limitValue, reservedValue: policy.reservedValue,
-      usedValue: quotaUsageGet(conn, demand.scopeKind, demand.scopeId, demand.dimension),
+  const ordered = sortedQuotaDemands(demands);
+  try {
+    return conn.transaction(() => {
+      const checks: QuotaCheck[] = [];
+      const missing: string[] = [];
+      for (const demand of ordered) {
+        identifier(demand.scopeId);
+        const policy = quotaPolicyGet(conn, demand.scopeKind, demand.scopeId, demand.dimension);
+        if (policy === null) {
+          missing.push(`QUOTA_POLICY_MISSING:${demand.scopeKind}/${demand.scopeId}/${demand.dimension}`);
+          continue;
+        }
+        // 零行先落一行再锁读：FOR UPDATE 对不存在的行锁不住，零行兜底保证并发首扣也互斥。
+        conn.prepare(
+          `INSERT INTO quota_usage(${USAGE_COLUMNS}) VALUES(?,?,?,0,?)
+           ON CONFLICT(scope_kind, scope_id, dimension) DO NOTHING`,
+        ).run(demand.scopeKind, demand.scopeId, demand.dimension, now);
+        checks.push({
+          ...demand, limitValue: policy.limitValue, reservedValue: policy.reservedValue,
+          usedValue: quotaUsageForUpdate(conn, demand.scopeKind, demand.scopeId, demand.dimension),
+        });
+      }
+      if (missing.length > 0) return { admitted: false, refusals: missing, charged: [] };
+      const decision = quotaDecisionOf(checks, critical);
+      if (!decision.admitted) return { ...decision, charged: [] };
+      for (const demand of ordered) chargeOne(conn, demand, now);
+      // charged 保留调用方原始顺序，锁序不影响对外输出。
+      return { admitted: true, refusals: [], charged: [...demands] };
     });
+  } catch (error) {
+    const mapped = quotaLockErrorOf(error);
+    if (mapped === null) throw error;
+    throw mapped;
   }
-  if (missing.length > 0) return { admitted: false, refusals: missing, charged: [] };
-  const decision = quotaDecisionOf(checks, critical);
-  if (!decision.admitted) return { ...decision, charged: [] };
-  conn.transaction(() => {
-    for (const demand of demands) chargeOne(conn, demand, now);
-  });
-  return { admitted: true, refusals: [], charged: [...demands] };
+}
+
+/** 行锁读单个 (scope, dimension) 的当前用量：配额判定专用，事务内调用。 */
+function quotaUsageForUpdate(conn: PgConnection, scopeKind: string, scopeId: string, dimension: string): number {
+  const row = conn
+    .prepare('SELECT used_value FROM quota_usage WHERE scope_kind=? AND scope_id=? AND dimension=? FOR UPDATE')
+    .get(scopeKind, scopeId, dimension) as { used_value: number | string } | undefined;
+  return row === undefined ? 0 : Number(row.used_value);
 }
 
 /** 释放用量：完成后归还，扣到 0 为止；无记录时不写。 */

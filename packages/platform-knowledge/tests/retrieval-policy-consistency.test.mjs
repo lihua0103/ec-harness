@@ -97,21 +97,53 @@ test('声明适用性纯函数与批量过滤同口径', () => {
     if (!single.applicable) assert.equal(batch.excluded[0].reason, single.reason);
   }
   // project 为 null（本次检索无 EDC 上下文）时原样放行，行为与未接线前一致。
-  assert.deepEqual(declaredEdcVerdict(declaredOf('a', ['Zelta']), null), { applicable: true });
+  assert.deepEqual(declaredEdcVerdict(declaredOf('a', ['Zelta']), null), { applicable: true, status: 'KNOWN_APPLICABLE' });
+});
+
+test('ARCH-07: 项目族未知时声明非通配按 UNKNOWN 保留并披露，显式 any/已知异族口径不变', () => {
+  const unknownProject = { edcFamily: null };
+  assert.deepEqual(declaredEdcVerdict(declaredOf('rave-card', ['Rave']), unknownProject), {
+    applicable: true,
+    status: 'UNKNOWN',
+    reason: 'EDC_UNKNOWN',
+    unknownSide: 'project',
+  });
+  assert.deepEqual(declaredEdcVerdict(declaredOf('any-card', ['any']), unknownProject), {
+    applicable: true,
+    status: 'KNOWN_APPLICABLE',
+  });
+  const batch = filterDeclaredEdc([declaredOf('rave-card', ['Rave'])], unknownProject);
+  assert.deepEqual(batch.kept.map((record) => record.knowledgeId), ['rave-card']);
+  assert.deepEqual(batch.unknown, [
+    { record: declaredOf('rave-card', ['Rave']), reason: 'EDC_UNKNOWN', unknownSide: 'project' },
+  ]);
+  assert.deepEqual(batch.excluded, []);
+  const authority = { now: '2026-12-13T00:00:00Z', profile: null };
+  const verdict = narrowCandidate(declaredOf('rave-card', ['Rave']), { narrowing: unknownProject, authority });
+  assert.equal(verdict.applicable, true);
+  assert.equal(verdict.status, 'UNKNOWN');
+  assert.equal(verdict.unknown.reason, 'EDC_UNKNOWN');
+  assert.equal(verdict.unknown.unknownSide, 'project');
+  // 已知项目族下的声明异族仍作为已知不适用排除（CD-07 不跨已知范围兜底）
+  const cross = narrowCandidate(declaredOf('zelta-card', ['Zelta']), { narrowing: RAVE, authority });
+  assert.equal(cross.applicable, false);
+  assert.equal(cross.status, 'KNOWN_INAPPLICABLE');
+  assert.equal(cross.exclusion.reason, 'EDC_NOT_APPLICABLE');
 });
 
 test('单记录统一判定：声明异族排除；无收窄口径时放行（旧口径）', () => {
   const authority = { now: '2026-12-13T00:00:00Z', profile: null };
   const declared = narrowCandidate(declaredOf('zelta-card', ['Zelta']), { narrowing: RAVE, authority });
   assert.equal(declared.applicable, false);
+  assert.equal(declared.status, 'KNOWN_INAPPLICABLE');
   assert.equal(declared.exclusion.reason, 'EDC_NOT_APPLICABLE');
   assert.deepEqual(
     narrowCandidate(declaredOf('rave-card', ['Rave']), { narrowing: RAVE, authority }),
-    { applicable: true },
+    { applicable: true, status: 'KNOWN_APPLICABLE' },
   );
   assert.deepEqual(
     narrowCandidate(declaredOf('zelta-card', ['Zelta']), { narrowing: null, authority }),
-    { applicable: true },
+    { applicable: true, status: 'KNOWN_APPLICABLE' },
     '无收窄口径（narrowing=null）时声明判定放行',
   );
 });

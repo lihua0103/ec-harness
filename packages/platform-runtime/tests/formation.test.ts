@@ -6,6 +6,7 @@ import {
   createFormation, claimStep, markStep, resolveUnknownStep, readySteps, canIntegrate,
   degradeStep, assertFinalizable, cancelFormation, findStep,
 } from '../src/formation/index.js';
+import { FormationError } from '../src/formation/formation-state.js';
 
 const expectOk = (result: FormationResult): Formation => {
   assert.equal(result.ok, true, `期望成功，实际 ${JSON.stringify(result)}`);
@@ -57,6 +58,14 @@ const formation = (maxConcurrency = 4): Formation => createFormation(plan(), {
     'feed-d': 'lead-writer',
   },
   maxConcurrency,
+});
+
+test('createFormation 拒绝零步骤计划：空队形构造期 fail-closed', () => {
+  const emptyPlan: OrchestrationPlan = { ...plan(), steps: [] };
+  assert.throws(
+    () => createFormation(emptyPlan, { scenarioId: 'scenario-daily-report', degradable: {}, maxConcurrency: 4 }),
+    (error: unknown) => error instanceof FormationError && error.code === 'FORMATION_PLAN_INVALID',
+  );
 });
 
 const FEED_REVISION = 'rev-feed-1';
@@ -139,9 +148,21 @@ test('UNKNOWN 占用槽位：期间再认领被拒，可由同一认领按证据
   f = expectOk(markStep(f, { stepId: 'feed-a', runId: 'run-a1', outcome: 'UNKNOWN' }));
   assert.equal(findStep(f, 'feed-a')?.state, 'UNKNOWN');
   expectCode(claimStep(f, { stepId: 'feed-a', runId: 'run-a2' }), 'STEP_SLOT_OCCUPIED');
-  f = expectOk(markStep(f, { stepId: 'feed-a', runId: 'run-a1', outcome: 'DONE', outputRevision: 'rev-a1' }));
+  expectCode(
+    markStep(f, { stepId: 'feed-a', runId: 'run-a1', outcome: 'DONE', outputRevision: 'rev-a1' }),
+    'STEP_NOT_RUNNING',
+  );
+  assert.equal(findStep(f, 'feed-a')?.state, 'UNKNOWN');
+  f = expectOk(resolveUnknownStep(f, {
+    stepId: 'feed-a',
+    runId: 'run-a1',
+    disposition: 'DONE',
+    evidenceRef: 'ev-a-unknown',
+    outputRevision: 'rev-a1',
+  }));
   assert.equal(findStep(f, 'feed-a')?.state, 'DONE');
   assert.equal(findStep(f, 'feed-a')?.outputRevision, 'rev-a1');
+  assert.equal(f.resolutions.some((item) => item.stepId === 'feed-a' && item.evidenceRef === 'ev-a-unknown'), true);
 });
 
 test('过期 worker 晚到提交：STALE_ATTEMPT_SUBMISSION 且状态不变', () => {
@@ -249,6 +270,31 @@ test('收尾：齐备可收尾；复核修订落后 REVIEW_STALE；复核 FAILED
   failedReview = expectOk(claimStep(failedReview, { stepId: 'review', runId: 'run-review-1' }));
   failedReview = expectOk(markStep(failedReview, { stepId: 'review', runId: 'run-review-1', outcome: 'FAILED' }));
   expectCode(assertFinalizable(failedReview, finalizeEvidence(CANDIDATE, true)), 'REVIEW_FAILED_NOT_RELEASABLE');
+});
+
+test('单步骤队形：无复核步骤跳过复核门，终态与来源门禁照查', () => {
+  const soloPlan = (): OrchestrationPlan => ({
+    schema: 'dsh.orchestration-plan/1',
+    planId: 'plan-solo',
+    version: 3,
+    scenarioId: 'scenario-daily-report',
+    predicateRegistryRevision: 'pred-1',
+    steps: [step('solo', 'lead-writer', [])],
+    budget: { maxSteps: 16, maxTokens: 100000, maxDurationMs: 600000, maxRetries: 1, maxConcurrency: 4 },
+  });
+  let f = createFormation(soloPlan(), { scenarioId: 'scenario-daily-report', degradable: {}, maxConcurrency: 4 });
+  assert.equal(findStep(f, 'solo')?.kind, 'lead');
+  expectCode(
+    assertFinalizable(f, { candidateRevision: 'rev-solo-1', sourceListComplete: true }),
+    'STEPS_NOT_TERMINAL',
+  );
+  f = expectOk(claimStep(f, { stepId: 'solo', runId: 'run-solo-1' }));
+  f = expectOk(markStep(f, { stepId: 'solo', runId: 'run-solo-1', outcome: 'DONE', outputRevision: 'rev-solo-1' }));
+  assert.deepEqual(assertFinalizable(f, { candidateRevision: 'rev-solo-1', sourceListComplete: true }), { ok: true });
+  expectCode(
+    assertFinalizable(f, { candidateRevision: 'rev-solo-1', sourceListComplete: false }),
+    'SOURCE_LIST_INCOMPLETE',
+  );
 });
 
 test('UNKNOWN 处置：FAILED 后可按重试规则再次认领，resolutions 留记录', () => {

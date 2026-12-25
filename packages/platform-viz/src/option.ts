@@ -62,9 +62,9 @@ export function aggregateCells(cells: CellValue[], aggregate: Aggregate): number
     case 'AVG':
       return numbers.reduce((sum, value) => sum + value, 0) / numbers.length;
     case 'MIN':
-      return Math.min(...numbers);
+      return numbers.reduce((min, value) => (value < min ? value : min));
     case 'MAX':
-      return Math.max(...numbers);
+      return numbers.reduce((max, value) => (value > max ? value : max));
   }
 }
 

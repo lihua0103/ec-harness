@@ -39,9 +39,13 @@ function fakeHost(options: {
   existingDefault?: string | null
   putStatus?: number
   /** undefined = 不提供 describe（跳过校验）；{} = 空注册表。 */
-  hostProviders?: Record<string, { models?: Array<{ id: string }> } | Record<string, never>>
+  hostProviders?: Record<string, { models?: Array<{ id: string }>; apiKeyEnv?: string; displayName?: string; baseURL?: string } | Record<string, never>>
   /** 模拟宿主丢弃 llm-pi-ai 写入（不报错但也不注册）。 */
   dropProviderWrites?: boolean
+  /** 模拟 GET /api/models 失败状态码（读现有目录失败）。 */
+  getStatus?: number
+  /** 为 true 时 GET /api/models 返回 { catalog: null }（目录可读但为空）。 */
+  emptyCatalog?: boolean
 } = {}): FakeHost {
   const mutateCalls: FakeHost['mutateCalls'] = [];
   const credentialCalls: FakeHost['credentialCalls'] = [];
@@ -85,6 +89,12 @@ function fakeHost(options: {
     const url = String(input);
     if ((init?.method ?? 'GET') === 'GET') {
       getCalls += 1;
+      if (options.getStatus !== undefined && options.getStatus >= 400) {
+        return new Response(JSON.stringify({ error: 'unavailable' }), { status: options.getStatus });
+      }
+      if (options.emptyCatalog === true) {
+        return new Response(JSON.stringify({ catalog: null }), { status: 200 });
+      }
       return new Response(JSON.stringify({
         catalog: {
           runtimeBundleDigest: options.existingDigest ?? 'a'.repeat(64),
@@ -97,7 +107,7 @@ function fakeHost(options: {
     return new Response('{}', { status: options.putStatus ?? 200 });
   }) as typeof fetch;
   void originalFetch;
-  return { ctx, mutateCalls, credentialCalls, catalogCalls, getCalls, putStatus: options.putStatus ?? 200 };
+  return { ctx, mutateCalls, credentialCalls, catalogCalls, get getCalls() { return getCalls; }, putStatus: options.putStatus ?? 200 };
 }
 
 const controlUrl = new URL('http://control.internal:8443');
@@ -145,7 +155,7 @@ test('保存完整路由：写凭据 + 写宿主 providers + 派生目录回控�
 });
 
 test('未输入 key 时不写凭据、不覆盖 apiKeyEnv', async () => {
-  const host = fakeHost();
+  const host = fakeHost({ hostProviders: {} }); // describe 可用（W-02 起未提交 key 且读不到现值时拒绝写入）
   await saveModelRoutes(host.ctx, {
     draft: {
       provider: 'p',
@@ -162,7 +172,7 @@ test('未输入 key 时不写凭据、不覆盖 apiKeyEnv', async () => {
 });
 
 test('宿主拒绝写入时抛出，不谎报成功', async () => {
-  const host = fakeHost({ mutateError: 'Config field "providers.x" is not volatile' });
+  const host = fakeHost({ mutateError: 'Config field "providers.x" is not volatile', hostProviders: {} });
   await assert.rejects(
     () => saveModelRoutes(host.ctx, {
       draft: { provider: 'p', displayName: 'P', models: [{ id: 'm' }] },
@@ -231,6 +241,7 @@ test('留空 key 且草稿带 apiKeyEnv 时保留该引用名', async () => {
 
 test('目录 PUT 合并保留其他 provider 条目与仍存在的 defaultSelectionId', async () => {
   const host = fakeHost({
+    hostProviders: {},
     existingDefault: 'other-provider.other-model',
     existingEntries: [
       { selectionId: 'other-provider.other-model', provider: 'other-provider', model: 'other-model', displayName: 'Other', enabled: true, adapter: 'pi-ai' },
@@ -251,6 +262,7 @@ test('目录 PUT 合并保留其他 provider 条目与仍存在的 defaultSelect
 
 test('目录 PUT 在默认项已不存在时改选派生条目', async () => {
   const host = fakeHost({
+    hostProviders: {},
     existingDefault: 'gone.model',
     existingEntries: [
       { selectionId: 'gone.model', provider: 'gone', model: 'model', displayName: 'Gone', enabled: false, adapter: 'pi-ai' },
@@ -295,7 +307,7 @@ test('控制面鉴权失败时在目录阶段抛出且凭据/路由零写入', a
 // ── 新增：目录 PUT 被拒给出可识别阶段信息 ──────────────────────────────────
 
 test('目录 PUT 被拒时抛出带阶段信息的错误', async () => {
-  const host = fakeHost({ putStatus: 400 });
+  const host = fakeHost({ putStatus: 400, hostProviders: {} });
   await assert.rejects(
     () => saveModelRoutes(host.ctx, {
       draft: { provider: 'p', displayName: 'P', models: [{ id: 'm' }] },
@@ -303,6 +315,44 @@ test('目录 PUT 被拒时抛出带阶段信息的错误', async () => {
     }),
     /\[控制面目录\]/,
   );
+});
+
+// ── 新增：控制面目录读不到时立即中止（零写入、不发 PUT） ─────────────────────
+
+test('控制面模型目录不可读时立即中止：不写凭据、不改宿主设置、不发 PUT', async () => {
+  const host = fakeHost({ getStatus: 503 });
+  await assert.rejects(
+    () => saveModelRoutes(host.ctx, {
+      draft: { provider: 'p', displayName: 'P', models: [{ id: 'm' }] },
+      apiKey: 'sk-x',
+      setDefault: true,
+      controlUrl,
+    }),
+    /控制面模型目录不可读.*503/,
+  );
+  assert.equal(host.getCalls, 1, '只读一次目录');
+  assert.deepEqual(host.credentialCalls, [], '读目录失败不得写凭据');
+  assert.deepEqual(
+    host.mutateCalls.filter((c) => c.ns === 'llm-pi-ai' || c.ns === 'agent-default-model'),
+    [],
+    'llm-pi-ai 与 agent-default-model 均未被 mutate，值与调用前相同',
+  );
+  assert.deepEqual(host.catalogCalls, [], '读目录失败不得发出目录 PUT');
+});
+
+test('控制面目录可读但为空（catalog 为 null）时照常保存并 PUT 派生条目', async () => {
+  const host = fakeHost({ emptyCatalog: true, hostProviders: {} });
+  const result = await saveModelRoutes(host.ctx, {
+    draft: { provider: 'zai-coding-cn', displayName: '智谱', models: [{ id: 'glm-5.3-flash' }] },
+    controlUrl,
+  });
+  assert.equal(host.getCalls, 1);
+  assert.equal(host.catalogCalls.length, 1);
+  assert.equal(result.catalogEntries, 1);
+  const sent = (host.catalogCalls[0]?.body as {
+    catalog: { entries: Array<{ selectionId: string }> };
+  }).catalog;
+  assert.deepEqual(sent.entries.map((e) => e.selectionId), ['model.glm-5.3-flash']);
 });
 
 // ── mergeCatalogEntries 纯函数 ────────────────────────────────────────────
@@ -461,4 +511,38 @@ test('保存路由：宿主采纳后 provider 出现在注册表中则成功', a
   });
   const settings = (host.ctx.get('settings') as unknown) as Parameters<typeof hostProviderCatalog>[0];
   assert.equal(hostProviderCatalog(settings)?.providers.has('new-provider'), true);
+});
+
+test('留空 key 编辑既有 provider 时浅合并保留既有 apiKeyEnv 与未提交字段（W-02）', async () => {
+  const host = fakeHost({
+    hostProviders: {
+      'zai-coding-cn': { apiKeyEnv: 'ZAI_CODING_CN_API_KEY', baseURL: 'https://old.example/v1', models: [{ id: 'glm-5.3-flash' }] },
+    },
+  });
+  await saveModelRoutes(host.ctx, {
+    // 草稿不带 apiKeyEnv、不带 baseURL、未提交 key：写入不得抹掉既有 apiKeyEnv/baseURL。
+    draft: { provider: 'zai-coding-cn', displayName: '新名', models: [{ id: 'm-new' }] },
+    controlUrl,
+  });
+  assert.deepEqual(host.credentialCalls, []);
+  const op = host.mutateCalls[0]?.ops[0];
+  assert.equal(op?.path[1], 'zai-coding-cn');
+  assert.equal((op?.value as { apiKeyEnv?: string }).apiKeyEnv, 'ZAI_CODING_CN_API_KEY', '既有 apiKeyEnv 不得被留空 key 抹掉');
+  assert.equal((op?.value as { baseURL?: string }).baseURL, 'https://old.example/v1', '未提交字段浅合并保留');
+  assert.equal((op?.value as { displayName?: string }).displayName, '新名', '本次提交的字段覆盖旧值');
+  assert.deepEqual((op?.value as { models?: unknown }).models, [{ id: 'm-new' }]);
+});
+
+test('describe 不可用且未提交 key 时拒绝整值替换且零写入（W-02 fail-closed）', async () => {
+  const host = fakeHost(); // 无 describe
+  await assert.rejects(
+    () => saveModelRoutes(host.ctx, {
+      draft: { provider: 'p', displayName: 'P', models: [{ id: 'm' }] },
+      controlUrl,
+    }),
+    /无法读取宿主现有 llm-pi-ai providers/,
+  );
+  assert.deepEqual(host.mutateCalls, [], 'fail-closed 时不得写宿主路由');
+  assert.deepEqual(host.credentialCalls, []);
+  assert.deepEqual(host.catalogCalls, [], '不得把目录写进控制面');
 });

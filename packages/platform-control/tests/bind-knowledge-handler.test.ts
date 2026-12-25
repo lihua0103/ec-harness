@@ -60,6 +60,8 @@ function bindPayload(overrides: Partial<BindKnowledgePayload> = {}): BindKnowled
     kind: 'run.bind-knowledge',
     runId: 'run-1',
     expectedRevision: 7,
+    // C-48：入队侧强制必填，夹具统一带租户；缺租户路径由显式用例单独覆盖。
+    tenantId: 'org-1',
     request: {
       idempotencyKey: 'idem-1',
       appId: 'app-1',

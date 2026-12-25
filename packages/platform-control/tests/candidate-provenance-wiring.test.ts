@@ -153,6 +153,10 @@ const openWiring = (t: TestContext, runs: Record<string, RunRecord> = { 'run-1':
     authorize: (_principal, action) => {
       actions.push(action);
     },
+    // C-06：夹具按 runId 存在性核对 Run 归属（缺该 Run 即拒绝），与宿主 getRun 同形。
+    runScopeAuthorize: (_principal, runId) => {
+      if (runs[runId] === undefined) throw new PlatformError('RUN_NOT_FOUND', runId);
+    },
     now: () => '2026-12-10T02:00:00.000Z',
   });
   return {
@@ -259,6 +263,7 @@ test('未登记时路由抛 NOT_FOUND，登记后返回 200 且缺项如实标�
       db: openFixtureDb(t),
       sourceOf: (runId) => wiring.sourceOf(runId),
       authorize: () => undefined,
+      runScopeAuthorize: () => undefined,
       now: () => '2026-12-10T02:00:00.000Z',
     });
     assert.throws(

@@ -65,7 +65,7 @@ export function createClinicalReviewAuthority(
       const evidence = event?.semantics?.evidence;
       if (!event || event.kind !== 'revision.manual_edited' || event.eventId !== eventId || event.runId !== runId ||
           event.pluginId !== pluginId || event.projectId !== projectId || event.inputDigest !== run.inputDigest ||
-          !isDeepStrictEqual(event.semantics?.clinical, clinical) || evidence?.correctionId !== correctionId ||
+          !isDeepStrictEqual(event.semantics?.clinical, clinical) || !evidence || evidence.correctionId !== correctionId ||
           evidence.runId !== runId || evidence.artifactDigest !== artifactDigest || evidence.artifactRef !== artifactRef)
         return denied();
       correctionEvidence(run, store.artifacts(runId), clinical, { artifactRef, artifactDigest },

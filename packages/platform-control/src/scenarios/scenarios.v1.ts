@@ -51,8 +51,116 @@ const dvpCoauthor: Scenario['coauthorStructure'] = {
   },
 };
 
+/** edc.build 的合著结构：主笔数据库设计师、三个供稿岗位（数据管理员/医学审核员/生物统计师）、
+ *  独立复核；可降级行降级后由主笔补位并标注，主笔与独立复核不可降级。 */
+const edcBuildCoauthor: Scenario['coauthorStructure'] = {
+  leadAuthor: {
+    roleId: 'clinical.dbd',
+    section: '库设计（访视、表单、字段、码表）',
+    experience: 'CRF 与方案的库设计落地、CDASH/SDTM 命名、公司 ALS 规范',
+  },
+  contributions: [
+    {
+      section: '访视与表单矩阵',
+      contributorRoles: ['clinical.dm'],
+      experience: '访视窗口、表单访适用范围、CRF 完整性',
+      degradable: true,
+    },
+    {
+      section: '医学与安全表单字段',
+      contributorRoles: ['clinical.medical'],
+      experience: 'AE/合并用药/病史/体格检查等表单的医学标准字段',
+      degradable: true,
+    },
+    {
+      section: '统计派生与 SDTM 就绪命名',
+      contributorRoles: ['clinical.stats'],
+      experience: 'SDTM 变量命名、派生字段、日期与单位口径',
+      degradable: true,
+    },
+  ],
+  independentReview: {
+    roleId: 'clinical.qc',
+    experience: '公司 ALS 规范清单、CDISC 命名、历史缺陷模式',
+  },
+};
+
+/** dvp.distill 的合著结构：主笔做对照归因与规则设计经验，四个供稿岗位各按角色视角提炼，
+ *  独立 QC 复核经验可迁移性与重复度；可降级行降级后由主笔补位并标注，主笔与独立复核不可降级。 */
+const dvpDistillCoauthor: Scenario['coauthorStructure'] = {
+  leadAuthor: {
+    roleId: 'clinical.dm-programmer',
+    section: '对照归因与规则设计经验',
+    experience: '三分账逐条归因（t1 统一规则 / t2 可迁移方法 / t3 项目特定 / templateDrift / pluginDefect）、差异集 manifest、T2 子差异集',
+  },
+  contributions: [
+    {
+      section: '数据清理与质疑惯例经验',
+      contributorRoles: ['clinical.dm'],
+      experience: '清理惯例、质疑措辞、通用核查写法',
+      degradable: true,
+    },
+    {
+      section: '库结构与字段元数据经验',
+      contributorRoles: ['clinical.dbd'],
+      experience: 'CRF 与 ALS 结构、字段元数据',
+      degradable: true,
+    },
+    {
+      section: '派生规则与访视窗口经验',
+      contributorRoles: ['clinical.stats'],
+      experience: 'SAP、派生规则、分析人群、访视窗口',
+      degradable: true,
+    },
+    {
+      section: '医学审查经验',
+      contributorRoles: ['clinical.medical'],
+      experience: '编码字典、入排标准、安全范围',
+      degradable: true,
+    },
+  ],
+  independentReview: {
+    roleId: 'clinical.qc',
+    experience: '经验是否为角色推理而非照抄、是否可迁移、与已有知识是否重复',
+  },
+};
+
+/** edc.distill 的合著结构：主笔做对照归因与库设计经验，三个供稿岗位各按角色视角提炼，
+ *  独立 QC 复核经验可迁移性与重复度；可降级行降级后由主笔补位并标注，主笔与独立复核不可降级。 */
+const edcDistillCoauthor: Scenario['coauthorStructure'] = {
+  leadAuthor: {
+    roleId: 'clinical.dbd',
+    section: '对照归因与库设计经验',
+    experience: '三分账逐条归因（t1 统一规则 / t2 可迁移方法 / t3 项目特定 / templateDrift / pluginDefect）、访视 / 表单 / 字段 / 码表 / 访视矩阵五层差异、命名规范',
+  },
+  contributions: [
+    {
+      section: '访视与表单矩阵经验',
+      contributorRoles: ['clinical.dm'],
+      experience: '访视窗口、表单访适用范围、CRF 完整性',
+      degradable: true,
+    },
+    {
+      section: '命名与派生经验',
+      contributorRoles: ['clinical.stats'],
+      experience: 'SDTM 变量命名、派生字段、日期与单位口径',
+      degradable: true,
+    },
+    {
+      section: '医学表单字段经验',
+      contributorRoles: ['clinical.medical'],
+      experience: 'AE / 合并用药 / 病史等表单的医学标准字段',
+      degradable: true,
+    },
+  ],
+  independentReview: {
+    roleId: 'clinical.qc',
+    experience: '经验是否为角色推理而非照抄、是否可迁移、与已有知识是否重复',
+  },
+};
+
 /** 首批场景。requiredRoles 取不可降级的主笔与独立复核（dvp.produce）或插件已声明的
- *  clinicalRoleRequirements（其余四个）；allowedRoles 是封闭上限。 */
+ *  clinicalRoleRequirements（其余插件场景）；allowedRoles 是封闭上限。 */
 export const SCENARIOS_V1: readonly Scenario[] = [
   {
     id: 'dvp.produce',
@@ -68,6 +176,9 @@ export const SCENARIOS_V1: readonly Scenario[] = [
     ],
     riskLevel: 'standard',
     defaultAutonomy: 'A1',
+    // 预算声明：lead 单步 26 分钟量级，默认 10 分钟墙钟会把 contribute 判 SKIPPED，放宽到 2h；
+    // 千级规则生成轮 lead 单步可达 2h 且多轮尝试累计耗量远超 120 万 tokens，整体放宽到 60 万/步、400 万总量、4h 墙钟。
+    budget: { maxTokensPerStep: 600000, maxTotalTokens: 4000000, maxWallMs: 14400000 },
     independenceConstraints: {
       reviewerMustDifferFromWritingRoles: true,
       reviewerMustBePeerRun: true,
@@ -130,6 +241,109 @@ export const SCENARIOS_V1: readonly Scenario[] = [
     riskLevel: 'standard',
     defaultAutonomy: 'A1',
     notes: '最小声明：requiredRoles 取 ec-clinical-dm-participants 已声明的 clinicalRoleRequirements。',
+    verification: { status: 'pending' },
+  },
+  {
+    id: 'edc.build',
+    apps: ['ec.build'],
+    inputArtifacts: ['protocol_document', 'crf_pdf', 'crf_matrix', 'als_workbook'],
+    deliverables: ['EDC 构建草稿（ALS）', '库设计对照差异', '命名与规范诊断'],
+    coauthorStructure: edcBuildCoauthor,
+    defaultFormation: 'coauthor',
+    requiredRoles: ['clinical.dbd', 'clinical.qc'],
+    allowedRoles: [
+      'clinical.dm-programmer', 'clinical.dm', 'clinical.dm-lead', 'clinical.dbd',
+      'clinical.stats', 'clinical.medical', 'clinical.qc',
+    ],
+    // 冻结供材声明（EL-14）：供材角色与执行角色分列，不进执行步骤、不进 allowedRoles。
+    supplyRoles: ['edc-builder'],
+    riskLevel: 'standard',
+    defaultAutonomy: 'A1',
+    budget: { maxTokensPerStep: 300000, maxTotalTokens: 1200000, maxWallMs: 7200000 },
+    independenceConstraints: {
+      reviewerMustDifferFromWritingRoles: true,
+      reviewerMustBePeerRun: true,
+    },
+    knowledgePolicy: {
+      allowedTopics: [],
+      candidatesExcluded: true,
+      citationsRequired: true,
+    },
+    notes: '场景登记为 evaluation 用途；verification pending。',
+    verification: { status: 'pending' },
+  },
+  {
+    id: 'dvp.distill',
+    apps: ['ec.dvp'],
+    inputArtifacts: ['generated_dvp_workbook', 'delivered_dvp_baseline'],
+    deliverables: ['差异集与归因', '角色经验候选', '候选清单与独立评审结论'],
+    coauthorStructure: dvpDistillCoauthor,
+    defaultFormation: 'coauthor',
+    requiredRoles: ['clinical.dm-programmer', 'clinical.qc'],
+    allowedRoles: [
+      'clinical.dm-programmer', 'clinical.dm', 'clinical.dm-lead', 'clinical.dbd',
+      'clinical.stats', 'clinical.medical', 'clinical.qc',
+    ],
+    riskLevel: 'standard',
+    defaultAutonomy: 'A1',
+    budget: { maxTokensPerStep: 300000, maxTotalTokens: 1200000, maxWallMs: 7200000 },
+    independenceConstraints: {
+      reviewerMustDifferFromWritingRoles: true,
+      reviewerMustBePeerRun: true,
+    },
+    knowledgePolicy: {
+      allowedTopics: [],
+      candidatesExcluded: true,
+      citationsRequired: true,
+    },
+    notes: '场景登记为 evaluation 用途；DVP 学习轮（对照 → 归因 → 角色经验提炼 → 整合 → QC 评审）；verification pending。',
+    verification: { status: 'pending' },
+  },
+  {
+    id: 'edc.distill',
+    apps: ['ec.build'],
+    inputArtifacts: ['generated_als_draft', 'delivered_als_workbook'],
+    deliverables: ['差异集与归因', '库设计经验候选', '候选清单与独立评审结论'],
+    coauthorStructure: edcDistillCoauthor,
+    defaultFormation: 'coauthor',
+    requiredRoles: ['clinical.dbd', 'clinical.qc'],
+    allowedRoles: [
+      'clinical.dm-programmer', 'clinical.dm', 'clinical.dm-lead', 'clinical.dbd',
+      'clinical.stats', 'clinical.medical', 'clinical.qc',
+    ],
+    riskLevel: 'standard',
+    defaultAutonomy: 'A1',
+    budget: { maxTokensPerStep: 300000, maxTotalTokens: 1200000, maxWallMs: 7200000 },
+    independenceConstraints: {
+      reviewerMustDifferFromWritingRoles: true,
+      reviewerMustBePeerRun: true,
+    },
+    knowledgePolicy: {
+      allowedTopics: [],
+      candidatesExcluded: true,
+      citationsRequired: true,
+    },
+    notes: '场景登记为 evaluation 用途；EDC 学习轮（ALS 对照 → 逐条归因 → 角色经验提炼 → 整合 → QC 评审）；verification pending。',
+    verification: { status: 'pending' },
+  },
+  {
+    // dm-viz 插件（ec-clinical-dm-viz，包 @ec-clinical/dsh-dm-viz）的独立可视化场景：
+    // 能力以插件声明为准（数据集 / 规格 / 布局 → 系统图表页 → 逐图验收证据），
+    // 交付与来源网格、标签、编码逐点核对，生产与独立复核职责分离；核验未发生，verification pending。
+    id: 'viz.produce',
+    apps: ['ec.viz'],
+    inputArtifacts: ['viz_trend_data'],
+    deliverables: ['图表配置（数据集/规格/布局）', '图表页', '验收证据'],
+    defaultFormation: 'production-qc',
+    requiredRoles: ['clinical.dm', 'clinical.stats'],
+    allowedRoles: ['clinical.dm', 'clinical.stats', 'clinical.qc'],
+    riskLevel: 'standard',
+    defaultAutonomy: 'A1',
+    independenceConstraints: {
+      reviewerMustDifferFromWritingRoles: true,
+      reviewerMustBePeerRun: true,
+    },
+    notes: '最小声明：按 dm-viz 插件（ec-clinical-dm-viz）已声明能力（数据集/规格/布局 → 系统图表页 → 逐图验收证据）登记；交付与来源网格、标签、编码逐点核对；维度解释限 center/centerName/visit/form/period/value，不支持的主体类型按缺口报告，不臆造能力；业务与 QA 核验未发生，verification pending。',
     verification: { status: 'pending' },
   },
 ];

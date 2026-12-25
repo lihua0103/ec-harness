@@ -6,6 +6,11 @@ import { PlatformError } from '../src/registry.js';
 import type { FormationRecord, FormationSnapshot, FormationStepRecord, FormationStepState } from '../src/formation-store.js';
 import type { OrchestrationPlanRecord } from '../src/orchestration-plan-store.js';
 import type { RunRecord } from '../src/store.js';
+import {
+  createFrozenRoleContextStrict,
+  frozenRoleContextOf,
+  parseFrozenPlanStrict,
+} from '../src/scenarios/frozen-role-runtime.js';
 
 const planDocument = (): string => JSON.stringify({
   schema: 'dsh.orchestration-plan/1',
@@ -267,4 +272,158 @@ test('planSnapshot：队形 planVersion 与活动计划 version 不同也按 ste
   assert.equal(result.plan.revision, 3);
   assert.equal(result.stepStates['lead'], 'running');
   assert.equal(result.stepStates['review'], 'not-started');
+});
+
+/** 带冻结角色上下文的 edc.build 计划文档：供材/执行分列与 budget 随冻结绑定（经 PC 能力守卫生成）。 */
+const frozenDocument = (version = 2): string => {
+  const base = {
+    schema: 'dsh.orchestration-plan/1',
+    planId: 'plan-edc',
+    version,
+    parentVersion: version - 1,
+    scenarioId: 'edc.build',
+    predicateRegistryRevision: 'control-generated/1',
+    steps: [
+      { stepId: 'lead', roleId: 'clinical.dbd', dependsOn: [], inputs: [], outputs: ['lead-draft'],
+        alternativeTools: [], evidenceRefs: [], doneWhen: { predicateIds: ['p-lead'] },
+        budget: { tokens: 1000, durationMs: 60000 }, started: false },
+      { stepId: 'review', roleId: 'clinical.qc', dependsOn: ['lead'], inputs: ['lead-draft'], outputs: ['verdict'],
+        alternativeTools: [], evidenceRefs: [], doneWhen: { predicateIds: ['p-review'] },
+        budget: { tokens: 1000, durationMs: 60000 }, started: false },
+    ],
+    budget: { maxSteps: 16, maxTokens: 100000, maxDurationMs: 600000, maxRetries: 1, maxConcurrency: 4 },
+  };
+  const frozenRoleContext = createFrozenRoleContextStrict({
+    scenarioId: 'edc.build',
+    scenarioDigest: 'b'.repeat(64),
+    supplierRoles: ['edc-builder'],
+    executionRoles: ['clinical.dbd', 'clinical.qc'],
+    planWithoutContext: base as unknown as Record<string, unknown>,
+  });
+  return JSON.stringify({ ...base, frozenRoleContext });
+};
+
+const frozenPlanOf = (version = 2, document = frozenDocument(version)): OrchestrationPlanRecord => ({
+  ...planOf(version),
+  planId: 'plan-edc',
+  scenarioId: 'edc.build',
+  document,
+});
+
+test('reassign：冻结计划先校原再按真实改派版重绑，供材不变、执行清单随步骤更新', () => {
+  const { ports, calls, saved } = portsOf({ plans: [frozenPlanOf(2)] });
+  const before = frozenRoleContextOf(parseFrozenPlanStrict(JSON.parse(frozenDocument(2))));
+  const outcome = createPlanDataService(ports).reassign('work-1', {
+    changes: [{ stepId: 'review', toRoleId: 'clinical.dm' }],
+    expectedPlanRevision: 2,
+  });
+  assert.ok(outcome.ok);
+  assert.deepEqual(calls, ['supersede', 'save']);
+  assert.equal(saved.length, 1);
+  const savedDoc = parseFrozenPlanStrict(JSON.parse(saved[0]!.document));
+  assert.equal(savedDoc.version, 3);
+  assert.equal(savedDoc.parentVersion, 2);
+  assert.equal(savedDoc.steps[1]?.roleId, 'clinical.dm');
+  const after = frozenRoleContextOf(savedDoc);
+  assert.ok(before && after);
+  assert.deepEqual(after.supplierRoles, ['edc-builder']);
+  assert.deepEqual(after.executionRoles, ['clinical.dbd', 'clinical.dm']);
+  assert.equal(after.scenarioDigest, before.scenarioDigest);
+  assert.notEqual(after.bindingDigest, before.bindingDigest);
+  assert.equal(saved[0]?.digest, 'digest:3');
+});
+
+test('reassign：改派到供材角色拒改 REASSIGN_INPUT_INVALID 零写入', () => {
+  for (const toRoleId of ['edc-builder', 'clinical.edc-builder']) {
+    const { ports, calls, saved } = portsOf({ plans: [frozenPlanOf(2)] });
+    const outcome = createPlanDataService(ports).reassign('work-1', {
+      changes: [{ stepId: 'review', toRoleId }],
+      expectedPlanRevision: 2,
+    });
+    assert.deepEqual(outcome, { ok: false, code: 'REASSIGN_INPUT_INVALID' });
+    assert.deepEqual(calls, []);
+    assert.equal(saved.length, 0);
+  }
+});
+
+test('reassign：冻结文档被篡改抛 PlatformError，不吞成 STEP_NOT_FOUND', () => {
+  const tampered = JSON.parse(frozenDocument(2));
+  tampered.frozenRoleContext.bindingDigest = '0'.repeat(64);
+  const { ports, calls, saved } = portsOf({ plans: [frozenPlanOf(2, JSON.stringify(tampered))] });
+  assert.throws(
+    () => createPlanDataService(ports).reassign('work-1', {
+      changes: [{ stepId: 'review', toRoleId: 'clinical.dm' }],
+      expectedPlanRevision: 2,
+    }),
+    (error: unknown) => error instanceof PlatformError && error.code === 'ORCHESTRATION_PLAN_INVALID',
+  );
+  assert.deepEqual(calls, []);
+  assert.equal(saved.length, 0);
+});
+
+test('reassign：冻结声明为 null 严验拒；旧无冻结计划保持原宽松合同', () => {
+  const nullContext = JSON.parse(frozenDocument(2));
+  nullContext.frozenRoleContext = null;
+  const { ports, calls } = portsOf({ plans: [frozenPlanOf(2, JSON.stringify(nullContext))] });
+  assert.throws(
+    () => createPlanDataService(ports).reassign('work-1', {
+      changes: [{ stepId: 'review', toRoleId: 'clinical.dm' }],
+      expectedPlanRevision: 2,
+    }),
+    (error: unknown) => error instanceof PlatformError && error.code === 'ORCHESTRATION_PLAN_INVALID',
+  );
+  assert.deepEqual(calls, []);
+  // 旧夹具（predicateIds 空 / step budget 缺省）仍可改派，派生文档不带冻结键。
+  const legacy = portsOf();
+  const outcome = createPlanDataService(legacy.ports).reassign('work-1', {
+    changes: [{ stepId: 'lead', toRoleId: 'editor' }],
+    expectedPlanRevision: 2,
+  });
+  assert.ok(outcome.ok);
+  const savedDoc = JSON.parse(legacy.saved[0]!.document);
+  assert.equal('frozenRoleContext' in savedDoc, false);
+  assert.equal(savedDoc.steps[0].roleId, 'editor');
+});
+
+test('planSnapshot：冻结文档校验身份版本分列后投影，损坏与错版显式拒，旧无件延续原行为', () => {
+  const { ports } = portsOf({ plans: [frozenPlanOf(2)] });
+  const snapshot = createPlanDataService(ports).planSnapshot('work-1');
+  assert.equal(snapshot.plan.planId, 'plan-edc');
+  assert.equal(snapshot.plan.revision, 2);
+  assert.deepEqual(snapshot.plan.steps, [
+    { stepId: 'lead', roleId: 'clinical.dbd' },
+    { stepId: 'review', roleId: 'clinical.qc' },
+  ]);
+  // 冻结文档版本与记录身份不符：PlatformError 拒。
+  const { ports: mismatchPorts } = portsOf({ plans: [frozenPlanOf(3, frozenDocument(2))] });
+  assert.throws(
+    () => createPlanDataService(mismatchPorts).planSnapshot('work-1'),
+    (error: unknown) => error instanceof PlatformError && error.code === 'ORCHESTRATION_PLAN_MISMATCH',
+  );
+  // 冻结件被篡改或声明为 null：严格拒，不静默空步骤。
+  const mutateOf = [
+    (doc: Record<string, unknown>) => {
+      (doc.frozenRoleContext as Record<string, unknown>).bindingDigest = '0'.repeat(64);
+    },
+    (doc: Record<string, unknown>) => {
+      doc.frozenRoleContext = null;
+    },
+  ];
+  for (const mutate of mutateOf) {
+    const tampered = JSON.parse(frozenDocument(2));
+    mutate(tampered);
+    const { ports: tamperedPorts } = portsOf({ plans: [frozenPlanOf(2, JSON.stringify(tampered))] });
+    assert.throws(
+      () => createPlanDataService(tamperedPorts).planSnapshot('work-1'),
+      (error: unknown) => error instanceof PlatformError && error.code === 'ORCHESTRATION_PLAN_INVALID',
+    );
+  }
+  // 旧无冻结文档保持原行为：损坏按无步骤静默、版本不做额外核对。
+  const { ports: legacyCorrupt } = portsOf({ plans: [{ ...planOf(2), document: '{broken' }] });
+  assert.deepEqual(createPlanDataService(legacyCorrupt).planSnapshot('work-1').plan.steps, []);
+  const { ports: legacyVersion } = portsOf({ plans: [planOf(3)] });
+  assert.deepEqual(createPlanDataService(legacyVersion).planSnapshot('work-1').plan.steps, [
+    { stepId: 'lead', roleId: 'writer' },
+    { stepId: 'review', roleId: 'reader' },
+  ]);
 });

@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { OrchestrationPlan, PlanStep } from '@ec-clinical/platform-runtime';
 import { PlatformControlService, type RunExecutor, type RunLaunch, type RunOutcome } from '../src/service.js';
+import { verifyCandidate } from '../src/review/defect-pattern.js';
 import { PlatformError } from '../src/registry.js';
 import type { Principal } from '../src/policy.js';
 import { parseScenario, type Scenario } from '../src/scenarios/scenario-schema.js';
@@ -125,13 +126,16 @@ test('ORC-07: 候选需同类反复出现才可验证，验证后的模式进入
     const pattern = proposed.items[0]!;
     assert.equal(pattern.occurrences, 1);
     assert.equal(pattern.state, 'CANDIDATE');
-    // 只出现一次：不允许验证；自证与空备注由内核拒绝。
+    // 只出现一次：不允许验证；自证由内核拒绝（C-43：服务端已不再接收自填 verifierRoleId，
+    // 独立岗位约束在内核层断言）。
     assert.equal(codeOf(() => service.verifyDefectPattern(pattern.patternId, {
-      verifierRoleId: 'clinical.qc', accepted: true, note: '同意',
+      accepted: true, note: '同意',
     }, operator)), 'DEFECT_PATTERN_NOT_RECURRING');
-    assert.equal(codeOf(() => service.verifyDefectPattern(pattern.patternId, {
-      verifierRoleId: 'clinical.dm', accepted: false, note: '误报',
-    }, operator)), 'DEFECT_PATTERN_SELF_VERIFIED');
+    assert.equal(codeOf(() => verifyCandidate({
+      id: 'synthetic-1', status: 'CANDIDATE', findingKey: 'AE.S01', kind: 'error', summary: 's',
+      ownerRoleId: 'clinical.dm', sourceRunId: 'synthetic-run', proposedAt: '2026-12-21T00:00:00.000Z',
+    }, { verifierRoleId: 'clinical.dm', accepted: false, note: '误报', at: '2026-12-21T00:00:01.000Z' })),
+    'DEFECT_PATTERN_SELF_VERIFIED');
     // 同类再次出现：同一发现键累加发生次数。
     const second = service.createWorkRun(work.workId, { goal: '第二次' }, operator);
     await service.dispatchRun(second.runId, second.snapshot.revision, supervisor);
@@ -140,10 +144,10 @@ test('ORC-07: 候选需同类反复出现才可验证，验证后的模式进入
     assert.equal(again.items[0]?.patternId, pattern.patternId, '同类候选复用同一行');
     assert.equal(again.items[0]?.occurrences, 2);
     const verified = service.verifyDefectPattern(pattern.patternId, {
-      verifierRoleId: 'clinical.qc', accepted: true, note: '同类复现，接受为模式',
+      accepted: true, note: '同类复现，接受为模式',
     }, operator);
     assert.equal(verified.state, 'VERIFIED');
-    assert.equal(verified.verifiedBy, 'clinical.qc');
+    assert.equal(verified.verifiedBy, operator.role ?? operator.actorId, '验证人取服务端主体，不取请求体');
     const precheck = service.defectPrecheck('clinical.dm', operator);
     assert.equal(precheck.length, 1);
     assert.equal(precheck[0]?.findingKey, 'AE.S01');
@@ -169,7 +173,7 @@ test('ORC-07: 队形泵把已验证模式作为责任岗位预检清单注入步
     await waitForTerminal(service, second.runId);
     service.proposeDefectPatterns(second.runId, { ownerRoleId: 'clinical.dm' }, operator);
     service.verifyDefectPattern(pattern.patternId, {
-      verifierRoleId: 'clinical.qc', accepted: true, note: '同类复现',
+      accepted: true, note: '同类复现',
     }, operator);
 
     service.startWorkFormation(work.workId, { scenarioId: scenario.id, plan: planOf(scenario.id) }, operator);

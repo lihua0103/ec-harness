@@ -1,7 +1,7 @@
 // 现存库分支供给前的只读最小完整性校验回归：库存在不再盲信「同名即同供给」——
 // 新模板克隆（无 store_identity）仍过、缺 knowledge_audit_meta 拒、缺 knowledge_revisions 拒、
 // 缺 knowledge_events_prev_hash 索引拒、store_identity 在场时版本高于当前/非数字/仅 foreign
-// store_kind 行拒而低于当前（含恰在上限 v21）按阶梯兼容放行、
+// store_kind 行拒而低于当前（含恰在上限 v22）按阶梯兼容放行、
 // 校验失败不写缓存且不污染其他库缓存。校验失败绝不重灌/删除损坏库（fail closed）。
 // 真实 PG 用例只在自建隔离实例（EC_TEST_PG_RUN + PG_PSQL_BIN，见 scripts/lib/isolated-pg.cjs）下
 // 运行：绝不连共享/既有实例，实例随轮次销毁。运行（仓库根）：
@@ -198,14 +198,15 @@ test('② 缺 knowledge_audit_meta：拒 KNOWLEDGE_PG_SCHEMA_MISSING，且不写
   assert.equal(psql('ecpknw_guard_audit_missing', "SELECT to_regclass('knowledge_revisions') IS NULL"), 't', '损坏库未被自动重灌（fail closed）');
 });
 
-test('③ 缺 knowledge_events_prev_hash 索引：拒 KNOWLEDGE_PG_SCHEMA_MISSING', (t) => {
+test('③ 缺 knowledge_events_prev_hash 索引：按新约定补齐且不报错', (t) => {
   if (!PG_READY) return t.skip('只在隔离自建实例运行');
   ensureDatabase('ecpknw_guard_no_prev_hash_index');
-  // 只灌剔除索引行后的 knowledge-schema.sql（构造半成品，绝不 DROP 已有索引）。
+  // 只灌剔除索引行后的 knowledge-schema.sql（构造缺索引的旧库，绝不 DROP 已有索引）。
   psqlSqlFile('ecpknw_guard_no_prev_hash_index', knowledgeSchemaSql({ stripPrevHashIndex: true }), 'schema-without-prev-hash-index');
-  const out = runChild('guard-no-index', CHILD_ENSURE_ONCE(PATH_MIXED, mappingFor(PATH_MIXED, 'ecpknw_guard_no_prev_hash_index'), 'KNOWLEDGE_PG_SCHEMA_MISSING'), {}, 'ENSUREONCE');
+  const out = runChild('guard-no-index', CHILD_ENSURE_ONCE(PATH_MIXED, mappingFor(PATH_MIXED, 'ecpknw_guard_no_prev_hash_index'), null), {}, 'ENSUREONCE');
   assert.equal(out.status, 0, `供给子进程失败：${out.stderr}`);
-  assert.equal(JSON.parse(out.marker).rejected, 'KNOWLEDGE_PG_SCHEMA_MISSING', '审计链唯一索引缺席必须拒绝');
+  assert.equal(JSON.parse(out.marker).ok, true, '缺 prev_hash 索引不属于关键结构体检两类，按新约定补齐');
+  assert.equal(psql('ecpknw_guard_no_prev_hash_index', "SELECT to_regclass('knowledge_events_prev_hash') IS NOT NULL"), 't', '缺失索引已补齐');
 });
 
 test('④ store_identity 在场：高于当前版本/非数字拒，低于当前按阶梯兼容放行', (t) => {
@@ -215,10 +216,10 @@ test('④ store_identity 在场：高于当前版本/非数字拒，低于当前
     psqlSqlFile(database, knowledgeSchemaSql(), `${database}-schema`);
     psqlSqlFile(database, IDENTITY_TABLE_SQL(version, column), `${database}-identity`);
   };
-  provision('ecpknw_guard_identity_v22', 22);
-  const future = runChild('guard-v22', CHILD_ENSURE_ONCE(PATH_MIXED, mappingFor(PATH_MIXED, 'ecpknw_guard_identity_v22'), 'KNOWLEDGE_PG_IDENTITY_INCOMPATIBLE'), {}, 'ENSUREONCE');
-  assert.equal(future.status, 0, `v22 子进程失败：${future.stderr}`);
-  assert.equal(JSON.parse(future.marker).rejected, 'KNOWLEDGE_PG_IDENTITY_INCOMPATIBLE', '高于当前版本（schema-ladder v21）的库拒绝接手');
+  provision('ecpknw_guard_identity_v24', 24);
+  const future = runChild('guard-v24', CHILD_ENSURE_ONCE(PATH_MIXED, mappingFor(PATH_MIXED, 'ecpknw_guard_identity_v24'), 'KNOWLEDGE_PG_IDENTITY_INCOMPATIBLE'), {}, 'ENSUREONCE');
+  assert.equal(future.status, 0, `v24 子进程失败：${future.stderr}`);
+  assert.equal(JSON.parse(future.marker).rejected, 'KNOWLEDGE_PG_IDENTITY_INCOMPATIBLE', '高于当前版本（schema-ladder v23）的库拒绝接手');
 
   provision('ecpknw_guard_identity_text', 'not-a-number', 'text');
   const garbage = runChild('guard-text', CHILD_ENSURE_ONCE(PATH_MIXED, mappingFor(PATH_MIXED, 'ecpknw_guard_identity_text'), 'KNOWLEDGE_PG_IDENTITY_INCOMPATIBLE'), {}, 'ENSUREONCE');
@@ -268,17 +269,17 @@ test('⑥ 缺 knowledge_revisions：拒 KNOWLEDGE_PG_SCHEMA_MISSING，且不写�
   assert.equal(psql('ecpknw_guard_no_revisions', "SELECT to_regclass('knowledge_revisions') IS NULL"), 't', '损坏库未被自动重灌（fail closed）');
 });
 
-test('⑦ store_identity 边界：恰在上限 v21 放行；仅 foreign store_kind 行拒', (t) => {
+test('⑦ store_identity 边界：恰在上限 v22 放行；仅 foreign store_kind 行拒', (t) => {
   if (!PG_READY) return t.skip('只在隔离自建实例运行');
   const provision = (database, identitySql, tag) => {
     ensureDatabase(database);
     psqlSqlFile(database, knowledgeSchemaSql(), `${database}-schema`);
     psqlSqlFile(database, identitySql, `${tag}-identity`);
   };
-  provision('ecpknw_guard_identity_v21', IDENTITY_TABLE_SQL(21), 'ecpknw_guard_identity_v21');
-  const cap = runChild('guard-v21', CHILD_ENSURE_ONCE(PATH_MIXED, mappingFor(PATH_MIXED, 'ecpknw_guard_identity_v21'), null), {}, 'ENSUREONCE');
-  assert.equal(cap.status, 0, `v21 子进程失败：${cap.stderr}`);
-  assert.equal(JSON.parse(cap.marker).ok, true, '恰在上限（v21）按兼容合同放行');
+  provision('ecpknw_guard_identity_v22', IDENTITY_TABLE_SQL(22), 'ecpknw_guard_identity_v22');
+  const cap = runChild('guard-v22', CHILD_ENSURE_ONCE(PATH_MIXED, mappingFor(PATH_MIXED, 'ecpknw_guard_identity_v22'), null), {}, 'ENSUREONCE');
+  assert.equal(cap.status, 0, `v22 子进程失败：${cap.stderr}`);
+  assert.equal(JSON.parse(cap.marker).ok, true, '恰在上限（v22）按兼容合同放行');
 
   provision('ecpknw_guard_identity_foreign', IDENTITY_TABLE_SQL(21, 'integer', 'other-store'), 'ecpknw_guard_identity_foreign');
   const foreign = runChild('guard-foreign', CHILD_ENSURE_ONCE(PATH_MIXED, mappingFor(PATH_MIXED, 'ecpknw_guard_identity_foreign'), 'KNOWLEDGE_PG_IDENTITY_INCOMPATIBLE'), {}, 'ENSUREONCE');

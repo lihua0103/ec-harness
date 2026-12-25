@@ -136,6 +136,18 @@ test('QCP-02: 生产者视图不含基准件字段', () => {
   assert.deepEqual(view.removedKeys, ['candidate.baselineSection', 'inputs[0].baselineDigest', 'inputs[0].baselineRef']);
 });
 
+test('QCP-02: 数组内嵌对象与嵌套数组一并净化', () => {
+  const view = buildReviewerView({
+    inputs: [{
+      refId: 'input-sap',
+      notes: [{ reasoning: '先试分层' }, [{ rationale: '嵌套数组里的推理' }], 'plain'],
+    }],
+    candidate: { refId: 'candidate-7' },
+  });
+  assert.deepEqual(view.inputs[0]?.notes, [{}, [{}], 'plain']);
+  assert.deepEqual(view.removedKeys, ['inputs[0].notes.rationale', 'inputs[0].notes.reasoning']);
+});
+
 test('QCP-02: 发现回流生产者只带缺陷描述与定位，不带基准件引用与内容', () => {
   const finding = parseFinding(JSON.parse(JSON.stringify({
     ...baseFinding(),
@@ -237,6 +249,20 @@ test('QCP-07: 编造的输入与知识标识符各有一例被拦下', () => {
   assert.deepEqual(
     violationsOf([{ kind: 'knowledge', refId: 'know-ghost', digest: digestOf('sap-knowledge') }]),
     ['CITATION_KNOWLEDGE_NOT_FOUND'],
+  );
+});
+
+test('QCP-07: 空角色可见名单即「无任何角色可见」，角色引用一律判违规（fail-closed）', () => {
+  assert.deepEqual(
+    violationsOf([{ kind: 'knowledge', refId: 'know-method-als', digest: digestOf('als-method'), role: 'qc' }]),
+    ['CITATION_NOT_IN_BINDING'],
+  );
+});
+
+test('QCP-07: 知识引用缺 role 无法核验可见性，同样判违规（fail-closed）', () => {
+  assert.deepEqual(
+    violationsOf([{ kind: 'knowledge', refId: 'know-sap', digest: digestOf('sap-knowledge') }]),
+    ['CITATION_NOT_IN_BINDING'],
   );
 });
 

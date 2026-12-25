@@ -4,7 +4,7 @@
 --
 -- SQLite 退役后 PG 是唯一存储，行级安全是唯一的租户隔离手段（ADR-0007 D3），因此本文件覆盖知识库
 -- 已登记表，每张表都在 app.rls_ledger 里登记一行（启用 RLS 或写明不启用的原因）。
---  * 租户业务表（28 张）：补 org_id 列、ENABLE/FORCE RLS、建 tenant_isolation 策略。
+--  * 租户业务表（30 张）：补 org_id 列、ENABLE/FORCE RLS、建 tenant_isolation 策略。
 --    已有默认值的租户列保留原有语义，写入方须显式提供正确的 org_id。
 --  * 全局登记 / 审计 / 内部协调表未启用 RLS，原因入台账。
 --    其中 writer_lease / writer_handoffs / schema_migrations 由 schema-ladder.sql 建出，
@@ -69,10 +69,15 @@ declare
     'knowledge_events', 'knowledge_tags', 'knowledge_impact_index',
     -- registry 登记为租户数据、当前无 org_id 列（本文件补列）
     'consumption_licenses', 'knowledge_assets', 'knowledge_chunks', 'knowledge_citations',
+    -- KNOWLEDGE-UPGRADE-PLAN-20261221 Phase 1 v24：chunk 级 embedding 主存，自带 org_id/region
+    --   租户列（租户前置主键），与 knowledge_chunks 同属租户业务数据
+    'knowledge_chunk_embeddings',
     'knowledge_projections', 'knowledge_receipt_permissions', 'knowledge_receipts',
     'knowledge_validations', 'project_profiles', 'revision_lifecycles',
     -- KNW-03 / PLT-01 Work 基线与角色上下文登记：按 work 归属租户，当前无 org_id 列（本文件补列）
-    'work_baselines', 'work_baseline_bindings'
+    'work_baselines', 'work_baseline_bindings',
+    -- KG5 r1 AC3：修订挂起（hold）登记，自带 org_id/region 租户键，随 knowledge_revisions 同命名空间归属租户
+    'knowledge_revision_holds'
   ];
 begin
   foreach t in array tenant_tables loop
@@ -141,7 +146,10 @@ declare
   ];
   -- 全局单写者与迁移账本表（schema-ladder.sql 建出）：无 org_id，不按租户分行
   ledger_tables text[] := array[
-    'writer_lease', 'writer_handoffs', 'schema_migrations'
+    'writer_lease', 'writer_handoffs', 'schema_migrations',
+    -- KNOWLEDGE-UPGRADE-PLAN-20261221 Phase 1 v24：回填批任务进度（knowledge-schema.sql 建出），
+    --   task 唯一行的全局运维账，无租户维度，与 schema_migrations 同级
+    'knowledge_backfill_progress'
   ];
   reason text;
 begin
@@ -196,6 +204,9 @@ begin
 
   foreach t in array ledger_tables loop
     reason := '全局单写者/迁移账本表，不含租户维度，无 org_id 分区（schema-ladder.sql 建出，书面豁免）';
+    if t = 'knowledge_backfill_progress' then
+      reason := '回填批任务进度（全局运维账）：task 唯一行，无租户维度，与 schema_migrations 同级（knowledge-schema.sql v24 建出，书面豁免）';
+    end if;
     if to_regclass('public.' || t) is null then
       raise notice 'skip % (表不存在)', t;
       continue;

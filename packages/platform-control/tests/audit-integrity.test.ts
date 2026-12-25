@@ -77,6 +77,7 @@ test('an empty audit table has the genesis head and is consistent', async (t) =>
     headDigest: GENESIS,
     chainConsistent: true,
     breaks: [],
+    gaps: [],
     anchor: 'UNCONFIRMED',
   });
 });
@@ -97,7 +98,7 @@ test('a contiguous chain recomputes the same head as the export implementation',
     createdAt: String(row.created_at),
   }));
   assert.equal(auditChainHead(decoded), expectedHead(decoded));
-  assert.deepEqual(verifyAuditChain(decoded), { count: 3, computedHead: expectedHead(decoded), breaks: [] });
+  assert.deepEqual(verifyAuditChain(decoded), { count: 3, computedHead: expectedHead(decoded), breaks: [], gaps: [] });
 
   const integrity = auditIntegrityOf(db);
   assert.equal(integrity.count, 3);
@@ -106,16 +107,22 @@ test('a contiguous chain recomputes the same head as the export implementation',
   assert.deepEqual(integrity.breaks, []);
 });
 
-test('a missing sequence in the middle is reported as NON_MONOTONIC', async (t) => {
+// C-12：audit_events.sequence 为 IDENTITY 分配，不随事务回滚回收——并发回滚留下的跳号是
+// 永久空洞但可解释：链头只依赖前一条链节摘要，跳号不断链，只如实记入 gaps。
+test('a sequence gap (rolled-back identity) is explainable: recorded as a gap, not a break', async (t) => {
   const { db } = await fixture(t);
   appendAudit(db, 1);
   appendAudit(db, 3);
 
-  assert.deepEqual(verifyAuditChain([entry(1), entry(3)]).breaks, [{ sequence: 3, reason: 'NON_MONOTONIC' }]);
+  const check = verifyAuditChain([entry(1), entry(3)]);
+  assert.deepEqual(check.breaks, [], '跳号不算断链');
+  assert.deepEqual(check.gaps, [{ expectedSequence: 2, foundSequence: 3 }]);
   const integrity = auditIntegrityOf(db);
   assert.equal(integrity.count, 2);
-  assert.deepEqual(integrity.breaks, [{ sequence: 3, reason: 'NON_MONOTONIC' }]);
-  assert.equal(integrity.chainConsistent, false);
+  assert.deepEqual(integrity.breaks, []);
+  assert.deepEqual(integrity.gaps, [{ expectedSequence: 2, foundSequence: 3 }]);
+  assert.equal(integrity.chainConsistent, true, '可解释空洞不影响链一致性');
+  assert.equal(integrity.headDigest, expectedHead([entry(1), entry(3)]));
 });
 
 test('a repeated sequence is reported as DUPLICATE_SEQUENCE', () => {

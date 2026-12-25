@@ -16,7 +16,7 @@ const AT = '2026-01-01T00:00:00.000Z';
 const isPlatformError = (code: string) => (error: unknown) =>
   error instanceof PlatformError && error.code === code;
 
-/** 一套内存库 + 两个合成 Work + 接线；workGet 只给 { appId }，其余列不提供。 */
+/** 一套内存库 + 两个合成 Work + 接线；workGet 给 { appId, projectId }（QA-01 口径）。 */
 const openWiring = (t: TestContext) => {
   const db = openFixtureDb(t);
   const works = new Map([['work-1', 'app-1'], ['work-2', 'app-2']]);
@@ -24,8 +24,11 @@ const openWiring = (t: TestContext) => {
     db,
     workGet: (workId) => {
       const appId = works.get(workId);
-      return appId === undefined ? undefined : { appId };
+      // Work 行带项目归属（QA-01 口径）；接线 fromWorkGet 保留 { appId, projectId }。
+      return appId === undefined ? undefined : { appId, projectId: 'PRJ-WIRING' };
     },
+    // DEV-01：接线把 appId→项目归属透传给服务；本夹具授权不判资源域，给固定项目即可。
+    appProjectsOf: (appId) => (appId === 'app-1' || appId === 'app-2' ? ['PRJ-WIRING'] : []),
     authorize: (actor, action) => {
       if (actor.actorId === 'blocked') throw new PlatformError('WORK_NOT_AUTHORIZED', action);
     },

@@ -141,14 +141,13 @@ export function learningBudgetGate(conn: PgKnowledgeConn, options: LearningBudge
       return changes === 1;
     },
     releaseSucceeded(): void {
-      const row = current();
-      if (row.succeededCases <= 0) return;
-      conn.execute('UPDATE learning_budget SET succeeded_cases=?, updated_at=? WHERE scope_id=? AND succeeded_cases=?', [
-        row.succeededCases - 1,
-        now(),
-        scopeId,
-        row.succeededCases,
-      ]);
+      // K-11：归还改原子递减并检查返回值——原读后写 UPDATE 不检查 changes，并发下归还静默丢失。
+      // 无行/已为 0 时失败关闭抛错，不静默吞掉归还。
+      const changes = conn.execute(
+        'UPDATE learning_budget SET succeeded_cases=succeeded_cases-1, updated_at=? WHERE scope_id=? AND succeeded_cases>0',
+        [now(), scopeId],
+      );
+      if (changes !== 1) throw new Error('LEARNING_BUDGET_RELEASE_FAILED');
     },
     snapshot(): LearningBudgetSnapshot {
       return current();

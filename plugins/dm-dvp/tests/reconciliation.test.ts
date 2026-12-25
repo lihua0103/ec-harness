@@ -47,12 +47,18 @@ interface Tool {
   execute: (args: unknown, exec: unknown) => Promise<unknown>;
 }
 
-/** 工具级桩：clinicalKnowledge.searchPinnedForRun 返回合成快照；platformControl 桩可选注入。 */
-function pluginTools(options: { platformControl?: Record<string, unknown>; snapshot?: readonly (SnapshotEntry & { cardMeta?: { scenarioFamily: string } })[] } = {}): Map<string, Tool> {
+/** 工具级桩：clinicalKnowledge.searchPinnedForRun 返回合成快照；platformControl 桩可选注入。
+ *  r10-I5：child 带 get 计数桩——两 sink 只经 scoped.get 解析（生产纪律）；getCalls 供用例证明
+ *  通道解析真被走查（否则 sink 恒缺席、⑦b/c/d 只会假过）。 */
+function pluginTools(options: { platformControl?: Record<string, unknown>; snapshot?: readonly (SnapshotEntry & { cardMeta?: { scenarioFamily: string } })[] } = {}): { tools: Map<string, Tool>; getCalls: string[] } {
   const tools = new Map<string, Tool>();
+  const getCalls: string[] = [];
   const child = {
     effect: () => {},
-    ...(options.platformControl ? { platformControl: options.platformControl } : {}),
+    get: (name: string) => {
+      getCalls.push(name);
+      return options.platformControl;
+    },
   };
   const knowledge = {
     registerContribution: () => () => {},
@@ -83,7 +89,7 @@ function pluginTools(options: { platformControl?: Record<string, unknown>; snaps
     },
   };
   apply(ctx as unknown as Context);
-  return tools;
+  return { tools, getCalls };
 }
 
 const exec = { signal: new AbortController().signal };
@@ -99,14 +105,23 @@ test('日期窗编制只采用当前 Run 内适用的已发布方法', async () 
   };
   const invoke = async (scenarioFamily?: string, extra = {}) => {
     const snapshot = scenarioFamily ? [{ ...card, cardMeta: { scenarioFamily } }] : [];
-    const result = await pluginTools({ snapshot }).get('dm_dvp_materialize_card')!.execute({ ...args, ...extra }, exec);
+    const result = await pluginTools({ snapshot }).tools.get('dm_dvp_materialize_card')!.execute({ ...args, ...extra }, exec);
     return result as {
       code?: string;
       rules: { knowledgeRef?: SnapshotEntry; logic: string }[];
       pending: { reason: string }[];
     };
   };
-  const direct = await invoke();
+  // Phase 0（KNOWLEDGE-UPGRADE-PLAN-20261221 ⑥）：默认按场景强制知识引用——无引用物化被拒，
+  // 不静默放行；旧可选行为经部署 flag DVP_KNOWLEDGE_REF_ENFORCEMENT=off 显式关闭后保留（兼容路径）。
+  assert.equal((await invoke()).code, 'KNOWLEDGE_REF_REQUIRED');
+  process.env.DVP_KNOWLEDGE_REF_ENFORCEMENT = 'off';
+  let direct;
+  try {
+    direct = await invoke();
+  } finally {
+    delete process.env.DVP_KNOWLEDGE_REF_ENFORCEMENT;
+  }
   assert.equal(direct.rules.length, 1);
   assert.equal(direct.rules[0].knowledgeRef, undefined);
 
@@ -299,7 +314,7 @@ test('⑦a fixture 落盘且 digest 与 buildReconciliationMatrix 复算一致',
 
 test('⑦b 工具级：platformControl 桩在 → telemetry QUEUED 且桩收到封闭形状 {runId, matrixDigest, rules}', async () => {
   const received: Array<Record<string, unknown>> = [];
-  const tools = pluginTools({
+  const { tools, getCalls } = pluginTools({
     platformControl: {
       recordRunRuleUsage: (input: Record<string, unknown>) => {
         received.push(input);
@@ -315,6 +330,7 @@ test('⑦b 工具级：platformControl 桩在 → telemetry QUEUED 且桩收到�
   }, exec)) as Record<string, unknown>;
   assert.equal(result.ok, true);
   assert.equal(result.telemetry, 'QUEUED');
+  assert.ok(getCalls.includes('platformControl'), '规则账通道真经 scoped.get 走查（get 桩被实调）');
   assert.equal(received.length, 1);
   assert.equal(received[0]!.runId, 'run-synth-1');
   assert.match(received[0]!.matrixDigest as string, /^[a-f0-9]{64}$/);
@@ -325,24 +341,41 @@ test('⑦b 工具级：platformControl 桩在 → telemetry QUEUED 且桩收到�
   assert.deepEqual(Object.keys((rules[0]!.knowledgeRefs as Array<Record<string, unknown>>)[0]!).sort(), ['contentDigest', 'knowledgeId', 'revision'], '引用三元组只含标识与摘要');
 });
 
-test('⑦c 工具级：platformControl 桩缺席 → telemetry UNAVAILABLE 且矩阵照常返回', async () => {
-  const tools = pluginTools();
-  const reconcile = tools.get('dm_dvp_reconcile');
+test('⑦c 工具级：控制面缺席/缺方法/queued:false → telemetry UNAVAILABLE 且矩阵照常返回', async () => {
   const claims = { rules: [{ ruleId: 'EC-001', knowledgeRefs: [{ knowledgeId: K2, revision: 1, contentDigest: D2 }], evidenceRefs: [{ slot: 's', contentDigest: hex('e') }], artifactRef: null }] };
-  const withChannel = pluginTools({ platformControl: {} }).get('dm_dvp_reconcile')!;
-  const result = (await reconcile!.execute({ runId: 'run-synth-1', claimsJson: JSON.stringify(claims) }, exec)) as Record<string, unknown>;
-  const absent = (await withChannel.execute({ runId: 'run-synth-1', claimsJson: JSON.stringify(claims) }, exec)) as Record<string, unknown>;
+  // r10-I5：get 计数桩证明缺席判定真经 scoped.get 走查；queued:false 是控制面如实未入队，不得当成功。
+  const declinedCalls: Array<Record<string, unknown>> = [];
+  const absent = pluginTools();
+  const methodless = pluginTools({ platformControl: {} });
+  const declined = pluginTools({
+    platformControl: {
+      recordRunRuleUsage: (input: Record<string, unknown>) => {
+        declinedCalls.push(input);
+        return { queued: false, recorded: 0, rules: 1 };
+      },
+    },
+  });
+  const execute = async (stub: { tools: Map<string, Tool> }) =>
+    (await stub.tools.get('dm_dvp_reconcile')!.execute({ runId: 'run-synth-1', claimsJson: JSON.stringify(claims) }, exec)) as Record<string, unknown>;
+  const result = await execute(absent);
+  const noMethod = await execute(methodless);
+  const queuedFalse = await execute(declined);
   assert.equal(result.telemetry, 'UNAVAILABLE');
-  assert.equal(absent.telemetry, 'UNAVAILABLE', '控制面在场但缺 recordRunRuleUsage 方法时同样如实报 UNAVAILABLE');
+  assert.equal(noMethod.telemetry, 'UNAVAILABLE', '控制面在场但缺 recordRunRuleUsage 方法时同样如实报 UNAVAILABLE');
+  assert.equal(queuedFalse.telemetry, 'UNAVAILABLE', 'queued:false 不得当成功');
+  assert.ok(absent.getCalls.includes('platformControl'), '缺席判定真经 scoped.get 走查（get 桩被实调）');
+  assert.equal(declinedCalls.length, 1, 'queued:false 路径真实调用过上报方法');
   assert.equal(result.ok, true);
   assert.match(result.matrixDigest as string, /^[a-f0-9]{64}$/);
   assert.equal((result.rules as unknown[]).length, 1, '矩阵结果不因通道缺席而缺失');
 });
 
 test('⑦d 工具级：上报抛错 → telemetry UNAVAILABLE，不抛、矩阵照常返回', async () => {
-  const tools = pluginTools({
+  const attempts: Array<Record<string, unknown>> = [];
+  const { tools, getCalls } = pluginTools({
     platformControl: {
-      recordRunRuleUsage: () => {
+      recordRunRuleUsage: (input: Record<string, unknown>) => {
+        attempts.push(input);
         throw new Error('SYNTHETIC_SINK_FAILURE');
       },
     },
@@ -354,6 +387,8 @@ test('⑦d 工具级：上报抛错 → telemetry UNAVAILABLE，不抛、矩阵�
   }, exec)) as Record<string, unknown>;
   assert.equal(result.ok, true, '留证不是门禁：上报失败不改变工具结果');
   assert.equal(result.telemetry, 'UNAVAILABLE');
+  assert.ok(getCalls.includes('platformControl'), '通道解析真经 scoped.get 走查（get 桩被实调）');
+  assert.equal(attempts.length, 1, '抛错路径真实调用过上报方法');
   assert.match(result.matrixDigest as string, /^[a-f0-9]{64}$/);
 });
 
@@ -381,7 +416,7 @@ test('⑦e 工具级：快照绑定缺失/越快照引用按合同包装成结�
   assert.equal(receipt.code, 'KNOWLEDGE_RUN_BINDING_UNAVAILABLE');
 
   // 越快照引用：工具回执 {ok:false, code, detail}。
-  const bound = pluginTools().get('dm_dvp_reconcile')!;
+  const bound = pluginTools().tools.get('dm_dvp_reconcile')!;
   const rejected = (await bound.execute({
     runId: 'run-synth-1',
     claimsJson: JSON.stringify({ rules: [{ ruleId: 'EC-404', knowledgeRefs: [{ knowledgeId: 'dm-dvp.ghost', revision: 1, contentDigest: hex('g') }], evidenceRefs: [], artifactRef: null }] }),

@@ -3,11 +3,14 @@
 const dimensions = ['roleId', 'scenario', 'edc', 'baseline', 'visit', 'form', 'field', 'condition'] as const;
 const reasons = ['PROTOCOL', 'METADATA', 'MEDICAL_REVIEW', 'QC', 'EXCEPTION'] as const;
 const keys = [...dimensions, 'before', 'after', 'reasonCode'] as const;
+const keysWithRoleVersion = [...keys, 'roleVersion'] as const;
 export type ClinicalScope = Readonly<Record<typeof dimensions[number], string>>;
 export type ClinicalCorrection = ClinicalScope & {
   readonly before: string;
   readonly after: string;
   readonly reasonCode: typeof reasons[number];
+  /** 纠正时的岗位/方案版本（可选）：随个案与提案台账落列可查；缺省 = 未声明。 */
+  readonly roleVersion?: string;
 };
 
 interface Profile {
@@ -140,8 +143,10 @@ function action(profile: Profile, value: unknown): string {
 }
 
 export function parseClinicalCorrection(value: unknown, pluginId?: string): ClinicalCorrection {
-  closed(value, keys);
+  // roleVersion 是后增可选键：带与不带都接受，其余键仍封闭（旧形状行为不变）。
+  try { closed(value, keys); } catch { closed(value, keysWithRoleVersion); }
   const validated = value as ClinicalCorrection;
+  if (validated.roleVersion !== undefined) controlledId(validated.roleVersion);
   const profile = scopeProfile(validated, pluginId);
   if (!reasons.includes(validated.reasonCode) || validated.before === validated.after) invalid();
   action(profile, validated.before);

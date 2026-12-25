@@ -1,13 +1,16 @@
-/** WB-01「运行总览」聚合面板：中心对话上方六段只读总览。
+/** WB-01「运行总览」聚合面板：中心对话上方六段只读总览（P0 chat-first，默认收起）。
  *
- *  数据来自既有端点：工作目标取 `GET /api/works/:id`，计划版、决策理由、工具证据、缺口与
- *  停止原因取 `GET /api/works/:id/plan-activity`。任一段没有记录时如实显示「未记录」，
+ *  默认只显示一行「任务摘要」（从 work.goal 提取人话：剥【项目】（projectId=…）前缀、取
+ *  【任务】段、截断约 120 字，见 goalTaskSummary）+「运行概览」展开按钮；展开后才渲染六段
+ *  （目标/计划/决策理由/工具证据/缺口/停止原因），内部滚动（max-height 上限保留）。
+ *  折叠态绝不渲染 projectId、绝对路径或内部约束原文。任一段没有记录时如实显示「未记录」，
  *  不跨段推断、不补摘要；读取失败保留失败态，不遮挡中心的原生会话流。
+ *  根节点 tabIndex={0} + aria-label：键盘用户可以聚焦后在总览内滚动（CR-02）。
  */
 import { useEffect, useState } from 'react'
 import type { WorkbenchApi } from '../api.js'
 import type { RunOverviewInput, RunOverviewSection, RunOverviewSectionKey } from '../view-models/run-overview.js'
-import { buildRunOverviewView } from '../view-models/run-overview.js'
+import { buildRunOverviewView, goalTaskSummary } from '../view-models/run-overview.js'
 import { translateViewModelString } from '../view-models/view-model-strings.js'
 import { t, usePreferences, type CopyKey, type Locale } from './i18n.js'
 
@@ -65,11 +68,12 @@ function OverviewSection({ section, locale }: { section: RunOverviewSection; loc
   )
 }
 
-/** 运行总览面板：按 workId 读取工作与计划活动端点；失败只显示失败原因。 */
+/** 运行总览面板：按 workId 读取工作与计划活动端点；失败只显示失败原因。默认收起。 */
 export function RunOverviewPanel({ api, workId, token }: { api: WorkbenchApi; workId: string; token: number }) {
   const { locale } = usePreferences()
   const [loaded, setLoaded] = useState<{ workId: string; input: RunOverviewInput } | null>(null)
   const [error, setError] = useState('')
+  const [expanded, setExpanded] = useState(false)
 
   useEffect(() => {
     let live = true
@@ -99,19 +103,37 @@ export function RunOverviewPanel({ api, workId, token }: { api: WorkbenchApi; wo
 
   const input = loaded !== null && loaded.workId === workId ? loaded.input : null
   const view = input === null ? null : buildRunOverviewView(input)
+  const summary = input !== null ? goalTaskSummary(input.goal) : ''
   return (
-    <section className="ec-wb-card ec-wb-run-overview" aria-labelledby="ec-wb-run-overview" data-testid="run-overview-panel">
+    <section
+      className="ec-wb-card ec-wb-run-overview"
+      aria-label={t('panel.runOverview.title', locale)}
+      data-testid="run-overview-panel"
+      tabIndex={0}
+    >
       <div className="ec-wb-card-head">
-        <h3 id="ec-wb-run-overview">{t('panel.runOverview.title', locale)}</h3>
-        {view !== null && view.missingSections > 0
+        <h3>{t('panel.runOverview.title', locale)}</h3>
+        {view !== null && view.missingSections > 0 && expanded
           ? <span className="ec-wb-badge" data-tone="muted">{view.recordedSections}/{view.sections.length}</span>
           : view === null && !error ? <span className="ec-wb-badge">…</span> : null}
+        <button type="button" className="ec-wb-button" aria-expanded={expanded}
+          data-testid="run-overview-toggle"
+          onClick={() => setExpanded((value) => !value)}>
+          {expanded ? t('panel.runOverview.collapse', locale) : t('panel.runOverview.expand', locale)}
+        </button>
       </div>
       {error
         ? <p className="ec-wb-error-text" role="alert">{t('panel.runOverview.error', locale).replace('{message}', error)}</p>
-        : view === null
-          ? <p className="ec-wb-muted">…</p>
-          : view.sections.map((section) => <OverviewSection key={section.key} section={section} locale={locale} />)}
+        : !expanded
+          ? (
+            <p className="ec-wb-muted ec-wb-run-overview-summary" data-testid="run-overview-summary">
+              {/* CR-05：【任务】段为空时给中性占位，绝不回退整段任务书（不露【约束】原文）。 */}
+              {summary !== '' ? summary : t('goal.taskMissing', locale)}
+            </p>
+          )
+          : view === null
+            ? <p className="ec-wb-muted">…</p>
+            : view.sections.map((section) => <OverviewSection key={section.key} section={section} locale={locale} />)}
     </section>
   )
 }

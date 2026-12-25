@@ -11,7 +11,7 @@ import { spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
-const { GOVERNANCE_PATCH } = require('./setup-worker-profile.cjs');
+const { baselineGovernancePatch } = require('./setup-worker-profile.cjs');
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const script = join(root, 'scripts', 'setup-worker-profile.cjs');
@@ -59,6 +59,8 @@ const capability = (id, pluginId, pluginVersion, artifactDigest) => ({
 });
 
 const run = (args) => spawnSync(process.execPath, [script, ...args], { encoding: 'utf8', windowsHide: true });
+// deployment.json config.knowledgeStorePath 同值：生成器自 S-07 收口后必须显式携带该值。
+const runWithStore = (storePath, args) => run(['--knowledge-store', storePath, ...args]);
 
 test('DP04: the profile is generated from the plan closure, deterministically and without unrelated bundles', (t) => {
   const f = fixture(t);
@@ -75,9 +77,10 @@ test('DP04: the profile is generated from the plan closure, deterministically an
   };
   const planPath = join(f.rootDir, 'plan.json');
   writeFileSync(planPath, JSON.stringify(plan));
+  const storePath = join(f.rootDir, 'deployment', 'knowledge', 'knowledge.sqlite');
 
   const homeA = f.home('home-a');
-  const first = run(['--home', homeA, '--plan', planPath, '--plugin', listing, '--plugin', workbook]);
+  const first = runWithStore(storePath, ['--home', homeA, '--plan', planPath, '--plugin', listing, '--plugin', workbook]);
   assert.equal(first.status, 0, first.stderr);
   const manifestA = JSON.parse(readFileSync(join(homeA, 'profiles', 'worker', 'package.json'), 'utf8'));
   assert.deepEqual(manifestA.dsh.profile.bundles, [
@@ -92,7 +95,7 @@ test('DP04: the profile is generated from the plan closure, deterministically an
 
   // Argument order is not install order: the same closure produces byte-identical profile facts.
   const homeB = f.home('home-b');
-  const second = run(['--home', homeB, '--plan', planPath, '--plugin', workbook, '--plugin', listing]);
+  const second = runWithStore(storePath, ['--home', homeB, '--plan', planPath, '--plugin', workbook, '--plugin', listing]);
   assert.equal(second.status, 0, second.stderr);
   const manifestB = JSON.parse(readFileSync(join(homeB, 'profiles', 'worker', 'package.json'), 'utf8'));
   assert.deepEqual(manifestB, manifestA);
@@ -114,9 +117,10 @@ test('DP04: a missing provider or a byte mismatch writes no profile', (t) => {
   };
   const planPath = join(f.rootDir, 'plan.json');
   writeFileSync(planPath, JSON.stringify(plan));
+  const storePath = join(f.rootDir, 'deployment', 'knowledge', 'knowledge.sqlite');
 
   const missingHome = f.home('home-missing');
-  const missing = run(['--home', missingHome, '--plan', planPath, '--plugin', listing]);
+  const missing = runWithStore(storePath, ['--home', missingHome, '--plan', planPath, '--plugin', listing]);
   assert.equal(missing.status, 1);
   assert.match(missing.stderr, /ASSEMBLY_PROVIDER_MISSING/);
   assert.equal(existsSync(join(missingHome, 'profiles', 'worker')), false);
@@ -126,7 +130,7 @@ test('DP04: a missing provider or a byte mismatch writes no profile', (t) => {
   const tamperedPath = join(f.rootDir, 'tampered.json');
   writeFileSync(tamperedPath, JSON.stringify(tampered));
   const mismatchHome = f.home('home-mismatch');
-  const mismatch = run(['--home', mismatchHome, '--plan', tamperedPath, '--plugin', listing, '--plugin', workbook]);
+  const mismatch = runWithStore(storePath, ['--home', mismatchHome, '--plan', tamperedPath, '--plugin', listing, '--plugin', workbook]);
   assert.equal(mismatch.status, 1);
   assert.match(mismatch.stderr, /ASSEMBLY_ARTIFACT_MISMATCH/);
   assert.equal(existsSync(join(mismatchHome, 'profiles', 'worker')), false);
@@ -135,7 +139,7 @@ test('DP04: a missing provider or a byte mismatch writes no profile', (t) => {
 test('DP04: the baseline generator still writes the locked governance rows', (t) => {
   const f = fixture(t);
   const home = f.home('home-baseline');
-  const result = run(['--home', home]);
+  const result = runWithStore(join(f.rootDir, 'deployment', 'knowledge', 'knowledge.sqlite'), ['--home', home]);
   assert.equal(result.status, 0, result.stderr);
   const manifest = JSON.parse(readFileSync(join(home, 'profiles', 'worker', 'package.json'), 'utf8'));
   assert.deepEqual(manifest.dsh.profile.bundles.slice(0, 3), [
@@ -153,11 +157,12 @@ test('DP04: the baseline generator still writes the locked governance rows', (t)
 // free of credential-shaped keys before it can be sealed.
 test('D08: the generated profile is a stable, path-independent envelope input', (t) => {
   const f = fixture(t);
+  const storePath = join(f.rootDir, 'deployment', 'knowledge', 'knowledge.sqlite');
   const homeA = f.home('home-envelope-a');
-  const first = run(['--home', homeA]);
+  const first = runWithStore(storePath, ['--home', homeA]);
   assert.equal(first.status, 0, first.stderr);
   const patchA = readFileSync(join(homeA, 'profiles', 'worker', 'cordis.patch.yml'), 'utf8');
-  assert.equal(patchA, GOVERNANCE_PATCH, 'the profile patch must be exactly the declared governance bytes');
+  assert.equal(patchA, baselineGovernancePatch(storePath), 'the profile patch must be exactly the declared governance bytes');
   const manifestA = readFileSync(join(homeA, 'profiles', 'worker', 'package.json'), 'utf8');
   const credentialKey = /(api[_-]?key|secret|token|password|credential)/i;
   const walk = (value) => {
@@ -175,8 +180,31 @@ test('D08: the generated profile is a stable, path-independent envelope input', 
 
   // A second install path holds identical profile bytes: the envelope seals logical facts only.
   const homeB = f.home('home-envelope-b');
-  const second = run(['--home', homeB]);
+  const second = runWithStore(storePath, ['--home', homeB]);
   assert.equal(second.status, 0, second.stderr);
   assert.equal(readFileSync(join(homeB, 'profiles', 'worker', 'cordis.patch.yml'), 'utf8'), patchA);
   assert.equal(readFileSync(join(homeB, 'profiles', 'worker', 'package.json'), 'utf8'), manifestA);
+});
+// S-07: default governance is fail-closed and the knowledge store path must be passed explicitly
+// (--knowledge-store carries the deployment.json config.knowledgeStorePath value; no built-in
+// fallback remains, so omitting it fails closed). Worker home stays separate from the control-plane
+// home, so the patch must remain byte-stable across --home values.
+test('S-07: knowledge store path is deployment-authoritative and omitting it fails closed', (t) => {
+  const f = fixture(t);
+  const home = f.home('home-s07-default');
+  const result = run(['--home', home]);
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /--knowledge-store is required/);
+  assert.match(result.stderr, /deployment\.json config\.knowledgeStorePath/);
+  assert.equal(existsSync(join(home, 'profiles', 'worker')), false);
+
+  const storePath = join(f.home('s07-store-home'), 'platform', 'knowledge.sqlite');
+  const configuredHome = f.home('home-s07-config');
+  const configured = run(['--home', configuredHome, '--knowledge-store', storePath]);
+  assert.equal(configured.status, 0, configured.stderr);
+  const patchConfigured = readFileSync(join(configuredHome, 'profiles', 'worker', 'cordis.patch.yml'), 'utf8');
+  const expectedStoreRow = `    storePath: "${storePath.replaceAll('\\', '\\\\')}"`;
+  assert.ok(patchConfigured.includes(expectedStoreRow), `storePath 应为派生路径：${expectedStoreRow}`);
+  assert.doesNotMatch(patchConfigured, /allProjects:\s*true/);
+  assert.doesNotMatch(patchConfigured, /trustDeliveredServiceBinding:\s*true/);
 });

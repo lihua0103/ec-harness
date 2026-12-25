@@ -17,6 +17,22 @@ import type {
 } from './role-evaluation-store.js';
 import { PlatformError } from '../registry.js';
 import { promotionEvidence, publicVerdict, recheckPromotion, type ScoreWitnessSource } from './promotion-evidence.js';
+import { canonicalJson, evalPreregV1Enabled } from './preregistration.js';
+import {
+  gatePublicVerdict,
+  gateVerdictFromJson,
+  recheckStoredGateVerdict,
+  roleEvaluationGateRuntime,
+  storedVerdictOf,
+  type RoleEvaluationGateInput,
+  type RoleEvaluationGatePort,
+} from './role-evaluation-gate.js';
+import {
+  parseStrictInstant,
+  requireSealedPreregistration,
+  type RoleEvaluationPreregistrationRecord,
+} from './role-evaluation-preregistration.js';
+import { recheckPersistedRunVerdict } from './role-evaluation-recheck.js';
 
 /** 服务依赖：集合与运行记录的读写端口、训练/开发看过的用例清单、时钟。 */
 export interface RoleEvaluationServiceDeps {
@@ -33,6 +49,12 @@ export interface RoleEvaluationServiceDeps {
   /** 训练/开发看过的用例 ID 清单，用于拦截留出集泄漏；生产缺失即拒绝，非生产沿用空清单。 */
   scoreWitness?: ScoreWitnessSource;
   seenCaseIds?(roleId: string, scenarioId: string): readonly string[];
+  /** EL-16 评测闸端口；EVAL_PREREG_V1 开启时必接（本依赖或组合根注册的运行时），缺失即拒绝。 */
+  gate?: RoleEvaluationGatePort;
+  /** EL-16 预登记留档读口；同上，评测判定只认服务端留档，不采信客户端补交对象。 */
+  preregistrationGet?(preregistrationId: string): RoleEvaluationPreregistrationRecord | undefined;
+  /** CR02：审计写入失败时的可观测回调（首错与审计异常一并给出；缺省打错误日志）。 */
+  onAuditFailure?(original: unknown, auditError: unknown): void;
   now(): string;
 }
 
@@ -82,18 +104,35 @@ export interface EditRoleEvaluationSetInput {
 }
 
 /** 升档门结论：allowed 为 true 才允许升档；verdict 是最近一次评测结论，无记录时缺省。 */
+export type ServiceVerdict = PromotionVerdict | ReturnType<typeof recheckStoredGateVerdict>;
+
 export interface PromotionGate {
   readonly allowed: boolean;
-  readonly verdict?: PromotionVerdict;
+  readonly verdict?: ServiceVerdict;
+}
+
+/** 受信评测上下文（CR01）：租户取鉴权主体 orgId，项目取服务端留档且经主体项目授权；
+ *  由路由以受信参数传入，不采信请求体自报。 */
+export interface RoleEvaluationScope {
+  readonly tenantId: string;
+  readonly projectId: string;
 }
 
 export interface RoleEvaluationService {
   createSet(input: CreateRoleEvaluationSetInput, actor: string): PublicRoleEvaluationSet;
   editSet(setId: string, input: EditRoleEvaluationSetInput, actor: string): PublicRoleEvaluationSet;
   lockSet(setId: string, expectedRevision: number, actor: string): PublicRoleEvaluationSet;
-  evaluate(setId: string, runs: readonly EvaluationRun[], actor: string): PromotionVerdict;
-  latestVerdict(roleId: string, scenarioId: string): PromotionVerdict | undefined;
+  evaluate(
+    setId: string,
+    runs: readonly EvaluationRun[],
+    actor: string,
+    gateInput?: RoleEvaluationGateInput,
+    scope?: RoleEvaluationScope,
+  ): ServiceVerdict;
+  latestVerdict(roleId: string, scenarioId: string): ServiceVerdict | undefined;
   promotionGate(roleId: string, scenarioId: string): PromotionGate;
+  /** S8：按受信 set 与 run 做统一权威复验（set.runs 公开判词唯一入口；缺依赖/损坏/旧坏记录最小拒绝）。 */
+  recheckRunVerdict(setId: string, run: RoleEvaluationRunRecord): ServiceVerdict;
   publicSetOf(record: RoleEvaluationSetRecord): PublicRoleEvaluationSet;
 }
 
@@ -165,9 +204,49 @@ function hasScoringMasterRef(evaluationCase: EvaluationCase): boolean {
   return typeof ref === 'string' && ref.trim() !== '';
 }
 
+const SCOPE_TOKEN = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,159}$/;
+
+/** CR02：审计写入失败时保留首错——首错原样上抛，审计异常挂到首错属性并通过回调/日志可观测，
+ *  绝不因审计落库失败把原始拒绝原因覆盖掉。 */
+function reportAuditFailure(
+  original: unknown,
+  auditError: unknown,
+  hook?: (original: unknown, auditError: unknown) => void,
+): void {
+  try {
+    if (original !== null && (typeof original === 'object' || typeof original === 'function')
+        && !Object.prototype.hasOwnProperty.call(original, 'auditError')) {
+      Object.defineProperty(original, 'auditError', {
+        value: auditError,
+        enumerable: false,
+        configurable: true,
+      });
+    }
+  } catch {
+    // 不可扩展/冻结的首错无法附加属性时忽略，仍有下方回调或日志可观测。
+  }
+  try {
+    if (hook !== undefined) {
+      hook(original, auditError);
+      return;
+    }
+    console.error(
+      '[control] role-evaluation audit write failed:',
+      auditError instanceof Error ? auditError.message.split('\n')[0] : String(auditError),
+    );
+  } catch {
+    console.error('[control] role-evaluation audit failure hook threw');
+  }
+}
+
 /** 构造评测集服务；写路径都带 expectedRevision，冲突由端口抛 ROLE_EVALUATION_REVISION_STALE。
  *  三个写方法一律返回对外公开视图（不含评分母本引用），内部记录不外发。 */
 export function createRoleEvaluationService(deps: RoleEvaluationServiceDeps): RoleEvaluationService {
+  // EL-16 运行时：依赖未显式给闸/预登记读口时，取组合根（bootstrap/api-cli）注册的运行时；
+  // 两处都没有则开关一开即 ROLE_EVALUATION_GATE_UNAVAILABLE，不静默退回旧口径。
+  const runtime = roleEvaluationGateRuntime();
+  const gatePort = deps.gate ?? runtime?.gate;
+  const preregGet = deps.preregistrationGet ?? runtime?.preregistrationGet;
   /** 取一套已存在的集合；缺失抛 ROLE_EVALUATION_SET_NOT_FOUND。 */
   const mustGet = (setId: string): RoleEvaluationSetRecord => {
     const record = deps.get(setId);
@@ -201,7 +280,7 @@ export function createRoleEvaluationService(deps: RoleEvaluationServiceDeps): Ro
 
   /** 最近一次评测结论：只认当前修订且当前 state 为 LOCKED；当前修订是 DRAFT、无集合或无记录
    *  时返回 undefined。旧修订的运行记录靠 set_revision 留在库里，不参与当前判定。 */
-  const latestVerdictOf = (roleId: string, scenarioId: string): PromotionVerdict | undefined => {
+  const latestVerdictOf = (roleId: string, scenarioId: string): ServiceVerdict | undefined => {
     const record = deps.getByRoleScenario(
       requireText(roleId, 'roleId'),
       requireText(scenarioId, 'scenarioId'),
@@ -215,9 +294,17 @@ export function createRoleEvaluationService(deps: RoleEvaluationServiceDeps): Ro
     const runs = deps.runListFor(record.setId).filter((run) => run.setRevision === record.revision);
     const latest = runs[runs.length - 1];
     if (!latest) return undefined;
-    return process.env.NODE_ENV === 'production'
-      ? recheckPromotion(record, current, latest, seenCaseIds, deps.scoreWitness)
-      : publicVerdict(latest.verdict);
+    // S8：持久读取统一权威复验——损坏闸回执或开关开旧口径一律最小拒绝；关态仅合法旧记录可回退；
+    // 合法闸回执须回查 sealed 预登记/受信 attempt/现行安全闸并按运行期逻辑复算，结构校验仅必要非充分。
+    return recheckPersistedRunVerdict({
+      set: record,
+      run: latest,
+      gate: gatePort,
+      preregistrationGet: preregGet,
+      legacy: () => (process.env.NODE_ENV === 'production'
+        ? recheckPromotion(record, current, latest, seenCaseIds, deps.scoreWitness)
+        : publicVerdict(latest.verdict)),
+    });
   };
 
   /** 写一条运行记录。生产通过记录带逐臂复算证据，失败结论的通过率和样本数留空。 */
@@ -246,6 +333,36 @@ export function createRoleEvaluationService(deps: RoleEvaluationServiceDeps): Ro
     return checked;
   };
 
+  /** EL-16：写一条评测闸运行记录。完整评测闸结论经 storedVerdictOf 落进 verdict JSON；
+   *  生产放行同样要求逐臂复算证据，缺失按 EVALUATION_EVIDENCE_REQUIRED 拒绝（fail-closed）。 */
+  const recordGateRun = (
+    record: RoleEvaluationSetRecord,
+    verdict: ReturnType<RoleEvaluationGatePort['run']>,
+    runs: readonly EvaluationRun[],
+    actor: string,
+    now: string,
+  ): ServiceVerdict => {
+    const identity = { runId: randomUUID(), actor, createdAt: now };
+    const requireProof = process.env.NODE_ENV === 'production' && verdict.ok;
+    const evidence = requireProof ? promotionEvidence(record, identity, runs, deps.scoreWitness) : undefined;
+    const checked = requireProof && !evidence
+      ? { ...verdict, ok: false, code: 'EVALUATION_EVIDENCE_REQUIRED' as const }
+      : verdict;
+    deps.runInsert({
+      ...identity,
+      setId: record.setId,
+      setRevision: record.revision,
+      roleId: record.roleId,
+      scenarioId: record.scenarioId,
+      samples: checked.ok ? checked.samples : null,
+      passRate: checked.ok ? checked.passRate : null,
+      verdict: JSON.stringify(storedVerdictOf(checked, evidence)),
+    });
+    // S7b：成功回执走公开复验口径（工程口径 + 经复验 clinicalStatus）；失败仍最小口径，不代签。
+    if (!checked.ok) return { ok: false, code: 'EVALUATION_EVIDENCE_REQUIRED' };
+    return gatePublicVerdict(storedVerdictOf(checked as ReturnType<RoleEvaluationGatePort['run']>, evidence));
+  };
+
   /** 对外视图的唯一产出点：剥掉 scoringKeyRef，只留摘要与存在性。写方法也走这里。 */
   const publicOf = (record: RoleEvaluationSetRecord): PublicRoleEvaluationSet => ({
     setId: record.setId,
@@ -272,6 +389,26 @@ export function createRoleEvaluationService(deps: RoleEvaluationServiceDeps): Ro
   });
 
   return {
+    recheckRunVerdict(setId, run) {
+      const record = deps.get(setId);
+      if (record === undefined) return { ok: false, code: 'EVALUATION_EVIDENCE_REQUIRED' };
+      return recheckPersistedRunVerdict({
+        set: record,
+        run,
+        gate: gatePort,
+        preregistrationGet: preregGet,
+        legacy: () => {
+          if (process.env.NODE_ENV !== 'production') return publicVerdict(run.verdict);
+          const current = toEvaluationSet(record, record.entries);
+          const seenCaseIds = seenOf(record);
+          const validation = validateEvaluationSet(current, { seenCaseIds });
+          return validation.ok
+            ? recheckPromotion(record, current, run, seenCaseIds, deps.scoreWitness)
+            : validation;
+        },
+      });
+    },
+
     createSet(input, actor) {
       const roleId = requireText(input.roleId, 'roleId');
       const scenarioId = requireText(input.scenarioId, 'scenarioId');
@@ -395,7 +532,7 @@ export function createRoleEvaluationService(deps: RoleEvaluationServiceDeps): Ro
       return publicOf(locked);
     },
 
-    evaluate(setId, runs, actor) {
+    evaluate(setId, runs, actor, gateInput, scope) {
       const by = requireText(actor, 'actor');
       const record = mustGet(setId);
       if (record.state !== 'LOCKED') {
@@ -405,6 +542,129 @@ export function createRoleEvaluationService(deps: RoleEvaluationServiceDeps): Ro
         );
       }
       if (!Array.isArray(runs)) throw invalid('runs 必须是数组');
+      // EL-16：开关开启时评测闸是唯一口径——预登记留档对账、臂快照、污染整簇阻断、主/副表与
+      // 工程/临床分层都在闸内完成；缺闸输入、缺闸接线或缺预登记留档一律显式报错，不退回旧口径。
+      if (evalPreregV1Enabled()) {
+        const now = deps.now();
+        if (gatePort === undefined || preregGet === undefined) {
+          throw new PlatformError(
+            'ROLE_EVALUATION_GATE_UNAVAILABLE',
+            'EVAL_PREREG_V1 开启但评测闸/预登记留档未接线，拒绝评测',
+          );
+        }
+        if (gateInput === undefined || gateInput === null || typeof gateInput !== 'object'
+            || Array.isArray(gateInput)) {
+          throw new PlatformError(
+            'ROLE_EVALUATION_GATE_INPUT_REQUIRED',
+            `评测集 ${setId} 缺少 EL-16 评测闸输入（预登记 id、对账材料与 attempt）`,
+          );
+        }
+        const preregistrationId = gateInput.preregistrationId;
+        if (typeof preregistrationId !== 'string'
+            || !/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,159}$/.test(preregistrationId)) {
+          throw new PlatformError(
+            'ROLE_EVALUATION_GATE_INPUT_REQUIRED',
+            `评测集 ${setId} 评测闸输入缺少 preregistrationId`,
+          );
+        }
+        // CR03：预登记必须是服务端留档且在评测前登记；绑定到同一评测集/角色/场景，跨集引用拒绝，
+        // 客户端补交的预登记对象与留档摘要不符拒绝。CR01：留档须带租户/项目绑定且与受信评测上下
+        // 文一致，历史缺绑定不可放行。CR04：留档对账、绑定/时序校验与评测闸运行同入一个 try 块
+        // ——任何被拒尝试（含预登记缺失、绑定不符、时序不符、摘要不符）都先落一条脱敏审计
+        //（只记失败码，不写明细），再原样上抛，不静默不吞错。
+        let prereg: Record<string, unknown>;
+        let gateVerdict;
+        try {
+          const preregRecord = preregGet(preregistrationId);
+          prereg = requireSealedPreregistration(preregRecord, preregistrationId);
+          if (preregRecord === undefined
+            || preregRecord.setId !== record.setId
+            || preregRecord.roleId !== record.roleId
+            || preregRecord.scenarioId !== record.scenarioId
+            || (gateInput.preregistration !== undefined
+              && canonicalJson(gateInput.preregistration) !== canonicalJson(prereg))) {
+            throw new PlatformError(
+              'PREREGISTRATION_MISMATCH',
+              `预登记 ${preregistrationId} 与评测集 ${setId} 不匹配（绑定、时序或内容不符）`,
+            );
+          }
+          // CR01：旧库历史缺租户/项目绑定的留档一律不可放行（不回填、不猜测）。
+          if (typeof preregRecord.tenantId !== 'string' || preregRecord.tenantId === ''
+              || typeof preregRecord.projectId !== 'string' || preregRecord.projectId === '') {
+            throw new PlatformError(
+              'PREREGISTRATION_MISMATCH',
+              `预登记 ${preregistrationId} 缺租户/项目绑定，历史未绑定预登记不可放行`,
+            );
+          }
+          // CR01：评测上下文由鉴权路由以受信参数传入；缺失、非 token 或与留档绑定不一致即拒。
+          const scopeTenant = scope?.tenantId;
+          const scopeProject = scope?.projectId;
+          if (typeof scopeTenant !== 'string' || !SCOPE_TOKEN.test(scopeTenant)
+              || typeof scopeProject !== 'string' || !SCOPE_TOKEN.test(scopeProject)) {
+            throw new PlatformError(
+              'ROLE_EVALUATION_SCOPE_ACCESS_DENIED',
+              `评测集 ${setId} 缺少受信租户/项目上下文，拒绝评测`,
+            );
+          }
+          if (preregRecord.tenantId !== scopeTenant || preregRecord.projectId !== scopeProject) {
+            throw new PlatformError(
+              'PREREGISTRATION_MISMATCH',
+              `预登记 ${preregistrationId} 与评测租户/项目不一致`,
+            );
+          }
+          // CR04：封存/登记/评测尝试时刻严格解析为真实 epoch ms 比较，不按字符串字典序，
+          // 异时区按真实时刻比较，无效时间拒绝。
+          const registeredMs = parseStrictInstant(preregRecord.registeredAt);
+          const attemptMs = parseStrictInstant(now);
+          if (registeredMs === undefined || attemptMs === undefined) {
+            throw new PlatformError(
+              'PREREGISTRATION_MISMATCH',
+              `评测集 ${setId} 时序无效，无法核对预登记登记时刻`,
+            );
+          }
+          if (attemptMs < registeredMs) {
+            throw new PlatformError(
+              'PREREGISTRATION_MISMATCH',
+              `评测尝试时刻早于预登记登记时刻（预登记 ${preregistrationId}）`,
+            );
+          }
+          // 服务层显式注入受信的预登记 id、评测集 id 与租户/项目绑定；请求申报的 attempt 仅作为
+          // 待核对声明，由评测闸按服务端真实执行记录逐项对账，不直接采信。
+          gateVerdict = gatePort.run({
+            ...gateInput,
+            preregistrationId,
+            evaluationSetId: record.setId,
+            preregistration: prereg,
+            preregistrationBinding: { tenantId: scopeTenant, projectId: scopeProject },
+            // S5/r2：客户端自报安全闸一律不采信，由评测闸经受信来源读口核对（无来源临床不放行）。
+            safetyGate: null,
+          });
+        } catch (error) {
+          // CR04：被拒尝试也落一条脱敏审计（只记失败码，不写明细），随后原样上抛，不静默不吞错。
+          // CR02：审计写入失败不得覆盖首错——首错原样抛出，审计异常挂首错属性并回调/打日志可观测。
+          try {
+            deps.runInsert({
+              runId: randomUUID(),
+              actor: by,
+              createdAt: now,
+              setId: record.setId,
+              setRevision: record.revision,
+              roleId: record.roleId,
+              scenarioId: record.scenarioId,
+              samples: null,
+              passRate: null,
+              verdict: JSON.stringify({
+                ok: false,
+                code: error instanceof PlatformError ? error.code : 'ROLE_EVALUATION_GATE_REJECTED',
+              }),
+            });
+          } catch (auditError) {
+            reportAuditFailure(error, auditError, deps.onAuditFailure);
+          }
+          throw error;
+        }
+        return recordGateRun(record, gateVerdict, runs, by, now);
+      }
       const verdict = evaluatePromotion({
         set: toEvaluationSet(record, record.entries),
         runs,

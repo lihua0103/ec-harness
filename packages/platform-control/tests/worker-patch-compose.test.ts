@@ -5,9 +5,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, readFile, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { composePatches, mergedPatchYaml, parsePatchEntries, type PatchEntry } from '../src/worker-patch-compose.js';
+import { join } from 'node:path';
+import { composePatches, mergedPatchYaml, parsePatchEntries, type PatchConfig, type PatchConfigValue, type PatchEntry } from '../src/worker-patch-compose.js';
 import { DshProfileExecutor, type WorkerConfig, type WorkerHarnessFactory } from '../src/worker.js';
 import { PlatformControlService, type RunOutcome } from '../src/service.js';
 import { KNOWLEDGE_BUNDLE_ID } from '../src/knowledge-binding.js';
@@ -16,12 +15,23 @@ import type { RunRecord } from '../src/store.js';
 import { draft } from './helpers.js';
 
 const operator = { actorId: 'session:patch-compose-test', kind: 'operator' as const };
-const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
-const CORDIS_PATCH = join(REPO_ROOT, '.runtime', 'worker-home', 'profiles', 'worker', 'cordis.patch.yml');
 
-/** 仓库真实部署 patch 样例：4 个 disabled 条目（无 config）。 */
-test('parsePatchEntries：解析真实 cordis.patch.yml 形状', async () => {
-  const entries = parsePatchEntries(await readFile(CORDIS_PATCH, 'utf8'));
+/** 部署 patch 样例（内联，同 .runtime/worker-home/profiles/worker/cordis.patch.yml 的 disabled 条目形状；
+ *  不读活文件——活数据随部署漂移，夹具只锁定解析器关心的形状）：4 个 disabled 条目（无 config）。 */
+const WORKER_CORDIS_PATCH = [
+  '- id: tool-plugin-manager',
+  '  disabled: true',
+  '- id: schedule',
+  '  disabled: true',
+  '- id: tool-schedule',
+  '  disabled: true',
+  '- id: hmr',
+  '  disabled: true',
+  '',
+].join('\n');
+
+test('parsePatchEntries：部署 patch 条目形状（4 个 disabled 条目）', () => {
+  const entries = parsePatchEntries(WORKER_CORDIS_PATCH);
   assert.deepEqual(entries.map((entry) => entry.id), ['tool-plugin-manager', 'schedule', 'tool-schedule', 'hmr']);
   assert.ok(entries.every((entry) => entry.disabled === true), '样例条目全部 disabled: true');
   assert.ok(entries.every((entry) => entry.config === undefined), '样例条目不带 config');
@@ -56,6 +66,104 @@ test('parsePatchEntries：scopes block 列表与流式数组、嵌套对象', ()
     route: { provider: 'cordis' },
     tags: ['a', 'b'],
   });
+});
+
+/** .runtime/platform-live/model-route.patch.yml 同形文本（sync-model-routes.cjs 生成的真实形状：
+ *  providers.*.models 是「列表项为映射」的 block 列表，项内还有 reasoningEfforts 嵌套映射）。 */
+const MODEL_ROUTE_PATCH = [
+  '- id: llm-pi-ai',
+  '  config:',
+  '    providers:',
+  '      coding:',
+  '        api: openai-completions',
+  '        baseURL: "http://qiyovo.com:3000/v1"',
+  '        apiKeyEnv: CODING_API_KEY',
+  '        models:',
+  '          - id: glm-5.4',
+  '            name: "glm-5.4"',
+  '            contextWindow: 200000',
+  '            maxTokens: 32768',
+  '            input: [text]',
+  '            reasoningEfforts:',
+  '              low: "low"',
+  '              medium: "medium"',
+  '              high: "high"',
+  '      zai-coding-cn:',
+  '        api: anthropic-messages',
+  '        baseURL: "https://open.bigmodel.cn/api/anthropic"',
+  '        apiKeyEnv: ZAI_CODING_CN_API_KEY',
+  '        models:',
+  '          - id: glm-5.3-flash',
+  '            name: "GLM-5.3-Flash（智谱直连）"',
+  '            contextWindow: 1000000',
+  '            maxTokens: 32768',
+  '            input: [text]',
+  '- id: agent-default-model',
+  '  config:',
+  '    provider: zai-coding-cn',
+  '    model: glm-5.3-flash',
+  '    reasoningEffort: high',
+  '',
+].join('\n');
+
+test('parsePatchEntries：模型路由 patch（列表项为映射，真实形状，含项内嵌套映射）', () => {
+  const entries = parsePatchEntries(MODEL_ROUTE_PATCH);
+  assert.equal(entries.length, 2);
+  const providers = entries[0].config!.providers as PatchConfig;
+  const codingModels = (providers.coding as PatchConfig).models as PatchConfigValue[];
+  assert.deepEqual(codingModels[0], {
+    id: 'glm-5.4',
+    name: 'glm-5.4',
+    contextWindow: 200000,
+    maxTokens: 32768,
+    input: ['text'],
+    reasoningEfforts: { low: 'low', medium: 'medium', high: 'high' },
+  });
+  const zaiModels = (providers['zai-coding-cn'] as PatchConfig).models as PatchConfigValue[];
+  assert.deepEqual(zaiModels[0], {
+    id: 'glm-5.3-flash',
+    name: 'GLM-5.3-Flash（智谱直连）',
+    contextWindow: 1000000,
+    maxTokens: 32768,
+    input: ['text'],
+  });
+  assert.deepEqual(entries[1].config, { provider: 'zai-coding-cn', model: 'glm-5.3-flash', reasoningEffort: 'high' });
+});
+
+test('parsePatchEntries：映射项列表仍拒绝子集外形状', () => {
+  // 流式 map / 含流式 map 的流式数组列表项
+  assert.throws(() => parsePatchEntries('- id: x\n  config:\n    l:\n      - {a: 1}'), /子集外语法/);
+  assert.throws(() => parsePatchEntries('- id: x\n  config:\n    l:\n      - [{a: 1}]'), /子集外语法/);
+  // 映射项续键缩进不对齐（未对齐首键内容列）
+  assert.throws(() => parsePatchEntries('- id: x\n  config:\n    l:\n      - a: 1\n         b: 2'), /缩进不一致/);
+  // 映射项值双引号未闭合
+  assert.throws(() => parsePatchEntries('- id: x\n  config:\n    l:\n      - a: "unclosed'), /子集外语法/);
+  // 映射项内键重复
+  assert.throws(() => parsePatchEntries('- id: x\n  config:\n    l:\n      - a: 1\n        a: 2'), /键 a 重复/);
+  // 映射项续键落到上一条目所属缩进（被当成新列表项的前导）
+  assert.throws(() => parsePatchEntries('- id: x\n  config:\n    l:\n      - a: 1\n    - b: 2'), /缩进不一致|子集外/);
+});
+
+test('mergedPatchYaml：映射项列表序列化（首键随 `- `、续键对齐内容列）+ 再解析 roundtrip', () => {
+  const entries: PatchEntry[] = [
+    { id: 'llm-pi-ai', config: { providers: { coding: { models: [{ id: 'glm-5.4', input: ['text'], meta: { tier: 'flagship' } }] } } } },
+  ];
+  const yaml = mergedPatchYaml(entries);
+  assert.equal(yaml, [
+    '- id: llm-pi-ai',
+    '  config:',
+    '    providers:',
+    '      coding:',
+    '        models:',
+    '          - id: "glm-5.4"',
+    '            input:',
+    '              - "text"',
+    '            meta:',
+    '              tier: "flagship"',
+    '',
+  ].join('\n'));
+  assert.deepEqual(parsePatchEntries(yaml), entries, '映射项列表序列化产物再 parse 值一致');
+  assert.equal(mergedPatchYaml(parsePatchEntries(yaml)), yaml, '再序列化逐字节稳定');
 });
 
 test('parsePatchEntries：子集外语法一律抛错（多行标量 / 锚点 / tab）', () => {
@@ -120,6 +228,25 @@ test('composePatches：部署 storePath + 随单 runBindingFile 同 id 合并；
   assert.equal(await composePatches([]), null);
 });
 
+test('composePatches：模型路由 patch 与同 id 覆盖 patch 合并 → 映射项列表随产物再序列化', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'patch-compose-model-route-'));
+  t.after(async () => { await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); });
+  const routePath = join(root, 'model-route.patch.yml');
+  await writeFile(routePath, MODEL_ROUTE_PATCH);
+  const overridePath = join(root, 'override.patch.yml');
+  await writeFile(overridePath, '- id: agent-default-model\n  config:\n    model: glm-5.4\n');
+  const composed = await composePatches([routePath, overridePath]);
+  assert.ok(composed, 'agent-default-model 同 id 必须产出合并 YAML');
+  const entries = parsePatchEntries(composed[0]);
+  assert.equal(entries.length, 2);
+  // llm-pi-ai 条目原样合并进产物（映射项列表经序列化后仍可解析）。
+  const providers = entries[0].config!.providers as PatchConfig;
+  const codingModels = (providers.coding as PatchConfig).models as PatchConfigValue[];
+  assert.equal((codingModels[0] as PatchConfig).id, 'glm-5.4');
+  // agent-default-model 键级合并：model 被覆盖，provider/reasoningEffort 保留。
+  assert.deepEqual(entries[1].config, { provider: 'zai-coding-cn', model: 'glm-5.4', reasoningEffort: 'high' });
+});
+
 test('mergedPatchYaml：稳定键序 + 幂等（对合并产物再 parse 结果一致）', () => {
   const entries: PatchEntry[] = [
     { id: 'b-bundle', disabled: true, config: { zeta: 1, alpha: ['x', 'y'], nested: { beta: 2, alpha: 'a' } } },
@@ -148,7 +275,12 @@ test('mergedPatchYaml：稳定键序 + 幂等（对合并产物再 parse 结果�
   assert.equal(mergedPatchYaml(reparsed), yaml, '再序列化逐字节稳定');
 });
 
-test('dispatch 集成：部署 patch 与随单绑定 patch 同 id → 合并单文件投递，config.patches 被抑制', async (t) => {
+// PG 依赖用例：控制存储需要隔离 PG 基址（由 run-tests/verify-all 注入）；单文件直跑且未注入时跳过。
+const pgGate = process.env.EC_CLINICAL_PG_URL || (process.env.PGUSER && process.env.PGPASSWORD)
+  ? false
+  : '需要隔离 PG 基址（run-tests/verify-all 注入），单文件直跑跳过';
+
+test('dispatch 集成：部署 patch 与随单绑定 patch 同 id → 合并单文件投递，config.patches 被抑制', { skip: pgGate }, async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'patch-compose-dispatch-'));
   const service = new PlatformControlService(join(root, 'control.sqlite'));
   t.after(async () => { service.close(); await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); });

@@ -1,10 +1,11 @@
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
-import { writeFileSync } from 'node:fs';
+import { symlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { readProtocol } from '../src/protocol.js';
 import { DvpError } from '../src/parse.js';
 import { makePdf, type FixtureSpec } from './fixtures/make-pdf.js';
+import { zlibSync } from 'fflate';
 // @ts-expect-error scripts/lib 下的 .mjs 模块无类型声明
 import { cleanupTempDir, createTempDir } from '../../../scripts/lib/test-temp-dir.mjs';
 
@@ -27,6 +28,24 @@ const throwsCode = (fn: () => unknown, code: string): void => {
     assert.ok(e instanceof DvpError && e.code === code, `expected ${code}, got: ${(e as Error).message}`);
   }
 };
+
+// P-04：目标文件经由符号链接/目录联结逃逸 base 时，realpath 复核后必须拒绝。
+test('protocol symlink escape is rejected by realpath recheck', (t) => {
+  const base = createTempDir('dvp-pdf-escape-');
+  tempDirectories.push(base);
+  const outside = createTempDir('dvp-pdf-escape-out-');
+  tempDirectories.push(outside);
+  writeFileSync(path.join(outside, 'leaked.pdf'), makePdf({ pages: [{ items: [{ text: 'OUTSIDE' }] }] }));
+  const link = path.join(base, 'linked');
+  try {
+    symlinkSync(outside, link, process.platform === 'win32' ? 'junction' : 'dir');
+  } catch (error) {
+    t.skip(`symlink unavailable: ${error instanceof Error ? error.message : 'UNKNOWN'}`);
+    return;
+  }
+  throwsCode(() => readProtocol(base, path.join('linked', 'leaked.pdf')), 'PROTOCOL_OUTSIDE_DIRECTORY');
+  throwsCode(() => readProtocol(base, path.join('linked', 'missing.pdf')), 'PROTOCOL_NOT_FOUND');
+});
 
 test('latin 字面串两页抽取 + window', () => {
   const dir = withPdf('protocol.pdf', {
@@ -204,4 +223,21 @@ test('路径与窗口边界拒绝', () => {
   throwsCode(() => readProtocol(dir, 'draft.txt'), 'PROTOCOL_NOT_PDF');
   throwsCode(() => readProtocol(dir, '../escape.pdf'), 'PROTOCOL_OUTSIDE_DIRECTORY');
   throwsCode(() => readProtocol(path.join(dir, 'nope'), 'x.pdf'), 'PROTOCOL_DIRECTORY_NOT_FOUND');
+});
+
+test('单流解压超上限按 inflateFailures 计数（解压炸弹封顶，fail-closed）', () => {
+  const dir = createTempDir('dvp-pdf-bomb-');
+  tempDirectories.push(dir);
+  // 40MB 恒定字节经 zlib 压缩后极小；解压输出超 32MB 单流上限 → 计 inflateFailures，不放大内存。
+  const bomb = zlibSync(new Uint8Array(40 * 1024 * 1024).fill(65), { level: 6 });
+  const payload = Buffer.from(bomb).toString('latin1');
+  const pdf = '%PDF-1.4\n'
+    + '1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n'
+    + '2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj\n'
+    + '3 0 obj << /Type /Page /Parent 2 0 R /Contents 4 0 R >> endobj\n'
+    + `4 0 obj << /Length ${payload.length} /Filter /FlateDecode >> stream\n${payload}\nendstream endobj\n`;
+  writeFileSync(path.join(dir, 'bomb.pdf'), pdf, 'latin1');
+  const result = readProtocol(dir, 'bomb.pdf');
+  assert.equal(result.stats.inflateFailures, 1);
+  assert.ok(result.diagnostics.some((d) => d.startsWith('INFLATE_FAILED')), '超限必须显式诊断，不静默');
 });

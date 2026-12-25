@@ -1,4 +1,4 @@
-// WP-04 角色卡 2.0 的正反例：字典、卡、快照 v2、旧快照兼容、启用闸、十张卡盘点。
+// WP-04 角色卡 2.0 的正反例：字典、卡、快照 v2、旧快照兼容、启用闸、十一张卡盘点。
 // 全部使用构造数据与内置数据，不读真实插件清单（逐包检查在 scripts/role-card-registration.test.mjs）。
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -146,15 +146,16 @@ test('enablement gate blocks unverified cards for production but allows evaluati
   assert.throws(() => assertVerified(noDate), /ROLE_CARD_UNVERIFIED:verified-at-missing/);
 });
 
-test('ten cards: five legacy ids unchanged, five later ids present, all in the dictionary', () => {
+test('eleven cards: five legacy ids unchanged, five later ids and the knowledge engineer present, all in the dictionary', () => {
   const ids = ROLE_CARDS_V2.map((card) => card.id).sort();
   assert.deepEqual(ids, [
     'clinical.dbd', 'clinical.dm', 'clinical.dm-lead', 'clinical.dm-programmer',
     'clinical.edc-builder', 'clinical.medical', 'clinical.pm', 'clinical.qc',
-    'clinical.stat-programmer', 'clinical.stats',
+    'clinical.stat-programmer', 'clinical.stats', 'platform.knowledge-engineer',
   ]);
   assert.ok(ids.includes('clinical.stat-programmer'), '二期统计编程员卡在列');
   assert.ok(ids.includes('clinical.edc-builder'), '二期 EDC 构建师卡在列');
+  assert.ok(ids.includes('platform.knowledge-engineer'), '知识库工程师卡在列');
   const dictionaryIds = new Set(dictionary.roles.map((entry) => entry.id));
   for (const card of ROLE_CARDS_V2) {
     assert.equal(dictionaryIds.has(card.id), true, `${card.id} missing from dictionary`);

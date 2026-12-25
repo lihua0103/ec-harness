@@ -169,8 +169,11 @@ function runDump(database, outFile) {
 
 async function backup(options) {
   if (!options.db || !options.out) usage();
+  // S-13：--db 只允许单个数据库名，禁止路径成分被拼进 dump 文件名造成输出目录逃逸。
+  const database = String(options.db);
+  if (database !== basename(database) || database.startsWith('.')) fail(`--db 必须是单个数据库名（不含路径成分）：${database}`);
   const outDir = resolve(options.out);
-  const dumpFile = `${options.db}.pgdump`;
+  const dumpFile = `${database}.pgdump`;
   const dumpPath = join(outDir, dumpFile);
   if (existsSync(join(outDir, 'manifest.json'))) fail(`目标目录已有 manifest.json，拒绝覆盖：${outDir}`);
   mkdirSync(outDir, { recursive: true });
@@ -217,7 +220,15 @@ async function verify(options) {
     fail(`manifest.json 不可解析：${error instanceof Error ? error.message : String(error)}`);
   }
   if (manifest.format !== FORMAT) fail(`manifest 格式不支持：${String(manifest.format)}`);
-  const dumpPath = join(dir, manifest.dump.file);
+  // S-13：manifest 的文件字段必须是备份目录内的单个文件名（形状 + 包含校验），防穿越读/替换任意文件。
+  const manifestFile = (value, label) => {
+    if (typeof value !== 'string' || value.length === 0 || value !== basename(value) || value.startsWith('.'))
+      fail(`${label} 必须是备份目录内的单个文件名：${value === undefined ? '缺失' : JSON.stringify(value)}`);
+    return value;
+  };
+  const dumpFile = manifestFile(manifest.dump?.file, 'manifest.dump.file');
+  const contentFile = manifestFile(manifest.content?.file, 'manifest.content.file');
+  const dumpPath = join(dir, dumpFile);
   const problems = [];
   if (!existsSync(dumpPath)) {
     fail(`dump 缺失：${dumpPath}`);
@@ -237,7 +248,7 @@ async function verify(options) {
   }
   if (contentDigest !== null) {
     if (contentDigest !== manifest.content.sha256) problems.push('CONTENT_DIGEST_MISMATCH');
-    const contentSidecar = join(dir, manifest.content.file);
+    const contentSidecar = join(dir, contentFile);
     if (!existsSync(contentSidecar)) problems.push('CONTENT_SIDECAR_MISSING');
     else if (readSidecar(contentSidecar) !== contentDigest) problems.push('CONTENT_SIDECAR_MISMATCH');
   }

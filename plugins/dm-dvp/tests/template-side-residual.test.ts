@@ -153,7 +153,7 @@ test('issues 统计口径注明：生成输入规则数，非最终文件规则�
       template: { templatePath: 'mother.xlsx' },
       crossField: [ecRow('EC-R01')],
       fieldLevel: [{ changeMark: 'Add/V1.0', formOid: 'AE', formName: 'AE', fieldOid: 'AEEND', preText: 'x', controlType: 'DateTime', dataFormat: 'dd MMM yyyy', isLog: false, isRequired: true, queryFutureDate: false, queryNonConformance: false }],
-      manualReview: [{ id: 'MR-01', visits: 'All', formName: 'AE', reportDescription: 'desc', discrepancyText: 'disc', logic: 'fire when x' }],
+      manualReview: [{ id: 'LISTING_AE_01', visits: 'All', formName: 'AE', relatedFields: 'AE\nAll field', reportDescription: 'Listing raw data review.', discrepancyText: 'disc', logic: 'Raw data' }],
       dynamic: [{ id: 'DY-01', formName: 'AE', fieldName: 'FLD', type: 'Dynamic Field', visits: 'All' }],
     }));
     assert.ok(result, '无残留必须产出回执');

@@ -19,16 +19,16 @@
  * Pure decisions only (no React, DOM or transport) so the synthetic slice is unit-testable. Real
  * host behaviour remains NOT_RUN (S4 / D22 verifies it against a live host).
  */
-import { PlatformApiError, errorText } from '../api.js'
+import { PlatformApiError, errorText, errorDetail } from '../api.js'
 
 /** A read/write the server refused, a resource it no longer exposes, or a transient failure. */
 export type HostAccessState =
   /** 401/403: the server refused this identity. Terminal — never retried silently, never filled in. */
-  | { kind: 'denied'; code: string; status: number; message: string; retry: false }
+  | { kind: 'denied'; code: string; status: number; message: string; detail: string; retry: false }
   /** 404: unknown or no longer visible to this identity. Terminal for the same reasons. */
-  | { kind: 'missing'; code: string; status: number; message: string; retry: false }
+  | { kind: 'missing'; code: string; status: number; message: string; detail: string; retry: false }
   /** Transport/other failure: the page may offer an explicit manual retry; it never retries itself. */
-  | { kind: 'failed'; code: string; status: number | null; message: string; retry: true }
+  | { kind: 'failed'; code: string; status: number | null; message: string; detail: string; retry: true }
 
 /**
  * Classify a failed control-plane call. A known 401/403/404 is terminal and carries the server's
@@ -43,7 +43,9 @@ export function accessStateFrom(reason: unknown): HostAccessState {
         kind: 'denied',
         code,
         status,
-        message: `该请求被服务端拒绝：${errorText(reason)}。未显示任何未获准的数据。`,
+        // QA-01：拒绝句式保留，但不再内嵌原始 code/detail——人话由 errorText 给出。
+        message: `该请求被服务端拒绝：${errorText(reason)}未显示任何未获准的数据。`,
+        detail: errorDetail(reason),
         retry: false,
       }
     }
@@ -52,24 +54,27 @@ export function accessStateFrom(reason: unknown): HostAccessState {
         kind: 'missing',
         code,
         status,
-        message: `该资源对当前身份不可见或已不存在：${errorText(reason)}。`,
+        message: `该资源对当前身份不可见或已不存在：${errorText(reason)}`,
+        detail: errorDetail(reason),
         retry: false,
       }
     }
-    return { kind: 'failed', code, status, message: errorText(reason), retry: true }
+    return { kind: 'failed', code, status, message: errorText(reason), detail: errorDetail(reason), retry: true }
   }
   return {
     kind: 'failed',
     code: 'WORKBENCH_UNAVAILABLE',
     status: null,
     message: errorText(reason),
+    detail: errorDetail(reason),
     retry: true,
   }
 }
 
 /** Only an authoritative refusal/missing target invalidates a saved coordinate. */
 export function restoreFailureTerminal(reason: unknown): boolean {
-  return !accessStateFrom(reason).retry || errorText(reason).includes('unknown session')
+  // QA-01：unknown session 是对原始报文的分类，走 errorDetail（errorText 已人话化，不再携带原文）。
+  return !accessStateFrom(reason).retry || errorDetail(reason).includes('unknown session')
 }
 
 /** What a failed SILENT restore does to the saved coordinate and to the visible view. */

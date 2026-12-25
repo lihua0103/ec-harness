@@ -118,7 +118,8 @@ test('ADR-0005 D2 learning cases carry identifiers only; unshaped payloads never
   assert.deepEqual(drained, { claimed: 0, done: 0, retried: 0, dead: 0 });
   assert.equal(deliveries, 0);
   // The error message of the failed run (SYNTHETIC_SENSITIVE_MARKER) never reaches the experience side.
-  assert.deepEqual(service.knowledgeCaptureOutboxStatus(), {});
+  // C-34: outbox status reads are a metrics.read observation; read them with an authorized principal.
+  assert.deepEqual(service.knowledgeCaptureOutboxStatus(operator), {});
   // L01-A #5: an unshaped payload is refused before persistence — at the service and at the store boundary.
   assert.throws(
     () => probe(service).store.knowledgeOutboxEnqueue('learning-case', 'synthetic', { text: 'SYNTHETIC_SENSITIVE_MARKER' }, new Date().toISOString()),
@@ -128,7 +129,7 @@ test('ADR-0005 D2 learning cases carry identifiers only; unshaped payloads never
     () => probe(service).store.knowledgeOutboxEnqueue('learning-case', 'synthetic', { eventId: 'e', contributor: 'platform-control', projectionVersion: 'l01-case/1', kind: 'run.failed', runId: 'r', pluginId: 'p', note: 'SYNTHETIC_SENSITIVE_MARKER' }, new Date().toISOString()),
     code('KNOWLEDGE_CASE_PAYLOAD_INVALID'),
   );
-  assert.deepEqual(service.knowledgeCaptureOutboxStatus(), {});
+  assert.deepEqual(service.knowledgeCaptureOutboxStatus(operator), {});
   // Replay stays an operator reconciliation action: a service principal is still not allowed to run it.
   assert.throws(() => service.replayKnowledgeCaptureDeadLetters(supervisor), code('PLATFORM_AUTHORIZATION_DENIED'));
   assert.deepEqual(service.replayKnowledgeCaptureDeadLetters(operator), { replayed: 0 });

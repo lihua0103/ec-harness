@@ -227,3 +227,80 @@ test('a collaboration PATCH reaches the control plane only on the exact Work det
     else process.env.PLATFORM_WORKBENCH_CONTROL_URL = savedTarget;
   }
 });
+
+test('an upstream that never answers maps to 504 UPSTREAM_TIMEOUT without retrying GET', async () => {
+  const savedTarget = process.env.PLATFORM_WORKBENCH_CONTROL_URL;
+  const savedTimeout = process.env.PLATFORM_WORKBENCH_UPSTREAM_TIMEOUT_MS;
+  let upstreamHits = 0;
+  const upstream = createServer((_req, _res) => { upstreamHits += 1; });
+  const upstreamPort = await listen(upstream);
+  process.env.PLATFORM_WORKBENCH_CONTROL_URL = `http://127.0.0.1:${upstreamPort}`;
+  process.env.PLATFORM_WORKBENCH_UPSTREAM_TIMEOUT_MS = '120';
+  const handler = proxyHandler();
+  const host = createServer((req, res) => { void handler(req, res); });
+  const hostPort = await listen(host);
+  try {
+    const response = await call(hostPort, 'GET', '/platform-workbench/api/slow');
+    assert.equal(response.status, 504);
+    assert.deepEqual(JSON.parse(response.body), { ok: false, code: 'UPSTREAM_TIMEOUT' });
+    assert.equal(upstreamHits, 1, 'a timeout is reported after one attempt, without a GET retry');
+  } finally {
+    host.closeAllConnections();
+    await close(host);
+    upstream.closeAllConnections();
+    await close(upstream);
+    if (savedTarget === undefined) delete process.env.PLATFORM_WORKBENCH_CONTROL_URL;
+    else process.env.PLATFORM_WORKBENCH_CONTROL_URL = savedTarget;
+    if (savedTimeout === undefined) delete process.env.PLATFORM_WORKBENCH_UPSTREAM_TIMEOUT_MS;
+    else process.env.PLATFORM_WORKBENCH_UPSTREAM_TIMEOUT_MS = savedTimeout;
+  }
+});
+
+test('a client disconnect while waiting on upstream aborts upstream and writes no timeout response', async () => {
+  const savedTarget = process.env.PLATFORM_WORKBENCH_CONTROL_URL;
+  const savedTimeout = process.env.PLATFORM_WORKBENCH_UPSTREAM_TIMEOUT_MS;
+  let markSeen!: () => void;
+  const upstreamSeen = new Promise<void>((resolve) => { markSeen = resolve; });
+  let markClosed!: () => void;
+  const upstreamClosed = new Promise<void>((resolve) => { markClosed = resolve; });
+  const upstream = createServer((_req, res) => {
+    markSeen();
+    res.on('close', () => { markClosed(); });
+  });
+  const upstreamPort = await listen(upstream);
+  process.env.PLATFORM_WORKBENCH_CONTROL_URL = `http://127.0.0.1:${upstreamPort}`;
+  process.env.PLATFORM_WORKBENCH_UPSTREAM_TIMEOUT_MS = '5000';
+  const handler = proxyHandler();
+  const host = createServer((req, res) => { void handler(req, res); });
+  const hostPort = await listen(host);
+  try {
+    let status: number | undefined;
+    const req = httpRequest({
+      host: '127.0.0.1',
+      port: hostPort,
+      path: '/platform-workbench/api/slow',
+      method: 'GET',
+      headers: { connection: 'close' },
+    });
+    req.on('response', (res) => { status = res.statusCode ?? 0; res.resume(); });
+    req.on('error', () => {});
+    req.end();
+    await upstreamSeen;
+    req.destroy();
+    const closedWithin = await Promise.race([
+      upstreamClosed.then(() => true),
+      new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 3000)),
+    ]);
+    assert.equal(closedWithin, true, 'upstream request is aborted when the client disconnects');
+    assert.equal(status, undefined, 'no 502/504 is written to the disconnected client');
+  } finally {
+    host.closeAllConnections();
+    await close(host);
+    upstream.closeAllConnections();
+    await close(upstream);
+    if (savedTarget === undefined) delete process.env.PLATFORM_WORKBENCH_CONTROL_URL;
+    else process.env.PLATFORM_WORKBENCH_CONTROL_URL = savedTarget;
+    if (savedTimeout === undefined) delete process.env.PLATFORM_WORKBENCH_UPSTREAM_TIMEOUT_MS;
+    else process.env.PLATFORM_WORKBENCH_UPSTREAM_TIMEOUT_MS = savedTimeout;
+  }
+});

@@ -194,7 +194,10 @@ export function publishRelease(
       throw new Error('RELEASE_ENTRIES_INVALID');
     if (seen.has(raw.knowledgeId)) throw new Error('RELEASE_ENTRY_DUPLICATE');
     seen.add(raw.knowledgeId);
-    const record = store.get(raw.knowledgeId, raw.revision);
+    // v21（STG-08）：条目读取按发布主体租户命名空间限定——跨租户同 id@rev 各自成行时，
+    // 无租户的全局读会取到先插入的他租户行，:200 的租户一致性校验因此误伤合法发布。
+    // 缺省 undefined 字段按 coreCrud.get 契约不加过滤，保持旧读口径。
+    const record = store.get(raw.knowledgeId, raw.revision, { orgId: principal.orgId, region: principal.region });
     if (!record || record.state !== 'ACTIVE') throw new Error('RELEASE_ENTRY_NOT_ACTIVE');
     if (record.scope !== 'plugin' || record.pluginId !== input.pluginId) throw new Error('RELEASE_ENTRY_PLUGIN_MISMATCH');
     if ((record.orgId ?? '') !== (principal.orgId ?? '') || (record.region ?? '') !== (principal.region ?? ''))
@@ -293,8 +296,12 @@ function recordWithdrawalImpact(
     region: release.region,
   };
   const deps: FeedbackDeps = {
+    // v21（STG-08）：撤回影响链的修订读取按 release 租户命名空间限定——跨租户同 id@rev 各自成行时，
+    // 无租户的全局读会取到先插入的他租户行，把复评请求/影响范围套错租户。
     get: (_context, id, revision) => {
-      const record = revision === undefined ? store.get(id) : store.get(id, revision);
+      const record = revision === undefined
+        ? store.get(id, undefined, { orgId: release.orgId, region: release.region })
+        : store.get(id, revision, { orgId: release.orgId, region: release.region });
       if (!record) throw new Error('KNOWLEDGE_NOT_FOUND');
       return record;
     },
@@ -305,7 +312,7 @@ function recordWithdrawalImpact(
   const createdAt = new Date().toISOString();
   store.transaction(() => {
     for (const entry of release.entries) {
-      const record = store.get(entry.knowledgeId, entry.revision);
+      const record = store.get(entry.knowledgeId, entry.revision, { orgId: release.orgId, region: release.region });
       // 每个受影响知识的影响清单按「仍 CURRENT 且引用同一 knowledge@revision」逐条计算，
       // 不能把清单级的并集平摊给所有条目。
       const affectedReleaseIds = [...(byEntry.get(`${entry.knowledgeId}@${entry.revision}`) ?? [])];
@@ -455,7 +462,7 @@ export function getRelease(
   if (!release || release.orgId !== (principal.orgId ?? '') || release.region !== (principal.region ?? '')) return undefined;
   // 支持只提供逐条台账读取的注入端。清单仍可为 CURRENT，条目撤回不改写其历史状态。
   const withdrawnEntries = release.withdrawnEntries ?? release.entries
-    .filter(entry => store.releaseWithdrawal(entry.knowledgeId, entry.revision))
+    .filter(entry => store.releaseWithdrawal(entry.knowledgeId, entry.revision, { orgId: release.orgId, region: release.region }))
     .map(({ knowledgeId, revision }) => ({ knowledgeId, revision }));
   return { ...release, withdrawnEntries };
 }

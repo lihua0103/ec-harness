@@ -71,3 +71,13 @@ test('decreasing or duplicate ss:Index fails closed with ALS_CELL_INDEX_INVALID'
     /ALS_CELL_INDEX_INVALID/,
   );
 });
+
+// P-24：ss:Index 无上界会把稀疏行撑成巨数组——超列上限 fail-closed；上限内的合法列位照常解析。
+test('ss:Index beyond the column ceiling fails closed instead of growing a sparse row (P-24)', () => {
+  assert.throws(
+    () => parseSpreadsheetML(Buffer.from(wrap('<Row><Cell ss:Index="1"><Data ss:Type="String">A</Data></Cell><Cell ss:Index="99999999"><Data ss:Type="String">X</Data></Cell></Row>'))),
+    /ALS_CELL_INDEX_INVALID/,
+  );
+  const grid = parseSpreadsheetML(Buffer.from(wrap('<Row><Cell ss:Index="16384"><Data ss:Type="String">EDGE</Data></Cell></Row>')));
+  assert.equal(grid['CRFDraft'][0][16383], 'EDGE');
+});

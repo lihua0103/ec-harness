@@ -4,6 +4,7 @@
 import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { PgConnection } from '../src/pg/pg-connection.js';
+import { PlatformError } from '../src/registry.js';
 import { openFixtureSchemaUrl } from './pg-fixture.js';
 import {
   artifacts, artifactInsert, artifactCount,
@@ -218,7 +219,11 @@ test('⑫ runMarkReconciled：写 reconciledAt + updatedAt；不存在抛 RUN_NO
   const row = conn.prepare('SELECT body, updated_at FROM runs WHERE run_id=?').get('rm-1') as { body: string; updated_at: string };
   assert.equal(JSON.parse(row.body).reconciledAt, '2026-04-01T00:00:00.000Z');
   assert.equal(row.updated_at, '2026-04-01T00:00:00.000Z');
-  assert.throws(() => runMarkReconciled(conn, 'rm-missing', NOW), /RUN_NOT_FOUND/);
+  // CR-02：不存在按控制面合同走 PlatformError，按 code 识别（消息只带定位 run_id）。
+  assert.throws(
+    () => runMarkReconciled(conn, 'rm-missing', NOW),
+    (error: unknown) => error instanceof PlatformError && error.code === 'RUN_NOT_FOUND',
+  );
 });
 
 test('⑬ runEventsAfter：按 sequence 升序截断', () => {

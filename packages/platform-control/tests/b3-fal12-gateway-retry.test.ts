@@ -75,7 +75,7 @@ class GatewayFailingExecutor implements RunExecutor {
     this.attempts += 1;
     const outcome: RunOutcome = {
       status: 'failed',
-      error: 'upstream gateway timeout',
+      error: 'WORKER_FINISH_ERROR:kind=error;code=server_error;status=503',
       exitProven: true,
       cleanedUp: true,
     };
@@ -97,6 +97,23 @@ const waitForState = async (service: PlatformControlService, runId: string, stat
   }
   throw new Error(`run did not reach ${state}`);
 };
+
+class ManifestFailingExecutor implements RunExecutor {
+  readonly kind = 'b3-fal12-manifest';
+  attempts = 0;
+  constructor(private readonly error: string) {}
+  async dispatch(input: { launchId?: string; fencingToken?: number }): Promise<RunLaunch> {
+    this.attempts += 1;
+    return {
+      launchId: input.launchId ?? 'launch-fal12-manifest',
+      fencingToken: input.fencingToken ?? 1,
+      outcome: Promise.resolve({ status: 'failed', error: this.error, exitProven: true, cleanedUp: true }),
+    };
+  }
+  async cancel(): Promise<boolean> {
+    return true;
+  }
+}
 
 test('FAL-12：网关失败先按退避排重派，次数用完才落 Failed(MODEL_GATEWAY_UNAVAILABLE)', async () => {
   const root = await mkdtemp(join(tmpdir(), 'b3-fal12-'));
@@ -140,5 +157,37 @@ test('FAL-12：网关失败先按退避排重派，次数用完才落 Failed(MOD
   } finally {
     service.close();
     await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('FAL-12：worker manifest 失败（summary 含 unavailable/503）直接 FAILED，不触发 MODEL_GATEWAY_RETRY', async () => {
+  const summary = 'KNOWLEDGE_RUN_BINDING_UNAVAILABLE: knowledge service unavailable (503)';
+  // 覆盖带前缀的 manifest 失败，以及历史/其它执行器可能裸传的 summary 文本。
+  for (const error of [`WORKER_MANIFEST_FAILED:${summary}`, summary]) {
+    const root = await mkdtemp(join(tmpdir(), 'b3-fal12-manifest-'));
+    const executor = new ManifestFailingExecutor(error);
+    const service = new PlatformControlService(join(root, 'control.sqlite'), executor, undefined, {
+      requireArtifacts: false,
+    });
+    try {
+      service.registerApp(draft('ec.fal12'), operator);
+      service.setDefaultRelease('ec.fal12', '1.0.0', { expectedRevision: null }, operator);
+      const work = service.createWork(
+        { projectId: 'SYN-FAL12', appId: 'ec.fal12', appVersion: '1.0.0', title: 'manifest 失败' },
+        operator,
+      );
+      const run = service.createWorkRun(work.workId, { goal: 'manifest 失败' }, operator);
+      const current = service.getRun(run.runId, operator);
+      await service.dispatchRun(run.runId, current.snapshot.revision, supervisor);
+      await waitForState(service, run.runId, 'FAILED');
+      const failed = service.getRun(run.runId, operator);
+      assert.match(failed.snapshot.reason ?? '', /KNOWLEDGE_RUN_BINDING_UNAVAILABLE/);
+      assert.match(failed.snapshot.reason ?? '', /503/);
+      assert.equal(probe(service).store.runRetryCount(run.runId), 0, 'manifest 失败不排网关重试');
+      assert.equal(executor.attempts, 1, '直接失败，不重复派发');
+    } finally {
+      service.close();
+      await rm(root, { recursive: true, force: true });
+    }
   }
 });

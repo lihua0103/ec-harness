@@ -15,6 +15,7 @@
     "一致性基准"
   ],
   "capabilityId": "ec.build.compile",
+  "defaultScenario": "edc.build",
   "knowledgePluginId": "edc-build",
   "capabilityVersion": "1.0.0",
   "clinicalRoleTopicHints": {

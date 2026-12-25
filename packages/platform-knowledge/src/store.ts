@@ -10,6 +10,7 @@ import type {
 } from './learning.js';
 import type { CorrectionCode, FeedbackKind, FeedbackRecord, RevocationCode } from './feedback.js';
 import { PgKnowledgeStore } from './pg/pg-knowledge-store.js';
+import type { NextRoundAuthorityLookup } from './feedback/next-round-authority.js';
 import { deriveKnowledgePgDatabase, ensurePgKnowledgeDatabase } from './pg/bootstrap.js';
 // 审计链哈希基元移至叶模块 pg/audit-hash.ts（打断 store ↔ pg 初始化环）；公开 API 同名再导出。
 export { AUDIT_GENESIS, auditEventHash } from './pg/audit-hash.js';
@@ -112,8 +113,19 @@ export interface AuditChainExternalReport {
  *       批准计划、依据及采用四项前提（去项目化/去重/独立检验/受众发布）。只新增表，不改既有表。
  *  v21: STG-08 修订主键补租户命名空间：knowledge_revisions 主键改为 (org_id,region,id,revision)，
  *       两个租户写同名知识 ID 且同修订号各自成行、互不撞键；全文索引行同步带租户键。旧行按原列
- *       如实保留，归属不明的 NULL 行进「未声明」隔离命名空间（''），绝不推定成某个租户。 */
-const SCHEMA_VERSION = 21;
+ *       如实保留，归属不明的 NULL 行进「未声明」隔离命名空间（''），绝不推定成某个租户。
+ *  v22: 学习链岗位维度：learning_cases/learning_proposals 补 role_id/scenario/role_version 可空列与
+ *       role_id 索引；knowledge_events 不改（角色可查面在个案/提案表，ACCEPT 事件详情 JSON 已留痕）。
+ *  v23: CODE-REVIEW-20261221 收口：knowledge_release_withdrawals / knowledge_retrieval_calls 补
+ *       org_id/region 列与租户索引（撤回/检索调用账按租户精确归属，存量行按所属发布回填）；
+ *       knowledge_tags 主键补 region；learning_budget cap CHECK 上限 100→20（超限存量行钳到 20，
+ *       口径「只能调低」）；knowledge_validation_outcomes 序列 setval 对齐既有最大值。
+ *  v24: KNOWLEDGE-UPGRADE-PLAN-20261221 Phase 1（D2/D5）：embedding 存储地基——
+ *       knowledge_chunk_embeddings（租户 org_id/region + chunk + model_id+dim+version 三元组身份 +
+ *       content_sha256 + context_text + 主存 vector_json/real[] 文本退路；pgvector 列由
+ *       search-indexes.sql 在扩展可用时条件补列）、knowledge_backfill_progress 回填进度表、
+ *       knowledge_chunks.context_text 上下文增强分块列。纯加法迁移，词法通路不动。 */
+const SCHEMA_VERSION = 24;
 /** FTS 正文：覆盖 canonical 记录的全部字段值（不含 JSON 键名）；与查询侧同样做 NFKC + 小写折叠。 */
 export function searchText(record: KnowledgeRecord | KnowledgeDraft): string {
   const parts = [
@@ -639,8 +651,11 @@ function decodeRelease(row: Record<string, unknown>): KnowledgeReleaseRecord {
 export class KnowledgeStore extends PgKnowledgeStore {
   /** 构造时收到的原始路径（store.path 合同不变：原样读回）。 */
   private readonly namespacePath: string;
-  constructor(path: string) {
-    super({ connectionString: ensurePgKnowledgeDatabase(deriveKnowledgePgDatabase(path)) });
+  constructor(path: string, nextRoundAuthority?: NextRoundAuthorityLookup) {
+    super({
+      connectionString: ensurePgKnowledgeDatabase(deriveKnowledgePgDatabase(path)),
+      ...(nextRoundAuthority !== undefined ? { nextRoundAuthority } : {}),
+    });
     this.namespacePath = path;
   }
   /** 库标识：返回构造时的原始路径字符串；派生的 PG 库名是内部实现细节。 */

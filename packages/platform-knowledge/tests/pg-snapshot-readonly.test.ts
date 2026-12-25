@@ -119,8 +119,10 @@ test('发布感知快照：清单条目剔除撤回/摘要不符，并并入 pro
      VALUES('kn-p','acme','eu','rel-1',3,'2026-12-11T00:00:00.000Z')`,
   );
   conn.execute(
-    `INSERT INTO knowledge_release_withdrawals(release_id,knowledge_id,revision,reason,withdrawn_at)
-     VALUES('rel-1','withdrawn.method',1,'synthetic','2026-12-11T00:00:00.000Z')`,
+    // 撤回行带发布归属（K-02）：撤回判定按 (org_id,region) 精确匹配，生产写入
+    // （release.releaseWithdraw）与存量回填（knowledge-schema.sql UPDATE ... FROM）均带租户。
+    `INSERT INTO knowledge_release_withdrawals(release_id,org_id,region,knowledge_id,revision,reason,withdrawn_at)
+     VALUES('rel-1','acme','eu','withdrawn.method',1,'synthetic','2026-12-11T00:00:00.000Z')`,
   );
 
   const snapshot = readSnapshot(conn, context);

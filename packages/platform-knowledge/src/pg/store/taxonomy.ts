@@ -144,30 +144,35 @@ function assertAliasesFree(conn: PgKnowledgeConn, term: TaxonomyTermInput): void
   }
 }
 
-/** 登记一条 active 术语：封闭键校验 + 同版本同命名空间别名归一冲突校验，冲突抛 TAXONOMY_ALIAS_CONFLICT。 */
+/** 登记一条 active 术语：封闭键校验 + 同版本同命名空间别名归一冲突校验，冲突抛 TAXONOMY_ALIAS_CONFLICT。
+ *  K-17：检查与写入放同一事务，并用事务级 advisory lock 串行化同 (taxonomy_version, namespace)
+ *  的并发登记——原「先查后插」无事务无唯一约束，并发可重复占用同一归一键。 */
 export function registerTaxonomyTerm(conn: PgKnowledgeConn, term: TaxonomyTermInput, actor: string): void {
   validateTermInput(term, actor);
-  assertTermAbsent(conn, term);
-  assertAliasesFree(conn, term);
-  conn.execute(
-    `INSERT INTO taxonomy_terms(
-      taxonomy_version, namespace, term_id, dimension, parent_term_id, primary_language, names, aliases, status, replaced_by, owner, issued_by
-    ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`,
-    [
-      term.taxonomyVersion,
-      term.namespace,
-      term.termId,
-      term.dimension,
-      term.parentTermId === undefined ? null : term.parentTermId,
-      term.primaryLanguage,
-      JSON.stringify(term.names),
-      JSON.stringify([...term.aliases]),
-      'active',
-      null,
-      term.owner,
-      actor,
-    ],
-  );
+  conn.transaction(() => {
+    conn.query('SELECT pg_advisory_xact_lock(hashtext(?), hashtext(?))', [term.taxonomyVersion, term.namespace]);
+    assertTermAbsent(conn, term);
+    assertAliasesFree(conn, term);
+    conn.execute(
+      `INSERT INTO taxonomy_terms(
+        taxonomy_version, namespace, term_id, dimension, parent_term_id, primary_language, names, aliases, status, replaced_by, owner, issued_by
+      ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`,
+      [
+        term.taxonomyVersion,
+        term.namespace,
+        term.termId,
+        term.dimension,
+        term.parentTermId === undefined ? null : term.parentTermId,
+        term.primaryLanguage,
+        JSON.stringify(term.names),
+        JSON.stringify([...term.aliases]),
+        'active',
+        null,
+        term.owner,
+        actor,
+      ],
+    );
+  });
 }
 
 /** 按版本（可限定命名空间）列出术语：读取面按 namespace 过滤，插件术语与共享术语互不串味。

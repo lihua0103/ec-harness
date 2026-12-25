@@ -12,6 +12,7 @@ import type { ProjectProfileInput } from './view-models/project-profile-panel.js
 import type { WorkbenchIssue } from './view-models/issues.js';
 import type { KnowledgeCitationInput } from './view-models/knowledge-citation.js';
 import type { ModelRouteFacts } from './view-models/model-route.js';
+import type { CollabViewLike } from './client/collaboration/collab-copy.js';
 
 /** KNW-17 知识引用展示项：四要素字段恒在，缺失为 null，unknown 标记是否有要素缺失。 */
 export interface KnowledgeCitationDisplayItem {
@@ -44,6 +45,10 @@ export interface FormationStepView {
   readonly outputRevision: string | null;
   readonly inputRevision: string | null;
   readonly degradedTo: string | null;
+  /** 服务端补齐的该步最近一次运行（control service.formationViewWithStepRuns）；真实响应字段。 */
+  readonly runId?: string | null;
+  /** 该步最近一次运行的 snapshot.reason 原文（如 SUBJECT_DATA_BLOCKED）；缺省 null。 */
+  readonly lastReason?: string | null;
 }
 
 /** 一条降级记录：哪个步骤由哪个角色补位、缺岗是否已标注。 */
@@ -120,6 +125,16 @@ export interface RunModelSnapshot {
   model: string;
 }
 
+/** The execution-domain conversation a run is anchored to (control-plane contract). */
+export interface RunAnchor {
+  workId: string;
+  bindingId: string;
+  sessionId: string;
+  source: 'page' | 'chat';
+  submissionId?: string;
+  anchoredAt: string;
+}
+
 export interface RunSummary {
   runId: string;
   workId: string | null;
@@ -128,6 +143,56 @@ export interface RunSummary {
   createdAt: string;
   snapshot?: { state?: string; revision?: number; reason?: string; cancelRequested?: boolean };
   model?: RunModelSnapshot | null;
+  sessionId?: string | null;
+  anchor?: RunAnchor | null;
+  /** GET /works/:id/runs 原样携带的可信服务端上下文（control http.ts 不剥 context）；
+   *  队形步骤运行的 context.formation 是创建时冻结的步骤身份（FormationStepIdentity）。
+   *  自动关联据此识别 lead 主运行；普通运行/旧响应缺省，绝不造假。 */
+  context?: {
+    formation?: { formationId?: string; stepId?: string; roleId?: string; attempt?: number } | null;
+  } | null;
+}
+
+export type RunConversationItemKind = 'input' | 'status' | 'step' | 'activity' | 'result' | 'failure' | 'artifact';
+
+/** One artifact carried by a run conversation item. Training-derived outputs stay candidates
+ *  until accepted; the view must never present them as effective. */
+export interface RunConversationArtifact {
+  name?: string;
+  digest?: string;
+  bytes?: number;
+  mediaType?: string;
+  sealedAt?: string;
+  candidate?: boolean;
+  state?: string;
+}
+
+export interface RunConversationItem {
+  seq: number;
+  kind: RunConversationItemKind;
+  roleId?: string;
+  stepId?: string;
+  status?: string;
+  text?: string;
+  errorCode?: string;
+  artifact?: RunConversationArtifact;
+}
+
+/** `GET /api/works/:workId/runs/:runId/conversation` — the durable run conversation projection.
+ *  A run without an anchor returns anchor: null; its items remain available (read-only fallback). */
+export interface RunConversation {
+  workId: string;
+  runId: string;
+  anchor: RunAnchor | null;
+  items: RunConversationItem[];
+}
+
+/** Unified createRun request (page launch and chat follow-up). */
+export interface CreateRunInput {
+  input: unknown;
+  modelSelectionId?: string;
+  /** 发起来源事实（CR-04）：只声明 page/chat，客户端不再发送续跑血缘字段。 */
+  source?: 'page' | 'chat';
 }
 
 export interface ArtifactItem {
@@ -165,6 +230,9 @@ export interface EvaluationRunItem {
  *  observed activity window. Never a fabricated summary — absent fields stay absent. */
 export interface RunDetail {
   result: { finalResponse: string; sessionId?: string; at: string } | null;
+  /** The run's conversation anchor (new contract) and the anchored session id when recorded. */
+  anchor?: RunAnchor | null;
+  sessionId?: string | null;
   activities?: RunActivity[];
   /** KA11/M1-03：Run 创建时绑定的知识快照；未绑定时缺省，工作台据此如实显示“未绑定”。 */
   knowledge?: RunKnowledgeBinding;
@@ -651,6 +719,43 @@ export interface KnowledgeReviewCandidate {
   receipts?: KnowledgeReviewReceipt[];
   /** U-05：操作者验收事件。 */
   acceptedEvents?: KnowledgeReviewAcceptedEvent[];
+  /** KG5 r1：暂隔记录版本（CAS 用）；缺省 = 该行不可暂隔/恢复操作（不猜）。 */
+  holdVersion?: number;
+  /** KG5 r1：当前是否处于暂隔（隔离）态；与 holdVersion 同时明确返回才可操作。 */
+  held?: boolean;
+}
+
+/** KG5 r1 候选暂隔/恢复理由枚举：暂隔四类证据理由；恢复固定 RELEASE_HOLD。 */
+export type KnowledgeReviewHoldReasonCode =
+  | 'TEST_ARTIFACT'
+  | 'EMPTY_PAYLOAD'
+  | 'VERIFIED_DUPLICATE'
+  | 'DISPROVED'
+  | 'RELEASE_HOLD';
+
+/** KG5 r1 暂隔/恢复命令回执：held = 服务端确认后的暂隔态；version = 写入后的记录版本；
+ *  changed = false 表示幂等防重复（无实际变更），不是失败。 */
+export interface KnowledgeReviewHoldResult {
+  held: boolean;
+  version: number;
+  changed: boolean;
+}
+
+/** KG5 r1 审核页独立盘点摘要：全部为服务端计算的非负整数统计。三类修订计数
+ *  （nonCard / incompleteCard / unparseable）各自独立列出、均不代表无效，不得合并为无效。 */
+export interface KnowledgeReviewInventorySummary {
+  totalRevisions: number;
+  distinctItems: number;
+  latestRevisions: number;
+  historyRevisions: number;
+  byState: { ACTIVE: number; CANDIDATE: number; REVOKED: number; SUPERSEDED: number; CONFLICT: number };
+  /** 非卡修订（与不完整卡、不可解析修订三类独立，不代表无效）。 */
+  nonCardRevisions: number;
+  /** 适用信息不完整卡修订（独立类别，不代表无效）。 */
+  incompleteCardRevisions: number;
+  /** 不可解析修订（独立类别，不代表无效）。 */
+  unparseableRevisions: number;
+  heldCandidates: number;
 }
 
 /** U-05 一条已应用验证回执（只含标识与结局，不含受限正文）。 */
@@ -912,13 +1017,115 @@ export class PlatformApiError extends Error {
   }
 }
 
-/** One human message for any failure a shell surface reports: a control-plane error carries its
- *  own code, anything else is a generic unavailable — never a fabricated success. Shared by the
- *  page shell and the work-index hook so both name failures the same way. */
-export function errorText(reason: unknown): string {
+/** 原始错误文本（诊断/分类专用，QA-01）：保留 `code: detail` 原样事实；展示层一律走 errorText
+ *  的人话呈现，折叠「技术详情」渲染它之前先经 redactLocalPaths 脱敏。 */
+export function errorDetail(reason: unknown): string {
   if (reason instanceof PlatformApiError) return reason.message;
   return reason instanceof Error ? reason.message : 'WORKBENCH_UNAVAILABLE';
 }
+
+/** 已知错误码族 → 一句人话（QA-01，页面展示语言默认中文，与页内既有内联文案同口径）。 */
+const ERROR_FAMILY_TEXT: readonly [RegExp, string][] = [
+  [/SUBJECT_DATA_BLOCKED/, '受试者数据访问被平台策略阻止，请联系管理员确认数据授权范围。'],
+  [/SERVICE_UNAVAILABLE/, '平台服务暂不可用，请稍后重试。'],
+  [/REVISION_STALE|STALE_REVISION/, '内容已被他人修改，请刷新后重试。'],
+  [/RUN_RETRY_NOT_TERMINAL_FAILURE/, '当前运行状态不支持重试，请先确认运行已结束。'],
+  [/APP_RELEASE_CONFLICT/, '应用版本已更新，请刷新页面后重试。'],
+];
+
+/** 一个裸错误码/原因串 → 人话（QA-03：formation lastReason 等直接来自服务端的原因串）。 */
+export function describeCode(code: unknown): string {
+  const raw = String(code ?? '').trim();
+  if (raw === '') return '';
+  for (const [pattern, text] of ERROR_FAMILY_TEXT) {
+    if (pattern.test(raw)) return text;
+  }
+  return '平台操作未完成，请稍后重试。';
+}
+
+/** 网络层失败的统一人话（CR-01 回归修复）：errorText / friendlyFromDetail / errorDisplay 共用。 */
+const NETWORK_ERROR_TEXT = '无法连接平台服务，请稍后重试。';
+const NETWORK_ERROR_PATTERN = /fetch|network|socket|econn|load failed/i;
+
+/** QA-01/CR-01：把 `CODE: detail` / 纯码形态的原文还原成人话（座位直接持有原文时用）。
+ *  网络层失败（Failed to fetch / fetch failed 等）同样映射人话；其余非码文本原样返回
+ *  （调用方已人话化的消息不被二次改写）。 */
+export function friendlyFromDetail(detail: string): string {
+  const raw = String(detail ?? '').trim();
+  if (raw === '') return '';
+  if (NETWORK_ERROR_PATTERN.test(raw)) return NETWORK_ERROR_TEXT;
+  const match = /^([A-Z][A-Z0-9_]{2,})(?::[\s\S]*)?$/.exec(raw);
+  return match ? describeCode(match[1]) : raw;
+}
+
+/** CR-01（2026-12-22）：统一错误展示解析。座位消息可能是「前缀：CODE: detail」「CODE: detail」
+ *  （catch 里改存 errorDetail）或已人话文本。返回 { text, detail? }：
+ *  - text：首屏人话，绝不含原始码、内部 detail 或本机路径（前缀保留，如「无法读取运行记录：」）；
+ *  - detail：脱敏原文（technical 优先，否则 message 原文），供默认关闭的技术详情；纯人话且无
+ *    technical 时缺省——不渲染 details。
+ *  redact 由调用方注入（api 层不依赖客户端脱敏器）。 */
+export function errorDisplay(
+  message: string,
+  technical: string | undefined,
+  redact: (text: string) => string,
+): { text: string; detail?: string } {
+  const raw = String(message ?? '').trim();
+  if (raw === '') return { text: '' };
+  const source = technical && technical.trim() !== '' ? technical : raw;
+  // 1) 裸码分支（CR-02）：`CODE` / `CODE: detail`——`E_DVP: INTERNAL STACK` 整个按裸码处理，
+  //    不把 CODE: 当前缀，避免码原文泄上首屏。
+  const bare = /^([A-Z][A-Z0-9_]{2,})(?::\s*([\s\S]*))?$/.exec(raw);
+  if (bare) return { text: describeCode(bare[1]), detail: redact(source) };
+  // 2) 前缀分支：`前缀：CODE: detail` / `前缀：CODE` / `前缀：网络错误`。前缀主体不得以
+  //    [A-Z0-9_] 结尾（防止把大写码误当前缀）。
+  const prefixed = /^(.*?[：:])\s*([\s\S]+)$/.exec(raw);
+  if (prefixed && !/[A-Z0-9_]$/.test(prefixed[1].slice(0, -1))) {
+    const prefix = prefixed[1];
+    const rest = prefixed[2].trim();
+    const code = /^([A-Z][A-Z0-9_]{2,})(?::\s*([\s\S]*))?$/.exec(rest);
+    if (code) return { text: `${prefix}${describeCode(code[1])}`, detail: redact(source) };
+    if (NETWORK_ERROR_PATTERN.test(rest)) return { text: `${prefix}${NETWORK_ERROR_TEXT}` };
+  }
+  // 3) 裸网络错误（Failed to fetch / fetch failed / network…）：只出中文人话，无英文原文。
+  if (NETWORK_ERROR_PATTERN.test(raw)) return { text: NETWORK_ERROR_TEXT };
+  if (technical && technical.trim() !== '') return { text: raw, detail: redact(technical) };
+  return { text: raw };
+}
+
+const CODE_LIKE_TEXT_PATTERN = /^[A-Z][A-Z0-9_]{2,}(:|$)/;
+
+/** One human message for any failure a shell surface reports (QA-01，2026-12-22)：控制面错误码
+ *  按已知族给一句人话，未知码不给原文（原文只在折叠技术详情里，经 errorDetail + 路径脱敏）；
+ *  网络层失败（Failed to fetch / fetch failed 等）统一映射「无法连接平台服务」。401/403/404 的
+ *  句式由 host-hardening 在外层组织，本函数不再内嵌原始码。 */
+export function errorText(reason: unknown): string {
+  if (reason instanceof PlatformApiError) return describeCode(reason.code);
+  if (reason instanceof Error) {
+    if (NETWORK_ERROR_PATTERN.test(reason.message)) return NETWORK_ERROR_TEXT;
+    if (CODE_LIKE_TEXT_PATTERN.test(reason.message.trim())) return '平台操作未完成，请稍后重试。';
+    return reason.message;
+  }
+  return '平台操作未完成，请稍后重试。';
+}
+
+/** 普通控制面请求的默认超时（毫秒）：没有超时会让页面在控制面卡住时永久占位。 */
+export const DEFAULT_API_TIMEOUT_MS = 30_000
+
+/** 链完整性 / 四要素齐全率这类全链聚合读的长超时（毫秒），按端点覆盖默认值。 */
+export const SLOW_API_TIMEOUT_MS = 120_000
+
+/** 前端请求超时的独立错误码（状态记 504）：与传输失败、控制面拒绝区分开。 */
+export const API_TIMEOUT_CODE = 'PLATFORM_REQUEST_TIMEOUT'
+
+export interface WorkbenchApiOptions {
+  /** 覆盖普通端点的默认超时（毫秒）。 */
+  timeoutMs?: number
+  /** 覆盖全链聚合读的超时（毫秒）。 */
+  slowTimeoutMs?: number
+}
+
+const positiveMs = (value: number | undefined, fallback: number): number =>
+  typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : fallback
 
 export interface FetchLike {
   (input: string, init?: { method?: string; headers?: Record<string, string>; body?: string; signal?: AbortSignal }): Promise<{
@@ -929,12 +1136,28 @@ export interface FetchLike {
   }>;
 }
 
+/** EL-13 只读协作视图聚合（控制面 collab-view.ts 投影，`GET /api/runs/:id/collab-view`）：
+ *  两个开关相互独立——`collabEnabled` 只反映 WORKBENCH_COLLAB_VIEW（关闭时 summary 恒为 null），
+ *  `canCorrect` 反映「授权 + CLINICAL_CORRECTION_V1 开启 + 有权威可纠错版本」，不依赖 summary；
+ *  调用方对失败/未知一律 fail-closed（不挂写操作），不得回退开放。 */
+export interface RunCollabView {
+  runId: string;
+  workId: string | null;
+  canCorrect: boolean;
+  collabEnabled: boolean;
+  summary: CollabViewLike | null;
+}
+
 export class WorkbenchApi {
   private readonly baseUrl: string
   private readonly fetchImpl: FetchLike
+  private readonly timeoutMs: number
+  private readonly slowTimeoutMs: number
 
-  constructor(baseUrl = '', fetchImpl?: FetchLike) {
+  constructor(baseUrl = '', fetchImpl?: FetchLike, options: WorkbenchApiOptions = {}) {
     this.baseUrl = baseUrl
+    this.timeoutMs = positiveMs(options.timeoutMs, DEFAULT_API_TIMEOUT_MS)
+    this.slowTimeoutMs = positiveMs(options.slowTimeoutMs, SLOW_API_TIMEOUT_MS)
     const globalFetch = (globalThis as unknown as { fetch?: FetchLike }).fetch
     // `fetch` must be invoked with its global receiver; calling a bare reference throws
     // "Illegal invocation" in browsers. Bind once here instead of at every call site.
@@ -943,24 +1166,69 @@ export class WorkbenchApi {
     }) as unknown as FetchLike)
   }
 
-  private async call(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<unknown> {
-    const response = await this.fetchImpl(`${this.baseUrl}${path}`, {
-      method,
-      headers: body === undefined ? { accept: 'application/json' } : { accept: 'application/json', 'content-type': 'application/json' },
-      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-      ...(signal ? { signal } : {}),
-    });
-    const text = await response.text();
-    const payload = text ? JSON.parse(text) : null;
-    if (!response.ok) {
-      const error = payload as { code?: string; detail?: string } | null;
-      // 宿主把模型路由等失败原因放在 `x-sync-reason` 响应头里（正文只有 code），
-      // 缺了这个回退，真实原因会被吞成 "MODEL_ROUTE_FAILED"。
-      const headerReason = response.headers?.get('x-sync-reason') ?? null;
-      const detail = error?.detail ?? (headerReason ? decodeURIComponent(headerReason) : undefined);
-      throw new PlatformApiError(error?.code ?? 'PLATFORM_OPERATION_FAILED', response.status, detail);
+  private async call(
+    method: string,
+    path: string,
+    body?: unknown,
+    signal?: AbortSignal,
+    timeoutMs = this.timeoutMs,
+  ): Promise<unknown> {
+    // 默认超时与调用方 signal 合并：任一方中止都中止请求；超时单独标记并映射成独立错误码，
+    // 调用方主动取消保留原来的 abort 错误，不伪装成超时。
+    const effectiveTimeoutMs = positiveMs(timeoutMs, this.timeoutMs)
+    const controller = new AbortController()
+    let timedOut = false
+    const timer = setTimeout(() => {
+      timedOut = true
+      controller.abort()
+    }, effectiveTimeoutMs)
+    const onCallerAbort = (): void => { controller.abort(signal?.reason) }
+    if (signal) {
+      if (signal.aborted) controller.abort(signal.reason)
+      else signal.addEventListener('abort', onCallerAbort, { once: true })
     }
-    return payload;
+    try {
+      const response = await this.fetchImpl(`${this.baseUrl}${path}`, {
+        method,
+        headers: body === undefined ? { accept: 'application/json' } : { accept: 'application/json', 'content-type': 'application/json' },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+        signal: controller.signal,
+      });
+      const text = await response.text();
+      // 非 JSON 正文不再抛裸 SyntaxError（W-15）：成功响应解析失败按明确错误码报出，
+      // 错误响应解析失败则置空正文，走下方通用错误码路径。
+      let payload: unknown = null;
+      try {
+        payload = text ? JSON.parse(text) : null;
+      } catch {
+        if (response.ok) {
+          throw new PlatformApiError('PLATFORM_BAD_RESPONSE_BODY', response.status, 'response body is not valid JSON');
+        }
+        payload = null;
+      }
+      if (!response.ok) {
+        const error = payload as { code?: string; detail?: string } | null;
+        // 宿主把模型路由等失败原因放在 `x-sync-reason` 响应头里（正文只有 code），
+        // 缺了这个回退，真实原因会被吞成 "MODEL_ROUTE_FAILED"。
+        const headerReason = response.headers?.get('x-sync-reason') ?? null;
+        // 头部百分号编码残缺时按原样回退，不抛 URIError（W-15）。
+        let headerDetail: string | undefined;
+        if (headerReason) {
+          try { headerDetail = decodeURIComponent(headerReason); } catch { headerDetail = headerReason; }
+        }
+        const detail = error?.detail ?? headerDetail;
+        throw new PlatformApiError(error?.code ?? 'PLATFORM_OPERATION_FAILED', response.status, detail);
+      }
+      return payload;
+    } catch (reason) {
+      if (timedOut && !(reason instanceof PlatformApiError)) {
+        throw new PlatformApiError(API_TIMEOUT_CODE, 504, `timeout after ${effectiveTimeoutMs}ms`);
+      }
+      throw reason;
+    } finally {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', onCallerAbort);
+    }
   }
 
   /** 读取一个控制面尚未提供的端点：404 表示路由不存在，返回 null 让界面显示「未提供」；
@@ -1339,15 +1607,41 @@ export class WorkbenchApi {
     return this.call('GET', `/api/runs/${encodeURIComponent(runId)}`, undefined, signal).then((record) => {
       const source = record as {
         result?: RunDetail['result'];
+        anchor?: RunAnchor | null;
+        sessionId?: string | null;
         activities?: RunActivity[];
         knowledge?: RunKnowledgeBinding;
       };
       return {
         ...(source.result !== undefined ? { result: source.result } : { result: null }),
+        ...(source.anchor !== undefined ? { anchor: source.anchor } : {}),
+        ...(source.sessionId !== undefined ? { sessionId: source.sessionId } : {}),
         ...(source.activities !== undefined ? { activities: source.activities } : {}),
         ...(source.knowledge !== undefined ? { knowledge: source.knowledge } : {}),
       };
     }) as Promise<RunDetail>;
+  }
+
+  /** One run's durable conversation projection (input/status/step/result/failure/artifact items).
+   *  A malformed body is refused, never rendered as an empty conversation. */
+  runConversation(workId: string, runId: string, signal?: AbortSignal): Promise<RunConversation> {
+    return this.call(
+      'GET',
+      `/api/works/${encodeURIComponent(workId)}/runs/${encodeURIComponent(runId)}/conversation`,
+      undefined,
+      signal,
+    ).then((payload) => {
+      const source = payload as Partial<RunConversation> | null
+      if (typeof source !== 'object' || source === null || !Array.isArray(source.items)) {
+        throw new Error('RUN_CONVERSATION_INVALID')
+      }
+      return {
+        workId: typeof source.workId === 'string' ? source.workId : workId,
+        runId: typeof source.runId === 'string' ? source.runId : runId,
+        anchor: source.anchor ?? null,
+        items: source.items,
+      }
+    }) as Promise<RunConversation>;
   }
 
   /** Input commits accepted for one execution, paged by the control plane. */
@@ -1372,7 +1666,9 @@ export class WorkbenchApi {
 
   /** Verifiable audit export (NDJSON with a SHA-256 chain). The body is newline-delimited JSON, not
    *  one JSON document, so it is parsed line by line; the chain head/last sequence come from the
-   *  lines themselves (the proxy does not forward the X-Audit response headers). */
+   *  lines themselves (the proxy does not forward the X-Audit response headers). The read is
+   *  bounded by the slow-request timeout like the other audit reads, and a truncated proxy line is
+   *  skipped instead of discarding the whole export (W-15). */
   async auditExport(
     options: { target?: string; after?: number; limit?: number } = {},
     signal?: AbortSignal,
@@ -1382,25 +1678,54 @@ export class WorkbenchApi {
     if (options.after !== undefined) query.set('after', String(options.after));
     if (options.limit !== undefined) query.set('limit', String(options.limit));
     const suffix = query.toString() ? `?${query.toString()}` : '';
-    const response = await this.fetchImpl(`${this.baseUrl}/api/audit/export${suffix}`, {
-      method: 'GET',
-      headers: { accept: 'application/x-ndjson' },
-      ...(signal ? { signal } : {}),
-    });
-    const text = await response.text();
-    if (!response.ok) {
-      let code = 'PLATFORM_OPERATION_FAILED';
-      try { code = (JSON.parse(text) as { code?: string }).code ?? code; } catch { /* non-JSON error body */ }
-      throw new PlatformApiError(code, response.status);
+    // 导出接与 call 一致的超时兜底（W-15）：控制面无响应时不无限挂起。
+    const controller = new AbortController();
+    const effectiveTimeoutMs = this.slowTimeoutMs;
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, effectiveTimeoutMs);
+    const onCallerAbort = (): void => { controller.abort(signal?.reason) };
+    if (signal) {
+      if (signal.aborted) controller.abort(signal.reason);
+      else signal.addEventListener('abort', onCallerAbort, { once: true });
     }
-    const entries = text.split('\n').filter((line) => line.trim().length > 0).map((line) => JSON.parse(line) as AuditEntryItem);
-    const last = entries[entries.length - 1];
-    return {
-      entries,
-      headDigest: last?.digest ?? '0'.repeat(64),
-      lastSequence: last?.sequence ?? (options.after ?? 0),
-      count: entries.length,
-    };
+    try {
+      const response = await this.fetchImpl(`${this.baseUrl}/api/audit/export${suffix}`, {
+        method: 'GET',
+        headers: { accept: 'application/x-ndjson' },
+        signal: controller.signal,
+      });
+      const text = await response.text();
+      if (!response.ok) {
+        let code = 'PLATFORM_OPERATION_FAILED';
+        try { code = (JSON.parse(text) as { code?: string }).code ?? code; } catch { /* non-JSON error body */ }
+        throw new PlatformApiError(code, response.status);
+      }
+      const entries = text.split('\n')
+        .map((line) => line.trim())
+        .filter((line) => line.length > 0)
+        .map((line) => {
+          try { return JSON.parse(line) as AuditEntryItem; } catch { return null; }
+        })
+        .filter((entry): entry is AuditEntryItem => entry !== null);
+      const last = entries[entries.length - 1];
+      return {
+        entries,
+        headDigest: last?.digest ?? '0'.repeat(64),
+        lastSequence: last?.sequence ?? (options.after ?? 0),
+        count: entries.length,
+      };
+    } catch (reason) {
+      if (timedOut && !(reason instanceof PlatformApiError)) {
+        throw new PlatformApiError(API_TIMEOUT_CODE, 504, `timeout after ${effectiveTimeoutMs}ms`);
+      }
+      throw reason;
+    } finally {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', onCallerAbort);
+    }
   }
 
   /** E3-1 operations panel: measured latency distribution (p50/p95/p99), outbox depth, run
@@ -1607,6 +1932,59 @@ export class WorkbenchApi {
     ) as Promise<{ record: RunSummary; cancelSettled: boolean }>;
   }
 
+  /** EL-11 临床纠错 v1（CLINICAL_CORRECTION_V1 服务端默认关）：预览锁定目标业务版本与证据摘要，
+   *  前后值只回脱敏占位（REDACTED + 类型），原文永不出控制面。多工件无法唯一对应时返回
+   *  PENDING_VERIFICATION（待核实），服务端不按顺序猜。契约：控制面 http.ts:2474-2499
+   *  （authorizeAdmin('work.edit')）与 learning/correction-preview.ts。 */
+  clinicalCorrectionPreview(
+    input: {
+      runId: string;
+      target: {
+        planVersion: string; edcVersion: string; visitId: string; formId: string; fieldName: string;
+        condition: string;
+        artifactId?: string; sha256?: string; revision?: number;
+        artifacts?: ReadonlyArray<{ artifactId: string; sha256: string; revision: number }>;
+        selectedArtifactId?: string; selectedArtifactSha256?: string;
+      };
+      change: { before: unknown; after: unknown };
+      reasonCode: string;
+      evidenceDigest: string;
+    },
+    signal?: AbortSignal,
+  ): Promise<unknown> {
+    return this.call('POST', '/api/clinical-corrections/preview', input, signal);
+  }
+
+  /** EL-11 确认落纠错：previewId + 幂等键；同键同内容重放返回原回执（duplicate:true）不新增；
+   *  目标版本已变化按 409 CORRECTION_CONFLICT 拒绝并要求重新预览。correctionId 只证明操作发生。 */
+  clinicalCorrectionConfirm(
+    input: { runId: string; previewId: string; idempotencyKey: string },
+    signal?: AbortSignal,
+  ): Promise<unknown> {
+    return this.call('POST', '/api/clinical-corrections/confirm', input, signal);
+  }
+
+  /** EL-11 效果视图：授权可见，每行恒标「操作已确认、未证明改善」（effectNotProven/provesOperationOnly）。 */
+  clinicalCorrectionEffect(projectId?: string, signal?: AbortSignal): Promise<{ items: unknown[] }> {
+    return this.call(
+      'GET',
+      `/api/clinical-corrections/effect${projectId ? `?projectId=${encodeURIComponent(projectId)}` : ''}`,
+      undefined,
+      signal,
+    ) as Promise<{ items: unknown[] }>;
+  }
+
+  /** EL-13 只读协作视图聚合：真实 GET `/api/runs/:id/collab-view`（控制面 collab-view.ts 投影）。
+   *  只读不写；请求失败照常抛错，由调用方 fail-closed，不本地拼接或缓存替代服务端事实。 */
+  runCollabView(runId: string, signal?: AbortSignal): Promise<RunCollabView> {
+    return this.call(
+      'GET',
+      `/api/runs/${encodeURIComponent(runId)}/collab-view`,
+      undefined,
+      signal,
+    ) as Promise<RunCollabView>;
+  }
+
   /** Retry a terminal run as a new run on the same Work, optionally with a new model. */
   retryRun(runId: string, modelSelectionId?: string, signal?: AbortSignal): Promise<RunSummary> {
     return this.call(
@@ -1642,10 +2020,12 @@ export class WorkbenchApi {
     ) as Promise<WorkDraft>;
   }
 
-  /** Start one enterprise execution on this Work; the control plane freezes the model snapshot. */
+  /** Start one enterprise execution on this Work; the control plane freezes the model snapshot.
+   *  Both page launch (`source: 'page'`) and chat follow-up (`source: 'chat'`) go through this
+   *  one contract; lineage is a control-plane fact, not a client request field (CR-04). */
   createRun(
     workId: string,
-    input: { input: unknown; modelSelectionId?: string },
+    input: CreateRunInput,
     signal?: AbortSignal,
   ): Promise<RunSummary> {
     return this.call('POST', `/api/works/${encodeURIComponent(workId)}/runs`, input, signal) as Promise<RunSummary>;
@@ -1707,6 +2087,54 @@ export class WorkbenchApi {
     >;
   }
 
+  /** Knowledge review (Phase 0 激活审计/撤回视图): operator state disposition command.
+   *  Sends the command to the backend standard transaction; the state transition, reason
+   *  validation and audit event are all server-owned. `state` is the retired-state vocabulary
+   *  shared with platform-knowledge (REVOKED / SUPERSEDED / CONFLICT); `reason` is required by
+   *  the authoritative service and `code` stays optional. Failures surface as PlatformApiError —
+   *  never swallowed. */
+  setKnowledgeReviewCandidateState(
+    candidateId: string,
+    expectedRevision: number,
+    state: 'REVOKED' | 'SUPERSEDED' | 'CONFLICT',
+    reason: string,
+    code?: string,
+    signal?: AbortSignal,
+  ): Promise<KnowledgeReviewCandidate> {
+    return this.call('POST', '/api/knowledge/review/candidates/state', {
+      candidateId,
+      expectedRevision,
+      state,
+      reason,
+      ...(code === undefined ? {} : { code }),
+    }, signal) as Promise<KnowledgeReviewCandidate>;
+  }
+
+  /** KG5 r1 审核页独立盘点摘要（只读）：GET /api/knowledge/review/inventory。
+   *  统计由服务端计算（签发器不可用不影响独立统计）；授权拒绝与数据异常由调用方显式呈现，
+   *  不得伪装为 0 或空。盘点是只读统计，不代表审核授权。 */
+  knowledgeReviewInventory(signal?: AbortSignal): Promise<KnowledgeReviewInventorySummary> {
+    return this.call('GET', '/api/knowledge/review/inventory', undefined, signal) as Promise<KnowledgeReviewInventorySummary>;
+  }
+
+  /** KG5 r1 候选暂隔/恢复（可逆、证据留痕）：仅对服务端返回明确 holdVersion:number + held:boolean
+   *  的行可操作；expectedVersion 用该行 holdVersion（CAS）。证据编号仅限不含正文的系统引用；
+   *  reasonCode 属暂隔理由枚举（恢复固定 RELEASE_HOLD）。状态迁移、防重复与审计事件都在
+   *  服务端标准事务内；失败以 PlatformApiError 显式上抛，不静默、前端不自动改任何状态。 */
+  setKnowledgeReviewCandidateHold(
+    input: {
+      knowledgeId: string;
+      revision: number;
+      expectedVersion: number;
+      held: boolean;
+      reasonCode: KnowledgeReviewHoldReasonCode;
+      evidenceRef: string;
+    },
+    signal?: AbortSignal,
+  ): Promise<KnowledgeReviewHoldResult> {
+    return this.call('POST', '/api/knowledge/review/hold', { ...input }, signal) as Promise<KnowledgeReviewHoldResult>;
+  }
+
   /** U-05 审核面验收回执（只读）：回执台账与验收事件，供评审面展示与导出。 */
   knowledgeReviewReceipts(
     candidateId: string,
@@ -1726,7 +2154,9 @@ export class WorkbenchApi {
     );
     const text = await response.text();
     if (!response.ok) {
-      const payload = text ? (JSON.parse(text) as { code?: string; detail?: string }) : null;
+      // 非 JSON 错误正文退回通用错误码，不抛裸 SyntaxError（W-15）。
+      let payload: { code?: string; detail?: string } | null = null;
+      try { payload = text ? (JSON.parse(text) as { code?: string; detail?: string }) : null; } catch { payload = null; }
       throw new PlatformApiError(payload?.code ?? 'PLATFORM_OPERATION_FAILED', response.status, payload?.detail);
     }
     return text;
@@ -1780,6 +2210,11 @@ export class WorkbenchApi {
   /** E1 `GET /works/:id/formation`：该工作的队形视图（步骤、降级与裁定记录）。 */
   workFormation(workId: string, signal?: AbortSignal): Promise<FormationView> {
     return this.call('GET', `/api/works/${encodeURIComponent(workId)}/formation`, undefined, signal) as Promise<FormationView>;
+  }
+
+  /** `POST /works/:id/formation`：为该工作发起默认场景队形；已有活动队形时报 FORMATION_ACTIVE_EXISTS。 */
+  startWorkFormation(workId: string, signal?: AbortSignal): Promise<FormationView> {
+    return this.call('POST', `/api/works/${encodeURIComponent(workId)}/formation`, {}, signal) as Promise<FormationView>;
   }
 
   /** E2 `GET /works/:id/plan-activity`：服务端已按查看者裁剪的计划活动输入。
@@ -1961,7 +2396,8 @@ export class WorkbenchApi {
 
   /** `GET /audit/integrity`：审计链的连续性事实与首个断点序号。 */
   auditIntegrity(signal?: AbortSignal): Promise<AuditIntegrityView> {
-    return this.call('GET', '/api/audit/integrity', undefined, signal) as Promise<AuditIntegrityView>;
+    // 全链摘要要遍历整条审计链，允许比普通读更长的超时。
+    return this.call('GET', '/api/audit/integrity', undefined, signal, this.slowTimeoutMs) as Promise<AuditIntegrityView>;
   }
 
   /** `GET /audit/autonomy`：按事件类型等条件检索自治审计事件；空串与 undefined 的参数不带。 */
@@ -2004,7 +2440,7 @@ export class WorkbenchApi {
     if (filter.from) query.set('from', filter.from);
     if (filter.to) query.set('to', filter.to);
     const suffix = query.toString() ? `?${query.toString()}` : '';
-    return this.call('GET', `/api/audit/completeness${suffix}`, undefined, signal) as Promise<AutonomyCompletenessView>;
+    return this.call('GET', `/api/audit/completeness${suffix}`, undefined, signal, this.slowTimeoutMs) as Promise<AutonomyCompletenessView>;
   }
 
   // ── 训练控制器（U-01～U-04）：控制面按同一合同实现；端点未就绪时调用方显示失败态 ──

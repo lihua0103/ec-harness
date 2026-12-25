@@ -7,7 +7,7 @@
  *  改策或停止原因、工件与复核结论（含定向自修的新版指向）；读取失败保留失败态。
  */
 import { useCallback, useEffect, useState } from 'react'
-import type { WorkbenchApi } from '../api.js'
+import { PlatformApiError, type WorkbenchApi } from '../api.js'
 import type { PlanActivityInput, PlanActivityView, PlanActivityViewer } from '../view-models/plan-activity.js'
 import { buildPlanActivityView } from '../view-models/plan-activity.js'
 import { translateRoleLabel, translateViewModelString } from '../view-models/view-model-strings.js'
@@ -85,13 +85,21 @@ export function PlanActivityPanel({ api, workId, token }: { api: WorkbenchApi; w
   const { locale } = usePreferences()
   const [loaded, setLoaded] = useState<{ workId: string; input: PlanActivityInput } | null>(null)
   const [error, setError] = useState('')
+  const [missing, setMissing] = useState(false)
 
   const load = useCallback(async () => {
     setError('')
+    setMissing(false)
     try {
       const input = await api.workPlanActivity(workId)
       setLoaded({ workId, input })
     } catch (reason) {
+      // 尚未发起运行时控制面返回 ORCHESTRATION_PLAN_NOT_FOUND：这是空态不是故障，按静默空态显示。
+      if (reason instanceof PlatformApiError && reason.code === 'ORCHESTRATION_PLAN_NOT_FOUND') {
+        setError('')
+        setMissing(true)
+        return
+      }
       setError(reason instanceof Error ? reason.message : String(reason))
     }
   }, [api, workId])
@@ -107,12 +115,12 @@ export function PlanActivityPanel({ api, workId, token }: { api: WorkbenchApi; w
         <h2 id="ec-wb-plan-activity">{t('panel.plan.title', locale)}</h2>
         {view !== null && view.removedKeys.length > 0
           ? <span className="ec-wb-badge" data-tone="muted">{t('panel.plan.trimmed', locale).replace('{count}', String(view.removedKeys.length))}</span>
-          : view === null && !error ? <span className="ec-wb-badge">…</span> : null}
+          : view === null && !error && !missing ? <span className="ec-wb-badge">…</span> : null}
       </div>
       {error
         ? <p className="ec-wb-error-text" role="alert">{t('panel.plan.error', locale).replace('{message}', error)}</p>
         : view === null
-          ? <p className="ec-wb-muted">…</p>
+          ? <p className="ec-wb-muted" role="status">{missing ? t('panel.plan.notFound', locale) : '…'}</p>
           : (
             <>
               <PlanList

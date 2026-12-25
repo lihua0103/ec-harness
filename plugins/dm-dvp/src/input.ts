@@ -1,12 +1,13 @@
 /** dm_dvp_write_workbook 输入归一：把外部 documentJson 宽容归一为各区 IR。
  *  与 parse 端共享 rules.ts 语义；写出生成物一律 CANDIDATE。
- *  区值可为内联数组，也可为相对 directory 的文件引用（NDJSON：每行一个 JSON；或 JSON 数组文件）
+ *  区值可为内联数组，可为相对 directory 的文件引用（NDJSON：每行一个 JSON；或 JSON 数组文件），
+ *  也可为多文件合并引用对象 {files:["相对路径.ndjson",...]}（顺序拼接，全量合并分窗文件）
  *  ——千级规则的全量物化靠 bulk 引用，不靠单轮内联。 */
 import { readFileSync, realpathSync, statSync } from 'node:fs';
 import { relative, resolve, sep } from 'node:path';
 import {
   coerceChangeMark, coerceRuleInput, parseBool,
-  validateCrossFieldRule, validateDynamic, validateFieldLevel,
+  validateCrossFieldRule, validateDynamic, validateFieldLevel, validateManualReviewListingLevel,
   type CrossFieldRule, type DynamicSpec, type FieldLevelSpec, type ManualReviewRule, type VersionRow,
 } from './rules.js';
 import { parseCoverageManifest, type CoverageManifest } from './coverage.js';
@@ -354,7 +355,8 @@ function unknownItemKeys(section: SectionKey, raw: unknown): string[] {
 }
 
 /** 解析写出入参 documentJson（上限 4MB；各区分条上限见 SECTION_CAPS）。
- *  区值可为内联数组或文件引用（见 readBulkItems）；bulk 来源以 bulkSources 回报（BULK_SOURCE）。
+ *  区值可为内联数组、文件引用（见 readBulkItems）或多文件合并引用对象 {files:[...]}（见 sectionOf）；
+ *  bulk 来源以 bulkSources 回报（BULK_SOURCE，多文件逐文件一条）。
  *  未识别键（顶层/条目/项目级/template 级）合并记入 unknownKeys，不硬拒；写端以 notices 逐条暴露。 */
 export function parseWorkbookInputJson(text: string, directory?: string): { input: WorkbookInput; unknownKeys: string[]; bulkSources: string[] } {
   if (text.length > 4_000_000) throw new InputError('DOCUMENT_PAYLOAD_TOO_LARGE');
@@ -387,7 +389,14 @@ export function parseWorkbookInputJson(text: string, directory?: string): { inpu
         return enriched;
       }, directory, bulkSources) as CrossFieldRule[],
       fieldLevel: sectionOf(rec, 'fieldLevel', SECTION_CAPS.fieldLevel, (v) => { const s = coerceFieldLevel(v); if (s.issues.length) issues.fieldLevel = (issues.fieldLevel ?? 0) + 1; return s; }, directory, bulkSources) as FieldLevelSpec[],
-      manualReview: sectionOf(rec, 'manualReview', SECTION_CAPS.manualReview, coerceManualReview, directory, bulkSources) as ManualReviewRule[],
+      manualReview: sectionOf(rec, 'manualReview', SECTION_CAPS.manualReview, (v) => {
+        const rule = coerceManualReview(v);
+        // R7：人工复核页 listing 级口径——明显字段级方案条款型行在此附加阻断级诊断（写簿层拒绝落盘）；
+        // manualReviewProgramming 是编程侧事项页，不套 listing 级口径。
+        const listingIssues = validateManualReviewListingLevel(rule);
+        if (listingIssues.length) rule.issues = [...new Set([...rule.issues, ...listingIssues])];
+        return rule;
+      }, directory, bulkSources) as ManualReviewRule[],
       manualReviewProgramming: sectionOf(rec, 'manualReviewProgramming', SECTION_CAPS.manualReviewProgramming, coerceManualReview, directory, bulkSources) as ManualReviewRule[],
       dynamic: sectionOf(rec, 'dynamic', SECTION_CAPS.dynamic, coerceDynamic, directory, bulkSources) as DynamicSpec[],
       versionHistory: sectionOf(rec, 'versionHistory', SECTION_CAPS.versionHistory, coerceVersionRow, directory, bulkSources) as VersionRow[],
@@ -413,7 +422,11 @@ function readCoverageRef(directory: string | undefined, ref: string): string {
   try { st = statSync(target); } catch { throw new InputError('COVERAGE_FILE_NOT_FOUND'); }
   if (!st.isFile()) throw new InputError('COVERAGE_FILE_NOT_FOUND');
   if (st.size > 8_000_000) throw new InputError('COVERAGE_FILE_TOO_LARGE');
-  return readFileSync(target, 'utf8');
+  // 真实路径复核：目标或中间目录是符号链接时，realpath 解析后再比前缀（防引用文件软链越界读取）。
+  let real: string;
+  try { real = realpathSync(target); } catch { throw new InputError('COVERAGE_FILE_NOT_FOUND'); }
+  if (real !== base && !real.startsWith(prefix)) throw new InputError('COVERAGE_REF_OUTSIDE_DIRECTORY');
+  return readFileSync(real, 'utf8');
 }
 
 function unknownProjectKeys(raw: unknown): string[] {
@@ -422,25 +435,31 @@ function unknownProjectKeys(raw: unknown): string[] {
 }
 
 /** 区值为字符串时视为文件引用：NDJSON（每行一个 JSON，空行跳过）或 JSON 数组文件。
- *  必须落在 directory 内（realpath 归一防符号链接逃逸）；8MB 上限；坏行/缺文件/越界逐错误码上报。 */
+ *  必须落在 directory 内（realpath 归一防符号链接逃逸）；8MB 上限；坏行/缺文件/越界逐错误码上报。
+ *  refLabel（多文件合并引用模式）提供时，文件级错误码带 `<文件>:` 前缀逐文件定位；单文件模式错误码不变。 */
 const BULK_FILE_MAX_BYTES = 8_000_000;
 
-function readBulkItems(directory: string, ref: string, cap: number, key: SectionKey): { items: unknown[]; notice: string } {
+function readBulkItems(directory: string, ref: string, cap: number, key: SectionKey, refLabel?: string): { items: unknown[]; notice: string } {
+  const fileCode = (code: string, suffix = ''): string => refLabel ? `${code}:${refLabel}${suffix}` : `${code}${suffix}`;
   let base: string;
   try { base = realpathSync(resolve(directory)); } catch { throw new InputError('BULK_DIRECTORY_NOT_FOUND'); }
   const target = resolve(base, ref);
   const prefix = base.endsWith(sep) ? base : base + sep;
-  if (target !== base && !target.startsWith(prefix)) throw new InputError('BULK_REF_OUTSIDE_DIRECTORY');
+  if (target !== base && !target.startsWith(prefix)) throw new InputError(fileCode('BULK_REF_OUTSIDE_DIRECTORY'));
   let st: import('node:fs').Stats;
-  try { st = statSync(target); } catch { throw new InputError('BULK_FILE_NOT_FOUND'); }
-  if (!st.isFile()) throw new InputError('BULK_FILE_NOT_FOUND');
-  if (st.size > BULK_FILE_MAX_BYTES) throw new InputError('BULK_FILE_TOO_LARGE');
-  const text = readFileSync(target, 'utf8');
+  try { st = statSync(target); } catch { throw new InputError(fileCode('BULK_FILE_NOT_FOUND')); }
+  if (!st.isFile()) throw new InputError(fileCode('BULK_FILE_NOT_FOUND'));
+  if (st.size > BULK_FILE_MAX_BYTES) throw new InputError(fileCode('BULK_FILE_TOO_LARGE'));
+  // 真实路径复核：目标或中间目录是符号链接时，realpath 解析后再比前缀，越界一律拒绝。
+  let real: string;
+  try { real = realpathSync(target); } catch { throw new InputError(fileCode('BULK_FILE_NOT_FOUND')); }
+  if (real !== base && !real.startsWith(prefix)) throw new InputError(fileCode('BULK_REF_OUTSIDE_DIRECTORY'));
+  const text = readFileSync(real, 'utf8');
   let items: unknown[];
   if (text.trimStart().startsWith('[')) {
     let parsed: unknown;
-    try { parsed = JSON.parse(text); } catch { throw new InputError('BULK_FILE_BAD_JSON'); }
-    if (!Array.isArray(parsed)) throw new InputError('BULK_FILE_NOT_ARRAY');
+    try { parsed = JSON.parse(text); } catch { throw new InputError(fileCode('BULK_FILE_BAD_JSON')); }
+    if (!Array.isArray(parsed)) throw new InputError(fileCode('BULK_FILE_NOT_ARRAY'));
     items = parsed;
   } else {
     items = [];
@@ -448,7 +467,7 @@ function readBulkItems(directory: string, ref: string, cap: number, key: Section
     lines.forEach((line, i) => {
       const t = line.trim();
       if (!t) return;
-      try { items.push(JSON.parse(t)); } catch { throw new InputError(`BULK_FILE_BAD_LINE:${i + 1}`); }
+      try { items.push(JSON.parse(t)); } catch { throw new InputError(fileCode('BULK_FILE_BAD_LINE', `:${i + 1}`)); }
     });
   }
   if (items.length > cap) throw new InputError(`SECTION_TOO_LARGE:${key}`);
@@ -560,6 +579,24 @@ function coerceTemplateOptions(raw: unknown, unknownOut: string[]): TemplateOpti
   };
 }
 
+/** 区值多文件合并引用对象（R14 全量合并窗口）：{files:["相对路径1.ndjson","相对路径2.ndjson",...]}。
+ *  封闭形状：只允许 files 键、非空字符串数组、≤64 个文件（真实字段级窗口可达 18+ 个；
+ *  总行数仍受 SECTION_CAPS 约束、各文件仍受 ≤8MB 与越界约束）——其余形状硬拒（BULK_FILES_INVALID）。 */
+const BULK_FILES_MAX_COUNT = 64;
+
+function bulkFileRefs(raw: unknown, key: SectionKey): string[] {
+  const rec = raw as Record<string, unknown>;
+  for (const k of Object.keys(rec)) if (k !== 'files') throw new InputError(`BULK_FILES_INVALID:${key}`);
+  const files = rec.files;
+  if (!Array.isArray(files) || files.length === 0 || files.length > BULK_FILES_MAX_COUNT) {
+    throw new InputError(`BULK_FILES_INVALID:${key}`);
+  }
+  return files.map((f) => {
+    if (typeof f !== 'string' || !f.trim()) throw new InputError(`BULK_FILES_INVALID:${key}`);
+    return f;
+  });
+}
+
 function sectionOf(input: Record<string, unknown>, key: SectionKey, cap: number, coerce: (v: unknown) => unknown, directory: string | undefined, bulkSources: string[]): unknown[] {
   const raw = input[key];
   if (raw === undefined || raw === null) return [];
@@ -571,6 +608,17 @@ function sectionOf(input: Record<string, unknown>, key: SectionKey, cap: number,
     bulkSources.push(bulk.notice);
   } else if (Array.isArray(raw)) {
     items = raw;
+  } else if (raw && typeof raw === 'object' && 'files' in (raw as Record<string, unknown>)) {
+    // 多文件合并引用：顺序拼接成一个区；每个文件沿用单文件全部约束（相对 directory、不得越界、
+    // ≤8MB、坏行按 BULK_FILE_BAD_LINE:<文件>:<行号> 逐文件定位），notices 逐文件回报 BULK_SOURCE。
+    if (!directory) throw new InputError(`BULK_REF_REQUIRES_DIRECTORY:${key}`);
+    items = [];
+    for (const ref of bulkFileRefs(raw, key)) {
+      const bulk = readBulkItems(directory, ref, cap, key, ref);
+      items.push(...bulk.items);
+      bulkSources.push(bulk.notice);
+    }
+    if (items.length > cap) throw new InputError(`SECTION_TOO_LARGE:${key}`);
   } else {
     throw new InputError(`SECTION_NOT_ARRAY:${key}`);
   }

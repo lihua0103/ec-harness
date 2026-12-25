@@ -37,6 +37,10 @@ export interface SubmissionDraft {
   orgId?: string;
   /** The prompt body the employee submitted; hashed, never echoed in projections. */
   input: unknown;
+  /** 登记来源：缺省 native（宿主提交）；page 表示控制面页面发起 Run 时登记的等价可审计记录。 */
+  source?: 'native' | 'page';
+  /** page 来源关联的 Run。 */
+  runId?: string;
 }
 
 export class SubmissionRepository {
@@ -57,6 +61,10 @@ export class SubmissionRepository {
     }
     const submittedBy = requireIdentifier(draft.submittedBy, 'submittedBy');
     if (draft.orgId !== undefined) requireIdentifier(draft.orgId, 'orgId');
+    if (draft.source !== undefined && draft.source !== 'native' && draft.source !== 'page') {
+      throw new PlatformError('SUBMISSION_INVALID', 'source');
+    }
+    const runId = draft.runId === undefined ? undefined : requireIdentifier(draft.runId, 'runId');
     const inputDigest = createHash('sha256').update(canonical(draft.input ?? null)).digest('hex');
     return this.store.transaction(() => {
       const existing = this.store.submissionByRequest(domainId, sessionId, draft.requestId);
@@ -77,6 +85,8 @@ export class SubmissionRepository {
         inputDigest,
         submittedBy,
         ...(draft.orgId !== undefined ? { orgId: draft.orgId } : {}),
+        ...(draft.source !== undefined ? { source: draft.source } : {}),
+        ...(runId !== undefined ? { runId } : {}),
         state: 'RECORDED',
         createdAt: now,
         updatedAt: now,
@@ -84,6 +94,8 @@ export class SubmissionRepository {
       this.store.submissionInsert(record);
       this.store.audit(actor, 'SUBMISSION_RECORDED', workId, {
         submissionId: record.submissionId, domainId, sessionId, requestId: record.requestId,
+        ...(record.source !== undefined ? { source: record.source } : {}),
+        ...(record.runId !== undefined ? { runId: record.runId } : {}),
       });
       return record;
     });

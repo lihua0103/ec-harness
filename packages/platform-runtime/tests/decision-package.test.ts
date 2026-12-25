@@ -264,3 +264,40 @@ test('an active stop caps records at A1 with GLOBAL_STOP basis and blocks new di
   assert.throws(() => assertDispatchAllowed(active), throwsStopCode('GLOBAL_STOP_DISPATCH_BLOCKED'));
   assert.doesNotThrow(() => assertDispatchAllowed(initialGlobalStop()));
 });
+
+test('决定包时间值非法时失败关闭，不再因 NaN 绕过有效期（R-07）', () => {
+  const common = {
+    packageId: 'pkg-invalid-time',
+    subject: '非法时间值校验',
+    scenarioId: 'scn-validity',
+    evidence: [{ ref: 'knowledge:kb-1@1' }],
+    options: [{ id: 'opt-a', summary: '方案A' }, { id: 'opt-b', summary: '方案B' }],
+    recommendation: 'opt-a',
+    counterEvidence: [{ ref: 'artifact:abc123' }],
+    rejectedOptions: [] as string[],
+    waitPolicy: { levelTimeoutSeconds: [60], onExpiry: 'hold' as const },
+    routing: { postId: 'post-dm-lead', assignees: ['dm-1'] },
+  };
+  const throwsValidity = (error: unknown): boolean =>
+    error instanceof DecisionPackageError && error.code === 'VALIDITY_INVALID';
+  assert.throws(
+    () => buildDecisionPackage({ ...common, validUntil: 'not-a-date', createdAt: '2026-01-01T00:00:00Z' }),
+    throwsValidity,
+  );
+  assert.throws(
+    () => buildDecisionPackage({ ...common, validUntil: '2026-02-01T00:00:00Z', createdAt: 'not-a-date' }),
+    throwsValidity,
+  );
+  const pkg = buildDecisionPackage({ ...common, validUntil: '2026-02-01T00:00:00Z', createdAt: '2026-01-01T00:00:00Z' });
+  assert.throws(
+    () => decidePackage(pkg, { outcome: 'approve', actor: 'dm-1', note: 'r1', at: 'not-a-date' }),
+    throwsValidity,
+  );
+  assert.throws(() => withdrawPackage(pkg, { actor: 'dm-1', at: 'not-a-date' }), throwsValidity);
+  // 包本身 validUntil 被污染为非法值时同样失败关闭（旧行为 NaN 比较恒 false 会放行决定）。
+  const stale = { ...pkg, validUntil: 'not-a-date' };
+  assert.throws(
+    () => decidePackage(stale, { outcome: 'approve', actor: 'dm-1', note: 'r2', at: '2026-01-15T00:00:00Z' }),
+    throwsValidity,
+  );
+});

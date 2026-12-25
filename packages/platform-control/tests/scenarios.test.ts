@@ -10,7 +10,7 @@ import type { Principal } from '../src/policy.js';
 import { draft } from './helpers.js';
 import { parseScenario, type Scenario } from '../src/scenarios/scenario-schema.js';
 import { SCENARIOS_V1 } from '../src/scenarios/scenarios.v1.js';
-import { createScenarioRegistry, loadBuiltinScenarios, type ScenarioRegistry } from '../src/scenarios/scenario-registry.js';
+import { createScenarioRegistry, createBuiltinScenarioRegistry, loadBuiltinScenarios, type ScenarioRegistry } from '../src/scenarios/scenario-registry.js';
 import { assertRoleBounds, formationForScenario, FORMATION_IDS } from '../src/scenarios/formations.js';
 import { matchScenario, runScenarioOf } from '../src/scenarios/scenario-match.js';
 import { runDecisionGate } from '../src/decision-gate.js';
@@ -128,7 +128,7 @@ test('role bounds: unknown, not-allowed, missing-required and degraded-to-lead-o
 
 test('registration: duplicate ids, unverified production and unknown dictionary roles are refused', () => {
   const registry = newRegistry();
-  assert.equal(registry.list().length, 8);
+  assert.equal(registry.list().length, 12);
   assert.ok(registry.has('dvp.produce'));
   assert.ok(registry.has('dvp.review-board'));
   assert.ok(registry.has('dvp.consult'));
@@ -159,6 +159,24 @@ test('registration: duplicate ids, unverified production and unknown dictionary 
     () => noQcDictionary.register(scenarioById('dvp.produce'), { purpose: 'evaluation' }),
     errorCode('SCENARIO_ROLE_UNKNOWN'),
   );
+});
+
+test('builtin scenario registry: 首批 12 + knowledge-review + knowledge.curate（evaluation 用途）', () => {
+  const builtin = createBuiltinScenarioRegistry();
+  assert.equal(builtin.list().length, 14, '12 首批（含 viz.produce）+ knowledge-review + knowledge.curate');
+  assert.ok(builtin.has('viz.produce'), 'dm-viz 独立场景 viz.produce 必须登记在默认注册表');
+  assert.ok(builtin.has('knowledge-review'));
+  assert.ok(builtin.has('knowledge.curate'), 'knowledge.curate 场景必须登记在默认注册表');
+  const curation = builtin.get('knowledge.curate');
+  assert.deepEqual(curation.apps, ['ec.platform.knowledge-curation']);
+  assert.deepEqual(curation.inputArtifacts, []);
+  assert.deepEqual(curation.deliverables, ['knowledge.curation.conclusion']);
+  assert.equal(curation.defaultFormation, 'single-direct');
+  assert.deepEqual(curation.requiredRoles, ['platform.knowledge-engineer']);
+  assert.equal(curation.riskLevel, 'standard');
+  assert.equal(curation.defaultAutonomy, 'A1');
+  assert.equal(curation.verification.status, 'pending');
+  assert.match(curation.notes ?? '', /知识库工程师/);
 });
 
 test('matching: declared wins, then app+artifact, then app default, then honest no-scenario', () => {

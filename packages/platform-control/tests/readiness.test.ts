@@ -4,7 +4,7 @@
 import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { PlatformError } from '../src/registry.js';
-import type { Principal } from '../src/policy.js';
+import { AuthorizationError, type Principal, type ResourceScope } from '../src/policy.js';
 import { openReadinessStore } from '../src/delivery/readiness-store.js';
 import { closeFixtureDb, openFixtureDb } from './pg-fixture.js';
 import type { PgConnection } from '../src/pg/pg-connection.js';
@@ -25,30 +25,48 @@ const blocked: Principal = { actorId: 'blocked', kind: 'operator' };
 const isPlatformError = (code: string) => (error: unknown) =>
   error instanceof PlatformError && error.code === code;
 
-/** 一套内存库 + 两个合成应用与两个 Work + 服务；now 每次调用前进一秒，鉴权记下被请求的动作。 */
+/** 一套内存库 + 两个合成应用与两个 Work + 服务；now 每次调用前进一秒，鉴权记下被请求的
+ *  动作与资源域。C-03 修复后的鉴权口径：Work 归属带 projectId（Work 行反查），受限主体
+ *  （allowedProjectsByActor 有记录）按资源域判域，越域按 PLATFORM_PROJECT_ACCESS_DENIED 拒。 */
 const openService = (t: TestContext): {
   service: ReadinessService;
   db: PgConnection;
   actions: string[];
+  scopes: Array<ResourceScope | undefined>;
   close(): void;
 } => {
   const db = openFixtureDb(t);
-  const works = new Map([['work-1', 'app-1'], ['work-2', 'app-2']]);
+  const works = new Map([
+    ['work-1', { appId: 'app-1', projectId: 'PRJ-1' }],
+    ['work-2', { appId: 'app-2', projectId: 'PRJ-2' }],
+    // QA-01：work-no-project 存在但项目反查不到（projectId 为 NULL），须显式拒绝不放行。
+    ['work-no-project', { appId: 'app-np' }],
+  ]);
+  const allowedProjectsByActor = new Map<string, string[]>([['scoped-prj1', ['PRJ-1']]]);
   const actions: string[] = [];
+  const scopes: Array<ResourceScope | undefined> = [];
   let tick = 0;
   const service = createReadinessService({
     db,
     workAppOf: (workId) => {
-      const appId = works.get(workId);
-      return appId === undefined ? null : { appId };
+      const work = works.get(workId);
+      return work === undefined ? null : { appId: work.appId, projectId: work.projectId };
     },
-    authorize: (actor, action) => {
+    // DEV-01：应用级登记/读条件按 Work 行反查的项目归属逐域判权；app-np 无项目反查即拒。
+    appProjectsOf: (appId) =>
+      appId === 'app-1' ? ['PRJ-1'] : appId === 'app-2' ? ['PRJ-2'] : [],
+    authorize: (actor, action, resource) => {
       if (actor.actorId === 'blocked') throw new PlatformError('WORK_NOT_AUTHORIZED', action);
       actions.push(action);
+      scopes.push(resource);
+      const allowed = allowedProjectsByActor.get(actor.actorId);
+      if (allowed !== undefined && resource?.projectId !== undefined && !allowed.includes(resource.projectId)) {
+        throw new AuthorizationError('PLATFORM_PROJECT_ACCESS_DENIED', resource.projectId);
+      }
     },
     now: () => new Date(Date.UTC(2026, 0, 1, 0, 0, tick++)).toISOString(),
   });
-  return { service, db, actions, close: () => closeFixtureDb(db) };
+  return { service, db, actions, scopes, close: () => closeFixtureDb(db) };
 };
 
 test('未登记条件时不输出百分比，条件与分母都为未知', (t) => {
@@ -81,10 +99,16 @@ test('两次登记得到版本 1 与 2，按 version 能取回旧版本且旧版
     assert.equal(opened.service.conditionOf('app-2', principal), null);
     // 另一应用从版本 1 起算，不与应用 1 共享版本号。
     assert.equal(opened.service.registerCondition('app-2', { required: ['x'] }, principal).version, 1);
-    // 鉴权动作：写走 work.delivery，读走 delivery.read。
+    // 鉴权动作：写走 work.delivery，读走 delivery.read；C-03 按动作与应用域各判一次，
+    // DEV-01 再按应用全部项目逐项目判一次：登记与读取各 3 次 authorize。
     assert.deepEqual(opened.actions, [
-      'work.delivery', 'work.delivery', 'delivery.read', 'delivery.read', 'delivery.read', 'delivery.read',
-      'work.delivery',
+      'work.delivery', 'work.delivery', 'work.delivery',
+      'work.delivery', 'work.delivery', 'work.delivery',
+      'delivery.read', 'delivery.read', 'delivery.read',
+      'delivery.read', 'delivery.read', 'delivery.read',
+      'delivery.read', 'delivery.read', 'delivery.read',
+      'delivery.read', 'delivery.read', 'delivery.read',
+      'work.delivery', 'work.delivery', 'work.delivery',
     ]);
   } finally {
     opened.close();
@@ -475,6 +499,77 @@ test('获准例外的条目必须出现在 required 里，否则抛 READY_CONDIT
       ).approvedExceptions,
       ['a'],
     );
+  } finally {
+    opened.close();
+  }
+});
+
+test('C-03: 跨项目读取就绪与追加观察按 Work 域资源拒绝，项目归属取自 Work 行', (t) => {
+  const opened = openService(t);
+  try {
+    // scoped-prj1 只能看 PRJ-1：work-2（PRJ-2）的就绪读取与观察追加都按资源域拒绝。
+    const scoped: Principal = { actorId: 'scoped-prj1', kind: 'operator' };
+    assert.throws(
+      () => opened.service.readinessOf('work-2', scoped),
+      (error: unknown) => error instanceof AuthorizationError && error.code === 'PLATFORM_PROJECT_ACCESS_DENIED',
+    );
+    assert.throws(
+      () => opened.service.recordObservation('work-2', { item: 'a', state: 'RECEIVED' }, scoped),
+      (error: unknown) => error instanceof AuthorizationError && error.code === 'PLATFORM_PROJECT_ACCESS_DENIED',
+    );
+    // PRJ-1 内照常可用：登记条件、记观察、评估一条龙；Work 域资源带 appId + Work 行反查的
+    // projectId + workId。
+    opened.service.registerCondition('app-1', { required: ['a'] }, scoped);
+    opened.service.recordObservation('work-1', { item: 'a', state: 'RECEIVED' }, scoped);
+    assert.equal(opened.service.readinessOf('work-1', scoped).received, 1);
+    assert.deepEqual(opened.scopes.at(-1), { appId: 'app-1', projectId: 'PRJ-1', workId: 'work-1' });
+  } finally {
+    opened.close();
+  }
+});
+
+test('C-03: 应用域条件登记与读取带 appId 资源域，鉴权先于任何读写', (t) => {
+  const opened = openService(t);
+  try {
+    opened.service.registerCondition('app-1', { required: ['a'] }, principal);
+    assert.equal(opened.service.conditionOf('app-1', principal)?.version, 1);
+    // 动作级、应用域资源级与逐项目域各一次：登记三次 authorize（work.delivery），读取三次
+    // （delivery.read）；资源域依次为无资源、{ appId }、{ appId, projectId }。
+    assert.deepEqual(opened.actions.slice(-6), [
+      'work.delivery', 'work.delivery', 'work.delivery',
+      'delivery.read', 'delivery.read', 'delivery.read',
+    ]);
+    assert.deepEqual(opened.scopes.slice(-6), [
+      undefined, { appId: 'app-1' }, { appId: 'app-1', projectId: 'PRJ-1' },
+      undefined, { appId: 'app-1' }, { appId: 'app-1', projectId: 'PRJ-1' },
+    ]);
+  } finally {
+    opened.close();
+  }
+});
+
+test('QA-01: Work 项目归属反查不到时显式拒绝 READINESS_SCOPE_UNKNOWN，不按无域放行', (t) => {
+  const opened = openService(t);
+  try {
+    // DEV-01：app-np 应用反查不到任何项目，登记条件在逐项目判域处显式拒绝，不留版本。
+    assert.throws(
+      () => opened.service.registerCondition('app-np', { required: ['a'] }, principal),
+      isPlatformError('READINESS_SCOPE_UNKNOWN'),
+    );
+    // Work 行存在但 projectId 反查不到：读与写都在归属判域处显式拒绝，不省略字段放行。
+    assert.throws(
+      () => opened.service.readinessOf('work-no-project', principal),
+      isPlatformError('READINESS_SCOPE_UNKNOWN'),
+    );
+    assert.deepEqual(opened.actions.at(-1), 'delivery.read');
+    assert.equal(opened.scopes.at(-1), undefined);
+    assert.throws(
+      () => opened.service.recordObservation('work-no-project', { item: 'a', state: 'RECEIVED' }, principal),
+      isPlatformError('READINESS_SCOPE_UNKNOWN'),
+    );
+    // 写入同样拒绝且零写入：观察从未落库，评估也没有把 Work 域资源传给策略。
+    assert.deepEqual(opened.actions.at(-1), 'work.delivery');
+    assert.equal(opened.scopes.at(-1), undefined);
   } finally {
     opened.close();
   }

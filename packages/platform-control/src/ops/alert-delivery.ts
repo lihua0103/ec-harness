@@ -33,6 +33,9 @@ export interface AlertDeliveryOptions {
 
 const WEBHOOK = /^https?:\/\/[^\s]+$/;
 
+/** webhook 投递超时（C-10）：对端挂起不再串行卡死后续告警；超时按 FAILED 如实记账，不重试。 */
+const WEBHOOK_TIMEOUT_MS = 10_000;
+
 const channelOf = (options: AlertDeliveryOptions): AlertDeliveryRecord['channel'] | undefined => {
   const hasLog = typeof options.logPath === 'string' && options.logPath.trim() !== '';
   const hasWebhook = typeof options.webhookUrl === 'string' && options.webhookUrl.trim() !== '';
@@ -74,10 +77,14 @@ export async function deliverAlerts(
     }
     if (options.webhookUrl !== undefined && options.webhookUrl.trim() !== '') {
       try {
+        // C-10：非法 scheme 先本地拒绝（fail-closed），再限时投递——对端挂起/慢响应不会
+        // 串行卡死后续告警；失败只记 FAILED 与原因，不重试。
+        assertWebhookUrl(options.webhookUrl);
         const response = await fetch(options.webhookUrl, {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify(base),
+          signal: AbortSignal.timeout(WEBHOOK_TIMEOUT_MS),
         });
         if (!response.ok) failed = `webhook: HTTP ${response.status}`;
       } catch (error) {

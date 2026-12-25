@@ -23,6 +23,7 @@
 | `dm_dvp_write_workbook` | 规则 IR → 公司模板结构 DVP 草稿工作簿（8 sheet）；TEST CASE/DM/DBD Comments 永远留空；输出路径限 directory 内，默认拒绝覆盖 |
 | `dm_dvp_methods` | 检索 Run 绑定快照中的 ACTIVE 方法知识（template/firewhen/protocol/uat/cases）；CANDIDATE 不进入 Run 检索 |
 | `dm_dvp_reconcile` | 规则级知识对账（KT-3）：规则采用声明 → 规范化矩阵（可复算 matrixDigest）+ 事实标签（retrieved/used；validated 恒 false）+ gaps 逐条列出；越快照/摘要不符按合同拒绝；经控制面如实上报采用账（telemetry=QUEUED/UNAVAILABLE，上报缺席或失败不改变矩阵结果） |
+| `dm_dvp_compare_round` | 对比已交付人工 DVP 与生成件：产出差异集 manifest（diff/capture/rules）、逐条归因模板、完整对照差异 Excel 与六项整体指标；baselinePath/generatedPath 须为真实 .xlsx，generatedPath 与 outDir 限当前工作目录内 |
 | `dm_dvp_knowledge_capture` | 沉淀已核实的纠错方法为 CANDIDATE（前提/反例/来源必填；`claimsCsv` 写可由验证器复现的断言） |
 | `dm_dvp_knowledge_validate` / `dm_dvp_knowledge_events` | 跑已安装验证器（固定用例）；仅当候选声明的全部 claims 被套件覆盖且通过才转 ACTIVE，否则保持 CANDIDATE 并记录 `TOOL_REGRESSION_ONLY` / 未覆盖 claims / 读事件 |
 

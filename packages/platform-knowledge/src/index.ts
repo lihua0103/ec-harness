@@ -13,6 +13,7 @@ export * from './revocation/watermark.js';
 export * from './lens/validation-lens.js';
 export * from './safety.js';
 export * from './hygiene.js';
+export * from './knowledge-reasoning.js';
 export * from './manifest.js';
 export * from './clinicalRoles.js';
 export * from './clinicalRoleJudgment.js';

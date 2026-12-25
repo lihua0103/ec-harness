@@ -74,9 +74,23 @@ test('轮次每 kind 一轮；前置闸缺失可枚举；未过闸不得 READY�
   ledger.roundTransition(r0.roundId, 'REVIEW');
   ledger.roundTransition(r0.roundId, 'ACCEPTED');
   assert.throws(() => ledger.roundReadinessSet(r1.roundId), /H-12/, 'R0 ACCEPTED 后仅剩 H-12');
+  // C-41：H-12 只认项目 ALS 豁免裁定（EXEMPT/REQUIRED），自填 acceptance['H-12']='PASS' 不再放行。
   ledger.acceptanceSet(r1.roundId, 'H-12', 'PASS');
-  assert.equal(ledger.roundReadinessSet(r1.roundId).state, 'READY', '闸全过后 READY');
+  assert.throws(() => ledger.roundReadinessSet(r1.roundId), /H-12/, '自填 H-12 验收不等于豁免裁定');
+  ledger.projectAlsExemptionSet(project.projectId, { status: 'EXEMPT', reason: 'SHC 裁定豁免', decidedBy: 'shc' });
+  assert.equal(ledger.roundReadinessSet(r1.roundId).state, 'READY', '豁免裁定后 H-12 过闸');
   assert.deepEqual(TRAINING_ROUND_ORDER, ['R0', 'R1', 'R2', 'R3', 'R4', 'R5']);
+});
+
+// C-41：ALS 豁免裁定状态在台账层做白名单校验，非法档显式拒绝。
+test('projectAlsExemptionSet：状态必须是 PENDING/EXEMPT/REQUIRED 之一', (t) => {
+  const { ledger, project } = registered(t);
+  assert.throws(
+    () => ledger.projectAlsExemptionSet(project.projectId, { status: 'GRANTED' as never }),
+    (error: unknown) => error instanceof TrainingError && error.code.startsWith('TRAINING_EXEMPTION_STATUS_INVALID'),
+  );
+  assert.equal(ledger.projectGet(project.projectId).alsExemption?.status, 'PENDING', '非法裁定零写入');
+  assert.equal(ledger.projectAlsExemptionSet(project.projectId, { status: 'REQUIRED' }).alsExemption?.status, 'REQUIRED');
 });
 
 test('R3→R4 闸要分类 100%；R4→R5 闸要发布验收；R5 需 H-06/H-07/H-09', (t) => {
@@ -107,6 +121,8 @@ test('REVIEW 只能落 ACCEPTED 或 INVALID；INVALID 标记 excludedFromCurve',
   ledger.baselineFreeze(project.projectId, baseline());
   ledger.projectTransition(project.projectId, 'ACTIVE');
   const r0 = ledger.roundCreate(project.projectId, 'R0');
+  // DEV-02 后台账层到 READY 也核前置闸：本用例只考 REVIEW 迁移，先过 R0 环境闸再推进。
+  ledger.acceptanceSet(r0.roundId, 'PRE_R0_ENV', 'PASS');
   ledger.roundTransition(r0.roundId, 'READY');
   ledger.roundTransition(r0.roundId, 'RUNNING');
   ledger.roundTransition(r0.roundId, 'REVIEW');

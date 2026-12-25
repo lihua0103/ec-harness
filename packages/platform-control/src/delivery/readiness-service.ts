@@ -15,7 +15,7 @@ import {
   type UncoveredEntry,
 } from '@ec-clinical/platform-runtime';
 import { PlatformError } from '../registry.js';
-import type { Principal } from '../policy.js';
+import type { Principal, ResourceScope } from '../policy.js';
 import {
   READINESS_OBSERVATION_STATES,
   type ReadinessObservationState,
@@ -87,9 +87,14 @@ export interface ReadinessView {
 /** 就绪服务的依赖：库、Work 归属、鉴权与时钟，由调用方注入。 */
 export interface ReadinessServiceDeps {
   db: PgConnection;
-  /** Work 归属：取不到返回 null；生产可直接接 PlatformStore 的 Work 读取。 */
-  workAppOf(workId: string): { appId: string } | null;
-  authorize(principal: Principal, action: ReadinessAction): void;
+  /** Work 归属：取不到返回 null；生产可直接接 PlatformStore 的 Work 读取。C-03 修复后
+   *  projectId 随归属保留（Work 行反查），鉴权按 { appId, projectId, workId } 资源域判域。 */
+  workAppOf(workId: string): { appId: string; projectId?: string } | null;
+  /** DEV-01：appId→项目归属（该应用全部 Work 行反查去重，不由请求提交）。应用级登记与
+   *  读条件按这些项目逐域判权；无 Work 的应用返回空数组。 */
+  appProjectsOf(appId: string): readonly string[];
+  /** 鉴权：按动作、再按已解析的资源域各判一次；不带域的动作级判定只看角色是否持该动作。 */
+  authorize(principal: Principal, action: ReadinessAction, resource?: ResourceScope): void;
   now(): string;
 }
 
@@ -330,7 +335,35 @@ function assess(store: ReadinessStore, workId: string, row: ReadyConditionRow): 
   };
 }
 
-/** 登记新版本条件：先鉴权、先校验，再落库；校验不过不会留下任何版本。 */
+/** 就绪条件的应用域资源：条件按应用登记，应用域鉴权带 appId（与 app.approve 等应用域动作
+ *  同口径）；Work 域的动作再由调用方并入 Work 行反查的 projectId 与 workId。 */
+const appScopeOf = (appId: string): ResourceScope => ({ appId });
+
+/** DEV-01：应用级动作的项目域判权——项目归属从 Work 行反查（不由请求提交），逐项目以
+ *  { appId, projectId } 判域（与 workScopeOf 同口径）。条件按应用登记、对该应用全部项目的
+ *  Work 生效，故要求主体对每个项目都有授权（fail-closed）；反查不到任何项目时显式拒绝
+ *  （READINESS_SCOPE_UNKNOWN），不省略 projectId 放行受限主体。 */
+function authorizeAppProjectScopes(
+  deps: ReadinessServiceDeps,
+  principal: Principal,
+  action: ReadinessAction,
+  appId: string,
+): void {
+  const projects = deps.appProjectsOf(appId);
+  if (projects.length === 0) throw new PlatformError('READINESS_SCOPE_UNKNOWN', `appId=${appId}`);
+  for (const projectId of projects) deps.authorize(principal, action, { appId, projectId });
+}
+
+/** Work 域资源：appId + Work 行反查的项目归属 + workId；项目归属不猜、不由请求提交。
+ *  QA-01：Work 行缺失或 projectId 为 NULL 时显式拒绝，不省略字段放行受限主体。 */
+const workScopeOf = (work: { appId: string; projectId?: string }, workId: string): ResourceScope => {
+  if (work.projectId === undefined) {
+    throw new PlatformError('READINESS_SCOPE_UNKNOWN', workId);
+  }
+  return { appId: work.appId, projectId: work.projectId, workId };
+};
+
+/** 登记新版本条件：先鉴权（动作 + 应用域）、先校验，再落库；校验不过不会留下任何版本。 */
 function registerVersion(
   store: ReadinessStore,
   deps: ReadinessServiceDeps,
@@ -339,6 +372,10 @@ function registerVersion(
   principal: Principal,
 ): ReadyConditionView {
   deps.authorize(principal, 'work.delivery');
+  // C-03：条件按应用登记，鉴权带应用域资源；项目归属经 Work 域动作各自判域。
+  deps.authorize(principal, 'work.delivery', appScopeOf(appId));
+  // DEV-01：登记影响该应用全部项目的就绪分母，项目域在此逐项目核验，不放行跨项目主体。
+  authorizeAppProjectScopes(deps, principal, 'work.delivery', appId);
   const required = requiredOf(input.required);
   const exceptions = exceptionsOf(input.approvedExceptions, required, principal, deps.now());
   const row = store.registerCondition({
@@ -351,7 +388,7 @@ function registerVersion(
   return conditionViewOf(row);
 }
 
-/** 读条件视图：先鉴权；没登记返回 null，不造空条件。 */
+/** 读条件视图：先鉴权（动作 + 应用域）；没登记返回 null，不造空条件。 */
 function readCondition(
   store: ReadinessStore,
   deps: ReadinessServiceDeps,
@@ -360,11 +397,14 @@ function readCondition(
   version?: number,
 ): ReadyConditionView | null {
   deps.authorize(principal, 'delivery.read');
+  deps.authorize(principal, 'delivery.read', appScopeOf(appId));
+  // DEV-01：条件内容按应用全部项目的域读取，跨项目读条件在这里被拒。
+  authorizeAppProjectScopes(deps, principal, 'delivery.read', appId);
   const row = conditionFor(store, appId, version);
   return row === null ? null : conditionViewOf(row);
 }
 
-/** 追加一条观察：先鉴权、先校验 Work 归属与条目状态，再落库。 */
+/** 追加一条观察：先鉴权（动作）、再校验 Work 归属并按 Work 域资源判域，之后才落库。 */
 function appendObservation(
   store: ReadinessStore,
   deps: ReadinessServiceDeps,
@@ -373,7 +413,10 @@ function appendObservation(
   principal: Principal,
 ): ReadinessObservationRow {
   deps.authorize(principal, 'work.delivery');
-  if (deps.workAppOf(workId) === null) throw new PlatformError('READY_WORK_NOT_FOUND', workId);
+  const work = deps.workAppOf(workId);
+  if (work === null) throw new PlatformError('READY_WORK_NOT_FOUND', workId);
+  // C-03：项目归属取自 Work 行（不由请求提交），跨项目追加观察在这里被拒。
+  deps.authorize(principal, 'work.delivery', workScopeOf(work, workId));
   const item = itemOf(input.item);
   const state = observationStateOf(input.state);
   const reason = observationReasonOf(state, input.reason);
@@ -387,7 +430,7 @@ function appendObservation(
   });
 }
 
-/** 评估就绪：先鉴权与 Work 归属；没登记条件时给分母未知的视图。 */
+/** 评估就绪：先鉴权（动作）与 Work 归属、按 Work 域资源判域；没登记条件时给分母未知的视图。 */
 function evaluate(
   store: ReadinessStore,
   deps: ReadinessServiceDeps,
@@ -398,6 +441,8 @@ function evaluate(
   deps.authorize(principal, 'delivery.read');
   const work = deps.workAppOf(workId);
   if (work === null) throw new PlatformError('READY_WORK_NOT_FOUND', workId);
+  // C-03：项目归属取自 Work 行（不由请求提交），跨项目读取就绪评估在这里被拒。
+  deps.authorize(principal, 'delivery.read', workScopeOf(work, workId));
   const row = conditionFor(store, work.appId, version);
   return row === null ? unknownReadiness(workId) : assess(store, workId, row);
 }

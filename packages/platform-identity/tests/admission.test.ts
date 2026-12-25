@@ -180,3 +180,15 @@ test('findValid returns the live permit and undefined once revoked', () => {
   ledger.revoke({ grantId: 'grant-001', revokedAt: NOW, revokedBy: 'security-desk', reason: 'rotation' });
   assert.equal(ledger.findValid(SUBJECT, NOW), undefined);
 });
+
+test('a permit that is not yet effective (issuedAt > now) is not live', () => {
+  const ledger = createAdmissionLedger();
+  ledger.issue(makeGrant({ grantId: 'grant-future', issuedAt: NOW + 60_000, expiresAt: NOW + 120_000 }));
+  const decision = decideRealUserAdmission({
+    grants: ledger.list(),
+    evidence: fullEvidence(),
+    subject: SUBJECT,
+    now: NOW,
+  });
+  assert.deepEqual(decision, { admitted: false, reasons: ['ADMISSION_GRANT_EXPIRED'] });
+});

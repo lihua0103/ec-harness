@@ -28,6 +28,7 @@ export const KNOWLEDGE_ACTIVATION_TOOLS: readonly string[] = [
   'platform_knowledge_candidates',
   'platform_knowledge_learning_case_dispose',
   'knowledge-review',
+  'edc_build_knowledge_capture',
 ];
 
 /** 一条复核 Run 的创建入参：源 Run 与 Work 定位、复核岗位、本修订的编写岗位集合、只读可见输入。 */

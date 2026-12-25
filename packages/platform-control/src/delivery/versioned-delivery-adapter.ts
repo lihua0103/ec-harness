@@ -116,6 +116,14 @@ export interface SealPlan {
   supersedes: string | null;
   /** 旧包被替代后的样子（revision +1、state 与 supersededBy 已变），可直接落库；无旧包为 null。 */
   superseded: { packageId: string; revision: number; state: DeliveryState; supersededBy: string } | null;
+  /** 传入历史包时同名历史（含撤回/替代/终态）的最大版本号；未传历史时缺省不出现。 */
+  historyMaxVersion?: number;
+}
+
+/** 封存计划的可选历史输入：传入同一工作的全部历史包（含已被撤回/替代/终态包）后，
+ *  版本号按历史最大版本 +1 推导且绝不回退到 1；不传时保持原有按存活前驱推导的行为。 */
+export interface SealPlanOptions {
+  history?: readonly DeliveryPackageRecord[];
 }
 
 /** 存活包：未被替代（supersededBy 为空）且状态不在交付包终态集合里。
@@ -139,11 +147,29 @@ const findPredecessor = (
   return ordered[0];
 };
 
+/** 同名历史（含已被撤回/替代/终态的历史包与传入的存活包）里的最大版本号；无同名历史为 0。 */
+const historyMaxVersionOf = (
+  livePackages: readonly DeliveryPackageRecord[],
+  history: readonly DeliveryPackageRecord[],
+  name: string,
+): number => {
+  let max = 0;
+  for (const record of [...livePackages, ...history]) {
+    if (deliveryNameOf(record.manifest) !== name) continue;
+    const version = record.version ?? 1;
+    if (version > max) max = version;
+  }
+  return max;
+};
+
 /** 封存计划：入参 livePackages 已经是同一工作的存活包；找同名且仍存活的那一个，
  *  有就按内核规则得到版本号 +1、被替代包 id 与旧包迁移结果，没有就落版本 1。
+ *  EL-03 修正：传入 options.history（同一工作全部历史包，含已被撤回/替代/终态包）时，
+ *  版本号取同名历史最大版本 +1，绝不因撤回/替代/终态而回退到 1；不传 history 时保持原有行为。
  *  @param livePackages 同一工作的交付包记录（终态包会被本函数排除）
  *  @param incomingManifest 本次要封存的交付清单
  *  @param input packageId 本次新包 id、now 封存时刻、actor 操作者
+ *  @param options 可选历史输入 { history }：传入后版本按历史最大版本 +1 且不回退
  *  @returns { version, supersedes, superseded }：version 为新包版本号；supersedes 为被替代旧包 id，无旧包为 null；
  *           superseded 为旧包迁移后的 revision/state/supersededBy，无旧包为 null
  *  @throws PlatformError('DELIVERY_MANIFEST_INVALID') 清单不合法；
@@ -153,10 +179,19 @@ export function planSeal(
   livePackages: readonly DeliveryPackageRecord[],
   incomingManifest: DeliveryManifest,
   input: { packageId: string; now: string; actor: string },
+  options?: SealPlanOptions,
 ): SealPlan {
   assertDeliveryManifest(incomingManifest);
-  const previous = findPredecessor(livePackages, deliveryNameOf(incomingManifest));
-  if (previous === undefined) return { version: 1, supersedes: null, superseded: null };
+  const name = deliveryNameOf(incomingManifest);
+  const previous = findPredecessor(livePackages, name);
+  const history = options?.history;
+  const historyMax = history === undefined ? 0 : historyMaxVersionOf(livePackages, history, name);
+  const floor = history === undefined ? 1 : Math.max(historyMax + 1, 1);
+  if (previous === undefined) {
+    const plan: SealPlan = { version: floor, supersedes: null, superseded: null };
+    if (history !== undefined) plan.historyMaxVersion = historyMax;
+    return plan;
+  }
   let sealed: ReturnType<typeof sealNextVersion>;
   try {
     sealed = sealNextVersion(toKernelPackage(previous), {
@@ -169,8 +204,8 @@ export function planSeal(
     const code = (error as { code?: unknown }).code;
     throw new PlatformError(typeof code === 'string' ? code : 'DELIVERY_SEAL_FAILED', error instanceof Error ? error.message : String(error));
   }
-  return {
-    version: sealed.next.version,
+  const plan: SealPlan = {
+    version: Math.max(sealed.next.version, floor),
     supersedes: sealed.superseded.packageId,
     superseded: {
       packageId: sealed.superseded.packageId,
@@ -179,6 +214,8 @@ export function planSeal(
       supersededBy: sealed.superseded.supersededBy ?? input.packageId,
     },
   };
+  if (history !== undefined) plan.historyMaxVersion = historyMax;
+  return plan;
 }
 
 /** 单个交付包的下载判定：拒绝码原样以控制面 PlatformError 抛出，放行时标注是否为被替代的历史版本。

@@ -1,10 +1,11 @@
 /** 角色评测（TRN-01）的接线层：把库、鉴权与时钟装成评测集服务与路由依赖，再把路由请求转给
  *  role-evaluation-routes.ts 的入口。只做装配与转调，不读库、不做判定；鉴权动作仍由路由按
- *  'evaluation.read' / 'evaluation.manage' 发起，本模块不旁路。http.ts 的挂接由后续任务完成。 */
+ *  'evaluation.read' / 'evaluation.manage' 发起，本模块不旁路。http.ts 的挂接由后续任务完成。
+ *  B6：authorize 签名与路由依赖同口径（含 resource 资源域），原样透传 projectId/orgId 供策略核对项目授权。 */
 import type { PlatformStorePort } from '../store.js';
 import { runInAuthenticatedTenantTransaction } from '../tenant-transaction.js';
 import { PlatformError } from '../registry.js';
-import type { PlatformAction, Principal } from '../policy.js';
+import type { PlatformAction, Principal, ResourceScope } from '../policy.js';
 import { wireRoleEvaluationService, type PromotionWiringDeps } from './promotion-wiring.js';
 import {
   roleEvaluationRunListFor,
@@ -20,7 +21,7 @@ import {
 /** 工厂依赖：库句柄、鉴权函数与时钟；鉴权签名与路由依赖同口径，原样透传。 */
 export interface RoleEvaluationWiringDeps extends PromotionWiringDeps {
   store?: Pick<PlatformStorePort, 'db' | 'transaction'>;
-  authorize(principal: Principal, action: PlatformAction): void;
+  authorize(principal: Principal, action: PlatformAction, resource?: ResourceScope): void;
 }
 
 /** 接线结果：handle 与路由入口同形，未命中返回 null，错误原样抛给挂接方。 */
@@ -43,7 +44,8 @@ export function createRoleEvaluationWiring(deps: RoleEvaluationWiringDeps): Role
     get: (setId) => roleEvaluationSetGetById(db, setId),
     list: (filter) => roleEvaluationSetList(db, filter),
     runListFor: (setId) => roleEvaluationRunListFor(db, setId),
-    authorize: deps.authorize,
+    // 透传 resource（projectId/orgId），生产策略才能按主体项目目录做越权拒绝。
+    authorize: (principal, action, resource) => deps.authorize(principal, action, resource),
     transaction(principal, action) {
       if (process.env.NODE_ENV !== 'production') return action();
       if (deps.store?.db !== db) throw new PlatformError('ROLE_EVALUATION_SCOPE_ACCESS_DENIED');

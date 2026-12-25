@@ -167,19 +167,22 @@ test('Profile is immutable across instances and new generations use the newly co
   assert.equal(old.profileBasis.revision, 1);
   const ids = result => result.items.map(item => item.knowledgeId).sort();
   const query = { query: 'synthetic' };
-  assert.deepEqual(ids(service.search({ ...context, edc: 'rave' }, query)), ['any-card', 'rave-card']);
+  // ARCH-07：empty 记录无 EDC 标签与声明，按记录侧未知保留并披露（不再因未知排除）。
+  assert.deepEqual(ids(service.search({ ...context, edc: 'rave' }, query)), ['any-card', 'empty', 'rave-card']);
+  const unknownTagged = service.search({ ...context, edc: 'rave' }, query).items.find(item => item.knowledgeId === 'empty');
+  assert.equal(unknownTagged.applicabilityUnknown, true, '未知候选在条目上如实标注');
   addProfile(service, 'Zelta', 'b');
   const another = f.open();
   const read = () => another.readPinned(context, { ...query, runId: 'source-run', pluginId: context.pluginId });
   associate(another, old);
-  assert.deepEqual(ids(read()), ['any-card', 'rave-card']);
+  assert.deepEqual(ids(read()), ['any-card', 'empty', 'rave-card']);
   assert.equal(read().profileBasis.revision, 1);
   assert.equal(another.store.profileForRetrieval(context.projectId, old.issuedAt).revision, 1);
   const next = another.bindKnowledge(principal, input);
   associate(another, next);
   assert.equal(read().profileBasis.revision, 2);
-  assert.deepEqual(ids(read()), ['any-card', 'zelta-card']);
-  assert.deepEqual(ids(another.search(context, query)), ['any-card', 'zelta-card']);
+  assert.deepEqual(ids(read()), ['any-card', 'empty', 'zelta-card']);
+  assert.deepEqual(ids(another.search(context, query)), ['any-card', 'empty', 'zelta-card']);
   const get = another.store.optionalSnapshot.bind(another.store);
   another.store.optionalSnapshot = key => key.startsWith('binding-profile:') ? undefined : get(key);
   assert.throws(read, /BIND_STALE/);

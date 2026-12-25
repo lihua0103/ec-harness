@@ -4,9 +4,9 @@
  *  directory name and its token combinations -> *.txt sidecar lines next to the zip -> zip
  *  file name tokens -> project .txt/.xlsx/.xls stems -> empty password. Traditional ZipCrypto
  *  decrypts in-process so passwords never appear in argv or logs; AES/strong-encrypted
- *  archives fall back to the operator's 7z (password visible in argv there, same as the
- *  delivered R programs). Extraction is inert: entries are written to a fresh caller-owned
- *  directory and never executed; the source zip is only read. */
+ *  archives fall back to the operator's 7z (password passed over stdin there, never in argv,
+ *  so process listings and audit logs cannot read it). Extraction is inert: entries are
+ *  written to a fresh caller-owned directory and never executed; the source zip is only read. */
 import yauzl from 'yauzl';
 import {createInflateRaw} from 'node:zlib';
 import {spawn,spawnSync} from 'node:child_process';
@@ -246,11 +246,15 @@ function findSevenZip():string|null {
   for(const name of ['7z','7za','7zz']){const probe=spawnSync(name,['-h'],{timeout:5000,windowsHide:true});if(!probe.error)return name;}
   return null;
 }
-// 7z receives the password through argv: the only channel it offers. This mirrors the delivered
-// R programs and is reached solely for AES/strong-encrypted archives; ZipCrypto never shells out.
-function runSevenZip(exe:string,args:string[]):Promise<number> {
+// 7z 的密码走 stdin（省略 -p 触发其交互提示，从管道读入），参数行与日志不再出现密码；
+// 仅 AES/强加密回退路径会拉起 7z，ZipCrypto 仍全程进程内解密不经 shell。
+export function sevenZipExtractArgs(staging:string,zipPath:string):string[] {
+  return ['x','-y',`-o${staging}`,zipPath];
+}
+function runSevenZip(exe:string,args:string[],password:string):Promise<number> {
   return new Promise(resolve=>{
-    const child=spawn(exe,args,{windowsHide:true});
+    const child=spawn(exe,args,{windowsHide:true,stdio:['pipe','ignore','pipe']});
+    child.stdin?.end(`${password}\n`);
     const timer=setTimeout(()=>child.kill('SIGKILL'),120000);
     child.once('error',()=>{clearTimeout(timer);resolve(1);});
     child.once('close',code=>{clearTimeout(timer);resolve(code??1);});
@@ -292,7 +296,7 @@ export async function extractArchive(zipPath:string,destination:string,options:E
       for(const pw of candidates){
         if(!pw)continue;
         await rm(staging,{recursive:true,force:true});await mkdir(staging,{recursive:true});
-        if(await runSevenZip(exe,['x','-y',`-p${pw}`,`-o${staging}`,zipPath])===0){
+        if(await runSevenZip(exe,sevenZipExtractArgs(staging,zipPath),pw)===0){
           const files=(await listExtractedFiles(staging)).map(path=>relative(staging,path).replaceAll('\\','/'));
           if(files.length){await copyExtractedFiles(staging,destination,files);return {usedPassword:pw,passwordSource:pw===options.password?'explicit':'derived',engine:'7z',files};}
         }

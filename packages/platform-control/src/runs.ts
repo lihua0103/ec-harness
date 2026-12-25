@@ -8,6 +8,23 @@ import type { ModelConfigSnapshot } from './models.js';
 import { logger, metrics } from './observability.js';
 import { redactForAudit } from './security/data-security.js';
 import { failureFindingKindOf, type RunKnowledgeBindingResult } from './service.js';
+import { trustedCaseBindingOfRun } from './learning/trusted-case-binding.js';
+import { pgRunAuthorizationReadyForIssue, runInsertAndAuthorize } from './identity/run-authorization-store.js';
+import type { AuthorizationPrincipal, RunAuthorizationError } from './identity/run-authorization.js';
+
+/** 供 HTTP/Cordis 等输出投影使用：递归去除服务端内部键（含嵌套），不改变业务字段。 */
+const INTERNAL_RUN_FIELD_PREFIX = 'internal';
+const INTERNAL_RUN_FIELDS = new Set(['internalTrustedCaseBinding', 'roleLensBinding']);
+export function stripInternalRunFields<T>(value: T): T {
+  if (Array.isArray(value)) return value.map((item) => stripInternalRunFields(item)) as unknown as T;
+  if (value === null || typeof value !== 'object') return value;
+  const out: Record<string, unknown> = {};
+  for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+    if (INTERNAL_RUN_FIELDS.has(key) || key.startsWith(INTERNAL_RUN_FIELD_PREFIX)) continue;
+    out[key] = stripInternalRunFields(item);
+  }
+  return out as T;
+}
 
 const canonical = (value: unknown): string =>
   JSON.stringify(value, (_key, item) => {
@@ -26,6 +43,14 @@ const digest = (value: unknown): string => createHash('sha256').update(canonical
  *  would disagree about what was frozen. */
 export const runInputDigest = digest;
 const MAX_INPUT_BYTES = 1024 * 1024;
+/** A11：建单业务轮次（Work.batch）格式；只有匹配安全轮次标识才派生为结构化 roundId，不授予任何权限。 */
+const WORK_ROUND_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$/;
+export function roundIdFromWorkBatch(batch: unknown): string | null {
+  if (typeof batch !== 'string') return null;
+  const trimmed = batch.trim();
+  if (!trimmed || trimmed.includes('..') || !WORK_ROUND_PATTERN.test(trimmed)) return null;
+  return trimmed;
+}
 
 /** 队形步骤身份：随 context 的扩展键进入记录体（service 侧以 spread 写入），读回按此形状取出。 */
 export interface FormationStepIdentity {
@@ -43,8 +68,20 @@ const formationStepOf = (record: RunRecord): FormationStepIdentity | undefined =
 /** create 的选项体：常规 Run 上下文字段 + deferDispatch（知识绑定经命令异步完成后再派发）。 */
 export type CreateRunOptions = Pick<
   RunRecord,
-  'workspace' | 'context' | 'knowledge' | 'inputManifest' | 'clinicalRoleSelection'
+  'workspace' | 'context' | 'knowledge' | 'inputManifest' | 'clinicalRoleSelection' | 'anchor'
 > & { deferDispatch?: boolean };
+
+/** RB3B：签发结论出口。资格拒绝不抛不回滚：由授权装配方在外层冻结事务内分流（如记拒学审计）。 */
+export interface RunAuthorizationVerdict {
+  denial?: RunAuthorizationError;
+}
+/** RB3B：创建入口的授权装配——仅服务端已核事实：已鉴权主体 + 服务端已核岗位；请求体没有入口。 */
+export interface RunCreationAuthorization {
+  readonly principal: AuthorizationPrincipal;
+  /** 服务端已核编排步骤岗位或可信复核岗位；缺省走唯一选岗路径。 */
+  readonly formationRoleId?: string;
+  readonly verdict: RunAuthorizationVerdict;
+}
 
 export class RunRepository {
   /** Optional terminal sink (A/B: knowledge usage aggregate). Called once per apply that lands a
@@ -61,7 +98,7 @@ export class RunRepository {
     input: unknown,
     model: ModelConfigSnapshot | null,
     workId: string | null,
-    context: Pick<RunRecord, 'workspace' | 'context' | 'knowledge' | 'inputManifest' | 'clinicalRoleSelection'> = {},
+    context: Pick<RunRecord, 'workspace' | 'context' | 'knowledge' | 'inputManifest' | 'clinicalRoleSelection' | 'anchor'> = {},
     specifiedRunId?: string,
   ): RunRecord {
     const inputBody = canonical(input);
@@ -72,8 +109,40 @@ export class RunRepository {
     const runId = specifiedRunId ?? randomUUID();
     const ledger = new RunLedger(runId);
     const now = new Date().toISOString();
-    return {
-      ...context,
+    // A11：结构化 round 只从实际绑定的已落库 Work.batch 派生并校验，覆盖任何调用方在 context 自报的 roundId；
+    // 普通 Run 与队形步骤 Run 都经此处冻结，持久化后以该副本为唯一依据（不解析 goal）。
+    const roundId = workId === null ? null : roundIdFromWorkBatch(this.store.workGet(workId)?.batch);
+    const rawContext = context.context as unknown;
+    // M12（CR01）：真实 Run 形状=内部受信绑定在记录顶层。调用方 context 嵌套同名键一律拒绝
+    // （防输入/自报伪造）；顶层绑定只接受结构/摘要自洽的 TrustedCaseBinding，否则拒绝写入。
+    if (rawContext !== null && typeof rawContext === 'object' && !Array.isArray(rawContext)
+      && Object.prototype.hasOwnProperty.call(rawContext, 'internalTrustedCaseBinding')) {
+      throw new PlatformError('TRUSTED_CASE_BINDING_INJECTED', 'context.internalTrustedCaseBinding');
+    }
+    const { internalTrustedCaseBinding: providedBinding, ...restContext } = context as typeof context & {
+      internalTrustedCaseBinding?: unknown;
+    };
+    let internalTrustedCaseBinding: ReturnType<typeof trustedCaseBindingOfRun> | undefined;
+    if (providedBinding !== undefined) {
+      internalTrustedCaseBinding = trustedCaseBindingOfRun({ internalTrustedCaseBinding: providedBinding });
+      if (internalTrustedCaseBinding === undefined) {
+        throw new PlatformError('TRUSTED_CASE_BINDING_INVALID', runId);
+      }
+    }
+    let frozenContext: NonNullable<RunRecord['context']> | undefined;
+    // 仅对真实对象上下文脱敏/冻结；null、数组与非对象按原契约保留（不解构，避免 TypeError）。
+    if (rawContext !== null && typeof rawContext === 'object' && !Array.isArray(rawContext)) {
+      const { roundId: _untrustedRoundId, ...rest } = rawContext as NonNullable<RunRecord['context']> & Record<string, unknown>;
+      frozenContext = {
+        ...(rest as NonNullable<RunRecord['context']>),
+        ...(roundId !== null ? { roundId } : {}),
+      };
+    }
+    // 顶层内部绑定随真实 Run 记录持久化（PG body=canonical(run) 整体保留），读回同形状。
+    const record = {
+      ...restContext,
+      ...(frozenContext === undefined ? {} : { context: frozenContext }),
+      ...(internalTrustedCaseBinding !== undefined ? { internalTrustedCaseBinding } : {}),
       runId,
       workId,
       appId: app.appId,
@@ -88,7 +157,8 @@ export class RunRepository {
       snapshot: ledger.snapshot(),
       createdAt: now,
       updatedAt: now,
-    };
+    } as RunRecord & { internalTrustedCaseBinding?: typeof internalTrustedCaseBinding };
+    return record;
   }
 
   /** 创建审计的基础详情；队形入口只换动作名并追加步骤身份，基础事实保持一致。 */
@@ -125,8 +195,18 @@ export class RunRepository {
     auditAction: string,
     auditDetails: Record<string, unknown>,
     deferDispatch = false,
+    authorization?: RunCreationAuthorization,
   ): RunRecord {
-    this.store.runInsert(record);
+    // RB3B：仅真 PG 且可信读者已装配才走组合事务（插 run + 签发原件同事务闭环）；非 PG/未装配原样。
+    if (authorization !== undefined && pgRunAuthorizationReadyForIssue(this.store)) {
+      const outcome = runInsertAndAuthorize(this.store, record, authorization.principal, {
+        formationRoleId: authorization.formationRoleId,
+      });
+      // 仅无资格：run 已在组合事务内保留；结论写入 verdict 由外层事务内分流，绝不在事务内抛。
+      if (outcome.kind === 'denied') authorization.verdict.denial = outcome.denial;
+    } else {
+      this.store.runInsert(record);
+    }
     this.store.inputInsert({
       commitId: randomUUID(),
       runId: record.runId,
@@ -156,6 +236,7 @@ export class RunRepository {
     workId: string | null = null,
     context: CreateRunOptions = {},
     runId?: string,
+    authorization?: RunCreationAuthorization,
   ): RunRecord {
     const { deferDispatch = false, ...recordContext } = context;
     // PLT-01：调用方可在冻结前预生成 runId（Work 基线要把它记成来源 Run）；缺省仍由记录体自生成。
@@ -169,7 +250,7 @@ export class RunRepository {
       if (record.workspace && this.store.activeRunForDirectory(record.workspace.directory)) {
         throw new PlatformError('WORKSPACE_ACTIVE_RUN_EXISTS', '此目录仍有未结清的运行，请先完成或停止该运行。');
       }
-      return this.writeRun(record, app, actor, 'RUN_CREATED', this.createdAuditDetails(app, model, record, workId), deferDispatch);
+      return this.writeRun(record, app, actor, 'RUN_CREATED', this.createdAuditDetails(app, model, record, workId), deferDispatch, authorization);
     });
   }
 
@@ -184,6 +265,7 @@ export class RunRepository {
     workId: string | null = null,
     context: CreateRunOptions = {},
     runId?: string,
+    authorization?: RunCreationAuthorization,
   ): RunRecord {
     const { deferDispatch = false, ...recordContext } = context;
     const record = this.recordOf(app, input, model, workId, recordContext, runId);
@@ -195,7 +277,7 @@ export class RunRepository {
       roleId: step?.roleId ?? null,
       attempt: step?.attempt ?? null,
     };
-    return this.store.transaction(() => this.writeRun(record, app, actor, 'FORMATION_STEP_RUN_CREATED', details, deferDispatch));
+    return this.store.transaction(() => this.writeRun(record, app, actor, 'FORMATION_STEP_RUN_CREATED', details, deferDispatch, authorization));
   }
 
   get(runId: string): RunRecord {

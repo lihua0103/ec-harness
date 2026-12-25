@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-12-02",
+  "updatedAt": "2026-12-21",
   "entries": [
     {
       "knowledgeId": "dm-dvp.template.discipline",
@@ -15,14 +15,14 @@
     },
     {
       "knowledgeId": "dm-dvp.firewhen.dialect",
-      "digest": "92a68aecc322370f5ddb2a93253adb02d186498f3381bca0ec6727cd192bc695",
+      "digest": "f3f4f4a5b44d5bb6a0b1cc5115151ff31ccef11d55d41ee41b08e484a354c7cc",
       "topics": [
         "firewhen",
         "render"
       ],
       "pluginId": "dm-dvp",
-      "reviewedAt": "2026-11-29",
-      "reviewRef": "L01-A 批准目录草案 2026-11-29（评审记录未入库）"
+      "reviewedAt": "2026-12-21",
+      "reviewRef": "AI 临床评审通过：clinical-reviewer-dmdbd 2026-12-21（PASS WITH ISSUES，DMDBD-01~06 已落改；主控按 R10 基线证据裁定 01）"
     },
     {
       "knowledgeId": "dm-dvp.protocol.extraction",
@@ -133,25 +133,25 @@
     },
     {
       "knowledgeId": "dm-dvp.conventions.querytype-vocab",
-      "digest": "bca78dce6a5e952e13719286f7ed74a77d716f0e40777fa766edf55214be7055",
+      "digest": "79b232a155d6f576822100963cc34e33e7ce00aed9c98d574cf377343fde03d9",
       "topics": [
         "template",
         "writer"
       ],
       "pluginId": "dm-dvp",
-      "reviewedAt": "2026-11-29",
-      "reviewRef": "L01-A 批准目录草案 2026-11-29（评审记录未入库）"
+      "reviewedAt": "2026-12-21",
+      "reviewRef": "AI 临床评审通过：clinical-reviewer-dmdbd 2026-12-21（PASS WITH ISSUES，DMDBD-01~06 已落改；主控按 R10 基线证据裁定 01）"
     },
     {
       "knowledgeId": "dm-dvp.dynamic.type-map",
-      "digest": "0f3229e5f67ccfbdd421b540c6cb545b2d489dd3395623e6a1c2b9da37c560de",
+      "digest": "c5964aa19a2b761207dcdebb7a3e1148900ee29361915a19ca10de4348d2c878",
       "topics": [
         "template",
         "writer"
       ],
       "pluginId": "dm-dvp",
-      "reviewedAt": "2026-11-29",
-      "reviewRef": "L01-A 批准目录草案 2026-11-29（评审记录未入库）"
+      "reviewedAt": "2026-12-21",
+      "reviewRef": "R7 生成侧整改种子修订登记 2026-12-21（dm-dvp.dynamic.type-map 1.2.0）"
     },
     {
       "knowledgeId": "dm-dvp.conventions.form-name-language",
@@ -199,14 +199,14 @@
     },
     {
       "knowledgeId": "dm-dvp.manualreview.atom-structure",
-      "digest": "c75ff6a6505f7d25385e53f5eef4b9a230f2f92fc195c08ca0e83c0f08f622d8",
+      "digest": "9ddea55530c1b92fc7e8c1e1302aca2906c759f4139bc82b61e3d96fe2e499a9",
       "topics": [
         "uat",
         "design"
       ],
       "pluginId": "dm-dvp",
-      "reviewedAt": "2026-11-29",
-      "reviewRef": "L01-A 批准目录草案 2026-11-29（评审记录未入库）"
+      "reviewedAt": "2026-12-21",
+      "reviewRef": "R7 生成侧整改种子修订登记 2026-12-21（dm-dvp.manualreview.atom-structure 1.2.0）"
     },
     {
       "knowledgeId": "dm-dvp.template.material-contract",
@@ -221,15 +221,15 @@
     },
     {
       "knowledgeId": "dm-dvp.visits.evidence",
-      "digest": "06031ebc8a2cf9a72053271e093b79bada3372dd1df144f01f01c41177c5294f",
+      "digest": "d26ca89687204972174bc592b800eb7eeb2326331ce22fa0cce25b58ded6e68e",
       "topics": [
         "template",
         "writer",
         "design"
       ],
       "pluginId": "dm-dvp",
-      "reviewedAt": "2026-12-02",
-      "reviewRef": "2026-12-02 EC 访视适用列填列义务种子（孤儿列整改；随本次工作区变更评审）"
+      "reviewedAt": "2026-12-21",
+      "reviewRef": "AI 临床评审通过：clinical-reviewer-dmdbd 2026-12-21（PASS WITH ISSUES，DMDBD-01~06 已落改；主控按 R10 基线证据裁定 01）"
     },
     {
       "knowledgeId": "dm-dvp.visits.conditional-required-matrix",
@@ -245,14 +245,85 @@
     },
     {
       "knowledgeId": "dm-dvp.datewindow.anchor-unit-boundary",
-      "digest": "3eea33e0a04202aaff76c131dbd673fde60b52fa042e2ec5dc1113178afcf1ee",
+      "digest": "43377d4901acfe82eb786114004ed9556d8ee8a9f0d887f78d0657e0b0b63fc8",
       "topics": [
         "template",
         "firewhen"
       ],
       "pluginId": "dm-dvp",
-      "reviewedAt": "2026-12-03",
-      "reviewRef": "KT-1 场景判定卡 B（合成内容；cardMeta 元数据随卡评审）"
+      "reviewedAt": "2026-12-21",
+      "reviewRef": "AI 临床评审通过：clinical-reviewer-dmdbd 2026-12-21（PASS WITH ISSUES，DMDBD-01~06 已落改；主控按 R10 基线证据裁定 01）"
+    },
+    {
+      "knowledgeId": "dm-dvp.standards.sdtm-naming",
+      "digest": "dc857eadfdbd99f22ab324eae7bcb3f4428a689f899cfe50ec62bef31bf77f47",
+      "topics": [
+        "standards",
+        "template"
+      ],
+      "pluginId": "dm-dvp",
+      "reviewedAt": "2026-12-19",
+      "reviewRef": "2026-12-19 临床业务标准种子（主会话裁定登记）"
+    },
+    {
+      "knowledgeId": "dm-dvp.standards.iso8601-ct",
+      "digest": "6a6c7b81e9ae609674d511c5306d58fd0098096056b2fe96ac14f81f9056330f",
+      "topics": [
+        "standards",
+        "writer",
+        "template"
+      ],
+      "pluginId": "dm-dvp",
+      "reviewedAt": "2026-12-19",
+      "reviewRef": "2026-12-19 临床业务标准种子（主会话裁定登记）"
+    },
+    {
+      "knowledgeId": "dm-dvp.standards.coding-and-visits",
+      "digest": "e0ed569150284e9d166b2e917644eb7f0e5dab37db23e2043e12fa789c2eacaa",
+      "topics": [
+        "standards",
+        "protocol",
+        "template"
+      ],
+      "pluginId": "dm-dvp",
+      "reviewedAt": "2026-12-19",
+      "reviewRef": "2026-12-19 临床业务标准种子（主会话裁定登记）"
+    },
+    {
+      "knowledgeId": "edc-build.standards.cdash-sdtm-naming",
+      "digest": "7134c04ddc3acdf94b1d85168c0a1e1455b5950c8e73caf8bfc6e4905850b2dd",
+      "topics": [
+        "edc-build",
+        "standards",
+        "database-design"
+      ],
+      "pluginId": "edc-build",
+      "reviewedAt": "2026-12-19",
+      "reviewRef": "2026-12-19 临床业务标准种子（主会话裁定登记）"
+    },
+    {
+      "knowledgeId": "edc-build.standards.iso8601-ct",
+      "digest": "d893cb7556add999dc7a6f05d0b84f069e26c2ce8e30716aabda1879f85d0a04",
+      "topics": [
+        "edc-build",
+        "standards",
+        "convention"
+      ],
+      "pluginId": "edc-build",
+      "reviewedAt": "2026-12-19",
+      "reviewRef": "2026-12-19 临床业务标准种子（主会话裁定登记）"
+    },
+    {
+      "knowledgeId": "edc-build.standards.visit-structure",
+      "digest": "a176047d7dd5699e2d88fc9b400abefbf77a9f9fc8d5563ed3804855da53deb9",
+      "topics": [
+        "edc-build",
+        "standards",
+        "database-design"
+      ],
+      "pluginId": "edc-build",
+      "reviewedAt": "2026-12-19",
+      "reviewRef": "2026-12-19 临床业务标准种子（主会话裁定登记）"
     }
   ]
 }

@@ -34,7 +34,9 @@ export interface WorkShareStoreOptions {
   now?: () => string;
 }
 
-/** 读取最近一次授予的范围；没有授予过返回 undefined，由调用方按默认 private 报告。 */
+/** 读取最近一次授予的范围；没有授予过返回 undefined，由调用方按默认 private 报告。
+ *  C-25：set 侧以 GREATEST 保证 granted_at 单调不回退（时钟回拨不覆盖更晚授予），
+ *  get 侧据此按 granted_at 降序稳定取「最近授予」。 */
 const latestScopeOf = (db: PgConnection, workId: string): WorkShareScope | undefined => {
   const row = db
     .prepare('SELECT scope FROM work_shares WHERE work_id=? ORDER BY granted_at DESC, principal_id DESC LIMIT 1')
@@ -43,7 +45,8 @@ const latestScopeOf = (db: PgConnection, workId: string): WorkShareScope | undef
 };
 
 /** 构造落库端口：同一张表、按 workId 读写，授予人由构造方给（服务层按当前操作者装配）。
- *  get 取该工作最近一次授予（跨操作者最后写入生效）；set 按主键幂等覆盖授予人与时刻。 */
+ *  get 取该工作最近一次授予（跨操作者最后写入生效）；set 按主键幂等覆盖授予人，
+ *  granted_at 取与既有值的较大者（单调序列，不依赖墙钟单调）。 */
 export function createWorkShareStore(
   db: PgConnection,
   options: WorkShareStoreOptions,
@@ -56,7 +59,7 @@ export function createWorkShareStore(
       db.prepare(
         'INSERT INTO work_shares(work_id, principal_id, scope, granted_by, granted_at) VALUES(?,?,?,?,?) '
         + 'ON CONFLICT(work_id, principal_id, scope) DO UPDATE SET '
-        + 'granted_by=excluded.granted_by, granted_at=excluded.granted_at',
+        + 'granted_by=excluded.granted_by, granted_at=GREATEST(work_shares.granted_at, excluded.granted_at)',
       ).run(workId, options.principalId, normalized, options.principalId, now());
     },
   };

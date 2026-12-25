@@ -10,11 +10,15 @@
 
 ### K-01｜候选产生后无自动验证触发（阻断级）
 
+> 2026-12-21 状态更新：**已修复（风险分级口径）**——cordis 已注册 auto validator，候选落库自动触发套件验证；新增风险分级（`packages/platform-knowledge/src/applicability/risk.ts:19-26`）仅 LOW 入队自动验证，非 LOW 留 `AUTO_VALIDATION_WITHHELD_RISK`（`service.ts:834-837`）人工复核；同题名/显式 conflictsWith 冲突嫌疑留 `KNOWLEDGE_CONFLICT_SUSPECTED` 保持 CANDIDATE（`validation-task.ts:41/189-191`）。判定仍由套件用例决定。详见 [ADR-0015](adr/ADR-0015-HYBRID-RETRIEVAL-AND-AUTO-ACTIVATION.md)。
+
 - 证据：`packages/platform-control/src/service.ts` 的 `captureKnowledge`（`onTerminalRun` 终态钩子内调用）只投递投影事件；`packages/platform-knowledge/src/service.ts` 的 `captureFromProjection` 止于候选；全仓无 `capture → validate` 调用链。
 - 影响：候选永远停在 CANDIDATE，除非有人手工调 `scripts/knowledge-accept.mjs`。
 - 期望：候选落库即自动触发已安装套件验证，判定仍由套件用例决定。
 
 ### K-02｜验证套件 coverage 绑定固定摘要，新经验必然失配（阻断级）
+
+> 2026-12-21 状态更新：本次知识库升级未见针对 coverage 动态绑定的修复取证，**待复核**（自动激活链路走 `scripts/knowledge-accept.mjs` 派生覆盖绑定 + 风险分级入队；既有套件绑定模型是否已改以代码复核为准）。
 
 - 证据：`plugins/dm-dvp/src/knowledge-validators.ts:65-82` 的 `candidateDigest` 取自固定种子；`packages/platform-knowledge/src/validation.ts:96` 要求 `binding.candidateDigest === record.contentDigest`。
 - 影响：任何新提炼的候选正文与种子不同 → `CONTENT_BINDING_MISMATCH` → 记 `VALIDATION_SCOPE_INSUFFICIENT`，不可能自动 ACTIVE。这不是判定过严，是**绑定模型只支持「已冻结的窄声明」**。
@@ -33,6 +37,8 @@
 - 期望：工作台展示候选/验证状态/回执，并提供操作者验收动作（后端仍走标准事务，不新增绕过）。
 
 ### K-05｜候选 claims 为自由文本，不是结构化可执行断言（设计级）
+
+> 2026-12-21 状态更新：本次知识库升级未见针对 claims 结构化的修复取证，**待复核**。
 
 - 证据：`captureSafeAbstract` 已经写入 `claims: [a.validationStrategy]`（知识 `service.ts` 的安全抽象装配处）；`validation.ts` 也已要求 `record.claims` 非空。错因不是「没有 claims」，而是 claims 值是自由文本的验证策略描述，不是草案 §5 要求的可执行断言（claimId/executorId/合成输入/expectedDigest/guardGroups）。
 - 影响：即使触发验证，也会因 `NO_DECLARED_CLAIMS`/`CONTENT_BINDING_MISMATCH` 落到 `VALIDATION_SCOPE_INSUFFICIENT`。

@@ -3,7 +3,7 @@
  *
  *  独立编写纪律：abstraction 六字段是自包含判据与合成案例，不含项目号、真实业务值、运行 ID 或路径；
  *  knowledgeId/topics 与 knowledge/manifest.json 逐条一致；cardMeta.appliesTo.edcFamilies 原样映射
- *  manifest 的族标签（rave 专属 5 条、any 通用 3 条），检索侧 filterDeclaredEdc 才能按族收窄。
+ *  manifest 的族标签（rave 专属 5 条、any 通用 6 条），检索侧 filterDeclaredEdc 才能按族收窄。
  *  导入是否成功只取决于部署安装的 checker：插件不自造 checker、不自报批准；无 checker 时
  *  importSeeds 失败关闭，由 index.ts 记入 seedState 降级，不阻断装配。
  */
@@ -22,6 +22,9 @@ export const EDC_BUILD_SEED_TOPICS: Readonly<Record<string, readonly string[]>> 
   'edc-build.convention.draft-naming': ['edc-build', 'convention'],
   'edc-build.convention.oid-and-structure': ['edc-build', 'database-design', 'convention'],
   'edc-build.rave.spreadsheetml-index-shift': ['edc-build', 'parsing', 'als'],
+  'edc-build.standards.cdash-sdtm-naming': ['edc-build', 'standards', 'database-design'],
+  'edc-build.standards.iso8601-ct': ['edc-build', 'standards', 'convention'],
+  'edc-build.standards.visit-structure': ['edc-build', 'standards', 'database-design'],
 };
 
 /** knowledgeId → manifest appliesTo.edcFamilies（原样映射，不新增不删减）。 */
@@ -34,10 +37,13 @@ export const EDC_BUILD_SEED_FAMILIES: Readonly<Record<string, readonly string[]>
   'edc-build.convention.draft-naming': ['any'],
   'edc-build.convention.oid-and-structure': ['any'],
   'edc-build.rave.spreadsheetml-index-shift': ['rave'],
+  'edc-build.standards.cdash-sdtm-naming': ['any'],
+  'edc-build.standards.iso8601-ct': ['any'],
+  'edc-build.standards.visit-structure': ['any'],
 };
 
 /** 判定卡元数据：场景族是封闭枚举（form/field/rule-design），证据槽位与分流是稳定小写标识。 */
-function seed(knowledgeId: string, scenarioFamily: 'form-design' | 'field-design' | 'rule-design', pageSet: readonly ('EC' | 'FEC' | 'MR' | 'Dynamic' | 'FORMAT')[], abstraction: SafeAbstraction): SafeSeed {
+function seed(knowledgeId: string, scenarioFamily: 'visit-design' | 'form-design' | 'field-design' | 'rule-design', pageSet: readonly ('EC' | 'FEC' | 'MR' | 'Dynamic' | 'FORMAT')[], abstraction: SafeAbstraction): SafeSeed {
   return {
     knowledgeId,
     topics: [...(EDC_BUILD_SEED_TOPICS[knowledgeId] ?? [])],
@@ -177,9 +183,11 @@ export const edcBuildSeeds: SafeSeed[] = [
     ],
     method:
       'OID 用全大写域式缩写，新建 OID 不超过 8 个字符，超限 fail-closed 不静默截断。'
-      + '访视夹保持扁平、OID=访视码；单位随字段携带（unit），不建单位码表；码表条目用'
+      + '表单 OID 须符合 ^[A-Z][A-Z0-9]{0,7}$：大写字母开头，其后为大写字母或数字，允许序号数字'
+      + '（2026-12-19 依据 9 个真实项目人工 ALS 统计，人工件普遍带序号数字如 PR4、VS2、LB10）；'
+      + '不以下划线或数字开头。访视夹保持扁平、OID=访视码；单位随字段携带（unit），不建单位码表；码表条目用'
       + '编码值/序号/显示文本/Specify 四列表达。',
-    validationStrategy: '合成 OID ABCDEFGH(8 字符)通过；ABCDEFGHI(9 字符)报 OID_TOO_LONG',
+    validationStrategy: '合成 OID ABCDEFGH(8 字符)通过；ABCDEFGHI(9 字符)报 OID_TOO_LONG；表单 OID 规范为 ^[A-Z][A-Z0-9]{0,7}$（允许序号数字如 LB10）',
     limitations: [
       '迁移自参考 ALS 的既存 OID 豁免长度检查（属既存事实，不是新建）',
       '8 字符内的同义缩写选择属人工评审范围，编译不做语义缩写',
@@ -206,6 +214,75 @@ export const edcBuildSeeds: SafeSeed[] = [
     ],
     syntheticCases: [
       { input: '合成行 <Cell ss:Index="2">B</Cell><Cell>C</Cell><Cell/>', expected: '解析列位 B=2、C=3、空 Cell 占位=4' },
+    ],
+    version: '1.0.0',
+  }),
+  seed('edc-build.standards.cdash-sdtm-naming', 'form-design', ['EC'], {
+    applicability: [
+      '通用：从 CRF 采集到 SDTM 变量命名与数据映射的设计场景',
+      '涉及 SDTM 域变量命名、CDASH 映射与 SAS V5 变量名长度限制',
+    ],
+    method:
+      'SDTM 变量名由 2 位域代码前缀加后缀组成：Events 主题变量用 --TERM，Interventions 主题变量用 --TRT，'
+      + 'Findings 主题变量用 --TESTCD（--TEST 是其长名）；变量名最长 8 字符，沿用 SAS V5 传输文件规则。'
+      + 'CDASH 面向 CRF 采集并采用标准变量名以便映射到 SDTM，一张 CRF 可容纳多个域的变量；'
+      + 'CDASH 到 SDTM 的映射有时复杂，不能假定逐一等同，设计时逐字段核对映射关系（待临床专家确认）。'
+      + '来源：https://www.cdisc.org/standards/foundational/sdtmig/sdtmig-v3-3/html；'
+      + 'https://www.cdisc.org/standards/foundational/cdash；'
+      + 'https://www.cdisc.org/kb/articles/cdisc-published/short-history-cdisc-and-sas-transport-files',
+    validationStrategy: '合成 CRF 含事件与检验字段，按域代码前缀加后缀命名并核对变量名长度不超过 8 字符',
+    limitations: [
+      '只约束命名与映射关系，不替代项目 CRF 与 SDTM 映射规范的逐字段裁定',
+      'CDASH 到 SDTM 映射复杂，不以命名相似推断逐一等同（待临床专家确认）',
+    ],
+    syntheticCases: [
+      { input: '合成 CRF 字段：事件原始术语、Findings 检验代码', expected: '事件用 --TERM 后缀，Findings 检验代码用 --TESTCD（--TEST 为长名），变量名不超过 8 字符' },
+      { input: '合成 CRF 一页同时采集 AE 与 CM 字段', expected: '按各字段所属域分别映射到 SDTM，不假定 CDASH 与 SDTM 一一等同' },
+    ],
+    version: '1.0.0',
+  }),
+  seed('edc-build.standards.iso8601-ct', 'field-design', ['EC'], {
+    applicability: [
+      '通用：日期时间格式、受控术语取值与编码字段链设计场景',
+      '涉及 SDTM 日期时间存储、--STAT/SEX/UNIT 取值与 AE/CM 编码字段',
+    ],
+    method:
+      '日期时间按 ISO 8601 存储，允许完整、部分或不完整的日期时间。受控术语：--STAT 取 NOT DONE 表示未做；'
+      + '性别码表 SEX 现行取值为 F、M、INTERSEX、U；单位码表 UNIT 源自 UCUM 的规范化子集。'
+      + '编码字段链：AE 的 AETERM 为原始术语、AEMODIFY 放为编码修改的文本、AEDECOD 为字典派生文本'
+      + '（MedDRA 首选术语）、AEBODSYS 为系统器官分类；CM 的 CMDECOD 为字典派生通用名、CMCLAS 为药物分类；'
+      + 'MedDRA 与 WHODrug 是授权字典，不内嵌字典内容。'
+      + '来源：https://www.cdisc.org/standards/foundational/sdtmig/sdtmig-v3-3/html；'
+      + 'https://evs.nci.nih.gov/ftp1/CDISC/SDTM/SDTM%20Terminology.txt',
+    validationStrategy: '合成受控字段 --STAT 取 NOT DONE、SEX 取 F，日期时间样例按 ISO 8601 完整与部分形式存储',
+    limitations: [
+      '只覆盖已核实的取值与字段链，不扩充其他受控术语取值',
+      'MedDRA 与 WHODrug 为授权字典，不内嵌其内容，编码由授权字典完成',
+    ],
+    syntheticCases: [
+      { input: '合成日期字段只知年月：2026-12', expected: '按 ISO 8601 存储为部分日期时间' },
+      { input: '合成 AE 原始术语字段与编码结果字段', expected: 'AETERM 保留原始术语，AEMODIFY 放编码修改文本，AEDECOD 放 MedDRA 首选术语，AEBODSYS 放系统器官分类' },
+    ],
+    version: '1.0.0',
+  }),
+  seed('edc-build.standards.visit-structure', 'visit-design', ['EC'], {
+    applicability: [
+      '通用：访视结构与访视名设计场景',
+      '涉及计划/非计划访视、Subject Visits（SV）域与访视变量设计',
+    ],
+    method:
+      '访视信息集中在 Subject Visits（SV）域，核心变量有 VISITNUM、VISIT；'
+      + '访视名由申办方自定义、没有 CDISC 受控术语，'
+      + '非计划访视可用通用名（如 Unscheduled）。项目内访视短码与全名对照要单列并全库一致（待临床专家确认）。'
+      + '来源：https://www.cdisc.org/standards/foundational/sdtmig/sdtmig-v3-3/html',
+    validationStrategy: '合成计划/非计划访视：单列访视短码与全名对照并核对全库一致',
+    limitations: [
+      '项目内访视短码与全名对照须单列并全库一致，目前标注待临床专家确认',
+      '访视名无 CDISC 受控术语，不得套用统一标准词表',
+    ],
+    syntheticCases: [
+      { input: '合成计划访视：SV 中 VISITNUM=3、VISIT=Cycle 1 Day 1', expected: 'SV 记录 VISITNUM 与申办方自定义的 VISIT 访视名' },
+      { input: '合成额外访视未出现在计划访视中', expected: '按非计划访视处理，可用通用名如 Unscheduled' },
     ],
     version: '1.0.0',
   }),

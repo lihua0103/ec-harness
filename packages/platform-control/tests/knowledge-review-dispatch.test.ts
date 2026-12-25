@@ -59,12 +59,26 @@ interface Env {
   executor: InstantExecutor;
 }
 
+const openedCases = new Map<string, { caseId: string; sourceEvent: { eventId: string; kind: string; runId: string } }>();
 const openCase = async (knowledge: KnowledgeService, eventId: string): Promise<string> => {
   const opened = knowledge.learningCaseOpen(caseContext, {
     sourceEvent: { eventId, contributor: 'tester', projectionVersion: '1', kind: 'run.failed', runId: `run-src-${eventId}` },
     hypothesisKey: 'PENDING_ANALYSIS',
   });
-  return opened.case.caseId;
+  const entry = { caseId: opened.case.caseId, sourceEvent: { eventId, kind: 'run.failed', runId: `run-src-${eventId}` } };
+  openedCases.set(eventId, entry);
+  openedCases.set(entry.caseId, entry);
+  return entry.caseId;
+};
+
+/** M12（CR05）：真实受信个案端口——只从真实知识服务按个案作用域取记录（不伪造 fields）。 */
+const trustedCasesOf = (knowledge: KnowledgeService) => async (ref: { caseId: string }) => {
+  const lookup = { caseId: ref.caseId, limit: 5 };
+  const records = await knowledge.learningCases(caseContext, lookup);
+  return records.find((record) => record.caseId === ref.caseId) as unknown as {
+    caseId: string; pluginId: string; orgId: string; projectId?: string; region?: string;
+    sourceEvent: { eventId: string; kind: string; runId: string };
+  } | undefined;
 };
 
 const reviewConfig = (root: string, patch: Record<string, unknown> = {}): Record<string, unknown> => ({
@@ -122,20 +136,23 @@ const adapterOf = (env: Env, knowledge: KnowledgeService, options: Record<string
       const records = await knowledge.learningCases(caseContext, lookup);
       return records.find((record) => record.caseId === caseId)?.status;
     },
+    trustedCases: trustedCasesOf(knowledge),
     ...options,
   });
 
 const requestOf = (caseId: string, attempt = 1): ReviewDispatchRequest => {
+  const entry = openedCases.get(caseId);
+  const actualCaseId = entry?.caseId ?? caseId;
   const ref: ReviewCaseRef = {
-    caseId,
+    caseId: actualCaseId,
     pluginId: 'dm-dvp',
     orgId: 'org-a',
     region: 'test',
     projectId: 'proj-1',
-    sourceEvent: { eventId: `ev-${caseId}`, kind: 'run.failed', runId: `run-src-ev-${caseId}` },
+    sourceEvent: entry?.sourceEvent ?? { eventId: `ev-${actualCaseId}`, kind: 'run.failed', runId: `run-src-ev-${actualCaseId}` },
   };
   const { file, patchYaml } = reviewCaseArtifact(ref, '2026-12-13T00:00:00.000Z');
-  return { launchId: `kreview:${caseId}:${attempt}`, case: ref, patchYaml, contextPath: '', contextFile: file };
+  return { launchId: `kreview:${actualCaseId}:${attempt}`, case: ref, patchYaml, contextPath: '', contextFile: file };
 };
 
 const settleRun = async (env: Env, runId: string, fail = false): Promise<void> => {
@@ -287,5 +304,36 @@ test('预检可区分：无 runner / 默认关闭 / 缺 scopes / 缺派发环 �
     await close(missingDispatchLoop);
   } finally {
     await rm(baseRoot, { recursive: true, force: true });
+  }
+});
+
+test('M12（CR05）：受信记录缺端口/查无/错域/错 sourceEvent 拒绝且创建零写入（不建 Work/Run）', async () => {
+  const env = await setup();
+  try {
+    const caseId = await openCase(env.knowledge, 'ev-reject');
+    const rejections: Array<[string, Parameters<typeof adapterOf>[2]]> = [
+      ['TRUSTED_CASE_PORT_MISSING', { trustedCases: undefined }],
+      ['TRUSTED_CASE_NOT_FOUND', { trustedCases: async () => undefined }],
+      ['TRUSTED_CASE_SCOPE_MISMATCH', { trustedCases: async (ref: { caseId: string }) => ({ ...(await trustedCasesOf(env.knowledge)(ref)), orgId: 'org-b' }) }],
+      ['TRUSTED_CASE_SCOPE_MISMATCH', { trustedCases: async (ref: { caseId: string }) => ({ ...(await trustedCasesOf(env.knowledge)(ref)), sourceEvent: { eventId: 'ev-x', kind: 'run.failed', runId: 'run-src-ev-x' } }) }],
+    ];
+    for (const [code, options] of rejections) {
+      const adapter = adapterOf(env, env.knowledge, options);
+      await assert.rejects(() => adapter(requestOf(caseId)), (error: unknown) =>
+        error instanceof PlatformError && error.code === code, code);
+    }
+    assert.equal(env.service.listRuns('kn-review', 0, 10, operator).items.length, 0, '拒绝时零 Run');
+    assert.equal(env.service.getStorePort().workQuery({ appId: 'kn-review' }, null, 10).items.length, 0, '拒绝时零 Work');
+    // 合法受信记录：建 Work/Run 一次，Run 顶层持久内部绑定摘要可核对；同 launchId 重放复用。
+    const adapter = adapterOf(env, env.knowledge);
+    const first = await adapter(requestOf(caseId));
+    const record = env.service.getRun(first.runId as string, operator);
+    assert.ok((record as unknown as { internalTrustedCaseBinding?: { bindingDigest?: string } }).internalTrustedCaseBinding?.bindingDigest?.length === 64,
+      '真实 Run 顶层携带受信绑定摘要');
+    const again = await adapter(requestOf(caseId));
+    assert.equal(again.runId, first.runId);
+    assert.equal(env.service.listRuns('kn-review', 0, 10, operator).items.length, 1);
+  } finally {
+    await teardown(env);
   }
 });

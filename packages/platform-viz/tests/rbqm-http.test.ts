@@ -516,3 +516,29 @@ test('registry write uses saveDiagramsData (persisting), not the preview endpoin
     await mock.close();
   }
 });
+
+test('R-15：所有请求携带超时中止信号，SQL 源表改白名单拦截非 # 表', async () => {
+  const mock = await serve();
+  const signals: unknown[] = [];
+  const recording = (async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
+    signals.push(init?.signal);
+    return fetch(input, init);
+  }) as typeof fetch;
+  try {
+    const client = new RbqmClient({ apiBase: mock.base, uploadBase: mock.base, userName: 'u', password: 'p' }, recording);
+    await client.login();
+    await client.getPatientRegistry();
+    assert.ok(signals.length >= 3);
+    assert.ok(signals.every((signal) => signal instanceof AbortSignal), '每个请求都应带 AbortSignal');
+    // 白名单：FROM/JOIN/INTO 只放行 # 临时表；真实物理表名 fail-closed 拒绝。
+    await assert.rejects(client.executeDiagramsSql('PatientProfile', 'SELECT * FROM sys.objects'), /RBQM_DIAGRAMS_SQL_FORBIDDEN/);
+    await assert.rejects(client.saveDiagramsData('PatientProfile', 'INSERT INTO PATIENT_PROFILE(PATIENT) SELECT 1'), /RBQM_DIAGRAMS_SQL_FORBIDDEN/);
+    await assert.rejects(client.executeDiagramsSql('PatientProfile', 'SELECT a FROM #ok JOIN REAL ON 1=1'), /RBQM_DIAGRAMS_SQL_FORBIDDEN/);
+    // 关键词级 fail-closed：关键词紧跟 `(`、方括号标识符一律拒绝，不做计数放行。
+    await assert.rejects(client.executeDiagramsSql('PatientProfile', 'SELECT * FROM(sys.columns)'), /RBQM_DIAGRAMS_SQL_FORBIDDEN/);
+    await assert.rejects(client.saveDiagramsData('PatientProfile', 'SELECT * INTO(#scratch) SELECT 1'), /RBQM_DIAGRAMS_SQL_FORBIDDEN/);
+    await assert.rejects(client.executeDiagramsSql('PatientProfile', 'SELECT a FROM[sysname]'), /RBQM_DIAGRAMS_SQL_FORBIDDEN/);
+  } finally {
+    await mock.close();
+  }
+});

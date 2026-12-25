@@ -15,7 +15,7 @@
 | 5 | 自动 VALIDATED 边界 | 仅稳定技术知识、全覆盖/独立回执/预算内可自动；项目专属、业务裁定、缺覆盖、不明结局交独立人工 | ADR-0005 修订及验证合同 | K+QA | H03 前 | 待签 |
 | 6 | 自动 canary/生产默认 | 允许 A4 受众 canary；A5 由版本化组织策略显式批准范围可自动晋级，组织授权不可由 Agent 修改 | 发布策略/缩减保护 ADR | K+发布方+QA | H04 前 | 待签 |
 | 7 | 四域与账本归属 | 四域分离；项目经验账本归 Control 项目域，知识只持摘要 Episode 与去项目化候选；QC 证据与方法发布不相互代替 | ADR-0004/0005 修订 | P+K+B | G1 | 待签 |
-| 8 | ANN/vector | 首轮不引入新权威；将来如有确定需求，ANN 仅可丢弃可重建的召回投影，授权/版本/撤回仍在中心判定 | 检索 ADR | K+I | G1（无签不加向量路径） | 待签 |
+| 8 | ANN/vector | 首轮不引入新权威；将来如有确定需求，ANN 仅可丢弃可重建的召回投影，授权/版本/撤回仍在中心判定。2026-12-21 裁定（知识库升级 D1，见 [ADR-0015](adr/ADR-0015-HYBRID-RETRIEVAL-AND-AUTO-ACTIVATION.md)）：向量（embedding/ANN）仅作检索增强信号，绝不作为验证或授权依据；检索增强不改变验证/授权权威，原「待签」口径由此取代 | 检索 ADR（ADR-0015，2026-12-21） | K+I | G1（无签不加向量路径） | 已裁定（2026-12-21）：仅检索增强、不改变验证/授权权威；岗位签署仍待 |
 | 9 | 插件智能体共享 | 共享公共协议、注册目录、服务和证据标准；按插件/区域隔离内容和工具，跨领域需显式发布原则 | 插件贡献及范围 ADR | K+领域维护者 | G1 | 待签 |
 | 10 | 开源与升级/回滚 | P 登记 SBOM/锁定/制品 provenance，IT 安全验证、法务审许可、QA 审替换/恢复；每适配器禁未经核验的依赖或遥测；附单写迁移、两库回退与 schema 兼容决策 | 供应链 ADR＋迁移/退场 ADR | P+IT+法务+Ops | G0 定责任、H02/H06 前签变更 | 待签 |
 | 11 | 预算和停止 | §9 签最大深度、重试、并发、费用等，设原子预留、硬停止、不可静默扩限；评测与环境变更重签 | 自主策略/预算 ADR | P+成本方+QA | H03 前 | 待签 |
@@ -296,6 +296,48 @@
 | `CONTROL_STORE_RESTRICTED_WRITER_REQUIRED` | 控制库应用账号缺授权或具备管理权限。核对独立写账号。 | 装配拒绝 |
 | `CONTROL_STORE_RLS_REQUIRED` | 租户表行级策略未满足要求。由管理员重新核对迁移。 | 装配拒绝 |
 | `RUN_REVIEW_ACCESS_DENIED` | 当前身份或岗位无权完成独立业务复核。检查项目授权与有效期。 | 403 |
+| `ALS_DIFF_INPUT_INVALID` | ALS 差异工具输入不合法：baseline 与 generated 须为工作簿字节，roundId/runId/outDir 必填且不得含路径分隔符、控制字符或 .. | 400 |
+| `ALS_DIFF_WORKBOOK_UNREADABLE` | ALS 差异工作簿无法读取：底层读取异常兜底，失败关闭 | 400 |
+| `CLINICAL_REVIEW_NOT_ALLOWED` | 临床复盘授权校验失败：操作者、机构、区域、插件或项目不在受控允许清单内 | 403 |
+| `COMPARE_ARGUMENT_INVALID` | dm-dvp 对比工具必填参数缺失、非字符串或空白 | 400 |
+| `COMPARE_FAILED` | dm-dvp 对比执行异常：compareRound 抛出非 DvpError 错误 | 500 |
+| `COMPARE_FILE_NOT_FOUND` | 对比基线或生成文件不存在或不是真实文件 | 404 |
+| `COMPARE_NOT_XLSX` | 对比输入文件扩展名不是 .xlsx | 400 |
+| `COMPARE_OUTDIR_INVALID` | 对比输出目录 outDir 不是目录或创建失败 | 400 |
+| `COMPARE_PATH_OUTSIDE_WORKSPACE` | 对比 generatedPath 或 outDir 解析后越出工作目录 | 403 |
+| `DESIGN_INPUT_INVALID` | EDC 设计编译输入不合法：参数必须是对象且 design 必填为设计 JSON 对象 | 400 |
+| `DIFF_ATTRIBUTION_INPUT_INVALID` | 差异归因输入不合法：必填字段缺失或含路径分隔符、class 不在枚举、attribution/groups 结构与选择器字段不符 | 400 |
+| `DIFF_ATTRIBUTION_ITEM_DUP` | 差异归因条目 id 重复 | 409 |
+| `DIFF_ATTRIBUTION_ITEM_UNKNOWN` | 差异归因指向模板中不存在的条目 id | 400 |
+| `DIFF_ATTRIBUTION_T2_MISMATCH` | T2 归因条目与逐条差异明细无法一一对应或数量不一致 | 409 |
+| `DIFF_ATTRIBUTION_TEMPLATE_INVALID` | 归因模板不合法：结构/字段/重复 id/side 无法确定，或 JSON 解析失败、roundId/runId 与参数不一致 | 400 |
+| `DIFF_BASELINE_NOT_DELIVERED` | 差异集基线 sha256 不是平台模板注册表已登记的 edc-build 母本或摘要不一致（不得用自造文件充当基线） | 409 |
+| `DIRECTORY_OUTSIDE_WORKSPACE` | 归因工作目录解析为绝对路径后越出进程工作目录 | 403 |
+| `INPUT_FILE_NOT_FOUND` | EDC 输入文件路径不存在或无法解析真实路径 | 404 |
+| `INPUT_NOT_A_FILE` | EDC 输入路径存在但不是真实普通文件 | 400 |
+| `INPUT_PATH_OUTSIDE_WORKSPACE` | EDC 输入路径（词法或真实路径）越出工作目录 | 403 |
+| `KNOWLEDGE_CAPTURE_UNAVAILABLE` | 知识通道未提供 captureSafeAbstract，无法沉淀候选 | 503 |
+| `KNOWLEDGE_LEARNING_CASE_FRESH_INVALID` | 学习个案 fresh 参数不是布尔值 | 400 |
+| `KNOWLEDGE_LEARNING_CASE_INPUT_INVALID` | worker 学习个案新开请求上下文或 sourceEvent/hypothesisKey 结构不合法 | 400 |
+| `KNOWLEDGE_LEARNING_CASE_OPEN_INVALID` | learningCaseOpen 应答缺少合法 caseId（服务应答形状不符） | 500 |
+| `KNOWLEDGE_LEARNING_CASE_PROJECT_REQUIRED` | 学习个案工具缺少非空 projectId | 400 |
+| `KNOWLEDGE_LEARNING_CASE_STATUS_INVALID` | 学习个案 status 不在 PENDING/PROPOSED 封闭集 | 400 |
+| `KNOWLEDGE_LEARNING_CASE_UNAVAILABLE` | 知识通道未提供 learningCaseOpen/learningCases，无法新开或查询学习个案 | 503 |
+| `KNOWLEDGE_READ_FORBIDDEN` | 知识只读内容投影主体不是 operator/service（主体种类不足） | 403 |
+| `KNOWLEDGE_READ_INPUT_INVALID` | /knowledge/read 请求体、knowledgeId 或 revision 不合法 | 400 |
+| `KNOWLEDGE_RETRIEVAL_CALLS_FORBIDDEN` | 按 Run 读检索调用账的 runId 不是当前 worker 绑定 Run | 403 |
+| `KNOWLEDGE_RETRIEVAL_CALLS_UNAVAILABLE` | 检索调用账读口缺失、查询异常或返回非数组（失败关闭） | 503 |
+| `KNOWLEDGE_REVIEW_SOURCE_BINDING_MISMATCH` | 临床复核来源绑定摘要与已留痕指纹不符（个案来源被改），拒绝复用既有证据 | 409 |
+| `LEARNING_CASE_OPEN_FAILED` | learningCaseOpen 未返回合法 caseId（新开学习个案应答失败） | 500 |
+| `LEARNING_RUN_ID_INVALID` | 按运行读取学习个案的 runId 非字符串或空白 | 400 |
+| `OUTPUT_DIR_INVALID` | EDC 输出目录 outDir 非非空字符串路径，或草稿名不能作为文件名 | 400 |
+| `OUTPUT_OUTSIDE_WORKSPACE` | EDC 输出目录词法或真实路径越出工作目录 | 403 |
+| `OUTPUT_WRITE_FAILED` | 草稿 XML 写入磁盘失败 | 500 |
+| `RUN_KNOWLEDGE_RETRIEVAL_MISSING` | 生成类 Run 完成前未发现任何知识检索记录，检索门禁不满足即失败收口 | 409 |
+| `RUN_KNOWLEDGE_RETRIEVAL_UNVERIFIED` | 知识检索记录查询失败，无法核验完成前检索门禁即失败收口 | 503 |
+| `RUN_KNOWLEDGE_CAPTURE_MISSING` | 学习类供稿 Run 完成前未发现任何沉淀成功（PROPOSED）知识个案回执，沉淀门禁不满足即失败收口 | 409 |
+| `RUN_KNOWLEDGE_CAPTURE_UNVERIFIED` | 学习个案回执查询失败，无法核验完成前沉淀门禁即失败收口 | 503 |
+| `BENCHMARK_INPUT_INVALID` | EDC-BUILD 基准工作簿输入非法（空、类型不符或非对象），fail-closed | 400 |
 
 ## 4. 签署与生效
 

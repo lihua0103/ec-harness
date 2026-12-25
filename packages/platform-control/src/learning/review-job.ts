@@ -26,6 +26,13 @@ import type { RunState } from '@ec-clinical/platform-runtime';
 import type { RunRecord } from '../store.js';
 
 /** 复盘个案的封闭引用：只含标识与来源指针，无正文（KA 纪律：正文不进控制面通道）。 */
+import {
+  createJobProgressSession,
+  progressOwnerOf,
+  startLeaseKeepalive,
+  type SchedulerProgressBridge,
+} from '../scheduling/progress-dispatch.js';
+
 export interface ReviewCaseRef {
   caseId: string;
   pluginId: string;
@@ -115,6 +122,12 @@ const CONFIRMED_CASE_STATUSES = new Set<ReviewCaseStatus>(['NO_REUSABLE', 'PROPO
 /** 复盘派发标记前缀：递归识别与启动重建共用同一形状。 */
 export const REVIEW_LAUNCH_PREFIX = 'kreview';
 
+/** C-07：个案 id 白名单——仅文件名安全字符 `[A-Za-z0-9._-]` 且不含 `..`（fail-closed）。
+ *  上下文文件名按 `kreview-case-<caseId>.json` 拼接，含路径分隔符或 `..` 的 id 可能把上下文
+ *  文件写出 contextDirectory 之外；先验形状再落盘，非法 id 直接死信、绝不派发。 */
+export const isValidReviewCaseId = (caseId: string): boolean =>
+  /^[A-Za-z0-9._-]+$/.test(caseId) && !caseId.includes('..');
+
 /** 启动重建回查结果（restoredRun 端口返回值）：权威 runId + 从 Run input 还原的个案引用。
  *  caseRef 缺席或与标记中的 caseId 不符时按占位身份退化（如实保守，结算只按 runId）。 */
 export interface ReviewRestoredRun {
@@ -145,6 +158,9 @@ export function createKnowledgeReviewJob(ports: {
   /** 启动重建的权威回查端口（部署接线）：按派发标记回查真实 Run。返回的 runId 使重建占位
    *  升级为 watching（poll 按权威终态结算）；缺席或查不到时维持既有 failed 占位（只防重派）。 */
   restoredRun?: (launchId: string) => ReviewRestoredRun | undefined;
+  /** EL-06 M2：SCHEDULER_PROGRESS_V2 启用时注入的 PG 持久租约/进展账端口（PgSchedulerProgressStore
+   *  + scope）；缺省时开关开启在派发点显式阻断（SCHEDULER_PROGRESS_NOT_WIRED），关闭时旧路径不变。 */
+  schedulerProgress?: SchedulerProgressBridge;
   now?: () => number;
   config: KnowledgeReviewJobConfig;
 }): KnowledgeReviewJob {
@@ -158,6 +174,8 @@ export function createKnowledgeReviewJob(ports: {
   const reviewRunSources = new Map<string, string>();
   const inflightByOrg = new Map<string, number>();
   const counters: Record<string, number> = {};
+  /** C-09：在飞的 poll 拍（串行互斥）——handleCaseOpened 与 poll 并发、poll 自身重入时复用同一结果。 */
+  let pollInFlight: Promise<{ scanned: number; dispatched: number }> | undefined;
   const bump = (name: string, by = 1) => {
     counters[name] = (counters[name] ?? 0) + by;
     metrics.counter('platform_knowledge_review_job', { kind: name }, by);
@@ -169,6 +187,13 @@ export function createKnowledgeReviewJob(ports: {
   const tryDispatch = async (caseId: string): Promise<number> => {
     const entry = registry.get(caseId);
     if (!entry || (entry.state !== 'queued' && entry.state !== 'retrying')) return 0;
+    if (!isValidReviewCaseId(caseId)) {
+      // C-07：路径不安全的个案 id 直接死信（fail-closed），绝不落盘或派发。
+      entry.state = 'dead';
+      bump('case_id_rejected');
+      logger.error('knowledge_review.case_id_rejected', { caseId });
+      return 0;
+    }
     if (entry.nextAttemptAt > now()) return 0;
     const inflight = inflightByOrg.get(entry.case.orgId) ?? 0;
     if (inflight >= config.maxConcurrentPerOrg) {
@@ -177,6 +202,11 @@ export function createKnowledgeReviewJob(ports: {
       return 0;
     }
     entry.attempt += 1;
+    // C-09：在任何 await 之前同步占用状态与组织预算——handleCaseOpened（事件投递）与 poll()
+    // 并发时，后到者看到 inflight 即跳过，不再重复派发同一 caseId 或突破 maxConcurrentPerOrg；
+    // 派发失败在 catch 里回滚占用。
+    entry.state = 'inflight';
+    inflightByOrg.set(entry.case.orgId, inflight + 1);
     const launchId = `${REVIEW_LAUNCH_PREFIX}:${caseId}:${entry.attempt}`;
     // patch 只带 reviewTools=true（bundle 配置键封闭）；上下文路径由适配器进运行记录。
     const { file: contextFile, patchYaml } = reviewCaseArtifact(entry.case, new Date(now()).toISOString());
@@ -186,28 +216,74 @@ export function createKnowledgeReviewJob(ports: {
         await mkdir(config.contextDirectory as string, { recursive: true });
         await writeFile(contextPath, JSON.stringify(contextFile, null, 2), { mode: 0o600 });
       }
-      const handle = await ports.dispatchRun({ launchId, case: entry.case, patchYaml, contextPath, contextFile });
-      entry.state = 'inflight';
-      inflightByOrg.set(entry.case.orgId, inflight + 1);
+      // EL-06 M2/M4：派发尝试以真实 launchId 为 job/幂等键接入 PG 持久账；scope 优先取个案
+      // 真实 tenant/project（orgId+projectId，逐案不混用），缺时回落注入的 bridge.scope；
+      // V2 关闭则 no-op（旧路径）。启用而 scope 都缺时由会话构造显式阻断。
+      const caseScope = typeof entry.case.orgId === 'string' && entry.case.orgId.trim() !== ''
+        && typeof entry.case.projectId === 'string' && entry.case.projectId.trim() !== ''
+        ? { tenantId: entry.case.orgId.trim(), projectId: entry.case.projectId.trim() }
+        : undefined;
+      const progress = createJobProgressSession({
+        env: process.env,
+        ...(ports.schedulerProgress !== undefined ? { bridge: ports.schedulerProgress } : {}),
+        ...(caseScope !== undefined ? { scope: caseScope } : {}),
+        jobId: launchId,
+        attemptKey: launchId,
+        owner: progressOwnerOf('review', launchId),
+      });
+      let handle: ReviewDispatchHandle;
+      try {
+        handle = await ports.dispatchRun({ launchId, case: entry.case, patchYaml, contextPath, contextFile });
+      } catch (dispatchError) {
+        try {
+          progress.fail(dispatchError instanceof Error && 'code' in dispatchError
+            ? String((dispatchError as { code?: unknown }).code)
+            : 'REVIEW_DISPATCH_FAILED');
+        } catch {
+          // 账本失败不掩盖原派发异常（原异常继续上抛由外层 catch 回滚占用）。
+        }
+        throw dispatchError;
+      }
+      // EL-06 M4：领取≠完成——带 runId 的 Run 只是入队（不代表贡献），不在派发时写成功；
+      // 真实结算在终态回调 settle 里（run 结局 ok 才计 1 贡献；否则只记终态 FAILED，
+      // 由本 job 既有退避续派，不在账本重复调度，不双发）。
       bump('dispatched');
       if (handle.runId !== undefined && handle.runId !== '') {
         reviewRunSources.set(handle.runId, caseId);
       }
       // 结局不追踪或追踪拒绝都按失败结算（保守释放预算，不触发新复盘）。
+      let stopKeepalive: (() => void) | undefined;
       const settle = (ok: boolean) => {
+        stopKeepalive?.();
         inflightByOrg.set(entry.case.orgId, Math.max((inflightByOrg.get(entry.case.orgId) ?? 1) - 1, 0));
         // 结算只关预算与状态；同 caseId 已在 registry，poll 不会重派（终态占用去重键）。
         entry.state = ok ? 'done' : 'failed';
         bump(ok ? 'completed' : 'run_failed');
+        // EL-06 M4：终态回调才结算账本——run 结局 ok（真实完成事实）才计 1 贡献成功；
+        // 失败只记终态 FAILED（abandon：不调度重试/死信，避免与本 job 既有退避双发）。
+        try {
+          if (ok) progress.succeed(1);
+          else progress.abandon('REVIEW_RUN_OUTCOME_FAILED');
+        } catch (error) {
+          logger.warn('knowledge_review.progress_settle_failed', {
+            caseId,
+            error: error instanceof Error ? error.message.slice(0, 500) : 'UNKNOWN',
+          });
+        }
       };
       if (handle.outcome !== undefined) {
+        // 异步等待真实终态期间仅续租保活（心跳不推进进展）；settle 首行即停止保活。
+        stopKeepalive = startLeaseKeepalive(progress, ports.schedulerProgress?.leaseTtlMs);
         handle.outcome.then((result) => settle(result?.ok === true), () => settle(false)).catch(() => {});
       } else {
-        // 无结局追踪：预算无法自动释放——记账并保持 inflight（保守，宁可少派不多派）。
+        // 无结局追踪：不写成功也不写终态——不启动保活，租约到期由调度拍回收并留耐久待恢复记录，
+        // 预算无法自动释放（记账并保持 inflight，保守，宁可少派不多派）。
         bump('outcome_untracked');
       }
       return 1;
     } catch (error) {
+      // C-09：派发未成，先回滚预算占用，再进入退避/死信（状态由下方覆盖）。
+      inflightByOrg.set(entry.case.orgId, Math.max((inflightByOrg.get(entry.case.orgId) ?? 1) - 1, 0));
       if (entry.attempt >= config.maxAttemptsPerCase) {
         entry.state = 'dead';
         bump('dead_lettered');
@@ -311,6 +387,40 @@ export function createKnowledgeReviewJob(ports: {
     // QUEUED/STARTING/RUNNING/UNKNOWN：在飞或证据缺失——保守等待，绝不重派。
   };
 
+  /** poll 拍内逻辑（C-09 串行互斥的执行体）：先结算重建占位，再泵既有队列，最后拉新个案。 */
+  const pollOnce = async (): Promise<{ scanned: number; dispatched: number }> => {
+    if (!config.enabled) {
+      bump('skipped_disabled');
+      return { scanned: 0, dispatched: 0 };
+    }
+    // 先结算重建占位（按权威 Run 终态），再泵既有队列（到期重试 + 预算暂存），最后拉新个案
+    // ——旧个案优先，不因新事件饿死。
+    let dispatched = 0;
+    for (const [caseId, entry] of registry) {
+      if (entry.state === 'watching') {
+        await settleRestored(caseId);
+      } else if (entry.state === 'queued' || entry.state === 'retrying') {
+        dispatched += await tryDispatch(caseId);
+      }
+    }
+    let scanned = 0;
+    let pending: ReviewCaseRef[];
+    try {
+      pending = await ports.access.pendingCases(config.pollLimit);
+    } catch (error) {
+      bump('poll_failed');
+      logger.warn('knowledge_review.poll_failed', {
+        error: error instanceof Error ? error.message.slice(0, 500) : 'UNKNOWN',
+      });
+      return { scanned: 0, dispatched };
+    }
+    for (const caseRef of pending) {
+      scanned += 1;
+      dispatched += await admit(caseRef);
+    }
+    return { scanned, dispatched };
+  };
+
   return {
     async handleCaseOpened(caseRef) {
       if (!config.enabled) {
@@ -320,36 +430,15 @@ export function createKnowledgeReviewJob(ports: {
       return { dispatched: await admit(caseRef) };
     },
     async poll() {
-      if (!config.enabled) {
-        bump('skipped_disabled');
-        return { scanned: 0, dispatched: 0 };
-      }
-      // 先结算重建占位（按权威 Run 终态），再泵既有队列（到期重试 + 预算暂存），最后拉新个案
-      // ——旧个案优先，不因新事件饿死。
-      let dispatched = 0;
-      for (const [caseId, entry] of registry) {
-        if (entry.state === 'watching') {
-          await settleRestored(caseId);
-        } else if (entry.state === 'queued' || entry.state === 'retrying') {
-          dispatched += await tryDispatch(caseId);
-        }
-      }
-      let scanned = 0;
-      let pending: ReviewCaseRef[];
+      // C-09：poll 串行互斥——上一拍未返回时本拍复用同一结果，不重复扫描或派发。
+      if (pollInFlight !== undefined) return pollInFlight;
+      const task = pollOnce();
+      pollInFlight = task;
       try {
-        pending = await ports.access.pendingCases(config.pollLimit);
-      } catch (error) {
-        bump('poll_failed');
-        logger.warn('knowledge_review.poll_failed', {
-          error: error instanceof Error ? error.message.slice(0, 500) : 'UNKNOWN',
-        });
-        return { scanned: 0, dispatched };
+        return await task;
+      } finally {
+        if (pollInFlight === task) pollInFlight = undefined;
       }
-      for (const caseRef of pending) {
-        scanned += 1;
-        dispatched += await admit(caseRef);
-      }
-      return { scanned, dispatched };
     },
     restoreLaunches(launchIds) {
       for (const launchId of launchIds) {

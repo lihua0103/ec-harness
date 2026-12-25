@@ -121,6 +121,13 @@ export const ROLE_DICTIONARY_V1 = {
       note: '起草角色经验、分诊候选、提出覆盖缺口；用例登记须具名人工批准并签版本',
     },
     {
+      id: 'platform.knowledge-engineer',
+      names: { zh: '知识库工程师', en: 'Knowledge Engineer' },
+      phase: 'R1',
+      digitization: 'platform-role',
+      note: '自主处理系统经验：条目建模、材料对齐与去项目化、结构化抽象、切分检索质量、评测口径、版本冲突治理与批量校验；不调参、不裁定业务口径、不做生产实现，只提交候选不伪造状态',
+    },
+    {
       id: 'platform.validator',
       names: { zh: '独立验证执行体', en: 'Validator' },
       phase: 'R1',

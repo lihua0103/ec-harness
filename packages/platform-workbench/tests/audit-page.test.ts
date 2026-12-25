@@ -6,7 +6,7 @@
  */
 import test, { after } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -127,12 +127,29 @@ const renderPage = async (api: unknown) => {
   globals.IS_REACT_ACT_ENVIRONMENT = true
   const container = window.document.getElementById('root') as unknown as Element
   const root = harness.createRoot(container)
+  const flush = async () => { for (let i = 0; i < 5; i += 1) await harness.act(async () => {}) }
   await harness.act(async () => {
     root.render(harness.createElement(harness.AuditPage, { api, token: 1 }))
   })
-  await harness.act(async () => {})
+  await flush()
+  const currentHtml = (): string => (container as unknown as { innerHTML: string }).innerHTML
   return {
-    html: (container as unknown as { innerHTML: string }).innerHTML,
+    html: currentHtml(),
+    htmlNow: currentHtml,
+    flush,
+    click: async (testId: string) => {
+      const button = window.document.querySelector(`[data-testid="${testId}"]`) as unknown as
+        | { dispatchEvent(event: unknown): void }
+        | null
+      assert.ok(button, `button ${testId} must render`)
+      const MouseEventCtor = (window as unknown as {
+        MouseEvent: new (type: string, init?: { bubbles?: boolean }) => unknown
+      }).MouseEvent
+      await harness.act(async () => {
+        button.dispatchEvent(new MouseEventCtor('click', { bubbles: true }))
+      })
+      await flush()
+    },
     close: async () => {
       await harness.act(async () => root.unmount())
       window.close()
@@ -215,6 +232,91 @@ test('自治接口失败只在本卡显示提示，完整性卡照常显示链�
     const integrityCard = cardOf(page.html, 'audit-integrity-card')
     assert.equal(integrityCard.includes('role="alert"'), false, 'integrity card is unaffected')
     assert.ok(integrityCard.includes('链完整'))
+  } finally {
+    await page.close()
+  }
+})
+
+test('审计列表表：横向滚动容器、colgroup 定宽、短列省略且 details 受控换行', async () => {
+  const page = await renderPage(apiWith({
+    auditEntries: async () => ({
+      items: [{
+        sequence: 42,
+        actor: 'operator-1',
+        action: 'approve',
+        target: 'work-1',
+        details: { decision: 'allow', reason: 'x'.repeat(120) },
+        createdAt: '2026-12-10T00:00:00.000Z',
+      }],
+      total: 1,
+    }),
+  }))
+  try {
+    const card = cardOf(page.html, 'audit-list-card')
+    assert.ok(card.includes('data-testid="audit-table-scroll"'), 'table sits in a scroll container')
+    assert.ok(card.includes('class="ec-wb-table-scroll"'))
+    assert.ok(card.includes('class="ec-wb-finding-table ec-wb-audit-table"'), 'audit-scoped table class added')
+    assert.equal((card.match(/<col style="width:/g) ?? []).length, 6, 'six explicit column widths')
+    assert.equal((card.match(/class="ec-wb-audit-clip"/g) ?? []).length, 5, 'five short columns clip instead of wrapping')
+    assert.ok(card.includes('class="ec-wb-audit-details-cell"'))
+    assert.ok(card.includes('class="ec-wb-audit-details"'), 'details wraps inside a bounded monospace block')
+    assert.ok(card.includes('title="') && card.includes('decision'), 'full details stay reachable via title')
+  } finally {
+    await page.close()
+  }
+})
+
+test('自治审计事件表：横向滚动容器、colgroup 九列定宽与审计表类', async () => {
+  const page = await renderPage(apiWith({
+    auditAutonomy: async () => ({ items: [ENTRY], total: 1 }),
+  }))
+  try {
+    const card = cardOf(page.html, 'audit-autonomy-list-card')
+    assert.ok(card.includes('data-testid="audit-autonomy-table-scroll"'))
+    assert.ok(card.includes('class="ec-wb-table-scroll"'))
+    assert.ok(card.includes('class="ec-wb-finding-table ec-wb-audit-table ec-wb-audit-autonomy"'))
+    assert.equal((card.match(/<col style="width:/g) ?? []).length, 9, 'nine explicit column widths')
+    assert.equal((card.match(/class="ec-wb-audit-clip"/g) ?? []).length, 9, 'all autonomy cells clip')
+    assert.ok(card.includes('title="operator-1"'), 'cell value keeps a full-text title')
+  } finally {
+    await page.close()
+  }
+})
+
+test('审计页样式：滚动/定宽规则只作用于审计表类，未改全局 finding-table td 折行', () => {
+  const css = readFileSync(join(here, '..', 'src', 'client', 'styles.ts'), 'utf8')
+  assert.match(css, /\.ec-wb \.ec-wb-table-scroll \{ overflow-x: auto;/)
+  assert.match(css, /\.ec-wb \.ec-wb-audit-table \{ table-layout: fixed;/)
+  assert.match(css, /\.ec-wb \.ec-wb-finding-table td \{[^}]*overflow-wrap: anywhere; \}/)
+})
+
+test('审计列表超时时显示独立错误码、可重试并恢复表格', async () => {
+  let attempts = 0
+  const entry = {
+    sequence: 1,
+    actor: 'operator-1',
+    action: 'approve',
+    target: 'work-1',
+    details: null,
+    createdAt: '2026-12-10T00:00:00.000Z',
+  }
+  const page = await renderPage(apiWith({
+    auditEntries: async () => {
+      attempts += 1
+      if (attempts === 1) throw new PlatformApiError('PLATFORM_REQUEST_TIMEOUT', 504, 'timeout after 30000ms')
+      return { items: [entry], total: 1 }
+    },
+  }))
+  try {
+    const failed = cardOf(page.htmlNow(), 'audit-list-card')
+    assert.ok(failed.includes('role="alert"'))
+    assert.ok(failed.includes('请求超时，未完成；请重试。'), 'the timeout code maps to its copy')
+    assert.ok(failed.includes('data-testid="audit-list-retry"'))
+    await page.click('audit-list-retry')
+    const retried = cardOf(page.htmlNow(), 'audit-list-card')
+    assert.equal(retried.includes('role="alert"'), false)
+    assert.ok(retried.includes('data-testid="audit-table"'))
+    assert.equal(attempts, 2)
   } finally {
     await page.close()
   }

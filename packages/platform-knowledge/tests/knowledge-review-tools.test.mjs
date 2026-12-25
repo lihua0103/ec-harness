@@ -160,7 +160,7 @@ test('L-C：经 capture_safe（带 sourceCaseId）的候选，candidates 只返�
   assert.equal(other.error, 'KNOWLEDGE_PROJECT_OUT_OF_SCOPE');
 });
 
-test('L-C：skills 可用时注册 knowledge-review 且随 ctx.effect 撤销；不可用时 apply 不抛错', async (t) => {
+test('L-C：skills 可用时注册 knowledge-review 与 knowledge-engineer 且随 ctx.effect 撤销；不可用时 apply 不抛错', async (t) => {
   const registered = [];
   const disposals = [];
   const first = harness(t, {
@@ -171,13 +171,35 @@ test('L-C：skills 可用时注册 knowledge-review 且随 ctx.effect 撤销；�
       },
     },
   });
-  assert.equal(registered.length, 1);
-  assert.equal(registered[0].name, 'knowledge-review');
-  assert.match(registered[0].description, /ADR-0005/);
-  assert.ok(registered[0].content.includes('platform_knowledge_learning_cases'));
+  assert.deepEqual(registered.map((skill) => skill.name).sort(), ['knowledge-engineer', 'knowledge-review']);
+  const review = registered.find((skill) => skill.name === 'knowledge-review');
+  const engineer = registered.find((skill) => skill.name === 'knowledge-engineer');
+  assert.match(review.description, /ADR-0005/);
+  assert.ok(review.content.includes('platform_knowledge_learning_cases'));
+  // 知识库工程师技能：可执行流程（读 PENDING 个案→查重/冲突→capture_safe 或 dispose）与边界（只提交候选、不调用 validate、不伪造 ACTIVE）。
+  assert.match(engineer.description, /知识库工程师/);
+  for (const token of [
+    'platform_knowledge_learning_cases', 'platform_knowledge_search', 'platform_knowledge_search_run',
+    'platform_knowledge_get', 'platform_knowledge_capture_safe', 'platform_knowledge_learning_case_dispose',
+    'sourceCaseId', 'topics', 'cardMeta', 'NO_REUSABLE', 'CONFLICT', 'PENDING',
+  ]) {
+    assert.ok(engineer.content.includes(token), `knowledge-engineer skill 缺少 ${token}`);
+  }
+  assert.ok(engineer.content.includes('绝不声称或伪造状态为 ACTIVE'));
+  assert.ok(engineer.content.includes('绝不调用 platform_knowledge_validate'));
+  // 召回优先原则：多 EDC 系统/项目/分期经验保留、按 scope 合规入库、不因不够通用记 NO_REUSABLE。
+  assert.ok(engineer.content.includes('召回优先'));
+  for (const token of ['EDC', '分期', 'project scope', 'NO_REUSABLE', 'edc / scenarios / cardMeta / topics / notApplicable / preconditions']) {
+    assert.ok(engineer.content.includes(token), `knowledge-engineer skill 缺少召回优先要素 ${token}`);
+  }
+  // 红线：召回优先仅限已去项目化/脱敏抽象经验，不放宽卫生闸；真实项目信息不得写入。
+  for (const token of ['召回优先只适用于已去项目化/脱敏的抽象经验', '真实项目名称/项目代号/方案号/研究编号/中心/受试者/患者信息', '无法安全抽象则不写入', '不得把原始材料搬入候选或 cardMeta/edc/topics/sources']) {
+    assert.ok(engineer.content.includes(token), `knowledge-engineer skill 缺少红线要素 ${token}`);
+  }
   // 注册的撤销挂在本 bundle 的 ctx.effect 上。
   first.cleanup.forEach((fn) => fn());
   assert.ok(disposals.includes('knowledge-review'), 'ctx.effect 执行时撤销注册');
+  assert.ok(disposals.includes('knowledge-engineer'), 'ctx.effect 执行时撤销知识库工程师技能');
   // skills 未装配：apply 正常完成，复盘工具照常注册（可选探测降级）。
   const plain = harness(t);
   assert.equal(plain.provided.get('skills'), undefined);
