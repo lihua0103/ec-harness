@@ -7,6 +7,7 @@ import { PlatformError } from './registry.js';
 import { FORMATION_IDS, type FormationId } from './scenarios/formations.js';
 import { selectScenario } from './scenarios/scenario-match.js';
 import { SCENARIOS_V1 } from './scenarios/scenarios.v1.js';
+import { templateScenario } from './scenarios/templates.v1.js';
 
 /** 目录条目：场景 ID、名称、默认队形、匹配依据（应用 × 输入工件类型）与状态。 */
 export interface ScenarioCatalogEntry {
@@ -36,7 +37,7 @@ export const SCENARIO_CATALOG_V1: readonly ScenarioCatalogEntry[] = SCENARIOS_V1
   scenarioId: scenario.id,
   name: SCENARIO_NAMES[scenario.id] ?? scenario.id,
   version: 1,
-  defaultFormation: scenario.defaultFormation,
+  defaultFormation: scenario.defaultFormation ?? 'autonomous',
   matchCriteria: { apps: [...scenario.apps], inputArtifacts: [...scenario.inputArtifacts] },
   status: 'active' as const,
 }));
@@ -284,7 +285,7 @@ export interface BuiltinFormationDeclaration {
  *  主笔数据编程员、五个供稿行（数据管理员/数据库设计师×2/生物统计师/医学审核员）、
  *  独立复核独立 QC、首行由数据管理负责人裁决，与架构 §4.6 的表逐行一致。 */
 export const DVP_PRODUCE_COAUTHOR_DECLARATION: CoauthorDeclaration = (() => {
-  const structure = SCENARIOS_V1.find((scenario) => scenario.id === 'dvp.produce')!.coauthorStructure!;
+  const structure = templateScenario('dvp.produce')!.coauthorStructure!;
   return {
     leadAuthor: { roleId: structure.leadAuthor.roleId, section: structure.leadAuthor.section },
     contributions: structure.contributions.map((row) => ({

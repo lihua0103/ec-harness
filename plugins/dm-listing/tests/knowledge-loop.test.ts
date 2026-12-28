@@ -1,171 +1,123 @@
-// 学习闭环：SafeSeed 导入 → CANDIDATE → 已安装验证器复现窄声明 → 事件读取。
-// 批准只来自测试注入的固定合成目录 checker（公开 createApprovedAbstractionChecker），不用旧 KnowledgeDraft。
-import {test,before,after} from 'node:test';
+// V2.1 统一知识闭环（插件侧）：验证套件用例可复现、随包目录主题一致、
+// 插件装配不依赖部署 checker 且旧种子导入标记为 NOT_APPLICABLE、捕获工具写入统一库后可发布检索。
+import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtempSync,readFileSync,rmSync} from 'node:fs';
-import {mkdtemp,rm} from 'node:fs/promises';
-import {tmpdir} from 'node:os';
-import {join} from 'node:path';
-import {KnowledgeService} from '@ec-clinical/platform-knowledge/service';
-import {createApprovedAbstractionChecker} from '@ec-clinical/platform-knowledge/safety';
-import {listingMethodSuite,listingMethodSuites} from '../src/knowledge-validators.ts';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { Context } from '@deepseek-ai/cordis';
+import { KnowledgeService } from '@ec-clinical/platform-knowledge/service';
+import { listingMethodSuite, listingMethodSuites } from '../src/knowledge-validators.ts';
 import {
-  listingSeeds,LISTING_PLUGIN_ID,LISTING_SEED_VERSION,LISTING_SEED_TOPICS,
+  listingSeeds, LISTING_PLUGIN_ID, LISTING_SEED_VERSION, LISTING_SEED_TOPICS,
 } from '../src/knowledge-seeds.ts';
-import {apply} from '../src/index.ts';
+import { apply, LISTING_UNIFIED_TOPICS } from '../src/index.ts';
 
-const ctx={pluginId:LISTING_PLUGIN_ID};
-const validator={actorId:'exec-1',kind:'validator' as const};
-const manifest=JSON.parse(readFileSync(new URL('../knowledge/manifest.json',import.meta.url),'utf8')) as {
-  seeds:Array<{knowledgeId:string;topics:string[]}>;
+interface Tool {
+  name?: string;
+  execute: (args: unknown, exec: unknown) => Promise<Record<string, any>>;
+}
+
+const manifest = JSON.parse(readFileSync(new URL('../knowledge/manifest.json', import.meta.url), 'utf8')) as {
+  taxonomy: { topics: string[] };
+  seeds: Array<{ knowledgeId: string; topics: string[] }>;
 };
-/** 部署侧安装目录的测试替身：目录内容（abstraction + 独立编写的 topics）在请求之前固定，不由待测请求生成。 */
-const installedCatalogueChecker=()=>createApprovedAbstractionChecker(
-  listingSeeds.map((seed)=>({abstraction:seed.abstraction,topics:seed.topics})),
-);
-const syncRoot=()=>mkdtempSync(join(tmpdir(),'km-loop-sync-'));
 
-let root:string,service:KnowledgeService;
-before(async()=>{
-  root=await mkdtemp(join(tmpdir(),'km-loop-'));
-  service=new KnowledgeService(join(root,'knowledge.sqlite'),{safetyChecker:installedCatalogueChecker()});
-  for(const suite of listingMethodSuites)service.registerValidator(LISTING_PLUGIN_ID,suite);
-});
-after(()=>{service.close();return rm(root,{recursive:true,force:true});});
+const mountTools = (service: KnowledgeService): Map<string, Tool> => {
+  const tools = new Map<string, Tool>();
+  const context = {
+    clinicalKnowledge: service,
+    effect: () => {},
+    inject: () => {},
+    skills: { register: () => {} },
+    tools: { register: (tool: Tool & { name: string }) => { tools.set(tool.name, tool); } },
+  };
+  apply(context as unknown as Context);
+  return tools;
+};
 
-test('validator suite cases reproduce installed helpers: positive, negative, boundary',async()=>{
-  for(const testCase of listingMethodSuite.cases){
-    const actual=await listingMethodSuite.execute({} as never,testCase);
-    assert.deepEqual(actual,testCase.expected,`case ${testCase.id} 不匹配`);
+const execOf = () => ({ signal: new AbortController().signal });
+
+test('validator suite cases reproduce installed helpers: positive, negative, boundary', async () => {
+  for (const testCase of listingMethodSuite.cases) {
+    const actual = await listingMethodSuite.execute({} as never, testCase);
+    assert.deepEqual(actual, testCase.expected, `case ${testCase.id} 不匹配`);
   }
 });
 
-test('SafeSeed import succeeds only with the installed checker and keeps every seed CANDIDATE',()=>{
-  const imported=service.importSeeds(LISTING_PLUGIN_ID,LISTING_SEED_VERSION,listingSeeds);
-  assert.equal(imported.imported,listingSeeds.length);
-  assert.equal(imported.conflicts.length,0);
-  for(const seed of listingSeeds){
-    const record=service.get(ctx,seed.knowledgeId);
-    assert.equal(record.state,'CANDIDATE');
-    // 单条 validationStrategy 成为候选的唯一声明；宽方法正文不被当作已验证。
-    assert.deepEqual(record.claims,[seed.abstraction.validationStrategy]);
+test('manifest taxonomy topics and seed topics stay aligned with shipped constants', () => {
+  const expectedTopics = [
+    'manual', 'medical', 'row-logic', 'output-qc', 'intake',
+    'als', 'sas', 'runtime', 'pk', 'pk-be', 'pk-sad-mad',
+  ];
+  assert.deepEqual([...LISTING_UNIFIED_TOPICS], expectedTopics);
+  assert.deepEqual([...manifest.taxonomy.topics], expectedTopics);
+  for (const seed of listingSeeds) {
+    assert.deepEqual(seed.topics, [...(LISTING_SEED_TOPICS[seed.knowledgeId] ?? [])]);
+    const declared = manifest.seeds.find((entry) => entry.knowledgeId === seed.knowledgeId);
+    assert.ok(declared, `${seed.knowledgeId} 未登记进 manifest`);
+    assert.deepEqual(declared!.topics, [...seed.topics]);
+  }
+  assert.equal(listingMethodSuites.length, 2);
+});
+
+test('plugin assembly mounts without a deployment checker and reports V2.1 seed state as NOT_APPLICABLE', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'listing-uk-assembly-'));
+  const service = new KnowledgeService(join(root, 'knowledge'));
+  try {
+    const tools = mountTools(service);
+    assert.ok(tools.get('dm_listing_status'), '状态工具必须在装配后注册');
+    assert.ok(tools.get('dm_listing_knowledge_capture'), '统一捕获工具必须注册');
+    assert.ok(tools.get('dm_listing_list_tasks'), '普通工具不得因知识装配而缺失');
+    assert.equal(tools.get('dm_listing_knowledge_validate'), undefined);
+    assert.equal(tools.get('dm_listing_knowledge_events'), undefined);
+    const status = await tools.get('dm_listing_status')!.execute({}, execOf());
+    assert.deepEqual(status.seedState, { version: LISTING_SEED_VERSION, status: 'NOT_APPLICABLE' });
+  } finally {
+    service.close();
+    rmSync(root, { recursive: true, force: true });
   }
 });
 
-test('topic facets and topic keywords both resolve from catalogue-authored topics',()=>{
-  // SafeSeed 的 topics 由插件目录独立编写并参与 checker 允许键；平台 safeDraft 会把它们写入记录分面。
-  const facet=service.search(ctx,{states:['CANDIDATE'],topics:['intake'],limit:100});
-  assert.equal(facet.total,1,'intake 分面必须命中已导入的 intake 种子');
-  assert.equal(facet.items[0].knowledgeId,'dm-listing.intake.methods');
-  const text=service.search(ctx,{states:['CANDIDATE'],query:'intake',limit:100});
-  assert.ok(text.items.some((item)=>item.knowledgeId==='dm-listing.intake.methods'));
-  // 分面与代码内主题映射、manifest seeds 三方一致（映射漂移会让工具分面指错）。
-  for(const seed of listingSeeds){
-    assert.deepEqual(seed.topics,[...(LISTING_SEED_TOPICS[seed.knowledgeId]??[])]);
-    const declared=manifest.seeds.find((entry)=>entry.knowledgeId===seed.knowledgeId);
-    assert.ok(declared,`${seed.knowledgeId} 未登记进 manifest`);
-    assert.deepEqual(declared.topics,[...seed.topics]);
-    const record=service.get(ctx,seed.knowledgeId);
-    assert.deepEqual(record.topics,[...seed.topics],`${seed.knowledgeId} 记录分面未携带目录 topics`);
-  }
-});
-
-test('intake seed claims are covered by the installed suite and activate',async()=>{
-  const record=service.get(ctx,'dm-listing.intake.methods');
-  const receipt=await service.validate(ctx,'dm-listing.intake.methods',record.revision,'dm-listing.intake-suite',validator);
-  assert.equal(receipt.passed,true);
-  assert.equal(receipt.validationScope,'CONTENT_CLAIMS');
-  assert.equal(receipt.state,'ACTIVE');
-  assert.deepEqual(receipt.claims.uncovered,[]);
-  // 激活后默认检索可见；验证范围以回执为准，宽方法正文未被证明。
-  assert.equal(service.search(ctx,{states:['ACTIVE'],query:'intake'}).total,1);
-});
-
-test('comparison seed claims are covered by the installed suite and activate',async()=>{
-  const record=service.get(ctx,'dm-listing.batch-comparison.methods');
-  const receipt=await service.validate(ctx,'dm-listing.batch-comparison.methods',record.revision,'dm-listing.comparison-suite',validator);
-  assert.equal(receipt.passed,true);
-  assert.equal(receipt.validationScope,'CONTENT_CLAIMS');
-  assert.equal(receipt.state,'ACTIVE');
-  assert.deepEqual(receipt.claims.uncovered,[]);
-  assert.equal(service.search(ctx,{states:['ACTIVE'],query:'比对序列'}).items.some((i)=>i.knowledgeId==='dm-listing.batch-comparison.methods'),true);
-});
-
-test('missing checker fails closed before persistence; a catalogue without the seed rejects the whole batch',()=>{
-  const bareRoot=syncRoot();
-  const bare=new KnowledgeService(join(bareRoot,'knowledge.sqlite'));
-  try{
-    assert.throws(
-      ()=>bare.importSeeds(LISTING_PLUGIN_ID,LISTING_SEED_VERSION,listingSeeds),
-      /KNOWLEDGE_SAFETY_UNAVAILABLE/);
-    assert.equal(bare.search(ctx,{states:['CANDIDATE']}).total,0);
-  }finally{bare.close();rmSync(bareRoot,{recursive:true,force:true});}
-  const partialRoot=syncRoot();
-  const partial=new KnowledgeService(join(partialRoot,'knowledge.sqlite'),{
-    safetyChecker:createApprovedAbstractionChecker([{abstraction:listingSeeds[0].abstraction,topics:listingSeeds[0].topics}]),
-  });
-  try{
-    assert.throws(
-      ()=>partial.importSeeds(LISTING_PLUGIN_ID,LISTING_SEED_VERSION,listingSeeds),
-      /KNOWLEDGE_SAFETY_REJECTED/);
-    assert.equal(partial.search(ctx,{states:['CANDIDATE']}).total,0,'拒绝必须发生在批次持久化之前');
-  }finally{partial.close();rmSync(partialRoot,{recursive:true,force:true});}
-});
-
-test('legacy KnowledgeDraft capture and unapproved SafeSeed capture stay rejected',()=>{
-  assert.throws(()=>service.capture(ctx,{
-    knowledgeId:'dm-listing.loop.legacy',scope:'plugin',pluginId:LISTING_PLUGIN_ID,kind:'scenario_method',
-    title:'legacy',problemSignal:'x',cause:'x',method:'x',scenarios:[],edc:[],topics:['intake'],
-    preconditions:['p'],notApplicable:[],counterexamples:['c'],sources:['s'],
-  }),/KNOWLEDGE_SAFE_ABSTRACT_REQUIRED/);
-  assert.throws(()=>service.capture(ctx,{knowledgeId:'dm-listing.loop.unapproved',topics:[],cardMeta:null,abstraction:{
-    applicability:['合成未批准主题'],method:'合成未批准正文',validationStrategy:'合成未批准断言',
-    limitations:['仅合成'],syntheticCases:[{input:'a',expected:'a'}],version:'1.0.0',
-  }}),/KNOWLEDGE_SAFETY_REJECTED/);
-});
-
-test('re-import is idempotent; changed content without a matching checker is rejected and not persisted',()=>{
-  const imported=service.importSeeds(LISTING_PLUGIN_ID,LISTING_SEED_VERSION,listingSeeds);
-  assert.equal(imported.imported,0);
-  const revised={...listingSeeds[0],abstraction:{...listingSeeds[0].abstraction,method:'合成修订正文'}};
-  assert.throws(
-    ()=>service.importSeeds(LISTING_PLUGIN_ID,'2026.11.27.2',[revised]),
-    /KNOWLEDGE_SAFETY_REJECTED/);
-  assert.notEqual(service.get(ctx,listingSeeds[0].knowledgeId).method,'合成修订正文');
-});
-
-test('without a deployment checker plugin assembly still mounts and reports seedState degradation',async()=>{
-  const assemblyRoot=syncRoot();
-  const tools:Array<{name:string;execute:(args:unknown,exec:unknown)=>Promise<string>}>=[];
-  let cleanups:Array<()=>unknown>=[];
-  const makeContext=(knowledge:Record<string,unknown>)=>({
-    clinicalKnowledge:knowledge,
-    effect:(fn:()=>unknown)=>{const value=fn();if(typeof value==='function')cleanups.push(value as ()=>unknown);},
-    skills:{register:()=>()=>{}},
-    tools:{register:(tool:{name:string;execute:(args:unknown,exec:unknown)=>Promise<string>})=>{tools.push(tool);}},
-  });
-  try{
-    // 1) 无 checker：真实服务 importSeeds 失败关闭，apply 只记录 seedState。
-    const bare=new KnowledgeService(join(assemblyRoot,'bare.sqlite'));
-    try{
-      apply(makeContext(bare as unknown as Record<string,unknown>) as never);
-      const status=tools.find((tool)=>tool.name==='dm_listing_status');
-      assert.ok(status,'插件装配必须完成并注册状态工具');
-      const payload=(await status!.execute({},{signal:new AbortController().signal})) as unknown as Record<string, any>;
-      assert.equal(payload.seedState.error,'KNOWLEDGE_SAFETY_UNAVAILABLE');
-      assert.ok(tools.some((tool)=>tool.name==='dm_listing_list_tasks'),'普通工具不得因种子降级而缺失');
-    }finally{bare.close();}
-    // 2) 安装 checker：同一装配路径成功导入。
-    tools.length=0;cleanups=[];
-    const installed=new KnowledgeService(join(assemblyRoot,'installed.sqlite'),{safetyChecker:installedCatalogueChecker()});
-    try{
-      apply(makeContext(installed as unknown as Record<string,unknown>) as never);
-      const status=tools.find((tool)=>tool.name==='dm_listing_status');
-      const payload=(await status!.execute({},{signal:new AbortController().signal})) as unknown as Record<string, any>;
-      assert.equal(payload.seedState.result.imported,listingSeeds.length);
-    }finally{installed.close();}
-  }finally{
-    for(const cleanup of cleanups)cleanup();
-    rmSync(assemblyRoot,{recursive:true,force:true});
+test('tool capture writes unified shared knowledge usable after publish + bind', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'listing-uk-loop-'));
+  const service = new KnowledgeService(join(root, 'knowledge'));
+  try {
+    const tools = mountTools(service);
+    const capture = tools.get('dm_listing_knowledge_capture');
+    const scenario = tools.get('dm_listing_scenario_methods');
+    assert.ok(capture && scenario);
+    const result = await capture.execute({
+      schemaVersion: 1,
+      idempotencyKey: '77777777-7777-4777-8777-777777777777',
+      applicability: ['合成适用前提：统一捕获闭环'],
+      method: '合成方法正文：先确认摄入结构件，再执行并保持交付顺序。',
+      validationStrategy: '合成窄声明可在固定用例下复现',
+      limitations: ['只覆盖合成用例，不替代当前结构件'],
+      syntheticCases: [{ input: 'SYN-C.zip', expected: '候选依次为 SYN-C.zip、SYN-C' }],
+      version: '1.0.0',
+      projectId: 'P-LOOP-1',
+      title: '摄入结构件核对判据',
+      topics: ['intake', 'runtime'],
+    }, execOf());
+    assert.equal(result.status, 'DELIVERED', JSON.stringify(result));
+    const runtime = service.sharedUnifiedRuntime({ orgId: 'default', region: 'default' });
+    runtime.publishRelease();
+    runtime.bindTask({
+      runId: 'run-listing-loop',
+      pluginId: LISTING_PLUGIN_ID,
+      scenario: 'intake',
+      authorizedProjectIds: ['P-LOOP-1'],
+    });
+    const page = await scenario.execute({ topic: 'intake', runId: 'run-listing-loop' }, execOf());
+    assert.equal(page.adapter, 'unified');
+    assert.equal(page.retrieval, 'PINNED_SNAPSHOT');
+    assert.ok(page.items.some((item: Record<string, unknown>) =>
+      item.knowledgeId === result.knowledgeId
+      && item.revision === result.revision
+      && item.contentDigest === result.contentDigest));
+  } finally {
+    service.close();
+    rmSync(root, { recursive: true, force: true });
   }
 });

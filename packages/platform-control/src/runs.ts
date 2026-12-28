@@ -8,13 +8,13 @@ import type { ModelConfigSnapshot } from './models.js';
 import { logger, metrics } from './observability.js';
 import { redactForAudit } from './security/data-security.js';
 import { failureFindingKindOf, type RunKnowledgeBindingResult } from './service.js';
-import { trustedCaseBindingOfRun } from './learning/trusted-case-binding.js';
 import { pgRunAuthorizationReadyForIssue, runInsertAndAuthorize } from './identity/run-authorization-store.js';
 import type { AuthorizationPrincipal, RunAuthorizationError } from './identity/run-authorization.js';
 
 /** 供 HTTP/Cordis 等输出投影使用：递归去除服务端内部键（含嵌套），不改变业务字段。 */
 const INTERNAL_RUN_FIELD_PREFIX = 'internal';
-const INTERNAL_RUN_FIELDS = new Set(['internalTrustedCaseBinding', 'roleLensBinding']);
+const INTERNAL_RUN_FIELDS = new Set(['roleLensBinding']);
+
 export function stripInternalRunFields<T>(value: T): T {
   if (Array.isArray(value)) return value.map((item) => stripInternalRunFields(item)) as unknown as T;
   if (value === null || typeof value !== 'object') return value;
@@ -113,22 +113,7 @@ export class RunRepository {
     // 普通 Run 与队形步骤 Run 都经此处冻结，持久化后以该副本为唯一依据（不解析 goal）。
     const roundId = workId === null ? null : roundIdFromWorkBatch(this.store.workGet(workId)?.batch);
     const rawContext = context.context as unknown;
-    // M12（CR01）：真实 Run 形状=内部受信绑定在记录顶层。调用方 context 嵌套同名键一律拒绝
-    // （防输入/自报伪造）；顶层绑定只接受结构/摘要自洽的 TrustedCaseBinding，否则拒绝写入。
-    if (rawContext !== null && typeof rawContext === 'object' && !Array.isArray(rawContext)
-      && Object.prototype.hasOwnProperty.call(rawContext, 'internalTrustedCaseBinding')) {
-      throw new PlatformError('TRUSTED_CASE_BINDING_INJECTED', 'context.internalTrustedCaseBinding');
-    }
-    const { internalTrustedCaseBinding: providedBinding, ...restContext } = context as typeof context & {
-      internalTrustedCaseBinding?: unknown;
-    };
-    let internalTrustedCaseBinding: ReturnType<typeof trustedCaseBindingOfRun> | undefined;
-    if (providedBinding !== undefined) {
-      internalTrustedCaseBinding = trustedCaseBindingOfRun({ internalTrustedCaseBinding: providedBinding });
-      if (internalTrustedCaseBinding === undefined) {
-        throw new PlatformError('TRUSTED_CASE_BINDING_INVALID', runId);
-      }
-    }
+    const restContext = context;
     let frozenContext: NonNullable<RunRecord['context']> | undefined;
     // 仅对真实对象上下文脱敏/冻结；null、数组与非对象按原契约保留（不解构，避免 TypeError）。
     if (rawContext !== null && typeof rawContext === 'object' && !Array.isArray(rawContext)) {
@@ -142,7 +127,6 @@ export class RunRepository {
     const record = {
       ...restContext,
       ...(frozenContext === undefined ? {} : { context: frozenContext }),
-      ...(internalTrustedCaseBinding !== undefined ? { internalTrustedCaseBinding } : {}),
       runId,
       workId,
       appId: app.appId,
@@ -157,7 +141,7 @@ export class RunRepository {
       snapshot: ledger.snapshot(),
       createdAt: now,
       updatedAt: now,
-    } as RunRecord & { internalTrustedCaseBinding?: typeof internalTrustedCaseBinding };
+    } as RunRecord;
     return record;
   }
 

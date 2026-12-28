@@ -429,6 +429,13 @@ export interface OutboxSettlementFence {
   dead(error: string): boolean;
   park(reason: string, nextAttemptAt: string): boolean;
   audit(actorId: string, action: string, target: string, details: Record<string, unknown>): void;
+  /** R3-B：封禁首拍拒绝审计（同事务+审计链锁+checkpoint 门原子判重，限 requestKind='dispatch'
+   *  同 reason）；返回是否写入。checkpoint 损坏或回读失败抛错，由围栏事务整体回滚。 */
+  emergencyBanBlockedAudit(
+    actorId: string,
+    runId: string,
+    details: { appId: string; appVersion: string; state?: string; requestKind: 'dispatch'; reason: string },
+  ): boolean;
 }
 
 /** EL06J：dispatch outbox 围栏结算端口；实现方须按 message_id+CLAIMED+claimed_by 锁行（PG 用 FOR UPDATE），
@@ -1030,6 +1037,16 @@ const controlMigrationsUpToDate = (conn: PgConnection): boolean => {
     conn.prepare(
       'SELECT 1 AS one FROM information_schema.columns WHERE table_name=? AND column_name=? AND table_schema=current_schema()',
     ).get(table, name) !== undefined;
+  // 列类型探针（2026-12-27 PG 迁移缺陷修复）：INTEGER 存毫秒/版本号的旧表必须重放改型为 BIGINT。
+  const columnType = (table: string, name: string, dataType: string): boolean =>
+    conn.prepare(
+      'SELECT 1 AS one FROM information_schema.columns WHERE table_name=? AND column_name=? AND table_schema=current_schema() AND data_type=?',
+    ).get(table, name, dataType) !== undefined;
+  // 约束取值域探针：outbox 投递状态机含 CLAIMED（认领租约），早期 CHECK 漏了它——按约束定义文本核对。
+  const constraintMentions = (table: string, name: string, token: string): boolean =>
+    conn.prepare(
+      'SELECT 1 AS one FROM pg_constraint WHERE conname=? AND conrelid = to_regclass(?) AND pg_get_constraintdef(oid) LIKE ?',
+    ).get(name, table, `%${token}%`) !== undefined;
   return regclass('delivery_final_receipts') && regclass('delivery_outbox')
     && regclass('delivery_consumer_grants') && regclass('delivery_consumer_grants_idempotency_uq')
     && regclass('delivery_consumer_grants_lookup_idx') && column('delivery_consumer_grants', 'expires_at')
@@ -1038,6 +1055,14 @@ const controlMigrationsUpToDate = (conn: PgConnection): boolean => {
     && column('correction_previews', 'run_id')
     && regclass('correction_receipts_idempotency_uq')
     && regclass('correction_sla_alerts')
+    // EL-11 旧形状补列（2026-12-27）：四表后加的列任一缺席即重放（迁移内逐列 ADD COLUMN IF NOT EXISTS 补齐）；
+    // outbox 状态域须含 CLAIMED（早期 CHECK 漏列，应用层认领租约写入即被 23514 拒绝）
+    && column('clinical_corrections', 'edc_version') && column('clinical_corrections', 'effect_label')
+    && column('correction_audit', 'correction_id') && column('correction_audit', 'detail')
+    && column('correction_claims', 'claimed_by')
+    && column('correction_receipts', 'state')
+    && column('correction_decision_outbox', 'next_attempt_at')
+    && constraintMentions('correction_decision_outbox', 'correction_decision_outbox_state_check', 'CLAIMED')
     // EL-04：协作修订链/写预留/reviewAttempt 哨兵表与幂等唯一索引
     && regclass('collaboration_revisions') && regclass('collaboration_revisions_idempotency_uq')
     && regclass('write_reservations') && regclass('write_reservations_idempotency_uq')
@@ -1048,6 +1073,19 @@ const controlMigrationsUpToDate = (conn: PgConnection): boolean => {
     && column('scheduler_job_attempts', 'tenant_id') && column('scheduler_job_attempts', 'project_id')
     && column('scheduler_dead_letters', 'tenant_id') && column('scheduler_dead_letters', 'project_id')
     && column('scheduler_outbox_dedup', 'tenant_id') && column('scheduler_outbox_dedup', 'project_id')
+    // 租约到期 epoch 毫秒列须为 BIGINT（INTEGER 在 PostgreSQL 上写入即溢出；el-06 守护式 ALTER 就地改型）
+    && columnType('scheduler_jobs', 'lease_expires_at_ms', 'bigint')
+    // outbox 去重账派发状态列（同步原子占位端口依赖；el-06 守护式补列）
+    && column('scheduler_outbox_dedup', 'dispatch_state')
+    // PRJ-08/DMDBD-01/02：档案 applicability 与独立来源列（已达 v11 的旧库缺列同样重放补齐，
+    // 无需新版本号——control-schema 内 ALTER ADD COLUMN IF NOT EXISTS 幂等收敛）
+    && regclass('project_profile')
+    && column('project_profile', 'applicability')
+    && column('project_profile', 'source_protocol_version')
+    && column('project_profile', 'source_als_version')
+    // version 须为 BIGINT（keyset 游标以 Number.MAX_SAFE_INTEGER 起步；control-schema 内探测改型）
+    && columnType('project_profile', 'version', 'bigint')
+    && columnType('project_profile_center_bindings', 'version', 'bigint')
     // EL-16：预登记留档租户/项目绑定列与绑定索引（旧库缺列/缺索引同样重放补齐）
     && column('role_evaluation_preregistrations', 'tenant_id')
     && column('role_evaluation_preregistrations', 'project_id')
@@ -1086,6 +1124,11 @@ const controlMigrationsUpToDate = (conn: PgConnection): boolean => {
     && regclass('run_authorization_revocations')
     && regclass('run_authorization_revocations_revocation_uq')
     && regclass('run_authorization_revocations_run_uq')
+    // OPS-02/R3-B：审计链完整性检查点表与按 action 分页索引（旧库缺表/缺列/缺索引同样重放补齐）
+    && regclass('audit_integrity_checkpoint')
+    && column('audit_integrity_checkpoint', 'chain_consistent')
+    && column('audit_integrity_checkpoint', 'first_broken_sequence')
+    && regclass('audit_by_action')
     // 哨兵只认名字不足：再核真实键定义/引用/局部条件/有效性（同名表缺内联约束、
     // 同名非唯一/错列/错域/未验证均判不就绪，重放后由复验拒绝就绪）
     && explicitDecisionSchemaDefects(explicitDecisionSchemaSnapshot(conn)).length === 0
@@ -1411,6 +1454,11 @@ export interface PlatformStorePort {
   appList: PlatformStore['appList'];
   appReplaceEnvelope: PlatformStore['appReplaceEnvelope'];
   appRevoke: PlatformStore['appRevoke'];
+  bannedStepSettleFactOf: PlatformStore['bannedStepSettleFactOf'];
+  bannedStepSettleRegister: PlatformStore['bannedStepSettleRegister'];
+  emergencyBanAuthorityReader: PlatformStore['emergencyBanAuthorityReader'];
+  emergencyBanBlockedAudit: PlatformStore['emergencyBanBlockedAudit'];
+  emergencyBanRegister: PlatformStore['emergencyBanRegister'];
   approvalGet: PlatformStore['approvalGet'];
   approvalList: PlatformStore['approvalList'];
   approvalPut: PlatformStore['approvalPut'];

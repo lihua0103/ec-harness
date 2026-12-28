@@ -3,8 +3,9 @@
  *  统一为去表头后的数据行。 */
 import {
   codeColsOf, fieldKeyAlias, fieldOidColOf, formOidColOf, isFieldAttrHeader,
-  logicColsOf, normCodeCell, normCodeHeader, normFieldAttr,
+  logicColsOf, norm, normCodeCell, normCodeHeader, normFieldAttr,
 } from './normalize.js';
+import { fieldReferenceCell, type FieldDictionary } from './rules.js';
 import { rowCells } from './workbook.js';
 import type { RulePair } from './pairing.js';
 import type {
@@ -87,9 +88,13 @@ function fillSample(
 
 /** C 编码统计（逐页）：配对行共同编码列归一值比对 + 两侧编码列/逻辑列填充率。
  *  可比较口径：两侧都空才跳过；一侧为空、另一侧非空计不一致。 */
+/** 字段引用类编码列：两侧分别可能是中文标签或 OID，比较前按字段字典统一归一（唯一映射才改写）。 */
+const FIELD_REFERENCE_CODE_COLUMNS = new Set(['querytargetedfield', 'relatedfield', 'fieldname']);
+
 export function codingStatsForPage(
   baseGrid: SheetGrid, genGrid: SheetGrid, baseHeader: string[], genHeader: string[],
   baseRules: ExtractedRule[], genRules: ExtractedRule[], pairs: RulePair[], baseOffset: number, genOffset: number,
+  dict?: FieldDictionary,
 ): CodingStats {
   const baseCols = codeColsOf(baseHeader);
   const genCols = codeColsOf(genHeader);
@@ -98,14 +103,18 @@ export function codingStatsForPage(
     const j = genColByName.get(normCodeHeader(baseHeader[i]));
     return j === undefined ? [] : [[i, j] as [number, number]];
   });
+  const formCol = baseHeader.findIndex((h) => /^(Form Name|表单|CRF Page|CRF Page\/Domain|Domain)/i.test(norm(h)));
   let cmpCells = 0;
   let equalCells = 0;
   for (const pair of pairs) {
     const bCells = rowCells(baseGrid, pair.b.row + baseOffset);
     const gCells = rowCells(genGrid, pair.g.row + genOffset);
+    const formHint = formCol >= 0 ? norm(bCells[formCol]) : '';
     for (const [i, j] of commonCols) {
-      const bv = normCodeCell(bCells[i]);
-      const gv = normCodeCell(gCells[j]);
+      const name = normCodeHeader(baseHeader[i]);
+      const fieldRef = FIELD_REFERENCE_CODE_COLUMNS.has(name);
+      const bv = fieldRef && dict ? fieldReferenceCell(bCells[i], dict, formHint) : normCodeCell(bCells[i]);
+      const gv = fieldRef && dict ? fieldReferenceCell(gCells[j], dict, formHint) : normCodeCell(gCells[j]);
       if (bv === '' && gv === '') continue;
       cmpCells += 1;
       if (bv === gv) equalCells += 1;

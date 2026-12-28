@@ -4,18 +4,19 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 
-// D10 host-profile freeze (2026-11-26). The employee/operations patch assets and the worker
-// profile generator are configuration contracts, not suggestions: the effective row sets were
-// fixed against the D04 seam matrix (docs/DEV-D04-NATIVE-SEAM-MATRIX.md §2.4, ADR-0003 2026-11-25
-// revision). These tests read the assets as text — one added or removed `- id:` + `disabled: true`
-// row anywhere fails, so a silent composition drift cannot land as "just config".
+// Host-profile capability contract (D10 freeze 2026-11-26, revised 2026-12-27). The employee/operations
+// patch assets and the worker profile generator are configuration contracts, not suggestions. These
+// tests read the assets as text — one added or removed `- id:` + `disabled: true` row anywhere fails,
+// so a silent composition drift cannot land as "just config".
 //
-// Employee: the management/persistence/HMR surface is disabled (7 governance rows + the default
-// sidebar the enterprise nav replaces). Native chat rows (session, conversation, tools the
-// workbench needs) must not appear here.
-// Operations: the management host keeps the same eight rows mounted (ADR-0003: "运维 profile 不受
-// 影响"); its asset therefore carries no disabled row and declares the retained set explicitly.
-// Worker: setup-worker-profile.cjs is the D14 owner's baseline and this ticket only references it.
+// 2026-12-27 ruling: this repository never hard-codes a disable over a Harness native capability
+// (goal, schedule, tool-plugin-manager, hmr, ...). Upstream bundles own those defaults (web-app keeps
+// the goal/schedule services on the host plane and lets each session preset own the agent tools;
+// sdk-app enables tool-plugin-manager and disables hmr itself).
+// Employee: only the default sidebar the enterprise nav replaces is disabled. Native chat rows
+// (session, conversation, tools the workbench needs) and every native capability row must not appear.
+// Operations: carries no disabled row and declares the retained set explicitly.
+// Worker: setup-worker-profile.cjs writes no disabled row at all.
 
 const here = dirname(fileURLToPath(import.meta.url));
 const packageDir = join(here, '..');
@@ -45,25 +46,13 @@ function contentLines(text: string): string[] {
   return text.split('\n').filter((line) => !COMMENT_OR_BLANK.test(line));
 }
 
-const EMPLOYEE_DISABLED = [
-  'ui-sidebar',
-  'tool-plugin-manager',
-  'schedule',
-  'tool-schedule',
-  'goal',
-  'command-goal',
-  'tool-goal',
-  'hmr',
+// Harness native capability rows no host of this repository may disable in code (see header).
+const NATIVE_CAPABILITY_ROWS = [
+  'tool-plugin-manager', 'schedule', 'tool-schedule', 'goal', 'command-goal', 'tool-goal', 'hmr',
+  'plan-mode', 'tool-bash', 'tool-jobs', 'tool-fs', 'tool-skill', 'tool-ask-user',
 ];
-const WORKER_DISABLED = [
-  'tool-plugin-manager',
-  'schedule',
-  'tool-schedule',
-  'goal',
-  'command-goal',
-  'tool-goal',
-  'hmr',
-];
+const EMPLOYEE_DISABLED = ['ui-sidebar'];
+const WORKER_DISABLED: string[] = [];
 
 const sorted = (values: string[]): string[] => [...values].sort();
 
@@ -79,13 +68,14 @@ test('employee-web.patch.yml disables exactly the frozen employee row set', () =
   }
 });
 
-test('employee overlay never disables the native chat rows and never carries the worker-only set', () => {
+test('employee overlay never disables the native chat rows nor any Harness native capability row', () => {
   const ids = disabledIdRows(read(join(packageDir, 'employee-web.patch.yml')));
   for (const id of ['conversation', 'session', 'ui-conversation', 'ui-chat', 'ui-session', 'ui-layout']) {
     assert.ok(!ids.includes(id), `employee overlay must not disable native chat row: ${id}`);
   }
-  // The employee host also replaces the default sidebar; the worker never had one to disable.
-  assert.deepEqual(sorted(ids.filter((id) => id !== 'ui-sidebar')), sorted(WORKER_DISABLED));
+  for (const id of NATIVE_CAPABILITY_ROWS) {
+    assert.ok(!ids.includes(id), `employee overlay must not disable Harness native capability row: ${id}`);
+  }
 });
 
 test('operations-web.patch.yml freezes the management host to zero disabled rows', () => {
@@ -102,9 +92,8 @@ test('operations-web.patch.yml freezes the management host to zero disabled rows
   );
 });
 
-test('setup-worker-profile.cjs keeps its frozen worker governance rows', () => {
+test('setup-worker-profile.cjs disables no row: Harness native capabilities stay at upstream defaults', () => {
   const text = read(join(repoRoot, 'scripts', 'setup-worker-profile.cjs'));
   const ids = disabledIdRows(text);
-  assert.equal(new Set(ids).size, ids.length, `duplicate disabled row in worker baseline: ${ids.join(', ')}`);
-  assert.deepEqual(sorted(ids), sorted(WORKER_DISABLED), `worker baseline drifted: ${ids.join(', ')}`);
+  assert.deepEqual(ids, WORKER_DISABLED, `worker baseline must not disable any row, found: ${ids.join(', ')}`);
 });

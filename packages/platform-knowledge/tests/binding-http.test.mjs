@@ -28,6 +28,10 @@ const setup = async () => {
     execute: async (_record, testCase) => testCase.input,
   });
   await service.validate(context, 'demo.k1', captured.revision, 'suite-http', validator);
+  // D04：无发布指针不再回退旧库活库快照；发布清单后再绑定/读取。
+  service.publishRelease({ actorId: 'release:manager', kind: 'operator', orgId: 'acme', region: 'eu' }, {
+    pluginId: 'demo', audience: 'org:acme', entries: [{ knowledgeId: 'demo.k1', revision: captured.revision }], expectedVersion: 0,
+  });
   const server = createKnowledgeServiceServer({
     service,
     authenticator: headerIdentityAuthenticator({ token: 'emp-token' }),

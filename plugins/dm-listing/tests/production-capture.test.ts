@@ -12,7 +12,7 @@ test('生产 dm_listing_knowledge_capture 挡住模型自报租户与项目，�
   apply({
     clinicalKnowledge: {
       registerContribution() {}, registerValidator() {}, registerAgentManifest() {}, importSeeds() {},
-      captureSafeAbstract() { calls++; }, templateLatest() { calls++; },
+      unifiedCaptureSafeAbstract() { calls++; }, captureSafeAbstract() { calls++; }, templateLatest() { calls++; },
     },
     effect() {}, inject() {}, skills: { register() {} },
     tools: { register(tool: Tool) { tools.set(tool.name, tool); } },
@@ -23,7 +23,8 @@ test('生产 dm_listing_knowledge_capture 挡住模型自报租户与项目，�
     schemaVersion: 1, idempotencyKey: '11111111-1111-4111-8111-111111111111',
     applicability: ['Synthetic only'], method: 'Synthetic method', validationStrategy: 'Synthetic test',
     limitations: ['Synthetic only'], syntheticCases: [{ input: 'a', expected: 'a' }], version: '1.0.0',
-    actorId: 'admin', orgId: 'spoof', region: 'spoof', projectId: 'other', sourceCaseId: 'spoof',
+    title: 'Synthetic capture title', topics: ['manual'],
+    actorId: 'admin', orgId: 'spoof', region: 'spoof', projectId: 'other',
   }, { signal: new AbortController().signal });
   assert.equal(result.code, 'KNOWLEDGE_SAFE_CAPTURE_NOT_ALLOWED');
   assert.match(result.detail, /\/learning\/capture-safe/);

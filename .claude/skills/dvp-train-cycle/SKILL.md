@@ -20,9 +20,9 @@ description: DVP 训练循环一键执行：环境预检与基准保全 → 供�
    `Get-NetTCPConnection -State Listen | Where-Object {$_.LocalPort -in 3095,3096,3098}`。
    未起齐则执行 `powershell -File .runtime\restart-workbench-current.ps1`（3098 晚于 3095 出现属正常，tsx 编译慢）。
 2. 入口 token：读 `.runtime/web-3095-current.log` 末行 `token=...`（重启会变，不要用旧值）。
-3. 知识面凭据：channel token `ee5c4a3093e1f01df726b5f9a9b762d8108dce8081e28d8b`、
-   服务凭据 `ab5f0224aefb9be85a74ccb20e4d26b1d2024565f79d7218`（源 .runtime/model-routes.json knowledge 节）。
-4. SHC 平台项目 UUID：`a5d2c33e-f7b8-4323-a7d9-a2a578f16113`。
+3. 知识面凭据：channel token `$DSH_KNOWLEDGE_HTTP_TOKEN`、
+   服务凭据 `$DSH_KNOWLEDGE_SERVICE_TOKEN`（源 .runtime/model-routes.json knowledge 节）。
+4. SHC 平台项目 UUID：`$SHC_PROJECT_ID`。
 5. 工作空间（执行主机真实路径）：`D:\project\company\epro\Project\EC-DVP-DSH\SHC-DVP-DSH`。
 
 ## 1. 基准保全（缺陷 a 修复行为——必须先做）
@@ -37,7 +37,7 @@ description: DVP 训练循环一键执行：环境预检与基准保全 → 供�
 
 ```bash
 curl -s -m 15 -X POST http://127.0.0.1:3098/learning/cases/open \
-  -H "authorization: Bearer ee5c4a3093e1f01df726b5f9a9b762d8108dce8081e28d8b" \
+  -H "authorization: Bearer $DSH_KNOWLEDGE_HTTP_TOKEN" \
   -H 'content-type: application/json' -H 'x-dsh-subject: operator:local-workbench' \
   -d '{"context":{"pluginId":"dm-dvp","projectId":"a5d2c33e-f7b8-4323-a7d9-a2a578f16113"},"sourceEvent":{"eventId":"<轮次名>-provision","contributor":"operator-local","projectionVersion":"1","kind":"run.failed","runId":"<工作id>"},"hypothesisKey":"PENDING_ANALYSIS"}'
 ```

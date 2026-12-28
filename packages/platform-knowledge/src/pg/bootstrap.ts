@@ -19,7 +19,6 @@ import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { PgWorkerBridge } from './pg-knowledge-store.js';
-import { ensureLearningRoleColumns } from './ensure-learning-role-columns.js';
 import { resolvePgModulePath } from './pg-store-options.js';
 import {
   isLegacyKnowledgePgCandidate,
@@ -98,6 +97,31 @@ function pgEl10ExperiencePatternPath(): string {
   return join(pgPackageRoot(), 'pg', 'migrations', 'el-10-experience-pattern.sql');
 }
 
+/** UK-01 统一知识库增量 DDL（expand-only、可重放）：决策点/依赖边/自动录入/模板授权写入面引用，装配必须带上。 */
+function pgUk01UnifiedKnowledgePath(): string {
+  return join(pgPackageRoot(), 'pg', 'migrations', 'uk-01-unified-knowledge.sql');
+}
+
+/** UK-02 统一知识库作用域/风险/有效期/反馈增量 DDL（expand-only、可重放，AC-19/21/22/24）。 */
+function pgUk02UnifiedScopeRiskPath(): string {
+  return join(pgPackageRoot(), 'pg', 'migrations', 'uk-02-unified-scope-risk.sql');
+}
+
+/** UK-03 统一知识库候选修订状态增量 DDL（expand-only、可重放，M1/D01）。 */
+function pgUk03UnifiedCandidatePath(): string {
+  return join(pgPackageRoot(), 'pg', 'migrations', 'uk-03-unified-candidate.sql');
+}
+
+/** UK-04 统一知识库学习信号入口增量 DDL（expand-only、可重放，M2/D03）。 */
+function pgUk04UnifiedSignalIntakePath(): string {
+  return join(pgPackageRoot(), 'pg', 'migrations', 'uk-04-unified-signal-intake.sql');
+}
+
+/** UK-05 统一知识库跨项目复用增量 DDL（expand-only、可重放，M5）：角色镜头/再验证/血缘/补盲队列列。 */
+function pgUk05UnifiedReusePath(): string {
+  return join(pgPackageRoot(), 'pg', 'migrations', 'uk-05-unified-reuse.sql');
+}
+
 /** schema 集（knowledge-schema.sql + search-indexes.sql + asset-bytes.sql + el-09 evidence/scope + el-10 迁移）的内容摘要前 8 位：进模板库名，任一变更自动落到新模板。 */
 function pgSchemaDigest(): string {
   const hash = createHash('sha256').update(readFileSync(pgSchemaPath()));
@@ -106,6 +130,11 @@ function pgSchemaDigest(): string {
   hash.update('\n--el-09-decision-evidence\n').update(readFileSync(pgEl09DecisionEvidencePath()));
   hash.update('\n--el-09-decision-scope\n').update(readFileSync(pgEl09DecisionScopePath()));
   hash.update('\n--el-10-experience-pattern\n').update(readFileSync(pgEl10ExperiencePatternPath()));
+  hash.update('\n--uk-01-unified-knowledge\n').update(readFileSync(pgUk01UnifiedKnowledgePath()));
+  hash.update('\n--uk-02-unified-scope-risk\n').update(readFileSync(pgUk02UnifiedScopeRiskPath()));
+  hash.update('\n--uk-03-unified-candidate\n').update(readFileSync(pgUk03UnifiedCandidatePath()));
+  hash.update('\n--uk-04-unified-signal-intake\n').update(readFileSync(pgUk04UnifiedSignalIntakePath()));
+  hash.update('\n--uk-05-unified-reuse\n').update(readFileSync(pgUk05UnifiedReusePath()));
   return hash.digest('hex').slice(0, 8);
 }
 
@@ -179,10 +208,6 @@ export function applySchemaIfMissing(bridge: PgWorkerBridge): void {
   // DDL 文件自带 begin/commit 不能外层再包事务，用会话级 advisory lock 串行化整段重放。
   bridge.call('sql', { sql: SCHEMA_APPLY_LOCK_SQL });
   try {
-    // v22 角色列与索引先于全量建表脚本：旧 learning_cases/learning_proposals 若缺 role_id，
-    // knowledge-schema.sql 里的 lc_role/lp_role CREATE INDEX 会因列不存在失败；目标表不存在时此处
-    // 跳过，随后建表脚本直接按新结构建表。
-    ensureLearningRoleColumns(bridge);
     // knowledge-schema.sql 是多语句 DDL：走无参数的简单查询协议（'sql' op），一次应用整个文件。
     bridge.call('sql', { sql: stripPsqlMeta(readFileSync(pgSchemaPath(), 'utf8')) });
     // 五个增量文件各自幂等（可重放），按文件头注规定的顺序在其后应用；scope 依赖 evidence 先建表故紧随其后。
@@ -191,6 +216,11 @@ export function applySchemaIfMissing(bridge: PgWorkerBridge): void {
     bridge.call('sql', { sql: stripPsqlMeta(readFileSync(pgEl09DecisionEvidencePath(), 'utf8')) });
     bridge.call('sql', { sql: stripPsqlMeta(readFileSync(pgEl09DecisionScopePath(), 'utf8')) });
     bridge.call('sql', { sql: stripPsqlMeta(readFileSync(pgEl10ExperiencePatternPath(), 'utf8')) });
+    bridge.call('sql', { sql: stripPsqlMeta(readFileSync(pgUk01UnifiedKnowledgePath(), 'utf8')) });
+    bridge.call('sql', { sql: stripPsqlMeta(readFileSync(pgUk02UnifiedScopeRiskPath(), 'utf8')) });
+    bridge.call('sql', { sql: stripPsqlMeta(readFileSync(pgUk03UnifiedCandidatePath(), 'utf8')) });
+    bridge.call('sql', { sql: stripPsqlMeta(readFileSync(pgUk04UnifiedSignalIntakePath(), 'utf8')) });
+    bridge.call('sql', { sql: stripPsqlMeta(readFileSync(pgUk05UnifiedReusePath(), 'utf8')) });
   } finally {
     // 失败时连接可能停在 aborted 事务：先回滚再解锁；连接已销毁则吞错，不掩盖原异常。
     try { bridge.call('sql', { sql: 'ROLLBACK' }); } catch { /* 无事务或连接已销毁 */ }

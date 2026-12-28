@@ -4,6 +4,7 @@
 // 没有依据的字段（checklists、decisionRights、independence 等）留空数组或空串，保持结构完整，不编造。
 // 核验事实：业务与 QA 核验尚未发生，verification 一律 pending。
 import type { ClinicalRoleCardV2 } from './card-v2.js';
+import { deriveRoleExperienceCard } from './role-card-derivation.js';
 
 // 与首批卡（role-cards.v2.ts）同一平台提供方口径。
 const PLATFORM_PROVIDER = {
@@ -12,7 +13,7 @@ const PLATFORM_PROVIDER = {
   agentVersion: '1.1.0',
 } as const;
 
-export const ROLE_CARD_KNOWLEDGE_ENGINEER_V2: ClinicalRoleCardV2 = {
+const RAW_ROLE_CARD_KNOWLEDGE_ENGINEER_V2: ClinicalRoleCardV2 = {
   id: 'platform.knowledge-engineer',
   version: '2.0.0',
   names: { zh: '知识库工程师', en: 'Knowledge Engineer' },
@@ -80,3 +81,5 @@ export const ROLE_CARD_KNOWLEDGE_ENGINEER_V2: ClinicalRoleCardV2 = {
   provider: PLATFORM_PROVIDER,
   verification: { status: 'pending' },
 };
+
+export const ROLE_CARD_KNOWLEDGE_ENGINEER_V2: ClinicalRoleCardV2 = deriveRoleExperienceCard(RAW_ROLE_CARD_KNOWLEDGE_ENGINEER_V2);

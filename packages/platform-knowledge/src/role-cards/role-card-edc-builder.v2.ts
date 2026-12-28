@@ -3,6 +3,7 @@
 // （checklists、decisionRights、dataVisibility 等）一律留空数组，保持结构完整，不编造内容。
 // 核验事实：业务与 QA 核验尚未发生，verification 一律 pending。
 import type { ClinicalRoleCardV2 } from './card-v2.js';
+import { deriveRoleExperienceCard } from './role-card-derivation.js';
 import { standardsForRole } from '../clinical-standards.js';
 
 // 与首批卡（role-cards.v2.ts）同一平台提供方口径。
@@ -12,7 +13,7 @@ const PLATFORM_PROVIDER = {
   agentVersion: '1.1.0',
 } as const;
 
-export const ROLE_CARD_EDC_BUILDER_V2: ClinicalRoleCardV2 = {
+const RAW_ROLE_CARD_EDC_BUILDER_V2: ClinicalRoleCardV2 = {
   id: 'clinical.edc-builder',
   version: '2.0.0',
   names: { zh: 'EDC 构建师', en: 'EDC Build Programmer' },
@@ -33,3 +34,5 @@ export const ROLE_CARD_EDC_BUILDER_V2: ClinicalRoleCardV2 = {
   verification: { status: 'pending' },
   standards: standardsForRole('clinical.edc-builder').map((standard) => standard.id),
 };
+
+export const ROLE_CARD_EDC_BUILDER_V2: ClinicalRoleCardV2 = deriveRoleExperienceCard(RAW_ROLE_CARD_EDC_BUILDER_V2);

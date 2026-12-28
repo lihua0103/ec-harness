@@ -1,11 +1,16 @@
 {
-  "schemaVersion": 2,
+  "schemaVersion": 3,
   "pluginId": "ec-clinical-dm-viz",
   "clinicalRoleRequirements": [
-    {"id": "clinical.dm", "version": "2.0.0"},
-    {"id": "clinical.stats", "version": "2.0.0"}
+    {
+      "id": "clinical.dm",
+      "version": "2.0.0"
+    },
+    {
+      "id": "clinical.stats",
+      "version": "2.0.0"
+    }
   ],
-
   "owner": "dm-viz 维护者",
   "source": "src/knowledge-seeds.ts",
   "taxonomy": {
@@ -274,5 +279,61 @@
   },
   "scope": {
     "projects": "all"
-  }
+  },
+  "topicMap": {
+    "selection": "chart-pairing-selection",
+    "style": "chart-pairing-selection",
+    "acceptance": "chart-acceptance",
+    "pipeline": "source-data-pipeline"
+  },
+  "decisionPoints": [
+    {
+      "id": "viz.produce.dataset-pipeline",
+      "scenario": "viz.produce",
+      "stage": "数据集与处理管线",
+      "retrievalRequirement": "CONDITIONAL",
+      "topics": [
+        "pipeline"
+      ],
+      "failurePolicy": "CONTINUE_WITH_ANNOTATION"
+    },
+    {
+      "id": "viz.produce.chart-selection",
+      "scenario": "viz.produce",
+      "stage": "图表选择",
+      "retrievalRequirement": "CONDITIONAL",
+      "topics": [
+        "selection"
+      ],
+      "failurePolicy": "CONTINUE_WITH_ANNOTATION"
+    },
+    {
+      "id": "viz.produce.acceptance",
+      "scenario": "viz.produce",
+      "stage": "图表验收",
+      "retrievalRequirement": "CONDITIONAL",
+      "topics": [
+        "acceptance"
+      ],
+      "failurePolicy": "ANNOTATE_ACCEPTANCE_WITHOUT_KNOWLEDGE"
+    },
+    {
+      "id": "viz.produce.style",
+      "scenario": "viz.produce",
+      "stage": "样式",
+      "retrievalRequirement": "CONDITIONAL",
+      "topics": [
+        "style"
+      ],
+      "failurePolicy": "CONTINUE_WITH_ANNOTATION"
+    }
+  ],
+  "applicabilityDimensions": [
+    "edcFamilies",
+    "scenarioFamilies",
+    "pageSets",
+    "studyDesigns",
+    "analysisApproaches",
+    "dataStandardVersions"
+  ]
 }

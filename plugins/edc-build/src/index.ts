@@ -23,8 +23,7 @@ import { reviewMethods, reviewConsumerMethods } from './review-methods.js';
 import { edcBuildValidatorSuites } from './knowledge-validators.js';
 import { executeAlsDiffTool } from './kernel/tools/als-diff-tool.js';
 import { executeFromDesignTool, executeAlsNormalizeTool } from './kernel/tools/design-compile-tool.js';
-import { executeKnowledgeCaptureTool, type CaptureKnowledge } from './kernel/knowledge-capture.js';
-import type { CaptureRuntime } from './kernel/learning-case-open.js';
+import { executeKnowledgeCaptureTool, type CaptureKnowledge, type CaptureRuntime } from './kernel/knowledge-capture.js';
 import { executeAttributeRoundTool } from './kernel/attribution/index.js';
 import { executeAlsEvidenceVerifyTool } from './edc/rave/als-evidence-tool.js';
 import { EDC_BUILD_SKILL_NAME, EDC_BUILD_SKILL_DESCRIPTION, EDC_BUILD_SKILL_CONTENT } from './skill.js';
@@ -74,6 +73,19 @@ function readPackageVersion(): string {
 }
 export const EDC_BUILD_VERSION = readPackageVersion();
 
+/** 统一知识库主题别名：取自随包 manifest 的 taxonomy.topics（数据驱动，工具描述按此提示，不在代码重复枚举）。 */
+export const EDC_BUILD_UNIFIED_TOPICS: readonly string[] = (() => {
+  try {
+    const manifest = JSON.parse(readFileSync(new URL('../knowledge/manifest.json', import.meta.url), 'utf8')) as {
+      taxonomy?: { topics?: unknown };
+    };
+    const topics = manifest?.taxonomy?.topics;
+    return Array.isArray(topics) ? topics.filter((item): item is string => typeof item === 'string' && item.trim() !== '') : [];
+  } catch {
+    return [];
+  }
+})();
+
 /** 产物内联回传上限：base64 字符数超过该阈值时不内联，返回 ALS_OUTPUT_TOO_LARGE 与摘要。默认 32MB。 */
 let MAX_OUTPUT_BASE64 = 32 * 1024 * 1024;
 /** 仅测试注入用：调整产物内联回传阈值（默认值不变）。 */
@@ -112,7 +124,7 @@ function safeGet(source: unknown, key: string): unknown {
   }
 }
 
-/** 从本次 Run 的知识工作进程读取器取运行上下文：只保留字符串字段与 learningCaseOpen 函数。 */
+/** 从本次 Run 的知识工作进程读取器取运行上下文：只保留字符串字段（runId/roleId/roleVersion）。 */
 function captureRuntimeOf(ctx: Context): CaptureRuntime {
   let reader: unknown;
   try {
@@ -124,7 +136,6 @@ function captureRuntimeOf(ctx: Context): CaptureRuntime {
     const value = safeGet(reader, key);
     return typeof value === 'string' && value.trim() ? value : undefined;
   };
-  const opener = safeGet(reader, 'learningCaseOpen');
   const runId = text('runId');
   const roleId = text('roleId');
   const roleVersion = text('roleVersion');
@@ -132,9 +143,6 @@ function captureRuntimeOf(ctx: Context): CaptureRuntime {
     ...(runId !== undefined ? { runId } : {}),
     ...(roleId !== undefined ? { roleId } : {}),
     ...(roleVersion !== undefined ? { roleVersion } : {}),
-    ...(typeof opener === 'function'
-      ? { learningCaseOpen: opener.bind(reader) as (request: unknown, input: unknown) => unknown }
-      : {}),
   };
 }
 
@@ -160,10 +168,8 @@ export function apply(ctx: Context): void {
     // (KNOWLEDGE_SAFETY_UNAVAILABLE): the failure is recorded in seedState, and plugin assembly
     // plus ordinary tools keep working.
     try {
-      seedState = {
-        version: EDC_BUILD_SEED_VERSION,
-        result: knowledge.importSeeds(EDC_BUILD_PLUGIN_ID, EDC_BUILD_SEED_VERSION, edcBuildSeeds),
-      };
+      // V2.1：种子经验已迁移至统一知识库发布，不再写旧库 knowledge_revisions。
+      seedState = { version: EDC_BUILD_SEED_VERSION, status: 'NOT_APPLICABLE' };
     } catch (error) {
       seedState = { version: EDC_BUILD_SEED_VERSION, error: error instanceof Error && /^KNOWLEDGE_[A-Z_]+$/.test(error.message)
         ? error.message : 'KNOWLEDGE_IMPORT_UNAVAILABLE' };
@@ -585,12 +591,15 @@ export function apply(ctx: Context): void {
       defineTool({
         name: 'edc_build_knowledge_capture',
         description:
-          '把 edc-build 对照差异中逐条确认为可迁移经验（T2）的条目沉淀为 CANDIDATE 知识（不激活）。'
+          '把本轮 ALS 对照差异中逐条确认为可迁移经验（T2）的条目直接沉淀到统一知识库（shared 作用域、AUTO_INGEST 来源）。'
+          + '同一幂等键（idempotencyKey）重复提交幂等返回既有条目，不新增修订。'
           + '必带 directory+diffManifestPath 指向本轮 edc_build_als_diff 产出的 edc-build-round-diff 差异集 manifest；'
           + '基线必须是平台已登记的 edc-build 模板，差异为 0、非全 T2 归因、逐条证据不符或角色推理校验未通过（如照抄参考原文）一律拒绝。'
-          + '抽象只接受安全六字段（applicability/method/validationStrategy/limitations/syntheticCases/version）与 title/topics；写入止于 CANDIDATE。',
+          + '抽象只接受安全六字段（applicability/method/validationStrategy/limitations/syntheticCases/version）与 title/topics；'
+          + '正文去项目化，禁止项目正文、本机路径、联系方式、证件号、工具输出原文与项目代号——平台卫生检查拒绝时只回报类别计数。'
+          + 'title 与 topics 均必填：title 为 1–200 字符内容化标题；topics 为 edc-build 统一主题别名数组（非空），未知主题整条拒绝。'
+          + '成功返回 {status:"DELIVERED", knowledgeId, revision, contentDigest, duplicate}：knowledgeId@revision 即统一库条目引用。',
         parameters: {
-          sourceCaseId: { ...string_type, description: '来源学习个案 ID（必须处于 PENDING）；不给时由本工具按差异清单的来源运行新开一个个案再沉淀。' },
           projectId: { ...string_type, required: true as const, description: '平台项目 UUID（不是项目名/代号）。' },
           directory: { ...string_type, required: true as const, description: '工作目录路径；差异集 manifest 必须落在此目录内。' },
           diffManifestPath: { ...string_type, required: true as const, description: '本轮差异集 manifest 路径（相对 directory）：edc_build_als_diff 产出的 round-<roundId>-diff.json。' },
@@ -612,7 +621,12 @@ export function apply(ctx: Context): void {
           },
           version: { ...string_type, required: true as const, description: '语义化版本 x.y.z。' },
           title: { ...string_type, required: true as const, description: '必填：1–200 字符内容化标题（去项目化）。' },
-          topics: { type: 'array', items: { type: 'string' }, required: true as const, description: '必填 facet topics（非空数组）。' },
+          topics: {
+            type: 'array',
+            items: { type: 'string' },
+            required: true as const,
+            description: `必填统一主题别名数组（非空、去重）；edc-build 可用值：${EDC_BUILD_UNIFIED_TOPICS.join('、') || 'standards、edc-build、database-design、als、convention、parsing'}（也可用统一主题 id）。未知主题整条拒绝。`,
+          },
           cardMeta: { type: 'object', additionalProperties: true, description: '可选判定卡元数据（封闭键校验在平台服务层执行）。' },
           roleId: {
             ...string_type,

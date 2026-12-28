@@ -32,21 +32,32 @@ const setup = async (): Promise<Ctx> => {
   const storePath = join(root, 'control.sqlite');
   const service = new PlatformControlService(storePath);
   // 合成交付包：四轴事实读口只按包号与状态判存在性，这里落一行 SEALED 记录。
+  // QA-01：四轴事实鉴权按包归属判域，projectId 由 Work 行反查——合成包必须挂到真实 Work 上。
   const seed = new PgConnection(facadePgUrlForStore(storePath));
+  const now = new Date().toISOString();
+  const work = {
+    workId: 'work-live-1', projectId: 'SYN-LIVE-1', appId: 'app-live-1', appVersion: '1.0.0',
+    title: '交付事实工作', createdBy: operator.actorId, state: 'ACTIVE', createdAt: now, updatedAt: now,
+  };
+  seed
+    .prepare(
+      'INSERT INTO works(work_id,project_id,app_id,app_version,state,body,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)',
+    )
+    .run(work.workId, work.projectId, work.appId, work.appVersion, work.state, JSON.stringify(work), now, now);
   seed
     .prepare(
       'INSERT INTO delivery_packages(package_id,work_id,run_id,app_id,state,package_digest,body,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?)',
     )
     .run(
       PACKAGE_ID,
-      'work-live-1',
+      work.workId,
       'run-live-1',
       'app-live-1',
       'SEALED',
       'd'.repeat(64),
-      JSON.stringify({ packageId: PACKAGE_ID, workId: 'work-live-1', runId: 'run-live-1', appId: 'app-live-1', state: 'SEALED' }),
-      new Date().toISOString(),
-      new Date().toISOString(),
+      JSON.stringify({ packageId: PACKAGE_ID, workId: work.workId, runId: 'run-live-1', appId: 'app-live-1', state: 'SEALED' }),
+      now,
+      now,
     );
   const api = await startWorkbenchServer({
     service,

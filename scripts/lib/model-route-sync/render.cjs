@@ -93,7 +93,7 @@ function webPatch(source) {
         ...knowledge.scopes.flatMap((scope) => [
           `      - pluginId: ${scope.pluginId}`,
           ...(scope.allProjects ? ['        allProjects: true'] : []),
-          ...(scope.projectIds ? [`        projectIds: [${scope.projectIds.map((p) => q(p)).join(', ')}]`] : []),
+          ...(scope.projectIds ? ['        projectIds:', ...scope.projectIds.map((p) => `          - ${q(p)}`)] : []),
         ]),
       ] : []),
       // REG-02：带 token 的服务部署必须显式声明 enforceReleasePolicy，缺省会被知识服务拒绝启动。
@@ -105,10 +105,6 @@ function webPatch(source) {
       // S-04：web 补丁与 deployment.json 同一口径，token 只以 `env:<变量名>` 引用落盘
       // （web 宿主里的 knowledge 插件启动期就地解析 env:VAR，env 缺失拒绝启动），明文值拒绝渲染。
       `      token: ${q(requireSecretRef(knowledge.http.token, 'routes.knowledge.http.token'))}`,
-      ...(knowledge.http.reviewSecurity?.configFile ? [
-        '      reviewSecurity:',
-        `        configFile: ${q(knowledge.http.reviewSecurity.configFile)}`,
-      ] : []),
       ...(knowledge.http.serviceCredentials ? [
         '      serviceCredentials:',
         ...knowledge.http.serviceCredentials.flatMap((credential, index) => [

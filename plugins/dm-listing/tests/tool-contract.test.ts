@@ -39,6 +39,38 @@ function pluginTools(knowledgeOverrides: Record<string, (...args: unknown[]) => 
 
 const isAbort = (error: unknown): boolean => error instanceof Error && error.name === 'AbortError';
 
+const captureArgs = (): Record<string, unknown> => ({
+  schemaVersion: 1,
+  idempotencyKey: '11111111-1111-4111-8111-111111111111',
+  applicability: ['合成适用前提'],
+  method: '合成方法正文',
+  validationStrategy: '合成窄声明',
+  limitations: ['合成边界'],
+  syntheticCases: [{ input: 'a', expected: 'a' }],
+  version: '1.0.0',
+  projectId: 'P-CONTRACT-1',
+  title: '合成内容化标题',
+  topics: ['manual'],
+});
+
+test('knowledge capture schema targets unified capture; legacy validate/events tools are not registered', () => {
+  const tools = pluginTools();
+  const capture = tools.get('dm_listing_knowledge_capture') as unknown as {
+    description: string;
+    parameters: { properties: Record<string, unknown>; required: string[] };
+  };
+  assert.ok(capture, 'dm_listing_knowledge_capture is registered');
+  assert.equal(tools.get('dm_listing_knowledge_validate'), undefined);
+  assert.equal(tools.get('dm_listing_knowledge_events'), undefined);
+  for (const required of ['projectId', 'title', 'topics']) {
+    assert.ok(capture.parameters.required.includes(required), `${required} must be required`);
+  }
+  assert.equal(capture.parameters.properties.sourceCaseId, undefined, 'sourceCaseId must be removed');
+  assert.match(capture.description, /统一知识库/);
+  assert.match(capture.description, /AUTO_INGEST/);
+  assert.doesNotMatch(capture.description, /学习个案|CANDIDATE/);
+});
+
 // P-01：目录读取工具逐次校验部署白名单（DM_WORKSPACE_ROOTS）；白名单命中即放行。
 // CR-02：未配置白名单时安全默认只放行当前工作区根（process.cwd()）——默认根内的目录可用，
 // 默认根之外的既有目录仍拒；用户主目录/系统目录不因默认放宽（默认条目同样过保护目录过滤）。
@@ -93,10 +125,10 @@ test('an already-aborted exec signal makes a read tool reject with AbortError at
 test('host cancellation inside the action surfaces as an AbortError failure, not a CANCELLED envelope', async () => {
   const aborted = new Error('aborted by the host pipeline');
   aborted.name = 'AbortError';
-  const events = pluginTools({ events: () => { throw aborted; } }).get('dm_listing_knowledge_events');
-  assert.ok(events);
+  const capture = pluginTools({ unifiedCaptureSafeAbstract: () => { throw aborted; } }).get('dm_listing_knowledge_capture');
+  assert.ok(capture);
   await assert.rejects(
-    events.execute({ knowledgeId: 'k-1' }, { signal: new AbortController().signal }),
+    capture.execute(captureArgs(), { signal: new AbortController().signal }),
     (error: unknown) => {
       assert.ok(isAbort(error), `expected AbortError, got ${String(error)}`);
       assert.match((error as Error).message, /LISTING_OPERATION_CANCELLED/);
@@ -107,10 +139,10 @@ test('host cancellation inside the action surfaces as an AbortError failure, not
 
 test('an ASK_ABORTED-coded error is also promoted to an AbortError tool failure', async () => {
   const askAborted = Object.assign(new Error('user question aborted'), { code: 'ASK_ABORTED' });
-  const events = pluginTools({ events: () => { throw askAborted; } }).get('dm_listing_knowledge_events');
-  assert.ok(events);
+  const capture = pluginTools({ unifiedCaptureSafeAbstract: () => { throw askAborted; } }).get('dm_listing_knowledge_capture');
+  assert.ok(capture);
   await assert.rejects(
-    events.execute({ knowledgeId: 'k-1' }, { signal: new AbortController().signal }),
+    capture.execute(captureArgs(), { signal: new AbortController().signal }),
     isAbort,
   );
 });

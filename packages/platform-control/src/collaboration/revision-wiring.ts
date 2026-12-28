@@ -498,8 +498,8 @@ export function createCollaborationRevisionWiring(deps: CollaborationWiringDeps)
       if (input.outcome !== 'DONE') return { action: 'IGNORED', planId };
       if (artifact === null) throw new PlatformError('COLLAB_REVISION_PREREQUISITE_MISSING', 'artifact:integration');
       const pending = plan.contributions.filter((item) => item.decision === null);
-      // 幂等重放：待处置为空时仅当同键同内容重放（service 先 replay）才返回原结果；新键会被
-      // revision-service 以 integration:no-pending 拒绝，不会重复铸出新整合修订。
+      // 幂等重放：待处置为空时同键同内容重放由 service 先 replay 返回原结果；新键若仍回填已决策列表
+      // 会被 service 以 decisions.already-decided 拒绝（不重复铸出整合修订）。
       const decisions = pending.length > 0
         ? pending.map((item) => ({
           contributionId: item.contributionId,

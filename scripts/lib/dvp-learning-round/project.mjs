@@ -6,8 +6,8 @@ import { APP_ID, DEFAULT_APP_VERSION, PLUGIN_ID, SCENARIO_ID, resolveAppVersion 
 import { codedError, errorCodeOf } from './errors.mjs';
 import { guardLearningFormalInput, locateProjectFiles } from './resolve.mjs';
 import { buildGoalText } from './goal.mjs';
-import { ensureBaselineTemplate } from './baseline.mjs';
 import { waitFormationTerminal, findReviewStepRun, summarizeFormationFailure } from './formation.mjs';
+import { guardPlannedFeedDegradation, judgeFormationContributionEvidence } from './contribution-guard.mjs';
 import { classifyJudgments, judgmentFailureDetail } from './judgments.mjs';
 import {
   countCandidatesByRole,
@@ -27,7 +27,7 @@ const titleOf = (project, roundId) => `${project.shortName} DVP ${roundId} 经�
 function dryRunLines({ project, roundId, appVersion, locations, goalText }) {
   const { outputDir } = locations;
   return [
-    `[${project.dir}] 1) 读人工基线并查 POST /templates/by-sha，未注册才 POST /templates/register（pluginId='${PLUGIN_ID}'，sourceProject='${project.shortName}'）`,
+    `[${project.dir}] 1) 只读人工基线（不登记为模板；统一知识库设计 9.1）`,
     `[${project.dir}] 2) POST /works 建工作：title='${titleOf(project, roundId)}'，appId='${APP_ID}'，appVersion='${appVersion}'，goal=下方目标文本`,
     `[${project.dir}] 3) POST /works/<workId>/formation 发起队形：scenarioId='${SCENARIO_ID}'`,
     `[${project.dir}] 4) 每 20 秒轮询 GET /works/<workId>/formation，直到全部步骤终态或超时`,
@@ -163,6 +163,8 @@ async function runRealProject({ ctx, project, title, log }) {
   let activationResults = [];
   let formationFailureReason = null;
   let expectedDigestSource = null;
+  let feedGuard = null;
+  let evidenceGate = null;
   let fatal = null;
 
   try {
@@ -183,12 +185,8 @@ async function runRealProject({ ctx, project, title, log }) {
     mkdirSync(locations.outputDir, { recursive: true });
     // 复用输出目录时先清掉上一轮摘要，避免本轮评审读到旧结论。
     rmSync(join(locations.outputDir, 'learning-round-summary.json'), { force: true });
-    log(`[${project.dir}] 登记人工基线 ${locations.baselinePath}`);
-    baseline = await ensureBaselineTemplate({
-      client: ctx.client,
-      baselinePath: locations.baselinePath,
-      sourceProject: project.shortName,
-    });
+    // 统一知识库设计 9.1：训练不再自动把人工基线登记为模板；基线只作对比材料只读消费。
+    log(`[${project.dir}] 读取人工基线（只读对比，不登记为模板）${locations.baselinePath}`);
     const workResponse = await ctx.client.createWork({
       projectId: project.projectId,
       appId: APP_ID,
@@ -206,22 +204,47 @@ async function runRealProject({ ctx, project, title, log }) {
     if (started.status >= 300 || started.json?.ok === false) {
       throw codedError(started.json?.error ?? 'FORMATION_START_FAILED', `HTTP ${started.status}`);
     }
-    formationResult = await waitFormationTerminal({
-      client: ctx.client,
-      workId,
-      timeoutMs: ctx.timeoutMin * 60_000,
-      pollIntervalMs: ctx.pollIntervalMs,
-      now: ctx.now,
-      sleep: ctx.sleep,
-      onPoll: (view) => log(`[${project.dir}] 队形：${(view?.steps ?? []).map((step) => `${step.stepId}:${step.state}`).join(' ')}`),
-    });
-    if (formationResult.timedOut) failureCodes.push('FORMATION_TIMEOUT');
-    else if (formationResult.failed) {
-      failureCodes.push('FORMATION_FAILED');
-      formationFailureReason = summarizeFormationFailure(formationResult.failedSteps);
-      log(`[${project.dir}] 队形失败：${formationFailureReason}`);
+    // F1→F2：锁定首个 POST 受理的真实 formationId（§9）。受理成功响应缺 id 立即受控 PARTIAL
+    // （FORMATION_ID_MISSING），不轮询、不评分、不激活、不重派；5 次查询失败契约只针对查询错误，不变。
+    const acceptedFormationId = typeof started.json?.formationId === 'string' && started.json.formationId.trim().length > 0
+      ? started.json.formationId
+      : null;
+    if (acceptedFormationId === null) {
+      formationResult = { timedOut: false, queryFailed: false, failed: false, view: null, failedSteps: [], formationIdFault: 'FORMATION_ID_MISSING' };
+      failureCodes.push('FORMATION_ID_MISSING');
+      formationFailureReason = 'FORMATION_ID_MISSING';
+      log(`[${project.dir}] FORMATION_ID_MISSING：POST 受理响应缺真实 formationId，受控失败（禁评分/激活/重派）`);
+    } else {
+      formationResult = await waitFormationTerminal({
+        client: ctx.client,
+        workId,
+        expectedFormationId: acceptedFormationId,
+        timeoutMs: ctx.timeoutMin * 60_000,
+        pollIntervalMs: ctx.pollIntervalMs,
+        now: ctx.now,
+        sleep: ctx.sleep,
+        onPoll: (view) => log(`[${project.dir}] 队形：${(view?.steps ?? []).map((step) => `${step.stepId}:${step.state}`).join(' ')}`),
+      });
+      if (formationResult.timedOut) failureCodes.push('FORMATION_TIMEOUT');
+      else if (formationResult.queryFailed) {
+        // AC3：查询连续失败受控失败，早于评审/激活短路，不回显底层错误。
+        failureCodes.push('FORMATION_QUERY_FAILED');
+        formationFailureReason = 'FORMATION_QUERY_FAILED';
+        log(`[${project.dir}] 队形查询连续失败，受控失败（FORMATION_QUERY_FAILED），不进入评审/激活`);
+      } else if (formationResult.formationIdFault) {
+        // F1→F2：受理 id 缺失或轮询换 id 立即受控失败，不留旧 view（禁后续评分/激活/重派）。
+        failureCodes.push(formationResult.formationIdFault);
+        formationFailureReason = formationResult.formationIdFault;
+        log(`[${project.dir}] ${formationResult.formationIdFault}：队形标识缺失或变更，受控失败（禁评分/激活/重派）`);
+      } else if (formationResult.failed) {
+        failureCodes.push('FORMATION_FAILED');
+        formationFailureReason = summarizeFormationFailure(formationResult.failedSteps);
+        log(`[${project.dir}] 队形失败：${formationFailureReason}`);
+      }
     }
-    const reviewStep = findReviewStepRun(formationResult.view);
+    const reviewStep = (formationResult.queryFailed || formationResult.formationIdFault)
+      ? null
+      : findReviewStepRun(formationResult.view);
     if (reviewStep && reviewStep.runId) reviewRunId = reviewStep.runId;
     else addFailure('REVIEW_RUN_MISSING', { reviewStep });
 
@@ -261,9 +284,41 @@ async function runRealProject({ ctx, project, title, log }) {
       log(`[${project.dir}] 回合共同材料不齐：候选=${candidateManifest.error === null ? 'OK' : (candidateManifest.error ?? 'MISSING')} 对照=${compare.error === null ? 'OK' : (compare.error ?? 'MISSING')} 归因=${attribution.error === null ? 'OK' : (attribution.error ?? 'MISSING')}，不进入正式激活`);
     }
 
+    // R1-A2：已计划医学/统计供稿降级保护。只认本轮权威队形视图内证据（degradations[].fromRoleId
+    // 与 steps 的 kind/roleId/state/degradedTo），不按候选数量或 manifest 自报角色推断；
+    // 阻断/证据不可信时不进入正式激活（激活 0 次、零正式 POST），逐候选待裁行写入 summary.feedGuard，
+    // 评审结论与历史保留。视图缺失（如 AC3 查询失败）时既有失败码已阻断激活，本保护不重复记码。
+    feedGuard = formationResult?.view ? guardPlannedFeedDegradation(formationResult.view) : null;
+    if (feedGuard !== null && feedGuard.verdict !== 'PASS') {
+      failureCodes.push(feedGuard.code);
+      log(`[${project.dir}] ${feedGuard.code}：${feedGuard.reasons.join('；')}，本轮禁激活`);
+    }
+
+    // KENG-01：DONE≠供稿，PROPOSED 仅证存在非批准。正式供稿前置走权威端点判定（GET
+    // /works/:id/formation/contribution-evidence，复用控制面同一通道）；本地降级预检保留，
+    // 但本地 PASS 不单独放行——激活以 feedGuard 与 evidenceGate 同时 PASS 为前置。端点不可得/
+    // 响应非法/标识不一致/未知或重复角色/不可放行行一律不得当零差异，留固定安全码；AC3 查询
+    // 错误短路保持（视图缺失时不查端点，沿用既有失败码）。只透传固定码，不回显底层错误。
+    evidenceGate = null;
+    if (formationResult?.view) {
+      let evidenceResponse = null;
+      try {
+        evidenceResponse = await ctx.client.getContributionEvidence(workId);
+      } catch {
+        evidenceResponse = null;
+      }
+      evidenceGate = judgeFormationContributionEvidence(evidenceResponse, { workId, view: formationResult.view });
+      if (evidenceGate.verdict !== 'PASS') {
+        failureCodes.push(evidenceGate.code);
+        log(`[${project.dir}] ${evidenceGate.code}：${evidenceGate.reasons.join('；')}，本轮禁激活`);
+      }
+    }
+
     if (reviewRunId !== null && runState !== 'SUCCEEDED') failureCodes.push('REVIEW_RUN_NOT_SUCCEEDED');
     if (judgment.valid && judgment.reviewerFound && judgment.endorse.length > 0
-      && reviewRunId !== null && runState === 'SUCCEEDED' && roundMaterialsComplete) {
+      && reviewRunId !== null && runState === 'SUCCEEDED' && roundMaterialsComplete
+      && (feedGuard === null || feedGuard.verdict === 'PASS')
+      && evidenceGate !== null && evidenceGate.verdict === 'PASS') {
       const artifacts = buildArtifacts(project, roundId, locations);
       // A5 显式消费者合同：学习消费者必须是真实被授权的评审 run（clinical.qc），
       // 不得默认取 lead 步自授（G6：控制面按请求 consumerRunId 查授权，且须与学习 run 一致）。
@@ -328,6 +383,9 @@ async function runRealProject({ ctx, project, title, log }) {
 
   const outputDir = locations?.outputDir ?? join(project.projectDir, 'workspace', 'learning', roundId);
   const activated = activationResults.filter((item) => item.outcome === 'ACTIVATED').length;
+  // R1-A2：逐候选待裁行的 title 只作展示元数据取自候选清单（manifest roleId 不可作角色证据，不采集）。
+  const manifestByKey = new Map((Array.isArray(candidateManifest.items) ? candidateManifest.items : [])
+    .map((item) => [`${item.knowledgeId}@${item.revision}`, item]));
   const summary = {
     roundId,
     project: project.dir,
@@ -357,7 +415,47 @@ async function runRealProject({ ctx, project, title, log }) {
       notActivated: activationResults.length - activated,
       results: activationResults,
     },
+    feedGuard: {
+      verdict: feedGuard?.verdict ?? 'SKIPPED',
+      code: feedGuard?.code ?? null,
+      blockedRoles: feedGuard?.blockedRoles ?? [],
+      reasons: feedGuard?.reasons ?? [],
+      candidates: feedGuard !== null && feedGuard.verdict !== 'PASS'
+        ? judgment.endorse.map((item) => {
+          const manifestItem = manifestByKey.get(`${item.knowledgeId}@${item.revision}`) ?? null;
+          return {
+            knowledgeId: item.knowledgeId,
+            revision: item.revision,
+            title: manifestItem?.title ?? '',
+            outcome: 'NOT_ACTIVATED',
+            code: feedGuard.code,
+            missingRoles: [...feedGuard.blockedRoles],
+          };
+        })
+        : [],
+    },
     expectedDigestSource,
+    // KENG-01：权威供稿证据门结论与逐候选待裁行；gate 未执行（如视图缺失被 AC3 短路）记 SKIPPED。
+    evidence: {
+      verdict: evidenceGate?.verdict ?? 'SKIPPED',
+      code: evidenceGate?.code ?? null,
+      blockedRoles: evidenceGate?.blockedRoles ?? [],
+      reasons: evidenceGate?.reasons ?? [],
+      roles: evidenceGate?.roles ?? [],
+      candidates: evidenceGate !== null && evidenceGate.verdict !== 'PASS'
+        ? judgment.endorse.map((item) => {
+          const manifestItem = manifestByKey.get(`${item.knowledgeId}@${item.revision}`) ?? null;
+          return {
+            knowledgeId: item.knowledgeId,
+            revision: item.revision,
+            title: manifestItem?.title ?? '',
+            outcome: 'NOT_ACTIVATED',
+            code: evidenceGate.code,
+            missingRoles: [...evidenceGate.blockedRoles],
+          };
+        })
+        : [],
+    },
     failureCodes: [...new Set(failureCodes)],
     failureDetails: failureDetails.filter((item, index) =>
       failureDetails.findIndex((other) => other.code === item.code) === index),

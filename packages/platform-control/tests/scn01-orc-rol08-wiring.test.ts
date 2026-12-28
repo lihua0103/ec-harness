@@ -214,3 +214,46 @@ test('ROL-08: unverified role cards cannot enter a production formation when the
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test('R1-C QA02: start后撤卡阻新派发可恢复（pump 预检核本步现值，服务级接线）；未装配延续旧语义', async () => {
+  const registry = createScenarioRegistry({ roleExists: () => true });
+  const scenario = scenarioOf('scenario.qa02.pumpgate', { apps: ['ec.qa02'] });
+  registry.register(scenario, { purpose: 'evaluation' });
+  const root = await mkdtemp(join(tmpdir(), 'dsh-qa02-'));
+  const verified = new Set<string>(['clinical.dm']);
+  const service = new PlatformControlService(join(root, 'control.sqlite'), recordingExecutor, undefined, {
+    scenarios: registry,
+    requireArtifacts: false,
+    roleCardVerified: (roleId) => verified.has(roleId),
+  });
+  try {
+    service.registerApp(withDescriptor(draft('ec.qa02'), { defaultScenario: scenario.id }), operator);
+    service.setDefaultRelease('ec.qa02', '1.0.0', { expectedRevision: null }, operator);
+    service.setFormationEnabled(true);
+    const work = service.createWork(
+      { projectId: 'SYN-QA02', appId: 'ec.qa02', appVersion: '1.0.0', title: '派步角色卡现值核验' },
+      operator,
+    );
+    const view = service.startWorkFormation(work.workId, { scenarioId: scenario.id }, operator);
+    assert.ok(view.steps.length > 0, '核验通过时 start 放行队形');
+    // start 后撤卡：pump 预检核本步现值，暂缓派发（零新 Run），步骤保持 PENDING 可恢复。
+    verified.delete('clinical.dm');
+    const blocked = await service.pumpFormations(operator);
+    assert.equal(blocked.launched, 0, '撤卡后 pump 不派发');
+    const pendingView = service.getWorkFormation(work.workId, operator);
+    assert.equal(pendingView.steps[0]?.state, 'PENDING', '撤卡步保持 PENDING');
+    const blockedAudits = service.audit(0, 100, operator).items.filter(
+      (item) => item.action === 'FORMATION_STEP_ROLECARD_BLOCKED',
+    );
+    assert.ok(blockedAudits.length >= 1, '撤卡暂缓留受控审计');
+    // 恢复核验：下一拍按原规则派发（可恢复）。
+    verified.add('clinical.dm');
+    const recovered = await service.pumpFormations(operator);
+    assert.ok(recovered.launched >= 1, '核验恢复后 pump 正常派发');
+    const recoveredView = service.getWorkFormation(work.workId, operator);
+    assert.notEqual(recoveredView.steps[0]?.state, 'PENDING', '恢复后步骤进入认领态');
+  } finally {
+    service.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});

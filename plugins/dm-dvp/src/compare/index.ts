@@ -66,7 +66,7 @@ function analyzePage(
   const genRules = genSheet ? extractRules(genSub, page, dict).rules : [];
   const cmp = comparePage(page, baseRules, genRules);
   const { pairs, baseOnly, genOnly } = pairRules(baseRules, genRules, page);
-  const coding = codingStatsForPage(baseGrid, genGrid, baseHeader, genHeader, baseRules, genRules, pairs, baseOffset, genOffset);
+  const coding = codingStatsForPage(baseGrid, genGrid, baseHeader, genHeader, baseRules, genRules, pairs, baseOffset, genOffset, dict);
   const fieldStats = page === 'FieldEditChecks' ? fieldStatsForPage(baseSub, genSub) : null;
 
   const fullRows: SheetRows = [['状态', '基线行号', '生成行号', '基线行(JSON数组)', '生成行(JSON数组)', '差异列(JSON)']];
@@ -116,10 +116,13 @@ function collectOtherStats(baseGrids: Map<string, SheetGrid>, genGrids: Map<stri
     [baseGrids, 'baseSheet'],
     [genGrids, 'genSheet'],
   ];
+  const standardSet = new Set<string>(STANDARD_PAGES);
   for (const [grids, source] of sources) {
     for (const [name, grid] of grids) {
-      const key = resolveSheetPage(name);
-      if (!key || !key.startsWith('Other:')) continue;
+      const resolved = resolveSheetPage(name);
+      if (resolved !== null && standardSet.has(resolved)) continue;
+      // 用户口径（2026-12-28）：全部非标准 sheet（含治理页与其他专属页）都按引擎 others 口径逐 sheet 统计。
+      const key = resolved ?? `Other:${name}`;
       if (!grid.some((row) => row.some((v) => v !== undefined && v !== ''))) continue;
       let entry = sheetsByKey.get(key);
       if (!entry) {

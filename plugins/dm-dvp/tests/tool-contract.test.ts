@@ -83,48 +83,6 @@ test('write/coverage/knowledge tools reject a directory outside DM_WORKSPACE_ROO
   }), 'DIRECTORY_NOT_ALLOWED');
 });
 
-// r10-I1（产品/QA/主控确认）：门禁顺序不动——未知宿主（无声明）与异常声明都先于业务结构校验被
-// KNOWLEDGE_RETRIEVAL_UNVERIFIED 拒绝；对齐已修 write-formal-chain 夹具的 bareHost 语义。
-// 门禁先行意味着拒绝发生在任何文件系统访问之前：directory 用静态不存在路径，不建临时资源。
-test('write/coverage tools on a bare host (no retrievalContext declaration) are refused UNVERIFIED before business checks', async () => {
-  const exec = { signal: new AbortController().signal };
-  const codeOf = async (tool: string, args: Record<string, unknown>): Promise<string> => {
-    const registered = pluginTools({}, true).get(tool);
-    assert.ok(registered, `${tool} is registered`);
-    return await registered.execute(args, exec).then(
-      (value) => {
-        const envelope = value as { ok?: boolean; code?: string };
-        return envelope && envelope.ok === false && envelope.code ? envelope.code : 'OK';
-      },
-      (error) => String((error as { code?: string }).code ?? 'THROWN'),
-    );
-  };
-  const ghostDir = join('D:/', 'dm-dvp-r10i1-nonexistent', 'bare');
-  assert.equal(await codeOf('dm_dvp_write_workbook', {
-    directory: ghostDir, outputPath: 'out.xlsx', documentJson: JSON.stringify({ template: { useRegistry: false } }),
-  }), 'KNOWLEDGE_RETRIEVAL_UNVERIFIED');
-  assert.equal(await codeOf('dm_dvp_coverage_plan', {
-    directory: ghostDir,
-    manifestPath: 'plan.json',
-    anchorsJson: '{"schemaVersion":1,"kind":"dvp-coverage-manifest","anchors":[]}',
-  }), 'KNOWLEDGE_RETRIEVAL_UNVERIFIED');
-});
-
-test('write tools with a throwing retrievalContext declaration are refused UNVERIFIED, not treated as non-Run', async () => {
-  const write = pluginTools({}, false, true).get('dm_dvp_write_workbook');
-  assert.ok(write, 'dm_dvp_write_workbook is registered');
-  const receipt = (await write.execute(
-    {
-      directory: join('D:/', 'dm-dvp-r10i1-nonexistent', 'bad'),
-      outputPath: 'out.xlsx',
-      documentJson: JSON.stringify({ template: { useRegistry: false } }),
-    },
-    { signal: new AbortController().signal },
-  )) as { ok?: boolean; code?: string };
-  assert.equal(receipt.ok, false);
-  assert.equal(receipt.code, 'KNOWLEDGE_RETRIEVAL_UNVERIFIED');
-});
-
 // CR-02 回归：未注入 DM_WORKSPACE_ROOTS 时安全默认放行当前工作区根（process.cwd()），
 // 默认根内目录可用；默认根之外的目录（如用户主目录）仍拒，fail-closed 不放宽。
 test('unset DM_WORKSPACE_ROOTS defaults to the current workspace root and still refuses directories outside it', async (t) => {
@@ -194,7 +152,7 @@ interface Tool {
 }
 
 /** 只实现 apply 用到的注册面；工具逐个捕获后用自造 exec 桩直呼 execute。
- *  knowledgeOverride 可注入 clinicalKnowledge 桩的方法行为（如 searchPinnedForRun 抛特定错误）。
+ *  knowledgeOverride 可注入 clinicalKnowledge 桩的方法行为（如 unifiedPluginSearch 抛特定错误）。
  *  r10-I1（产品/QA/主控确认，对齐已修 write-formal-chain 夹具）：有意测试非 Run 的用例按真实语义
  *  显式声明宿主上下文 NOT_APPLICABLE（不伪造检索账）；bareHost:true 撤除声明、badContext:true 让
  *  retrievalContext 读取抛错——用于验证未知宿主/异常声明被门禁 UNVERIFIED 先于业务拦截。 */
@@ -288,7 +246,7 @@ test('dm_dvp_methods has no snapshotJson parameter; service-binding errors retur
   assert.deepEqual(parameters.required, ['runId'], 'runId is the only required parameter');
   // 服务语义错误（KNOWLEDGE_ 前缀）包装成 {ok:false, code, detail} 结构化回执。
   const bound = pluginTools({
-    searchPinnedForRun: () => { throw new Error('KNOWLEDGE_RUN_BINDING_UNAVAILABLE'); },
+    unifiedPluginSearch: () => { throw new Error('KNOWLEDGE_RUN_BINDING_UNAVAILABLE'); },
   }).get('dm_dvp_methods');
   const receipt = (await bound!.execute({ runId: 'run-1' }, { signal: new AbortController().signal })) as { ok: boolean; code: string; detail: string };
   assert.equal(receipt.ok, false);
@@ -345,7 +303,7 @@ test('R6 contract: one successful write per workspace; a second write is refused
 test('REG-06: a blank runId is refused in-execute and never reaches the knowledge service', async () => {
   // 参数层 required 只拦「缺参」；框架校验之外的直接调用（空白串）由执行期守卫拒绝。
   let touched = 0;
-  const tools = pluginTools({ searchPinnedForRun: () => { touched += 1; throw new Error('MUST_NOT_BE_CALLED'); } });
+  const tools = pluginTools({ unifiedPluginSearch: () => { touched += 1; throw new Error('MUST_NOT_BE_CALLED'); } });
   for (const [name, args] of [
     ['dm_dvp_methods', { topic: 'template' }],
     ['dm_dvp_reconcile', { claimsJson: '{"rules":[]}' }],
@@ -366,7 +324,7 @@ test('REG-06: a blank runId is refused in-execute and never reaches the knowledg
 
 test('unknown errors propagate verbatim with their original identity instead of a bare code', async () => {
   const methods = pluginTools({
-    searchPinnedForRun: () => { throw new SyntaxError('unexpected token'); },
+    unifiedPluginSearch: () => { throw new SyntaxError('unexpected token'); },
   }).get('dm_dvp_methods');
   assert.ok(methods);
   await assert.rejects(

@@ -48,7 +48,7 @@ test('an anchored run is projected (never unavailable) and only a current-host-h
     assert.equal(local.source, 'page')
     assert.equal(local.retainable, true)
     assert.equal(local.reasonKey, 'runSession.projected')
-    assert.match(local.reason, /不同执行域/)
+    assert.match(local.reason, /不跨 home 挂载宿主会话/)
   }
   const cross = associationFromRunDetail(
     { result: null, anchor: { ...anchor, sessionId: 's-other', source: 'chat' } },

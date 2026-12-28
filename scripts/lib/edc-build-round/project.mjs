@@ -281,6 +281,11 @@ async function runRealProject({ ctx, project, workspaceEdc, title, log }) {
     if (formationResult.timedOut) {
       failureCodes.push('FORMATION_TIMEOUT');
       failureReason = `队形未在 ${ctx.timeoutMin} 分钟内到达终态`;
+    } else if (formationResult.queryFailed) {
+      // AC3：查询连续失败受控失败，早于正式评分/消费短路，不回显底层错误。
+      failureCodes.push('FORMATION_QUERY_FAILED');
+      failureReason = '队形查询连续失败，受控失败（FORMATION_QUERY_FAILED）';
+      log(`[${project.dir}] 队形查询连续失败，受控失败（FORMATION_QUERY_FAILED），不进入正式评分`);
     } else if (formationResult.failed) {
       failureCodes.push('FORMATION_FAILED');
       failureReason = summarizeFormationFailure(formationResult.failedSteps);
@@ -329,7 +334,7 @@ async function runRealProject({ ctx, project, workspaceEdc, title, log }) {
         failureCodes.push(registrationError);
         failureReason = `EDC 已有生成登记不可用（${registrationError}），不发起正式消费、不造 ctx`;
         log(`[${project.dir}] ${failureReason}`);
-      } else if (formationResult.timedOut || formationResult.failed) {
+      } else if (formationResult.timedOut || formationResult.failed || formationResult.queryFailed) {
         log(`[${project.dir}] EDC 队形非终态，正式评分跳过（仅诊断）`);
       } else if (!draftPath) {
         failureCodes.push('GENERATED_NOT_FOUND');

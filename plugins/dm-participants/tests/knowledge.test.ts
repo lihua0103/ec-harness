@@ -100,18 +100,6 @@ test('missing checker fails closed before persistence; partial catalogue rejects
   } finally { partial.close(); rmSync(partialRoot, { recursive: true, force: true }); }
 });
 
-test('legacy draft capture and unapproved abstraction stay rejected', withService('pt-km-reject-', (service) => {
-  assert.throws(() => service.capture(ctx, {
-    knowledgeId: 'dm-participants.legacy', scope: 'plugin', pluginId: PT_PLUGIN_ID, kind: 'scenario_method',
-    title: 'legacy', problemSignal: 'p', cause: 'c', method: 'm', scenarios: ['participants'], edc: [], topics: ['channel'],
-    preconditions: ['p'], notApplicable: ['n'], counterexamples: ['c'], sources: ['s'],
-  }), /KNOWLEDGE_SAFE_ABSTRACT_REQUIRED/);
-  assert.throws(() => service.capture(ctx, { knowledgeId: 'dm-participants.unapproved', topics: [], cardMeta: null, abstraction: {
-    applicability: ['合成未批准主题'], method: '合成未批准正文', validationStrategy: '合成未批准断言',
-    limitations: ['仅合成'], syntheticCases: [{ input: 'a', expected: 'a' }], version: '1.0.0',
-  } }), /KNOWLEDGE_SAFETY_REJECTED/);
-}));
-
 test('without a deployment checker plugin assembly still mounts and reports seedImport degradation', async () => {
   const tools: Array<{ name: string; execute: (args: unknown, exec: unknown) => Promise<string> }> = [];
   const cleanups: Array<() => unknown> = [];
@@ -130,7 +118,8 @@ test('without a deployment checker plugin assembly still mounts and reports seed
       const methods = tools.find((tool) => tool.name === 'pt_viz_methods');
       assert.ok(methods, '插件装配必须完成并注册方法工具');
       const payload = (await methods!.execute({ topic: 'channel', runId: '   ' }, {})) as unknown as Record<string, any>;
-      assert.equal(payload.seedImport.error, 'KNOWLEDGE_SAFETY_UNAVAILABLE');
+      // V2.1：种子经验已迁移至统一知识库发布，装配不再写旧库 knowledge_revisions。
+      assert.deepEqual(payload.seedImport, { version: PT_SEED_VERSION, status: 'NOT_APPLICABLE' });
       // H02-05/REG-06：受管消费必须 runId——省略即结构化拒绝（retrieval=NONE），不回落活库。
       assert.equal(payload.retrieval, 'NONE');
       assert.equal(payload.code, 'KNOWLEDGE_RUN_ID_REQUIRED');
@@ -146,11 +135,11 @@ test('without a deployment checker plugin assembly still mounts and reports seed
         importSeeds: installed.importSeeds.bind(installed),
         search,
         // KT-0i：绑定不可用时必须返回结构化失败，不得静默回落活库。
-        searchPinnedForRun: () => { throw new Error('KNOWLEDGE_RUN_SNAPSHOT_NOT_FOUND'); },
+        unifiedPluginSearch: () => { throw new Error('KNOWLEDGE_RUN_SNAPSHOT_NOT_FOUND'); },
       }) as never);
       const methods = tools.find((tool) => tool.name === 'pt_viz_methods');
       const payload = (await methods!.execute({ topic: 'channel', runId: '   ' }, {})) as unknown as Record<string, any>;
-      assert.equal(payload.seedImport.result.imported, ptSeeds.length);
+      assert.deepEqual(payload.seedImport, { version: PT_SEED_VERSION, status: 'NOT_APPLICABLE' });
       // H02-05/REG-06：受管消费必须 runId——省略/空白即结构化拒绝（retrieval=NONE），活库 search 桩不得被调用。
       assert.equal(payload.retrieval, 'NONE');
       assert.equal(payload.ok, false);

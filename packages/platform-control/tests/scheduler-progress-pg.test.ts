@@ -499,7 +499,9 @@ test('EL06d 同域非空历史行兼容：复用原始键不重复插行、解�
   try {
     applyEl06Migrations(conn);
     insertDeadLetterRow(conn, scope.tenantId, scope.projectId, 'job-legacy', 'LEGACY_FAIL');
-    insertDeadLetterRow(conn, '', '', 'job-legacy', 'EMPTY_SCOPE');
+    // 死信账物理主键仍是单列全局 job_id（EL-06d：域隔离靠域化物理键，不改编目键），
+    // 空域历史行与本域历史行不可能同物理键并存，夹具用不同 ID 只验证「空域行不读」。
+    insertDeadLetterRow(conn, '', '', 'job-legacy-empty-scope', 'EMPTY_SCOPE');
     const ledger = new PgSchedulerDeadLetterLedger(conn);
     const listed = ledger.listDeadLetters(scope);
     assert.equal(listed.length, 1, '空域历史行不得被本域读到');

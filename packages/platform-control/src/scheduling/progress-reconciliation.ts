@@ -10,7 +10,6 @@
  *  - QUEUED → DISPATCH（调用方按真实 scope 派发一次）；
  *  - 错误分类：永久错误直接死信（PERMANENT_FAILURE），瞬态错误有界退避（TRANSIENT_FAILURE）。 */
 import type { SchedulerScope } from '../pg/store/scheduler-progress.js';
-import { trustedCaseBindingOfRun } from '../learning/trusted-case-binding.js';
 import type { ReconcileRedispatchResult } from './progress-resume.js';
 
 export const PERMANENT_RECOVERY_ERROR_CODES: readonly string[] = [
@@ -42,8 +41,6 @@ export interface RecoveryRunView {
   readonly snapshot: { readonly state: string; readonly launchId?: string };
   readonly knowledge?: { readonly orgId?: string };
   readonly workspace?: { readonly projectId?: string };
-  /** M12：真实 Run 顶层内部受信绑定（只经 trustedCaseBindingOfRun 校结构/摘要/冲突后使用）。 */
-  readonly internalTrustedCaseBinding?: unknown;
   readonly artifacts?: readonly unknown[];
   readonly result?: { readonly artifacts?: readonly unknown[] } | null;
 }
@@ -75,19 +72,6 @@ export function realContributionsOfRun(run: RecoveryRunView): number {
   return Math.max(nested, direct);
 }
 
-/** 受信绑定读取状态：VALID=结构/摘要/冲突均通过；ABSENT=无绑定（普通/旧记录）；INVALID=在场但不可信。 */
-type TrustedScopeState =
-  | { readonly kind: 'VALID'; readonly scope: SchedulerScope }
-  | { readonly kind: 'ABSENT' }
-  | { readonly kind: 'INVALID' };
-
-function trustedScopeStateOf(run: RecoveryRunView): TrustedScopeState {
-  if (run.internalTrustedCaseBinding === undefined) return { kind: 'ABSENT' };
-  const binding = trustedCaseBindingOfRun(run);
-  if (binding === undefined) return { kind: 'INVALID' };
-  return { kind: 'VALID', scope: { tenantId: binding.orgId, projectId: binding.projectId } };
-}
-
 const legacyScopeOf = (run: RecoveryRunView): SchedulerScope | undefined => {
   const tenantId = typeof run.knowledge?.orgId === 'string' ? run.knowledge.orgId.trim() : '';
   const projectId = typeof run.workspace?.projectId === 'string' ? run.workspace.projectId.trim() : '';
@@ -95,24 +79,15 @@ const legacyScopeOf = (run: RecoveryRunView): SchedulerScope | undefined => {
   return { tenantId, projectId };
 };
 
-/** Run 的可信归属 scope：受信绑定通过结构/摘要/冲突核对时以绑定为准；绑定在场但不可信时不回退
- *  （fail-closed）；无绑定的普通 Run 沿用 knowledge/workspace（普通任务不误伤）。 */
+/** Run 的可信归属 scope：沿用 Run 的 knowledge/workspace 记录（旧学习个案受信绑定已随 V2.1 删除）。 */
 export function runScopeOf(run: RecoveryRunView): SchedulerScope | undefined {
-  const trusted = trustedScopeStateOf(run);
-  if (trusted.kind === 'VALID') return trusted.scope;
-  if (trusted.kind === 'INVALID') return undefined;
   return legacyScopeOf(run);
 }
 
-/** scope 归属核对：requireTrusted=true（受管 review/curation 作业）时只认通过核对的可信绑定，
- *  旧记录无绑定/摘要不符/冲突一律不匹配（明确隔离，不信 knowledge/workspace 或自报）。 */
-export const scopeMatches = (run: RecoveryRunView, scope: SchedulerScope, requireTrusted = false): boolean => {
+/** scope 归属核对：按 Run 的 knowledge.orgId 与 workspace.projectId 精确比对。 */
+export const scopeMatches = (run: RecoveryRunView, scope: SchedulerScope, _requireTrusted = false): boolean => {
   const tenantId = scope.tenantId.trim();
   const projectId = scope.projectId.trim();
-  if (requireTrusted) {
-    const trusted = trustedScopeStateOf(run);
-    return trusted.kind === 'VALID' && trusted.scope.tenantId === tenantId && trusted.scope.projectId === projectId;
-  }
   const actual = runScopeOf(run);
   return actual !== undefined && actual.tenantId === tenantId && actual.projectId === projectId;
 };

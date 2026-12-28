@@ -155,34 +155,47 @@ test('审计链并发：两连接同时 event，FOR UPDATE 不分叉', async (t)
     writeFileSync(script, `
 import { PgKnowledgeStore } from ${JSON.stringify(STORE_URL)};
 const store = new PgKnowledgeStore({ connectionString: process.env.KPG_URL, pgModulePath: process.env.KPG_PG, auditRetryLimit: 10 });
-const startAt = Number(process.argv[2]);
-const prefix = process.argv[3];
-while (Date.now() < startAt) { /* spin to line up */ }
-const results = [];
-for (let i = 0; i < 3; i++) {
-  try { store.event(prefix + '-' + i, 1, 'CONCURRENT_WRITE', { prefix, index: i }); results.push('ok'); }
-  catch (error) { results.push('err:' + (error.code || error.message)); }
-}
-let cas;
-try { store.releasePointerSwitch('race-plugin', {}, prefix + '-release', 'digest-' + prefix, 1); cas = 'ok'; }
-catch (error) { cas = error.message; }
-store.close();
-process.stdout.write(JSON.stringify({ results, cas }));
+const prefix = process.argv[2];
+// 构造完成后经 IPC 握手，parent 收到两个子进程 ready 再同时放行——避免一个子进程构造期的
+// 建表/补列 DDL（AccessExclusiveLock）与另一子进程的 event 写入（RowExclusiveLock）互相死锁，
+// 同时真正对齐 event/CAS 的竞争起点。
+process.send({ ready: true });
+process.once('message', () => {
+  const results = [];
+  for (let i = 0; i < 3; i++) {
+    try { store.event(prefix + '-' + i, 1, 'CONCURRENT_WRITE', { prefix, index: i }); results.push('ok'); }
+    catch (error) { results.push('err:' + (error.code || error.message)); }
+  }
+  let cas;
+  try { store.releasePointerSwitch('race-plugin', {}, prefix + '-release', 'digest-' + prefix, 1); cas = 'ok'; }
+  catch (error) { cas = error.message; }
+  store.close();
+  process.stdout.write(JSON.stringify({ results, cas }));
+  process.disconnect();
+});
 `);
-    const startAt = String(Date.now() + 1500);
-    // 并行 spawn：两个子进程各自持一条连接，按同一 startAt 起跑，才能真正压在 FOR UPDATE 上。
+    // 并行 spawn：两个子进程各自持一条连接，ready 握手后同时起跑，才能真正压在 FOR UPDATE 上。
     const spawnChild = (prefix) => new Promise((resolvePromise, reject) => {
       const child = spawn(process.execPath, [
         '--import', TSX_ENTRY,
         '--loader', pathToFileURL(join(PACKAGE_ROOT, 'tests', 'src-loader.mjs')).href,
-        script, startAt, prefix,
-      ], { env: { ...env, KPG_URL: CONNECTION, KPG_PG: PG_MODULE } });
+        script, prefix,
+      ], { env: { ...env, KPG_URL: CONNECTION, KPG_PG: PG_MODULE }, stdio: ['ignore', 'pipe', 'pipe', 'ipc'] });
       let stdout = '';
       let stderr = '';
       child.stdout.on('data', (chunk) => { stdout += chunk });
       child.stderr.on('data', (chunk) => { stderr += chunk });
       child.on('error', reject);
-      child.on('close', (status) => resolvePromise({ status, stdout, stderr }));
+      const ready = new Promise((resolveReady, rejectReady) => {
+        child.once('message', (message) => {
+          if (message && message.ready === true) resolveReady();
+          else rejectReady(new Error('unexpected race worker message: ' + JSON.stringify(message)));
+        });
+        child.once('exit', (code) => rejectReady(new Error('race worker exited before ready: ' + code)));
+      });
+      resolvePromise({ child, done: new Promise((resolveDone) => {
+        child.on('close', (status) => resolveDone({ status, stdout, stderr }));
+      }), ready });
     });
     // 两条连接已在父进程里先建好发布清单与版本 1 指针，CAS 才有竞争对象。
     for (const prefix of ['race-a', 'race-b']) {
@@ -194,7 +207,9 @@ process.stdout.write(JSON.stringify({ results, cas }));
     }
     store.releasePointerSwitch('race-plugin', {}, 'bootstrap-release', 'digest-bootstrap', 0);
     const children = await Promise.all(['race-a', 'race-b'].map(spawnChild));
-    const outputs = children.map((child) => {
+    await Promise.all(children.map((child) => child.ready));
+    for (const child of children) child.child.send('go');
+    const outputs = (await Promise.all(children.map((child) => child.done))).map((child) => {
       assert.equal(child.status, 0, child.stderr);
       return JSON.parse(child.stdout);
     });

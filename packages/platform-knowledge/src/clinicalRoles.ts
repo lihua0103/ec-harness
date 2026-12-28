@@ -40,7 +40,17 @@ export interface ClinicalRoleManifestInput {
   pluginVersion: string;
 }
 
-const canonical = (value: unknown): string => JSON.stringify(value);
+/** 规范化 JSON（对象键排序、递归）：摘要不随存储/序列化键序漂移。 */
+const canonical = (value: unknown): string => {
+  if (value === null || typeof value === 'string' || typeof value === 'boolean') return JSON.stringify(value);
+  if (typeof value === 'number' && Number.isFinite(value)) return JSON.stringify(value);
+  if (Array.isArray(value)) return `[${value.map(canonical).join(',')}]`;
+  if (value && typeof value === 'object') {
+    const record = value as Record<string, unknown>;
+    return `{${Object.keys(record).sort().map((key) => `${JSON.stringify(key)}:${canonical(record[key])}`).join(',')}}`;
+  }
+  return JSON.stringify(value);
+};
 const digest = (value: unknown): string => createHash('sha256').update(canonical(value)).digest('hex');
 
 export function createClinicalRoleSnapshot(manifests: readonly ClinicalRoleManifestInput[]): ClinicalRoleSnapshot {

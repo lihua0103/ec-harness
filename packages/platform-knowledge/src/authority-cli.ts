@@ -9,14 +9,14 @@
 import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { createKnowledgeServiceServer, installedHttpSecurity, type KnowledgeHttpSecurity } from './http.js';
-import { learningRoleResolverOfRegistry, learningRunAuthorizationOfRegistry, type LearningRoleRequest } from './retrieval/learning-role-resolver.js';
+import { learningRoleResolverOfRegistry, type LearningRoleRequest } from './retrieval/learning-role-resolver.js';
 import { createKnowledgeAuthorityStore } from './authority-store.js';
 import { KnowledgeService } from './service.js';
 import type { RunBindingResolution } from './binding.js';
 import { parseKnowledgeManifest } from './manifest.js';
 import { trustedDigestRef, validateReleasePolicyShape } from './release.js';
-import { lensViewerResolverOf, loadLensViewerDirectory } from './lens/lens-viewer-directory.js';
 import type { NextRoundAuthorityLookup } from './feedback/next-round-authority.js';
+import { resolveHybridSearchConfig, type EmbeddingEndpointConfigInput, type HybridSearchConfigInput, type RerankEndpointConfigInput } from './embedding/index.js';
 
 export interface KnowledgeAuthorityConfig {
   /** PG 命名空间派生路径（KnowledgeStore 门面命名契约）：显式传入才按该路径派生命名空间；缺省走权威存储工厂（PG 连接串），缺配置启动失败。 */
@@ -36,19 +36,25 @@ export interface KnowledgeAuthorityConfig {
    *  不匹配即拒绝启动——文件被改而封印未更新不可能悄悄生效。 */
   releasePolicyDigest?: string;
   auditAnchorFile?: string;
-  /** KNW-10 验证镜头查看者名册（可选）：只读 JSON 文件（dsh.lens-viewers/1）路径。配置后，
-   *  候选仅可由名册登记的主体（按 actorId 匹配）经验证镜头读取；文件缺失/形状不符启动即失败。 */
-  lensViewerDirectoryFile?: string;
   /** EL-08/CR02：学习面受信岗位来源（可选）：部署/中心下发的 Run 绑定文件路径，其顶层
    *  role 作为权威岗位；未配置时解析器返回 undefined（自报岗位保持拒绝），不硬编码岗位。 */
   runBindingFile?: string;
+  /** 混合检索（部署数据，可选，2026-12-27 接入权威服务）：与知识插件 cordis 配置同键同义。
+   *  评测门禁不通过/通道不可用 → 词法 + DEGRADED，绝不静默放行向量通道。 */
+  hybridSearch?: HybridSearchConfigInput['hybridSearch'];
+  embedding?: EmbeddingEndpointConfigInput;
+  rerank?: RerankEndpointConfigInput;
+  /** 召回评测基线文件（放行向量通道的门禁依据）。 */
+  evalBaselineFile?: string;
+  /** 语义命中相似度下限（0..1）。 */
+  semanticMinScore?: number;
 }
 
 const AUTHORITY_ALLOWED_KEYS = new Set([
   'storePath', 'port', 'host', 'token', 'templateTenant',
   'enforceReleasePolicy', 'releasePolicy', 'releasePolicyFile', 'releasePolicyDigest', 'auditAnchorFile',
-  'lensViewerDirectoryFile',
   'runBindingFile',
+  'hybridSearch', 'embedding', 'rerank', 'evalBaselineFile', 'semanticMinScore',
 ]);
 const LOOPBACK_HOSTS = new Set(['127.0.0.1', '::1', 'localhost']);
 const ENV_NAME_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/;
@@ -141,15 +147,28 @@ export function validateAuthorityConfig(value: unknown): Required<Pick<Knowledge
   if (auditAnchorFile !== undefined && (typeof auditAnchorFile !== 'string' || !auditAnchorFile.trim() || auditAnchorFile.length > 1024)) {
     authorityFail('auditAnchorFile');
   }
-  const lensViewerDirectoryFile = record.lensViewerDirectoryFile;
-  if (lensViewerDirectoryFile !== undefined
-    && (typeof lensViewerDirectoryFile !== 'string' || !lensViewerDirectoryFile.trim() || lensViewerDirectoryFile.length > 1024)) {
-    authorityFail('lensViewerDirectoryFile');
-  }
   const runBindingFile = record.runBindingFile;
   if (runBindingFile !== undefined
     && (typeof runBindingFile !== 'string' || !runBindingFile.trim() || runBindingFile.length > 1024)) {
     authorityFail('runBindingFile');
+  }
+  // 混合检索（与知识插件 validateConfig 同一口径）：隐私门禁/形状由 resolveHybridSearchConfig 把关。
+  if (record.hybridSearch !== undefined || record.embedding !== undefined || record.rerank !== undefined) {
+    resolveHybridSearchConfig({
+      hybridSearch: record.hybridSearch as HybridSearchConfigInput['hybridSearch'],
+      embedding: record.embedding as EmbeddingEndpointConfigInput,
+      rerank: record.rerank as RerankEndpointConfigInput,
+    });
+  }
+  const evalBaselineFile = record.evalBaselineFile;
+  if (evalBaselineFile !== undefined
+    && (typeof evalBaselineFile !== 'string' || !evalBaselineFile.trim() || evalBaselineFile.length > 1024)) {
+    authorityFail('evalBaselineFile');
+  }
+  const semanticMinScore = record.semanticMinScore;
+  if (semanticMinScore !== undefined
+    && (typeof semanticMinScore !== 'number' || !Number.isFinite(semanticMinScore) || semanticMinScore < 0 || semanticMinScore > 1)) {
+    authorityFail('semanticMinScore');
   }
   return {
     ...(storePath !== undefined ? { storePath: storePath as string } : {}),
@@ -160,8 +179,12 @@ export function validateAuthorityConfig(value: unknown): Required<Pick<Knowledge
     ...(record.enforceReleasePolicy !== undefined ? { enforceReleasePolicy: record.enforceReleasePolicy as boolean } : {}),
     ...(releasePolicy !== undefined ? { releasePolicy: releasePolicy as never } : {}),
     ...(auditAnchorFile !== undefined ? { auditAnchorFile: auditAnchorFile as string } : {}),
-    ...(lensViewerDirectoryFile !== undefined ? { lensViewerDirectoryFile: lensViewerDirectoryFile as string } : {}),
     ...(runBindingFile !== undefined ? { runBindingFile: runBindingFile as string } : {}),
+    ...(record.hybridSearch !== undefined ? { hybridSearch: record.hybridSearch as HybridSearchConfigInput['hybridSearch'] } : {}),
+    ...(record.embedding !== undefined ? { embedding: record.embedding as EmbeddingEndpointConfigInput } : {}),
+    ...(record.rerank !== undefined ? { rerank: record.rerank as RerankEndpointConfigInput } : {}),
+    ...(evalBaselineFile !== undefined ? { evalBaselineFile: evalBaselineFile as string } : {}),
+    ...(semanticMinScore !== undefined ? { semanticMinScore: semanticMinScore as number } : {}),
   };
 }
 
@@ -201,6 +224,18 @@ export async function startKnowledgeAuthority(
     enforceReleasePolicy: validated.enforceReleasePolicy === true,
     ...(validated.releasePolicy !== undefined ? { releasePolicy: validated.releasePolicy as never } : {}),
     ...(validated.auditAnchorFile !== undefined ? { auditAnchorSink: new FileAuditAnchorSink(validated.auditAnchorFile) } : {}),
+    // 混合检索：配置段 + 评测基线注入；基线文件不可读/不可解析 = 配置错误，启动显式失败（不静默）。
+    ...(validated.hybridSearch !== undefined || validated.embedding !== undefined || validated.rerank !== undefined
+      ? {
+          hybridSearch: {
+            config: { hybridSearch: validated.hybridSearch, embedding: validated.embedding, rerank: validated.rerank },
+            ...(validated.evalBaselineFile !== undefined
+              ? { evalBaseline: JSON.parse(readFileSync(validated.evalBaselineFile, 'utf8')) as unknown }
+              : {}),
+            ...(validated.semanticMinScore !== undefined ? { semanticMinScore: validated.semanticMinScore } : {}),
+          },
+        }
+      : {}),
   });
   const resolver = installed?.resolveRunBinding;
   // G6/CR06：生产态必须注入真实绑定解析（缺 registered 即 () => undefined，登记查找失败关闭）；
@@ -221,11 +256,6 @@ export async function startKnowledgeAuthority(
     // 清单缺失只影响 agent 面，不影响偏好/话题/发布 HTTP 面；如实降级为无 agent 面。
   }
   if (validated.templateTenant !== undefined) service.setTemplateTenant(validated.templateTenant);
-  // KNW-10：查看者名册随部署配置注入（按 actorId 匹配）；文件缺失/形状不符让启动直接失败
-  // （失败关闭优于带病运行），名册已过期则在每次镜头读取时显式报错，不静默拒绝。
-  if (validated.lensViewerDirectoryFile !== undefined) {
-    service.setLensViewerResolver(lensViewerResolverOf(loadLensViewerDirectory(validated.lensViewerDirectoryFile)));
-  }
   // EL-08/CR02 + EL-12 D3 + G6/CR06：学习面受信岗位工厂改用同一实例权威 Run 登记
   // （installed.resolveRunBinding，生产缺注入即 () => undefined 登记未命中失败关闭），
   // 按「已认证主体 + 请求 runId」逐请求解析；受信激活上下文查询端口（真实存储查询，失败关闭）。
@@ -236,8 +266,6 @@ export async function startKnowledgeAuthority(
   const server = createKnowledgeServiceServer({
     service,
     resolveTrustedLearningRole: learningRoleResolverOfRegistry(learningRegistry, { production }),
-    authorizeActivationRun: learningRunAuthorizationOfRegistry(learningRegistry, { production }),
-    learningActivationContext: (input) => service.learningActivationContext(input),
     ...security,
   });
   await new Promise<void>((resolveListen, rejectListen) => {

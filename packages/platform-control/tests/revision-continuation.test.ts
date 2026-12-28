@@ -23,7 +23,7 @@ import {
 } from '../src/formation-executor/formation-executor.js';
 import { formationForScenario } from '../src/scenarios/formations.js';
 import { formationScenarioInput, planFromScenario } from '../src/scenarios/plan-from-scenario.js';
-import { SCENARIOS_V1 } from '../src/scenarios/scenarios.v1.js';
+import { SCENARIOS_V1 } from '../src/scenarios/templates.v1.js';
 
 const FID = 'formation.k9';
 const PLAN_ID = `collab-plan-${FID}`;

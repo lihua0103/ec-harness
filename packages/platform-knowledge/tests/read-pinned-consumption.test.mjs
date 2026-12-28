@@ -11,13 +11,13 @@ import { digest, KnowledgeService, KnowledgeStore } from '../lib/index.js';
 const bound = { pluginId: 'demo', orgId: 'acme', region: 'eu', projectId: 'project-a' };
 const operator = { actorId: 'owner-1', kind: 'operator' };
 const decisionSeed = {
-  knowledgeId: 'k-bd-1', scope: 'project', pluginId: 'demo', projectId: 'project-a',
+  knowledgeId: 'k-bd-1', scope: 'project', pluginId: 'demo', projectId: 'project-a', orgId: 'acme', region: 'eu',
   kind: 'project_decision', title: '裁定', problemSignal: '信号', cause: '原因', method: '方法',
   scenarios: [], edc: [], topics: ['decision'], preconditions: ['前置'], notApplicable: [],
   counterexamples: ['反例'], sources: ['manual'], claims: ['claim-a'],
 };
 const plainSeed = {
-  knowledgeId: 'k-plain', scope: 'project', pluginId: 'demo', projectId: 'project-a',
+  knowledgeId: 'k-plain', scope: 'project', pluginId: 'demo', projectId: 'project-a', orgId: 'acme', region: 'eu',
   kind: 'technical_method', title: '普通', problemSignal: '信号', cause: '原因', method: '方法',
   scenarios: [], edc: [], topics: ['method'], preconditions: ['前置'], notApplicable: [],
   counterexamples: ['反例'], sources: ['manual'],

@@ -1,4 +1,4 @@
-// 学习闭环：SafeSeed 导入 → CANDIDATE → 已安装验证器复现窄声明 → 事件读取。
+// 学习闭环：SafeSeed 目录/清单核验、已安装验证器复现窄声明；V2.1 插件装配不再向旧库导入种子。
 // 批准只来自测试注入的固定合成目录 checker（公开 createApprovedAbstractionChecker），不用旧 KnowledgeDraft。
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -6,24 +6,13 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { KnowledgeService } from '@ec-clinical/platform-knowledge/service';
-import { createApprovedAbstractionChecker } from '@ec-clinical/platform-knowledge/safety';
 import { dvpMethodSuite } from '../src/knowledge-validators.js';
 import {
-  dvpSeeds, dvpKnowledgeContribution, DVP_PLUGIN_ID, DVP_SEED_VERSION, DVP_SEED_TOPICS,
+  dvpSeeds, dvpKnowledgeContribution, DVP_PLUGIN_ID, DVP_SEED_TOPICS,
 } from '../src/knowledge-seeds.js';
 import { apply } from '../src/index.js';
 
 const ctx = { pluginId: DVP_PLUGIN_ID };
-const validator = { actorId: 'exec-1', kind: 'validator' as const };
-/** 部署侧安装目录的测试替身：目录内容（abstraction + 独立编写的 topics）在请求之前固定，不由待测请求生成。 */
-const installedCatalogueChecker = () => createApprovedAbstractionChecker(
-  dvpSeeds.map((seed) => ({ abstraction: seed.abstraction, topics: seed.topics })),
-);
-const withService = (prefix: string, run: (service: KnowledgeService) => void | Promise<void>) => async () => {
-  const root = mkdtempSync(join(tmpdir(), prefix));
-  const service = new KnowledgeService(join(root, 'knowledge.sqlite'), { safetyChecker: installedCatalogueChecker() });
-  try { await run(service); } finally { service.close(); rmSync(root, { recursive: true, force: true }); }
-};
 
 test('validator suite cases reproduce installed helpers: positive, negative, boundary', async () => {
   for (const testCase of dvpMethodSuite.cases) {
@@ -97,111 +86,7 @@ test('contribution registration validates and unregisters', () => {
   } finally { service.close(); rmSync(root, { recursive: true, force: true }); }
 });
 
-test('SafeSeed import succeeds with the installed checker; every seed stays CANDIDATE', withService('dvp-km-seeds-', (service) => {
-  service.registerContribution(dvpKnowledgeContribution);
-  service.registerValidator(DVP_PLUGIN_ID, dvpMethodSuite);
-  const imported = service.importSeeds(DVP_PLUGIN_ID, DVP_SEED_VERSION, dvpSeeds);
-  assert.equal(imported.conflicts.length, 0);
-  assert.equal(imported.imported, dvpSeeds.length);
-  assert.equal(dvpSeeds.length >= 5, true);
-  for (const seed of dvpSeeds) {
-    const record = service.get(ctx, seed.knowledgeId);
-    assert.equal(record.state, 'CANDIDATE');
-    assert.deepEqual(record.claims, [seed.abstraction.validationStrategy]);
-  }
-  // 套件覆盖摘要必须绑定真实导入记录，否则激活会被拒（失败关闭）。
-  for (const knowledgeId of ['dm-dvp.changemark.format', 'dm-dvp.firewhen.dialect', 'dm-dvp.uat.boundaries']) {
-    const coverage = dvpMethodSuite.coverage?.find((entry) => entry.knowledgeId === knowledgeId);
-    assert.ok(coverage);
-    assert.equal(coverage.candidateDigest, service.get(ctx, knowledgeId).contentDigest, `${knowledgeId} 摘要未绑定`);
-  }
-  // SafeSeed 的 topics 由插件目录独立编写并参与 checker 允许键；平台 safeDraft 会把它们写入记录分面。
-  assert.ok(service.search(ctx, { states: ['CANDIDATE'], topics: ['template'] }).items.some(
-    (item) => item.knowledgeId === 'dm-dvp.template.discipline',
-  ), 'template 分面必须命中已导入的模板种子');
-  assert.ok(service.search(ctx, { states: ['CANDIDATE'], query: 'template' }).items.some(
-    (item) => item.knowledgeId === 'dm-dvp.template.discipline',
-  ));
-  for (const seed of dvpSeeds) {
-    assert.deepEqual(seed.topics, [...(DVP_SEED_TOPICS[seed.knowledgeId] ?? [])]);
-    assert.deepEqual(service.get(ctx, seed.knowledgeId).topics, [...seed.topics]);
-  }
-}));
-
-test('wide template method stays CANDIDATE as tool regression; narrow fire-when claims activate', withService('dvp-km-activate-', async (service) => {
-  service.registerValidator(DVP_PLUGIN_ID, dvpMethodSuite);
-  service.importSeeds(DVP_PLUGIN_ID, DVP_SEED_VERSION, dvpSeeds);
-  // template 的宽方法正文只由工具回归覆盖：固定用例通过也不能激活。
-  const template = service.get(ctx, 'dm-dvp.template.discipline');
-  const unavailable = dvpMethodSuite.coverage?.find((entry) => entry.knowledgeId === template.knowledgeId);
-  assert.equal(unavailable, undefined, 'template 不应声明内容覆盖');
-  const templateReceipt = await service.validate(ctx, 'dm-dvp.template.discipline', template.revision, 'dm-dvp.methods-suite', validator);
-  assert.equal(templateReceipt.passed, true);
-  assert.equal(templateReceipt.validationScope, 'TOOL_REGRESSION_ONLY');
-  assert.equal(templateReceipt.state, 'CANDIDATE');
-  // firewhen 的窄声明全部被套件覆盖 → 激活并可检索。
-  const firewhen = service.get(ctx, 'dm-dvp.firewhen.dialect');
-  const receipt = await service.validate(ctx, 'dm-dvp.firewhen.dialect', firewhen.revision, 'dm-dvp.methods-suite', validator);
-  assert.equal(receipt.passed, true);
-  assert.equal(receipt.validationScope, 'CONTENT_CLAIMS');
-  assert.equal(receipt.state, 'ACTIVE');
-  assert.equal(service.search(ctx, { states: ['ACTIVE'], query: 'firewhen' }).total, 1);
-  const events = service.events(ctx, 'dm-dvp.template.discipline');
-  assert.ok(events.items.some((e) => e.operation === 'VALIDATION_SCOPE_INSUFFICIENT'));
-}));
-
-test('change-mark and UAT narrow claims activate against the installed suite', withService('dvp-km-claims-', async (service) => {
-  service.registerValidator(DVP_PLUGIN_ID, dvpMethodSuite);
-  service.importSeeds(DVP_PLUGIN_ID, DVP_SEED_VERSION, dvpSeeds);
-  for (const [id, claim] of [
-    ['dm-dvp.changemark.format', dvpSeeds.find((seed) => seed.knowledgeId === 'dm-dvp.changemark.format')!.abstraction.validationStrategy],
-    ['dm-dvp.uat.boundaries', dvpSeeds.find((seed) => seed.knowledgeId === 'dm-dvp.uat.boundaries')!.abstraction.validationStrategy],
-  ] as const) {
-    const record = service.get(ctx, id);
-    assert.deepEqual(record.claims, [claim]);
-    const receipt = await service.validate(ctx, id, record.revision, 'dm-dvp.methods-suite', validator);
-    assert.equal(receipt.passed, true);
-    assert.equal(receipt.validationScope, 'CONTENT_CLAIMS');
-    assert.equal(receipt.state, 'ACTIVE');
-    assert.deepEqual(receipt.claims.uncovered, []);
-  }
-  assert.equal(service.search(ctx, { states: ['ACTIVE'], query: 'change-mark' }).items.some(
-    (record) => record.knowledgeId === 'dm-dvp.changemark.format',
-  ), true);
-}));
-
-test('missing checker fails closed; partial catalogue rejects the whole batch; stale draft binding stays inactive', async () => {
-  const bareRoot = mkdtempSync(join(tmpdir(), 'dvp-km-bare-'));
-  const bare = new KnowledgeService(join(bareRoot, 'knowledge.sqlite'));
-  try {
-    assert.throws(() => bare.importSeeds(DVP_PLUGIN_ID, DVP_SEED_VERSION, dvpSeeds), /KNOWLEDGE_SAFETY_UNAVAILABLE/);
-    assert.equal(bare.search(ctx, { states: ['CANDIDATE'] }).total, 0);
-  } finally { bare.close(); rmSync(bareRoot, { recursive: true, force: true }); }
-  const partialRoot = mkdtempSync(join(tmpdir(), 'dvp-km-partial-'));
-  const partial = new KnowledgeService(join(partialRoot, 'knowledge.sqlite'), {
-    safetyChecker: createApprovedAbstractionChecker([{ abstraction: dvpSeeds[0].abstraction, topics: dvpSeeds[0].topics }]),
-  });
-  try {
-    assert.throws(() => partial.importSeeds(DVP_PLUGIN_ID, DVP_SEED_VERSION, dvpSeeds), /KNOWLEDGE_SAFETY_REJECTED/);
-    assert.equal(partial.search(ctx, { states: ['CANDIDATE'] }).total, 0);
-  } finally { partial.close(); rmSync(partialRoot, { recursive: true, force: true }); }
-  // 未批准的内容改写（含旧 draft 结构）一律拒绝，不进入深度持久化。
-  const root = mkdtempSync(join(tmpdir(), 'dvp-km-reject-'));
-  const service = new KnowledgeService(join(root, 'knowledge.sqlite'), { safetyChecker: installedCatalogueChecker() });
-  try {
-    assert.throws(() => service.capture(ctx, {
-      knowledgeId: 'dm-dvp.changemark.format', scope: 'plugin', pluginId: DVP_PLUGIN_ID, kind: 'scenario_method',
-      title: 'legacy', problemSignal: 'p', cause: 'c', method: 'm', scenarios: ['dvp'], edc: [], topics: ['change-mark'],
-      preconditions: ['p'], notApplicable: ['n'], counterexamples: ['c'], sources: ['s'],
-    }), /KNOWLEDGE_SAFE_ABSTRACT_REQUIRED/);
-    assert.throws(() => service.capture(ctx, { knowledgeId: 'dm-dvp.unapproved', topics: [], cardMeta: null, abstraction: {
-      applicability: ['合成未批准主题'], method: '合成未批准正文', validationStrategy: '合成未批准断言',
-      limitations: ['仅合成'], syntheticCases: [{ input: 'a', expected: 'a' }], version: '1.0.0',
-    } }), /KNOWLEDGE_SAFETY_REJECTED/);
-  } finally { service.close(); rmSync(root, { recursive: true, force: true }); }
-});
-
-test('without a deployment checker plugin assembly still mounts and reports seedState degradation', async () => {
+test('without a deployment checker plugin assembly still mounts and reports seedState NOT_APPLICABLE', async () => {
   const home = mkdtempSync(join(tmpdir(), 'dvp-km-home-'));
   const previousHome = process.env.DSH_HOME;
   const tools: Array<{ name: string; execute: (args: unknown, exec: unknown) => Promise<string> }> = [];
@@ -218,20 +103,17 @@ test('without a deployment checker plugin assembly still mounts and reports seed
     const bare = new KnowledgeService(join(home, 'bare.sqlite'));
     try {
       apply(makeContext(bare as unknown as Record<string, unknown>) as never);
+      const names = tools.map((tool) => tool.name);
+      assert.ok(names.includes('dm_dvp_validate_rules'), '普通工具不得因种子降级而缺失');
+      assert.ok(names.includes('dm_dvp_knowledge_capture'), '沉淀工具必须注册');
+      assert.ok(names.includes('dm_dvp_methods'), '方法检索工具必须注册');
+      assert.equal(names.includes('dm_dvp_learning_case'), false, '旧学习个案工具已删除');
+      assert.equal(names.includes('dm_dvp_knowledge_validate'), false, '旧验证工具已删除');
       const status = tools.find((tool) => tool.name === 'dm_dvp_status');
       assert.ok(status, '插件装配必须完成并注册状态工具');
       const payload = (await status!.execute({}, { signal: new AbortController().signal })) as unknown as Record<string, any>;
-      assert.equal(payload.knowledge.seedState.error, 'KNOWLEDGE_SAFETY_UNAVAILABLE');
-      assert.ok(tools.some((tool) => tool.name === 'dm_dvp_validate_rules'), '普通工具不得因种子降级而缺失');
+      assert.equal(payload.knowledge.seedState.status, 'NOT_APPLICABLE');
     } finally { bare.close(); }
-    tools.length = 0; cleanups.length = 0;
-    const installed = new KnowledgeService(join(home, 'installed.sqlite'), { safetyChecker: installedCatalogueChecker() });
-    try {
-      apply(makeContext(installed as unknown as Record<string, unknown>) as never);
-      const status = tools.find((tool) => tool.name === 'dm_dvp_status');
-      const payload = (await status!.execute({}, { signal: new AbortController().signal })) as unknown as Record<string, any>;
-      assert.equal(payload.knowledge.seedState.result.imported, dvpSeeds.length);
-    } finally { installed.close(); }
   } finally {
     for (const cleanup of cleanups) cleanup();
     if (previousHome === undefined) delete process.env.DSH_HOME; else process.env.DSH_HOME = previousHome;

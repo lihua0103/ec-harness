@@ -27,9 +27,14 @@ export interface FormationStepView {
 
 /** 队形视图：可降级角色表按键排序，步骤按 stepId 排序，降级与处置记录深拷冻结。 */
 export interface FormationView {
+  /** 真实队形号（创建时分配，POST/GET 由选定快照透传）；纯 runtime 转换缺省不带，不伪造。 */
+  readonly formationId?: string;
   readonly scenarioId: string;
   readonly planId: string;
   readonly planVersion: number;
+  /** AC05-A：已接受持久计划的真实摘要（服务侧按 work+planId+version 核对持久记录后附加）；
+   *  缺记录、跨 Work、错版或空摘要时不带，不伪造。 */
+  readonly planDigest?: string;
   readonly maxConcurrency: number;
   readonly degradable: readonly (readonly [string, string])[];
   readonly cancelRequested: boolean;
@@ -95,7 +100,7 @@ const STEP_VIEW_FIELDS: readonly (keyof FormationStepView)[] = [
 ];
 
 const FORMATION_VIEW_FIELDS: readonly (keyof Omit<FormationView, 'steps'>)[] = [
-  'scenarioId', 'planId', 'planVersion', 'maxConcurrency',
+  'scenarioId', 'planId', 'planVersion', 'planDigest', 'maxConcurrency',
   'degradable', 'cancelRequested', 'degradations', 'resolutions',
 ];
 
@@ -145,9 +150,10 @@ const toResolutions = (records: readonly FormationResolution[]): readonly Format
 /** 用途：把 runtime 队形压成可比较的冻结视图；视图持有全部嵌套数据的拷贝，之后改动源队形不影响视图。
  *  参数：formation 为 runtime 队形。
  *  返回：递归冻结的队形视图。 */
-export function toFormationView(formation: Formation): FormationView {
+export function toFormationView(formation: Formation, formationId?: string): FormationView {
   const steps = formation.steps.map(toStepView).sort((left, right) => compareText(left.stepId, right.stepId));
   return Object.freeze({
+    ...(formationId === undefined ? {} : { formationId }),
     scenarioId: formation.scenarioId,
     planId: formation.planId,
     planVersion: formation.planVersion,

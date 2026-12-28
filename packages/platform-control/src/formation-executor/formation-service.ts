@@ -15,6 +15,7 @@ import { formationForScenario, assertRoleBounds } from '../scenarios/formations.
 import { decideRelay, relayRegistrationKey, type RelayRegistration } from '../scenarios/relay-open.js';
 import { planFromScenario } from '../scenarios/plan-from-scenario.js';
 import type { Scenario } from '../scenarios/scenario-schema.js';
+import type { AutonomousPlanner } from '../scenarios/autonomous-planner.js';
 import { optionalGapContinuation, optionalScenarioGaps } from '../autonomy/decision-gap.js';
 import {
   budgetExhausted,
@@ -40,6 +41,7 @@ import {
 } from './formation-executor.js';
 import type { FormationView } from './formation-view.js';
 import { createFormationPorts, type FormationPortsDeps } from './formation-ports.js';
+import { writePlanRevision } from './plan-revision-write.js';
 
 /** start 的入参：显式计划、场景号或队形实例号指定；都缺省时用应用默认场景生成计划。 */
 export interface FormationStartInput {
@@ -69,6 +71,8 @@ export interface FormationPumpResult {
 /** 队形服务的最小面：控制面只经这四个入口驱动队形执行。 */
 export interface FormationControlService {
   start(workId: string, input: FormationStartInput, principal: Principal): FormationView;
+  /** 策略型场景的异步入口：未显式给计划时调用 Harness 规划器，校验/冻结/审计后由 start 落库。 */
+  startAutonomous(workId: string, input: FormationStartInput, principal: Principal): Promise<FormationView>;
   get(workId: string): FormationView;
   pump(principal: Principal): Promise<FormationPumpResult>;
   onRunTerminal(record: RunRecord): void;
@@ -106,6 +110,10 @@ export interface FormationServiceDeps extends FormationPortsDeps {
   ): boolean;
   /** 岗位字典查询（ORC-01 派发前校验）；未注入时按“岗位存在”放行。 */
   roleExists?(roleId: string): boolean;
+  /** 自主编排规划器（部署注入）：策略型场景由它调用 Harness 编排者按岗位目录产出计划。 */
+  autonomousPlanner?: AutonomousPlanner;
+  /** Work 原目标（供规划器组装请求）。 */
+  workGoalOf?(workId: string): string | undefined;
   /** ORC-01：该 Work 已封存输入的可解析证据集合（工件名）；未注入时不校验证据引用存在性。 */
   workEvidenceRefs?(workId: string): readonly string[];
   /** ROL-08：未经业务与 QA 核验的角色卡不得进生产队形；返回 true 表示已核验可用。
@@ -293,12 +301,19 @@ export const budgetStopResolution = (
  *  参数：deps 为服务依赖。
  *  返回：start / get / pump / onRunTerminal 四个入口。 */
 export const createFormationService = (deps: FormationServiceDeps): FormationControlService => {
-  /** A01-W2：泵周期三类审计（预算停单/计划评估/上下文分段）的已记语义签名，按 formationId 分键；
+  /** A01-W2：泵周期审计（预算停单/计划评估/上下文分段/R1-C QA02 角色卡暂缓）的已记语义签名，按 formationId 分键；
    *  null 表示该类事件本拍不存在（签名清空，事件同态重现时按首次重记，不被旧签名误吞）。
+   *  R1-C/r3（CR-01）：rolecard 类别不再存单槽签名，改存该队形当前持续暂缓的 stepId×roleId
+   *  复合无碰撞键集合（各自去重、不缓存授权态，见 auditRolecardHoldOnce/releaseRolecardHold）。
    *  实例内存态：重启即空，下一拍按首次重记；每拍泵先按活动清单剪键，内存有界于活动队形数。
    *  签名用真实结构规范化：预算含原因/限值/真实 token 与步骤计量/角色计量/停止清单/逐步骤
    *  状态表（只排除纯墙钟流逝），评估含状态与理由，分段含来源与每段完整区间内容。 */
-  const pumpAuditMemo = new Map<string, { budget: string | null; evaluation: string | null; segment: string | null }>();
+  const pumpAuditMemo = new Map<string, {
+    budget: string | null;
+    evaluation: string | null;
+    segment: string | null;
+    rolecard: Set<string>;
+  }>();
   /** 用途：泵周期审计条件写：签名与已记一致且非强制时跳过（队形无变化的空拍不再逐拍写审计）；
    *  signature=null 时只清该类签名不写审计；写失败原样上抛且不更新签名（budgetTransaction
    *  注入时步骤落库与审计同事务回滚，下一拍按同语义重试），写成功才更新缓存。
@@ -312,7 +327,8 @@ export const createFormationService = (deps: FormationServiceDeps): FormationCon
     force: boolean,
     write: () => void,
   ): boolean => {
-    const memo = pumpAuditMemo.get(formationId) ?? { budget: null, evaluation: null, segment: null };
+    const memo = pumpAuditMemo.get(formationId)
+      ?? { budget: null, evaluation: null, segment: null, rolecard: new Set<string>() };
     if (signature === null) {
       if (memo[category] !== null) {
         memo[category] = null;
@@ -325,6 +341,90 @@ export const createFormationService = (deps: FormationServiceDeps): FormationCon
     memo[category] = signature;
     pumpAuditMemo.set(formationId, memo);
     return true;
+  };
+  /** R1-C/r3（CR-01）：角色卡暂缓审计按 stepId×roleId 复合无碰撞键各自去重，不再共用单槽签名
+   *  （旧单槽下多步同时暂缓每拍相互覆盖、一放一撤反复清签名导致审计逐拍刷屏）。键用 JSON 数组
+   *  编码，对任意字符串对单射，不用可碰撞的冒号拼接。仅存持续暂缓键：授权不缓存（派发每步
+   *  实时查现值），权威放行只移除本键、不新增恢复审计；持续拒绝只记一次，恢复后再拒按首次重记；
+   *  写失败原样上抛且不入键（budgetTransaction 注入时与步骤落库同事务回滚，下一拍按同语义重试）；
+   *  失活清退复用 pumpAuditMemo 按队形剪键，重启即空沿首次重记语义。
+   *  参数：formationId 队形号；stepId/roleId 暂缓步骤与角色；write 实际写审计的回调。
+   *  返回：是否实际写了审计。 */
+  const rolecardHoldKey = (stepId: string, roleId: string): string => JSON.stringify([stepId, roleId]);
+  /** R1-C/r4（CR-01）：同事务暂缓审计的提交边界暂存。launchTransaction 注入时，派步预检的暂缓
+   *  审计写与建 Run+认领同处 store.transaction（本文件 launchWithPorts→launchTransaction 接线，
+   *  同步执行绝不跨 await），write() 落库随外层事务同生共死：memo 键必须等外层提交成功才发布、
+   *  回滚即整体丢弃——新增键不留、已提交键不清。暂存随本次事务批调用栈生灭（finally 清指针），
+   *  非跨拍全局；嵌套进入即抛错 fail-closed；无事务直写路径不经暂存，保持原行为。 */
+  let activeRolecardHoldStaging: { formationId: string; ops: Map<string, boolean> } | undefined;
+  const stagingForFormation = (formationId: string): Map<string, boolean> | undefined =>
+    activeRolecardHoldStaging !== undefined && activeRolecardHoldStaging.formationId === formationId
+      ? activeRolecardHoldStaging.ops
+      : undefined;
+  const auditRolecardHoldOnce = (
+    formationId: string,
+    stepId: string,
+    roleId: string,
+    write: () => void,
+  ): boolean => {
+    const memo = pumpAuditMemo.get(formationId)
+      ?? { budget: null, evaluation: null, segment: null, rolecard: new Set<string>() };
+    const key = rolecardHoldKey(stepId, roleId);
+    // R1-C/r4（CR-01）：去重按生效视图判定=已提交键∪本批暂存键；放行清键后同批重撤按首次重记。
+    const staging = stagingForFormation(formationId);
+    const stagedHeld = staging?.get(key);
+    if (stagedHeld !== undefined ? stagedHeld : memo.rolecard.has(key)) return false;
+    write();
+    if (staging !== undefined) {
+      staging.set(key, true);
+    } else {
+      memo.rolecard.add(key);
+      pumpAuditMemo.set(formationId, memo);
+    }
+    return true;
+  };
+  /** R1-C/r3（CR-01）：权威放行只移除本步骤×角色的暂缓键；无键即无操作（不建队形条目、
+   *  不新增恢复审计、不影响同队形其他暂缓键）。
+   *  R1-C/r4（CR-01）：事务批内放行清键同样进本批暂存，提交成功才作用 memo；回滚不清已提交键。 */
+  const releaseRolecardHold = (formationId: string, stepId: string, roleId: string): void => {
+    const key = rolecardHoldKey(stepId, roleId);
+    const staging = stagingForFormation(formationId);
+    if (staging !== undefined) {
+      staging.set(key, false);
+      return;
+    }
+    pumpAuditMemo.get(formationId)?.rolecard.delete(key);
+  };
+  /** R1-C/r4（CR-01）：launchTransaction 提交边界装饰——进入事务批前建本批暂存，外层提交成功
+   *  （launchTransaction 返回，此时 store.transaction 已提交）才把暂存键发布进 memo；任何失败
+   *  不发布、finally 清指针后原样上抛（不吞错）。已知边界：提交成功后 afterCommit 队列
+   *  （service.ts:1973）抛错时无法区分已提交，按失败丢弃暂存——审计行已在库，下一拍同键重记
+   *  一次（重复可见、不静默丢失），已提交键不受影响。 */
+  const launchTransactionWithRolecardHoldStaging = (
+    launchTransaction: NonNullable<FormationServiceDeps['launchTransaction']>,
+    formationId: string,
+    launch: (createStepRun: FormationPortsDeps['createStepRun']) => string[],
+  ): string[] => {
+    if (activeRolecardHoldStaging !== undefined) {
+      throw new PlatformError('FORMATION_ROLECARD_STAGING_NESTED', formationId);
+    }
+    const staging = { formationId, ops: new Map<string, boolean>() };
+    activeRolecardHoldStaging = staging;
+    try {
+      const runIds = launchTransaction(formationId, launch);
+      if (staging.ops.size !== 0) {
+        const memo = pumpAuditMemo.get(formationId)
+          ?? { budget: null, evaluation: null, segment: null, rolecard: new Set<string>() };
+        for (const [key, held] of staging.ops) {
+          if (held) memo.rolecard.add(key);
+          else memo.rolecard.delete(key);
+        }
+        pumpAuditMemo.set(formationId, memo);
+      }
+      return runIds;
+    } finally {
+      if (activeRolecardHoldStaging === staging) activeRolecardHoldStaging = undefined;
+    }
   };
   /** IDN-03：发起人撤权的停编排例程（对单个队形，一次且幂等）：PENDING 步骤置 CANCELLED；
    *  已认领但 Run 仍未派发（QUEUED）的步骤，取消 Run、清空 active_run_id 并把步骤置 CANCELLED；
@@ -353,6 +453,16 @@ export const createFormationService = (deps: FormationServiceDeps): FormationCon
       workId: formation.workId,
       initiatedBy: formation.initiatedBy,
     });
+  };
+  /** AC05-A：计划回执——按 (planId, version) 读持久记录，并以视图身份（work/planId/version/scenarioId）
+   *  核对后才附加真实已接受摘要；start 与 get 同源，缺记录、跨 Work、错版、空摘要一律不带（不伪造）。 */
+  const withPlanReceipt = (workId: string, view: FormationView): FormationView => {
+    const record = deps.orchestrationPlanGet(view.planId, view.planVersion);
+    if (record === undefined) return view;
+    if (record.workId !== workId || record.planId !== view.planId || record.version !== view.planVersion
+      || record.scenarioId !== view.scenarioId) return view;
+    if (typeof record.digest !== 'string' || record.digest.length === 0) return view;
+    return Object.freeze({ ...view, planDigest: record.digest });
   };
   /** 显式入口：开关、两道活动约束、定计划、计划入库、建队形、审计一拍完成，返回队形视图。 */
   const start = (workId: string, input: FormationStartInput, principal: Principal): FormationView => {
@@ -389,7 +499,7 @@ export const createFormationService = (deps: FormationServiceDeps): FormationCon
     const optionalGaps = optionalGapContinuation(optionalScenarioGaps(scenario));
     const formationId = input.formationId ?? `form-${randomUUID()}`;
     let plan = input.plan ?? planFromScenario({ scenario, planId: `plan-${formationId}`, version: 1 });
-    const formationKind = formationForScenario(scenario);
+    const formationKind = formationForScenario(scenario, plan);
     // 角色上下限沿用场景侧稳定码（SCENARIO_ROLE_*），先于计划校验执行；计划校验只兜非角色问题。
     assertRoleBounds(
       scenario,
@@ -571,7 +681,7 @@ export const createFormationService = (deps: FormationServiceDeps): FormationCon
     }
     const view = formationStepView(ports, formationId);
     if (view === undefined) throw new PlatformError('FORMATION_NOT_FOUND', formationId);
-    return view;
+    return withPlanReceipt(workId, view);
   };
 
   /** 读 Work 最新队形的纯数据视图；没有队形即 FORMATION_NOT_FOUND。 */
@@ -580,7 +690,7 @@ export const createFormationService = (deps: FormationServiceDeps): FormationCon
     if (snapshot === undefined) throw new PlatformError('FORMATION_NOT_FOUND', workId);
     const view = formationStepView(createFormationPorts(deps), snapshot.formation.formationId);
     if (view === undefined) throw new PlatformError('FORMATION_NOT_FOUND', snapshot.formation.formationId);
-    return view;
+    return withPlanReceipt(snapshot.formation.workId, view);
   };
 
   /** 队形泵：对每个活动队形依次放行就绪步骤并派发；单个队形出错只审计并继续，不中断整拍。 */
@@ -624,9 +734,35 @@ export const createFormationService = (deps: FormationServiceDeps): FormationCon
           ...(deps.formationStepRelease === undefined ? {} : { formationStepRelease: deps.formationStepRelease }),
           // K13：协作修订计划复核物化门（可选）；无计划时 undefined，保持非计划队形兼容。
           ...(deps.reviewReadyOf === undefined ? {} : { reviewReadyOf: deps.reviewReadyOf }),
+          // R1-C/r1（QA02）：派步预检核角色卡现值（可选）；未注入按旧语义放行，注入即强制，
+          // 派发每步实时查现值、授权不缓存。
+          // R1-C/r3（CR-01）：暂缓经 auditRolecardHoldOnce 按 stepId×roleId 复合键各自去重
+          // （多步同时暂缓不再共用单槽逐拍覆盖刷屏）；核验放行只移除本键（releaseRolecardHold，
+          // 不新增恢复审计、不扰同队形他键），持续拒绝只记一次，恢复后再拒按首次重记；
+          // 审计写失败原样上抛（整批零创建，下一拍按同语义重试）。
+          ...(deps.roleCardVerified === undefined ? {} : {
+            roleCardVerified: deps.roleCardVerified,
+            roleCardGateAudit: (gateFormationId: string, stepId: string, roleId: string, blocked: boolean): void => {
+              if (blocked) {
+                auditRolecardHoldOnce(gateFormationId, stepId, roleId, () => {
+                  deps.audit(principal.actorId, 'FORMATION_STEP_ROLECARD_BLOCKED', gateFormationId, {
+                    formationId: gateFormationId,
+                    workId: snapshot.formation.workId,
+                    stepId,
+                    roleId,
+                  });
+                });
+              } else {
+                releaseRolecardHold(gateFormationId, stepId, roleId);
+              }
+            },
+          }),
         };
         /** ORC-11：本次泵为待派发步骤算出的强制分段，随步骤 Run 输入冻结。 */
         let contextSegmentsByStep: Record<string, readonly unknown[]> | undefined;
+        // R1-C/r1（QA01）：计划修订 CAS 失配（并发已处置旧计划）时置位——本拍不基于过期计划
+        // 派发：跳过本队形的启动与派发，下一拍以最新活跃计划重评，不改在途结算。
+        let planRevisionConflict = false;
         // FAL-09：预算耗尽即按内核顺序降级（先停会诊、再停第二轮自修、再停可降级供稿）。
         // used.steps 取已到终态的步骤数（不按 attempts 求和，重试不重复计数）；
         // token 取该 Work 的用量报告合计，未上报（UNKNOWN/PARTIAL）时记 0，该维度不判；
@@ -854,28 +990,32 @@ export const createFormationService = (deps: FormationServiceDeps): FormationCon
               });
               // ORC-12：评估结果变化时生成新计划修订（同一 planId 的下一版），旧版 CAS 置 SUPERSEDED；
               // 同一评估结果已记录过就不再重复出修订，避免每拍都写入。
+              // R1-C/r1（QA01）：修订三写（CAS/插入/成功审计）抽离 plan-revision-write.ts 原子执行，
+              // 注入 budgetTransaction 时同一事务，任一失败整体回滚、异常原样上抛；CAS 失配返回
+              // CONFLICT（零写入零审计），本拍不基于过期计划派发。
               const activePlan = deps.orchestrationPlanActive?.(snapshot.formation.workId) ?? planRecord;
               const records = deps.orchestrationPlanList?.(snapshot.formation.workId) ?? [activePlan];
               const decision = planRevisionDecision(activePlan, records, evaluation.state);
               if (decision.shouldRevise && deps.orchestrationPlanList !== undefined
                 && deps.orchestrationPlanInsert !== undefined && deps.orchestrationPlanStatusSet !== undefined) {
-                deps.orchestrationPlanStatusSet(activePlan.planId, activePlan.version, 'SUPERSEDED', 'ACTIVE');
-                deps.orchestrationPlanInsert({
-                  ...activePlan,
-                  version: decision.nextVersion,
-                  parentVersion: activePlan.version,
-                  changeReason: decision.marker,
-                  status: 'ACTIVE',
-                  createdAt: deps.now(),
-                });
-                deps.audit(principal.actorId, 'FORMATION_PLAN_REVISED', formationId, {
-                  formationId,
-                  planId: activePlan.planId,
-                  parentVersion: activePlan.version,
-                  version: decision.nextVersion,
-                  changeReason: decision.marker,
-                  state: evaluation.state,
-                });
+                const outcome = writePlanRevision(
+                  {
+                    orchestrationPlanStatusSet: deps.orchestrationPlanStatusSet,
+                    orchestrationPlanInsert: deps.orchestrationPlanInsert,
+                    audit: deps.audit,
+                    ...(deps.budgetTransaction === undefined ? {} : { transaction: deps.budgetTransaction }),
+                  },
+                  {
+                    actorId: principal.actorId,
+                    formationId,
+                    activePlan,
+                    nextVersion: decision.nextVersion,
+                    marker: decision.marker,
+                    state: evaluation.state,
+                    at: deps.now(),
+                  },
+                );
+                if (outcome === 'CONFLICT') planRevisionConflict = true;
               }
             }
             // ORC-11：派发前按角色上下文预算切分步骤输入；超限强制分段并留审计，不整篇装入。
@@ -984,9 +1124,11 @@ export const createFormationService = (deps: FormationServiceDeps): FormationCon
             formationId,
             contextSegmentsByStep,
           );
-        const runIds = deps.launchTransaction === undefined
-          ? launchReadySteps(ports, formationId, contextSegmentsByStep)
-          : deps.launchTransaction(formationId, launchWithPorts);
+        const runIds = planRevisionConflict
+          ? []
+          : deps.launchTransaction === undefined
+            ? launchReadySteps(ports, formationId, contextSegmentsByStep)
+            : launchTransactionWithRolecardHoldStaging(deps.launchTransaction, formationId, launchWithPorts);
         launched += runIds.length;
         // 绑定未决的步骤 Run 先不派发：run.bind-knowledge 命令写回绑定、补入派发消息后，
         // 下一次泵按 runBindingPending=false 放行；推迟的只计数，不算失败。派发只在提交后。
@@ -1047,5 +1189,51 @@ export const createFormationService = (deps: FormationServiceDeps): FormationCon
     }
   };
 
-  return { start, get, pump, onRunTerminal };
+  /** 策略型场景异步入口：解析场景 → 若 planningMode=autonomous 且未显式给计划则调用 Harness
+   *  规划器（从全量岗位目录选角与分工）→ 审计提案 → 交 start 统一校验/冻结/落库；
+   *  非策略型场景直接走同步 start（模板场景行为不变）。 */
+  const startAutonomous = async (workId: string, input: FormationStartInput, principal: Principal): Promise<FormationView> => {
+    if (!deps.enabled()) throw new PlatformError('FORMATION_DISABLED');
+    if (input.plan !== undefined) return start(workId, input, principal);
+    const scenarioId = input.scenarioId ?? deps.defaultScenarioIdOf(workId);
+    if (scenarioId === undefined) throw new PlatformError('FORMATION_SCENARIO_UNKNOWN', workId);
+    const scenario = deps.scenarioById(scenarioId);
+    if (scenario === undefined) throw new PlatformError('FORMATION_SCENARIO_UNKNOWN', scenarioId);
+    if (scenario.planningMode !== 'autonomous') return start(workId, input, principal);
+    const workAppId = deps.workAppOf?.(workId);
+    if ((deps.workAppOf && (!workAppId || !scenario.apps.includes(workAppId)))
+      || (input.scenarioId !== undefined && input.scenarioId !== scenarioId)) {
+      throw new PlatformError('SCENARIO_INVALID', '队形场景与工作应用或计划声明不一致');
+    }
+    const activeRun = deps.activeRunForWork(workId);
+    if (activeRun !== undefined && formationIdentityOf(activeRun) === undefined) {
+      throw new PlatformError('WORK_ACTIVE_RUN_EXISTS', `${activeRun.runId}:${activeRun.snapshot.state}`);
+    }
+    const activeFormation = deps.formationListActive().find((snapshot) => snapshot.formation.workId === workId);
+    if (activeFormation !== undefined) throw new PlatformError('FORMATION_ACTIVE_EXISTS', activeFormation.formation.formationId);
+    const planner = deps.autonomousPlanner;
+    if (planner === undefined) throw new PlatformError('AUTONOMOUS_PLANNER_UNAVAILABLE', scenarioId);
+    const formationId = input.formationId ?? `form-${randomUUID()}`;
+    const planId = `plan-${formationId}`;
+    const planned = await planner.plan({
+      workId,
+      goal: deps.workGoalOf?.(workId) ?? '',
+      appId: workAppId ?? scenario.apps.at(0) ?? '',
+      scenario,
+      inputArtifacts: scenario.inputArtifacts,
+      planId,
+      planVersion: 1,
+    });
+    deps.audit(principal.actorId, 'AUTONOMOUS_PLAN_PROPOSED', formationId, {
+      workId,
+      scenarioId,
+      planId,
+      attempts: planned.attempts,
+      steps: planned.plan.steps.map((step) => ({ stepId: step.stepId, roleId: step.roleId, dependsOn: step.dependsOn })),
+      ...(planned.rationale === undefined ? {} : { rationale: planned.rationale }),
+    });
+    return start(workId, { ...input, formationId, plan: planned.plan, scenarioId }, principal);
+  };
+
+  return { start, startAutonomous, get, pump, onRunTerminal };
 };

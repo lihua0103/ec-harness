@@ -16,7 +16,7 @@ import {
 } from '../src/release-manifest.js';
 import { SCENARIO_CATALOG_V1, matchScenarioInCatalog } from '../src/scenario-catalog.js';
 import { parseScenario } from '../src/scenarios/scenario-schema.js';
-import { SCENARIOS_V1 } from '../src/scenarios/scenarios.v1.js';
+import { SCENARIOS_V1 } from '../src/scenarios/templates.v1.js';
 import { createBuiltinScenarioRegistry } from '../src/scenarios/scenario-registry.js';
 import { edcBuildRolesFrom, formationScenarioInput, planFromScenario } from '../src/scenarios/plan-from-scenario.js';
 import { EDC_ROLE_MIXED, edcStableDigest, resolveEdcBuildRoles } from '../src/scenarios/edc-build-roles.js';
@@ -70,7 +70,7 @@ test('application.json 的 defaultScenario 经 ApplicationRegistry 登记并通�
   });
   assert.equal(matched.match, 'default');
   assert.equal(matched.scenario?.scenarioId, 'edc.build');
-  assert.equal(matched.formation, 'coauthor');
+  assert.equal(matched.formation, 'autonomous');
 });
 
 test('edc.build 场景过封闭解析，目录名称为 EDC 构建', () => {
@@ -91,7 +91,7 @@ test('edc.build 场景过封闭解析，目录名称为 EDC 构建', () => {
   const entry = SCENARIO_CATALOG_V1.find((item) => item.scenarioId === 'edc.build');
   assert.ok(entry, '场景目录必须包含 edc.build');
   assert.equal(entry.name, 'EDC 构建');
-  assert.equal(entry.defaultFormation, 'coauthor');
+  assert.equal(entry.defaultFormation, 'autonomous');
   assert.deepEqual(entry.matchCriteria.apps, ['ec.build']);
 });
 
@@ -141,7 +141,7 @@ test('clinical-intent 将 ALS、库设计、EDC 构建、CRF Matrix、edc build 
     assert.equal(out.source, 'artifacts', text);
     assert.equal(out.reason, 'UNIQUE_MATERIAL', text);
     assert.equal(out.verification, 'pending', text);
-    assert.deepEqual(out.roles, ['clinical.dbd', 'clinical.dm', 'clinical.medical', 'clinical.stats'], text);
+    assert.deepEqual(out.roles, ['clinical.dbd', 'clinical.dm', 'clinical.dm-lead', 'clinical.dm-programmer', 'clinical.edc-builder', 'clinical.medical', 'clinical.pm', 'clinical.stats'], text);
     assert.deepEqual(out.independentReview, {
       roleId: 'clinical.qc', mustDifferFromAuthors: true, inScenario: true,
     });

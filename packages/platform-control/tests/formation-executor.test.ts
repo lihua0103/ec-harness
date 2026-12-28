@@ -21,7 +21,7 @@ import {
 import { createFormationPorts } from '../src/formation-executor/formation-ports.js';
 import { formationForScenario } from '../src/scenarios/formations.js';
 import { formationScenarioInput, planFromScenario } from '../src/scenarios/plan-from-scenario.js';
-import { SCENARIOS_V1 } from '../src/scenarios/scenarios.v1.js';
+import { SCENARIOS_V1 } from '../src/scenarios/templates.v1.js';
 
 const FORMATION_ID = 'formation.executor';
 const AT = '2026-12-09T00:00:00.000Z';

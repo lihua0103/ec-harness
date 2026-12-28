@@ -27,11 +27,13 @@ for (const reversed of [false, true]) {
   });
 
   test(`declaration, unique evidence and ordinary defaults stay distinct, reversed=${reversed}`, () => {
+    // 2026-12-26 自主场景：内置业务场景均为策略型（planningMode='autonomous'），不再声明固定队形；
+    // 未给计划时队形记为 autonomous（真实队形由计划冻结时 formationKindOfPlan 推导）；无场景仍为单人直达。
     const cases = [
-      [{ ...listing, declaredScenarioId: 'listing.rerun-batch' }, 'declared', 'single-direct'],
-      [{ ...dvp, declaredScenarioId: 'dvp.produce' }, 'declared', 'coauthor'],
-      [{ ...listing, inputArtifactTypes: ['protocol_schedule_table', 'protocol_schedule_table'] }, 'matched', 'production-qc'],
-      [{ ...dvp, inputArtifactTypes: [], appDefaultScenarioId: 'dvp.revise' }, 'default', 'production-qc'],
+      [{ ...listing, declaredScenarioId: 'listing.rerun-batch' }, 'declared', 'autonomous'],
+      [{ ...dvp, declaredScenarioId: 'dvp.produce' }, 'declared', 'autonomous'],
+      [{ ...listing, inputArtifactTypes: ['protocol_schedule_table', 'protocol_schedule_table'] }, 'matched', 'autonomous'],
+      [{ ...dvp, inputArtifactTypes: [], appDefaultScenarioId: 'dvp.revise' }, 'default', 'autonomous'],
       [{ appId: 'ec.unconfigured', inputArtifactTypes: [] }, 'default', 'single-direct'],
     ] as const;
     for (const [criteria, match, formation] of cases) for (const run of resolveBoth(criteria)) {

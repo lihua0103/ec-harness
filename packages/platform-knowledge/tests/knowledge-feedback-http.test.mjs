@@ -121,14 +121,15 @@ test('未知字段与非法修订被路由白名单拒绝（KNOWLEDGE_FEEDBACK_S
   }
 });
 
-test('请求体自报租户越权拒绝（KNOWLEDGE_SCOPE_ESCALATION 400）', async () => {
+test('请求体自报租户越权拒绝（KNOWLEDGE_SCOPE_ESCALATION 403）', async () => {
   const ctx = await setup();
   try {
     const escalated = await ctx.call('/knowledge/feedback', {
       kind: 'agent',
       body: body({ context: { pluginId: 'demo', orgId: 'other-org' } }),
     });
-    assert.equal(escalated.status, 400);
+    // G18（CR）：学习面/反馈面租户越权按治理语义映射 403（非 400）。
+    assert.equal(escalated.status, 403);
     assert.equal(escalated.payload.error, 'KNOWLEDGE_SCOPE_ESCALATION');
   } finally {
     teardown(ctx);

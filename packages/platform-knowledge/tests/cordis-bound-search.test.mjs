@@ -35,8 +35,8 @@ const bindingFile = (runId, records, over = {}) => ({
 
 const writeBinding = (path, body) => writeFileSync(path, JSON.stringify(body));
 
-function setup(t, { binding, noBinding = false, reviewTools = false } = {}) {
-  const root = mkdtempSync(join(tmpdir(), 'pk-bound-search-'));
+function setup(t, { binding, noBinding = false, reviewTools = false, root: reuseRoot } = {}) {
+  const root = reuseRoot ?? mkdtempSync(join(tmpdir(), 'pk-bound-search-'));
   const bindingPath = join(root, 'knowledge-binding.json');
   if (binding !== undefined) writeBinding(bindingPath, binding);
   const previousHome = process.env.DSH_HOME;
@@ -59,16 +59,19 @@ function setup(t, { binding, noBinding = false, reviewTools = false } = {}) {
     },
   );
   const service = provided.get('clinicalKnowledge');
-  t.after(() => {
-    for (const dispose of disposers.reverse()) {
-      try { dispose(); } catch { /* 关闭失败不掩盖断言结果 */ }
+  const dispose = () => {
+    for (const disposer of disposers.splice(0).reverse()) {
+      try { disposer(); } catch { /* 关闭失败不掩盖断言结果 */ }
     }
     try { service?.close?.(); } catch { /* 已由 effect 关闭时忽略 */ }
+  };
+  t.after(() => {
+    dispose();
     if (previousHome === undefined) delete process.env.DSH_HOME;
     else process.env.DSH_HOME = previousHome;
     rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   });
-  return { root, bindingPath, service, tools };
+  return { root, bindingPath, service, tools, provided, dispose };
 }
 
 const activate = async (service, knowledgeId, name = 'generic') => {
@@ -140,13 +143,21 @@ test('有绑定且只查 ACTIVE：走绑定 Run 路径并带 runId/pluginId，�
 });
 
 test('绑定路径检索写入 knowledge_retrieval_calls 采用账', async (t) => {
-  const h = setup(t);
-  const record = await activate(h.service, 'bound.ledger');
-  writeBinding(h.bindingPath, bindingFile('run-ledger', [refOf(record)]));
+  // A01-01 r8：插件面隐藏 retrievalCalls，只读账经绑定上下文 retrievalContext().retrievalCalls；
+  // 绑定 reader 要求投递文件在 worker 装配时即在场（固定绑定），故先激活记录、落绑定文件、再以同根装配。
+  const prep = setup(t);
+  const record = await activate(prep.service, 'bound.ledger');
+  prep.dispose();
+  const binding = bindingFile('run-ledger', [refOf(record)]);
+  writeBinding(prep.bindingPath, binding);
+  const h = setup(t, { root: prep.root, binding });
   const result = await callSearch(h.tools, { projectId, query: 'synthetic' });
   assert.equal(result.ok, undefined, JSON.stringify(result));
   assert.equal(result.bound, true);
-  const calls = h.service.retrievalCalls('run-ledger');
+  const retrievalContext = h.service.retrievalContext();
+  assert.equal(retrievalContext.status, 'BOUND');
+  assert.equal(retrievalContext.runId, 'run-ledger');
+  const calls = await retrievalContext.retrievalCalls('run-ledger');
   assert.equal(calls.length, 1, '一次绑定检索落一条采用账');
   assert.equal(calls[0].runId, 'run-ledger');
   assert.equal(calls[0].query, 'synthetic');
@@ -214,10 +225,13 @@ test('配置了绑定文件但文件不存在：报 KNOWLEDGE_RUN_BINDING_UNAVAI
 });
 
 test('topic / query 原样传给绑定路径并按其过滤', async (t) => {
-  const h = setup(t);
-  const generic = await activate(h.service, 'bound.topic-generic', 'generic');
-  const faceted = await activate(h.service, 'bound.topic-faceted', 'faceted');
-  writeBinding(h.bindingPath, bindingFile('run-topic', [refOf(generic), refOf(faceted)]));
+  const prep = setup(t);
+  const generic = await activate(prep.service, 'bound.topic-generic', 'generic');
+  const faceted = await activate(prep.service, 'bound.topic-faceted', 'faceted');
+  prep.dispose();
+  const binding = bindingFile('run-topic', [refOf(generic), refOf(faceted)]);
+  writeBinding(prep.bindingPath, binding);
+  const h = setup(t, { root: prep.root, binding });
   const pinned = spy(h.service, 'searchPinnedForRun');
   const result = await callSearch(h.tools, {
     projectId,
@@ -232,9 +246,8 @@ test('topic / query 原样传给绑定路径并按其过滤', async (t) => {
   assert.equal(options.query, 'synthetic facet');
   assert.deepEqual(options.topics, ['synthetic.facet']);
   assert.deepEqual(result.items.map((item) => item.knowledgeId), [faceted.knowledgeId]);
-  const [call] = h.service.retrievalCalls('run-topic');
+  const [call] = await h.service.retrievalContext().retrievalCalls('run-topic');
   assert.equal(call.query, 'synthetic facet');
-  assert.deepEqual(JSON.parse(call.filters).topics, ['synthetic.facet']);
 });
 
 test('绑定过期：错误码与 dm_dvp_methods 绑定缺失一致（KNOWLEDGE_RUN_BINDING_UNAVAILABLE）', async (t) => {

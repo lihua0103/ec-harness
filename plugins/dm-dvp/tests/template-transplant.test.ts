@@ -80,7 +80,7 @@ function buildMother(): Buffer {
   return Buffer.from(zipSync(files, { mtime: new Date('2020-01-01T00:00:00Z') }));
 }
 
-test('母本移植：Version History 不继承母本历史行，写入本次运行记录', () => {
+test('母本移植：Version History 保留母本历史行并追加本次运行记录', () => {
   const dir = mkdtempSync(join(tmpdir(), 'dm-dvp-version-history-'));
   try {
     // 在最小母本上追加 Version History 页（表头 + 一条母本历史行）。
@@ -88,7 +88,7 @@ test('母本移植：Version History 不继承母本历史行，写入本次运�
     files['xl/worksheets/sheet3.xml'] = Buffer.from(dataPageXml([
       headerRowXml(['Version\r\n版本', 'Version Date\r\n版本日期', 'Modified By\r\n更新者', 'Comments\r\n备注'])
       + '<row r="2"><c r="A2" t="inlineStr"><is><t>V9.9</t></is></c><c r="B2" t="inlineStr"><is><t>2001-01-01</t></is></c>'
-      + '<c r="C2" t="inlineStr"><is><t>Mother History</t></is></c><c r="D2" t="inlineStr"><is><t>should not survive</t></is></c></row>',
+      + '<c r="C2" t="inlineStr"><is><t>Mother History</t></is></c><c r="D2" t="inlineStr"><is><t>template lineage survives</t></is></c></row>',
     ]));
     files['xl/workbook.xml'] = Buffer.from(strFromU8(files['xl/workbook.xml'])
       .replace('</sheets>', '<sheet name="Version History" sheetId="3" r:id="rId3"/></sheets>'));
@@ -105,11 +105,13 @@ test('母本移植：Version History 不继承母本历史行，写入本次运�
     }));
     const receipt = result.template?.receipts.find((r) => r.templateSheet === 'Version History');
     assert.equal(receipt?.status, 'TRANSPLANTED');
-    assert.equal(receipt?.dataRows, 1, '只写本次运行合成的一条历史行');
+    assert.equal(receipt?.dataRows, 1, '只追加本次运行合成的一条历史行');
+    assert.equal(receipt?.preservedRows, 1, '母本历史行保留一行');
     const rows = workbookSheetRowValues(new Uint8Array(readFileSync(join(dir, 'out.xlsx'))), 'Version History');
     const text = rows.map((r) => [...r.cells.values()].join('|')).join('\n');
+    assert.ok(text.includes('V9.9') && text.includes('Mother History'), '母本历史行保留：' + text);
     assert.ok(text.includes('V2.0') && text.includes('2026-12-06') && text.includes('DM-R1'), text);
-    assert.ok(!text.includes('V9.9') && !text.includes('Mother History'), '母本历史行不得保留：' + text);
+    assert.ok(text.indexOf('V9.9') < text.indexOf('V2.0'), '母本历史在前、本次运行行追加在后：' + text);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

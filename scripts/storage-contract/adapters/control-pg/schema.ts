@@ -37,7 +37,9 @@ const readSql = (path: string): string =>
  *  阶梯与生成源同集合才算 PASS，避免两边同时缺表时数字仍相等。 */
 const schemaTableNames = (): string[] => {
   const names = new Set<string>();
-  for (const match of readSql(CONTROL_SCHEMA_SQL).matchAll(/create\s+table\s+(?:if\s+not\s+exists\s+)?([A-Za-z_][A-Za-z0-9_]*)/gi)) {
+  // 先剔除 -- 行注释再匹配，避免把说明文字中的 if 误当表名。
+  const ddl = readSql(CONTROL_SCHEMA_SQL).split(String.fromCharCode(10)).map((line) => line.replace(/--.*$/, '')).join(String.fromCharCode(10));
+  for (const match of ddl.matchAll(/create\s+table\s+(?:if\s+not\s+exists\s+)?([A-Za-z_][A-Za-z0-9_]*)/gi)) {
     names.add(match[1].toLowerCase());
   }
   names.delete('schema_migrations');

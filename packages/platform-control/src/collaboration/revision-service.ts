@@ -788,10 +788,9 @@ export class InMemoryRevisionService {
     const replay = this.replay<IntegrationResult>(plan, `integration:${input.idempotencyKey}`, fingerprint);
     if (replay) return replay;
     const pending = plan.contributions.filter((item) => item.decision === null);
-    // K9/CR03：待处置为空时只允许上面的同键幂等重放；新键不得重复铸出整合修订。
-    if (pending.length === 0) {
-      throw new PlatformError('FINAL_RECEIPT_INVALID', 'integration:no-pending');
-    }
+    // 空 pending 的新键整合是既定合同：新整合提交即使内容相同也分配新 revision/独立路径/新 QC/新回执，
+    // 取代旧物化与旧回执（旧链只留痕）。重复提交「已决策内容」由下方 decisions.already-decided 拒绝；
+    // 同键同内容重放由上面的 replay 原样返回，不新增。
     const pendingIds = new Set(pending.map((item) => item.contributionId));
     const knownIds = new Set(plan.contributions.map((item) => item.contributionId));
     const seen = new Set<string>();

@@ -9,7 +9,6 @@ import { fileURLToPath } from 'node:url';
 
 const RUN_RE = /^R[1-9]\d*$/;
 const AGENT_RE = /^A[1-9]\d*$/;
-const EVIDENCE_RE = /^E[1-9]\d*$/;
 const INPUT_KEYS = ['run', 'revision', 'events'];
 const EVENT_KEYS = ['id', 'revision', 'actor', 'status', 'evidence'];
 // 临床管线只接收完成事件；START/REOPEN 不入内
@@ -57,7 +56,9 @@ function normalizeClinicalEvent(run, raw) {
   if (!COMPLETION_STATUSES.includes(raw.status)) fail();
   if (!isPositiveInt(raw.revision)) fail();
   if (!NODE_IDS.includes(raw.id)) fail();
-  if (!AGENT_RE.test(raw.actor)) fail();
+  // 严格 string 判定：数组经 toString 协变会绕过正则；evidence 的 E 格式规则仍由 team.validateEventShape 执行
+  if (typeof raw.actor !== 'string' || !AGENT_RE.test(raw.actor)) fail();
+  if (typeof raw.evidence !== 'string') fail();
   validateEventShape({
     id: raw.id,
     status: raw.status,

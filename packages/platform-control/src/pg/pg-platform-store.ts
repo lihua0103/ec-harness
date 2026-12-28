@@ -42,6 +42,22 @@ import type {
   StoredDeliveryFinalReceipt,
 } from '../delivery/final-receipt-store.js';
 import type { ReceiptStateChange } from '../delivery/final-receipt.js';
+import {
+  bannedStepSettleFactOfInTransaction,
+  bannedStepSettleRegisterInTransaction,
+  createEmergencyBanAuthorityReader,
+  emergencyBanBlockedAuditInTransaction,
+  emergencyBanFactOfInTransaction,
+  emergencyBanFactsInTransaction,
+  emergencyBanRegisterInTransaction,
+  type BannedStepSettleRegisterInput,
+  type BannedStepSettleRegisterResult,
+  type EmergencyBanAuthorityAccess,
+  type EmergencyBanAuthorityFact,
+  type EmergencyBanAuthorityReader,
+  type EmergencyBanBlockedAuditInput,
+} from '../release/emergency-ban-authority.js';
+import type { EmergencyBanRecord } from '../release/emergency-ban.js';
 import * as handoffIssueRecovery from './store/handoff-issue-recovery.js';
 import * as clinicalCorrections from './store/clinical-corrections.js';
 import type {
@@ -496,6 +512,67 @@ export class PgPlatformStore {
     return { total, items: rows.map(decodeAuditRow) };
   }
 
+  /** REL-05 R3-B r1（窄口先行）：持久封禁/结案事实的窄业务法。受信事务访问面（transaction +
+   *  connection）封装在本 store 内部（ARCH-01：锁、checkpoint 门、判重、审计追加与回读共用
+   *  this.connection 同一物理连接同一事务），对服务只暴露事实读写与只读 reader，绝不暴露
+   *  连接、SQL 或可传回调（主控裁决）。
+   *  读：先锁再查（action+target 等值各取最近，生效判定 safety>normal、同级精确优先 `*` 通配），
+   *  未封禁/未结案 undefined；权威读故障显式外抛，不静默放行、不回退内存。
+   *  写：同事务锁+checkpoint 门+判重（结案同 run 同判同证同 app 幂等重放不重复审计、冲突拒绝；
+   *  派发首拍拒绝审计按 action+requestKind='dispatch'+reason 原子去重），
+   *  审计经 store.audit 恰好一次同连接直追加并自动继承 currentCorrelation，回读校验后返回；
+   *  任何失败外抛由事务整体回滚，写不出半行。 */
+  emergencyBanFactOf(appId: string, appVersion: string): EmergencyBanAuthorityFact | undefined {
+    return this.transaction(() => emergencyBanFactOfInTransaction(this.connection, appId, appVersion));
+  }
+
+  /** 持久封禁清单（每 target 最近一条，按 target 稳定排序）：同事务锁+checkpoint 门。 */
+  emergencyBanList(): EmergencyBanAuthorityFact[] {
+    return this.transaction(() => emergencyBanFactsInTransaction(this.connection));
+  }
+
+  /** 派发首拍封禁拒绝审计（同 run 同 dispatch reason 原子去重）：同审计链锁事务内判定并追加。 */
+  emergencyBanBlockedAudit(
+    runId: string,
+    actor: string,
+    details: EmergencyBanBlockedAuditInput['details'],
+  ): boolean {
+    return this.transaction(() => emergencyBanBlockedAuditInTransaction(
+      this.connection,
+      { runId, actor, details },
+      (append) => {
+        this.audit(actor, append.action, append.target, append.details);
+      },
+    ));
+  }
+
+  emergencyBanRegister(record: EmergencyBanRecord): EmergencyBanAuthorityFact {
+    return this.transaction(() => emergencyBanRegisterInTransaction(this.connection, record, (append) => {
+      this.audit(record.actor, append.action, append.target, append.details);
+    }));
+  }
+
+  bannedStepSettleFactOf(runId: string): BannedStepSettleRegisterResult | undefined {
+    return this.transaction(() => bannedStepSettleFactOfInTransaction(this.connection, runId));
+  }
+
+  bannedStepSettleRegister(input: BannedStepSettleRegisterInput): BannedStepSettleRegisterResult {
+    return this.transaction(() => bannedStepSettleRegisterInTransaction(this.connection, input, (append) => {
+      this.audit(input.settledBy, append.action, append.target, append.details);
+    }));
+  }
+
+  /** registry 注入用的只读权威读（banFactOf/banFacts 面；无连接、无 SQL、无回调入参）。
+   *  服务装配：new EmergencyBanRegistry(undefined, store.emergencyBanAuthorityReader())，
+   *  注入后判定/清单只走持久事实源，ban 写侧以 store.emergencyBanRegister 作为 persist。 */
+  emergencyBanAuthorityReader(): EmergencyBanAuthorityReader {
+    const store = this;
+    return createEmergencyBanAuthorityReader({
+      transaction: <T>(action: () => T): T => store.transaction(action),
+      connection: store.connection,
+    } satisfies EmergencyBanAuthorityAccess);
+  }
+
   modelCatalogGet(): ModelCatalogRecord | undefined {
     const row = this.connection.prepare('SELECT body FROM model_catalog WHERE singleton=1').get() as { body: string } | undefined;
     return row ? (JSON.parse(row.body) as ModelCatalogRecord) : undefined;
@@ -687,6 +764,11 @@ export class PgPlatformStore {
       dead(error: string): boolean;
       park(reason: string, nextAttemptAt: string): boolean;
       audit(actorId: string, action: string, target: string, details: Record<string, unknown>): void;
+      emergencyBanBlockedAudit(
+        actorId: string,
+        runId: string,
+        details: { appId: string; appVersion: string; state?: string; requestKind: 'dispatch'; reason: string },
+      ): boolean;
     }) => void,
   ): boolean {
     let settled = false;
@@ -712,6 +794,11 @@ export class PgPlatformStore {
         dead: (error) => apply(() => deliveryOutbox.outboxDeadLetterFenced(this.connection, messageId, claimedBy, error)),
         park: (reason, nextAttemptAt) => apply(() => deliveryOutbox.outboxParkFenced(this.connection, messageId, claimedBy, reason, nextAttemptAt)),
         audit: (actor, action, target, details) => this.audit(actor, action, target, details),
+        emergencyBanBlockedAudit: (actor, runId, details) => emergencyBanBlockedAuditInTransaction(
+          this.connection,
+          { runId, actor, details },
+          (append) => this.audit(actor, append.action, append.target, append.details),
+        ),
       });
       if (writes !== 1) throw new Error('OUTBOX_SETTLEMENT_MISSING_WRITE');
       settled = true;
@@ -1507,8 +1594,10 @@ export class PgPlatformStore {
     return clinicalCorrections.clinicalCorrectionAuditList(this.connection);
   }
 
-  clinicalCorrectionDecisionOutboxClaim(nowIso: string, limit: number, claimTtlMs: number): readonly CorrectionDecisionOutboxMessage[] {
-    return clinicalCorrections.clinicalCorrectionDecisionOutboxClaim(this.connection, nowIso, limit, claimTtlMs);
+  clinicalCorrectionDecisionOutboxClaim(
+    nowIso: string, limit: number, claimTtlMs: number, ownerRef?: string,
+  ): readonly CorrectionDecisionOutboxMessage[] {
+    return clinicalCorrections.clinicalCorrectionDecisionOutboxClaim(this.connection, nowIso, limit, claimTtlMs, ownerRef);
   }
 
   clinicalCorrectionDecisionOutboxComplete(messageId: string, claimedBy: string, claimToken: string): void {

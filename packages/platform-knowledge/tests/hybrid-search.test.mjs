@@ -46,7 +46,12 @@ function fakeStore(opts = {}) {
     transaction: (fn) => fn(),
     close() {},
     backup() {},
-    get() { return undefined; },
+    // EL12LIVE2A 实时失效闸按 get(id, revision, tenant) 复核当前状态：假 store 按 records 返回真实记录。
+    get(id, revision) {
+      const hits = records.filter((r) => r.knowledgeId === id && (revision === undefined || r.revision === revision));
+      return hits.sort((a, b) => b.revision - a.revision)[0];
+    },
+    releaseWithdrawal() { return false; },
     insert(value) { return { ...value, revision: 1, contentDigest: 'd', state: 'ACTIVE', createdAt: '' }; },
     setState() {},
     event() {},
@@ -115,6 +120,25 @@ const hybridAssembly = (over = {}) => ({
   embeddingProvider: stubEmbedding(over.vectorFor ?? (() => [1, 0, 0, 0]), { degraded: over.degraded }),
   pgvectorAvailable: false,
   ...over,
+});
+
+test('searchAdaptive（生产入口的语义检索接缝）：未装配 = 与 search() 逐字段一致；装配后自行向量化并走融合', async () => {
+  const plain = new KnowledgeService(fakeStore({ records: [record('a-rec', { _lex: 'alpha' })] }));
+  const lexicalOptions = { query: 'alpha', states: ['ACTIVE'] };
+  assert.deepEqual(await plain.searchAdaptive(CTX, lexicalOptions), plain.search(CTX, lexicalOptions));
+  const aRec = record('a-rec', { _lex: 'alpha' });
+  const cRec = record('c-rec');
+  const store = fakeStore({
+    records: [aRec, cRec],
+    loadChunkEmbeddings: () => [
+      { chunkId: 1, orgId: 'acme', region: 'r1', knowledgeId: 'c-rec', revision: 1, modelId: 'bge-m3', dim: 4, modelVersion: 'v1', contentSha256: 's', contextText: '', vector: [0, 1, 0, 0] },
+    ],
+    recordsForEmbeddingRefs: (refs) => refs.map((ref) => ({ 'a-rec': aRec, 'c-rec': cRec })[ref.knowledgeId]).filter(Boolean),
+  });
+  const hybrid = new KnowledgeService(store, { hybridSearch: hybridAssembly({ vectorFor: (text) => (text === 'query gamma' ? [0, 1, 0, 0] : [1, 0, 0, 0]) }) });
+  const result = await hybrid.searchAdaptive(CTX, { query: 'query gamma', states: ['ACTIVE'] });
+  assert.equal(result.searchMode, 'HYBRID_RRF_APP_COSINE');
+  assert.ok(result.items.map((item) => item.knowledgeId).includes('c-rec'), '向量-only 条目经生产入口被召回');
 });
 
 test('flag off（未装配 hybridSearch）：行为与现状一致，结果不带 hybrid/degraded 新键', () => {

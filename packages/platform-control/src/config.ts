@@ -9,9 +9,9 @@ import { validateProjectDirectoryConfig } from './autonomy/project-directory.js'
 import { validateRelayDirectoryConfig } from './scenarios/relay-directory.js';
 import { validateReleaseTierConfig, validateSpotCheckConfig, validateUsageConfig, type ReleaseTierConfig, type UsageConfig } from './config-autonomy.js';
 import { validateDataSecurityConfig, type DataSecurityConfig } from './security/data-security.js';
-import type { KnowledgeRetrievalGateMode } from './knowledge-retrieval-gate.js';
-import type { KnowledgeCaptureGateMode } from './knowledge-capture-gate.js';
 import type { SpotCheckPolicy } from '@ec-clinical/platform-runtime';
+import type { DeploymentAutonomousPlanningConfig } from './scenarios/planner-config.js';
+import { validateAutonomousLearningLoopConfig, type AutonomousLearningLoopConfig } from './learning/autonomous-learning-loop.js';
 
 /** WP-03 决策开关的封闭清单：七个部署级开关，缺省全部 off（与
  *  `evidence/wp-03/decision-switches.json` 的 default 一致）。开关值由决策门
@@ -103,9 +103,7 @@ export interface Config {
   /** /receipt/apply 凭据（DSH-006/007）：必须是签发时分配的 validator 执行实例
    *  （issuedTo 匹配由服务端裁决）。必须与 knowledgeServiceToken/routeToken 不同值。 */
   knowledgeServiceValidatorToken?: string;
-  /** ADR-0005 D2/T04：学习个案投递面（分进程部署）。控制面 outbox 泵经该地址把学习个案
-   *  开到权威知识服务（/learning/cases/open）。只装配投递访问面，不改变 Run 知识绑定策略
-   *  （绑定仍由 knowledgeServiceUrl / knowledgeStorePath 裁决）；凭据回落 knowledgeServiceToken。 */
+  /** 历史配置键（V2.1 起旧学习个案投递面已删除）；保留读取兼容，不再使用。 */
   knowledgeCaptureServiceUrl?: string;
   /** (i) 执行端 Run 绑定文件：dispatch 把本 Run 的知识绑定（只含标识与摘要）写进 job 目录，
    *  经 per-run cordis patch 把该路径注入 worker 宿主的 `ec-platform-knowledge` bundle（worker
@@ -151,50 +149,10 @@ export interface Config {
   /** WP-03 决策开关（部署级，键封闭）；缺省不配置时按 `DEFAULT_DECISION_SWITCHES`
    *  （全部 off）执行。只允许声明清单内的七个键，值必须是布尔。 */
   decisionSwitches?: DecisionSwitches;
-  /** 生成类 Run 完成前的知识检索门禁：off 关闭 / observe 只记审计 / enforce 不满足即失败收口；
-   *  缺省（未声明）按 observe 执行。 */
-  knowledgeRetrievalGate?: KnowledgeRetrievalGateMode;
-  /** 学习类供稿 Run 完成前的知识沉淀回执门禁：off 关闭 / observe 只记审计 / enforce 无沉淀即失败收口；
-   *  缺省 off。 */
-  knowledgeCaptureGate?: KnowledgeCaptureGateMode;
-  /** WP-C：学习个案自动复盘（部署级，默认关闭）。开启后控制面按拍轮询 PENDING 个案并派发
-   *  独立复盘运行（per-run patch 开 reviewTools）；重试退避/死信/组织预算/递归护栏在
-   *  `learning/review-job.ts`。 */
-  knowledgeReview?: KnowledgeAutomationDeploymentConfig;
-  /** 系统 AI 知识库经验自动沉淀（knowledge.curate，部署级，默认关闭）。开启后控制面按拍轮询
-   *  PENDING 个案并派发独立 curation 运行（platform.knowledge-engineer 角色指引 + reviewTools patch）。
-   *  与 knowledgeReview 互斥（同一 PENDING 个案不得被两套编排重复派发，配置校验拒绝同时 enabled）。 */
-  knowledgeCuration?: KnowledgeAutomationDeploymentConfig;
-}
-
-/** 知识学习自动编排（review / curation）共用部署配置形状（同一组校验与默认值口径）。 */
-export interface KnowledgeAutomationDeploymentConfig {
-  enabled?: boolean;
-  maxAttemptsPerCase?: number;
-  maxConcurrentPerOrg?: number;
-  retryBaseMs?: number;
-  pollLimit?: number;
-  contextDirectory?: string;
-  scopes?: Array<{ pluginId: string; projectId?: string; orgId?: string; region?: string }>;
-  /** 派发 runner：专用应用版本 + 低权限主体引用（开启时的硬前提，见校验函数）。
-   *  派发动作本身由平台调度拍的既有服务主体执行。 */
-  runner?: KnowledgeReviewRunnerConfig;
-}
-
-/** WP-C：复盘派发 runner（封闭形状）。主体沿用现有 Principal 形状与策略解析（生产由企业
- *  身份服务映射同名角色）：kind='operator' 必须显式声明非 admin 角色（run.create+run.read
- *  的低权限角色，如 pilot）；service 主体按既有服务动作集解析（无 run.create，创建会被
- *  策略如实拒绝——派发归调度主体，职责分离与人工通道一致）。禁止自造管理权限。 */
-export interface KnowledgeReviewRunnerConfig {
-  appId: string;
-  appVersion: string;
-  principal: {
-    actorId: string;
-    kind: 'operator' | 'service';
-    role?: PlatformRole;
-    orgId?: string;
-    region?: string;
-  };
+  /** 自主编排规划器部署配置：策略型场景由 Harness 编排者按岗位目录产出计划（端点/密钥环境变量/规划上限）。 */
+  autonomousPlanning?: DeploymentAutonomousPlanningConfig;
+  /** 平台级自主编排学习闭环配置（生成→评分→学习→激活→下一轮；由调度器自动推进）。 */
+  autonomousLearningLoops?: AutonomousLearningLoopConfig[];
 }
 
 const validateReleaseEnvelope = (value: unknown): WorkerReleaseEnvelopeConfig | undefined => {
@@ -504,136 +462,6 @@ const validateScheduler = (value: unknown): { enabled?: boolean; intervalMs?: nu
   };
 };
 
-/** 学习个案自动编排（review / curation）的共用部署配置校验：默认关闭；`enabled: true` 时
- *  控制面按拍轮询 PENDING 个案并派发独立运行（重试退避/死信/组织预算/递归护栏见对应 job）。
- *  `scopes` 声明轮询的知识租户 scope（learningCases 按插件过滤）；缺省时轮询拉不到个案，
- *  事件驱动入口（capture sink）仍可用。错误路径按 section 前缀（knowledgeReview / knowledgeCuration）。 */
-const validateKnowledgeAutomationConfig = (
-  value: unknown,
-  section: 'knowledgeReview' | 'knowledgeCuration',
-): KnowledgeAutomationDeploymentConfig => {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) {
-    throw new PlatformError('PLATFORM_CONFIG_INVALID', section);
-  }
-  const entrySpec = value as Record<string, unknown>;
-  const allowed = ['enabled', 'maxAttemptsPerCase', 'maxConcurrentPerOrg', 'retryBaseMs', 'pollLimit', 'contextDirectory', 'scopes', 'runner'];
-  for (const key of Object.keys(entrySpec)) {
-    if (!allowed.includes(key)) {
-      throw new PlatformError('PLATFORM_CONFIG_INVALID', `${section}.${key}`);
-    }
-  }
-  if (entrySpec.enabled !== undefined && typeof entrySpec.enabled !== 'boolean') {
-    throw new PlatformError('PLATFORM_CONFIG_INVALID', `${section}.enabled`);
-  }
-  for (const key of ['maxAttemptsPerCase', 'maxConcurrentPerOrg', 'retryBaseMs', 'pollLimit'] as const) {
-    if (entrySpec[key] !== undefined && (!Number.isSafeInteger(entrySpec[key]) || Number(entrySpec[key]) < 1)) {
-      throw new PlatformError('PLATFORM_CONFIG_INVALID', `${section}.${key}`);
-    }
-  }
-  if (entrySpec.contextDirectory !== undefined
-    && (typeof entrySpec.contextDirectory !== 'string' || !entrySpec.contextDirectory.trim())) {
-    throw new PlatformError('PLATFORM_CONFIG_INVALID', `${section}.contextDirectory`);
-  }
-  if (entrySpec.scopes !== undefined) {
-    if (!Array.isArray(entrySpec.scopes) || entrySpec.scopes.length > 100) {
-      throw new PlatformError('PLATFORM_CONFIG_INVALID', `${section}.scopes`);
-    }
-    for (const scope of entrySpec.scopes) {
-      if (!scope || typeof scope !== 'object' || Array.isArray(scope)) {
-        throw new PlatformError('PLATFORM_CONFIG_INVALID', `${section}.scopes`);
-      }
-      const entry = scope as Record<string, unknown>;
-      for (const key of Object.keys(entry)) {
-        if (key !== 'pluginId' && key !== 'projectId' && key !== 'orgId' && key !== 'region') {
-          throw new PlatformError('PLATFORM_CONFIG_INVALID', `${section}.scopes.${key}`);
-        }
-      }
-      if (typeof entry.pluginId !== 'string' || !entry.pluginId.trim()) {
-        throw new PlatformError('PLATFORM_CONFIG_INVALID', `${section}.scopes.pluginId`);
-      }
-      for (const key of ['projectId', 'orgId', 'region'] as const) {
-        if (entry[key] !== undefined && (typeof entry[key] !== 'string' || !entry[key].trim())) {
-          throw new PlatformError('PLATFORM_CONFIG_INVALID', `${section}.scopes.${key}`);
-        }
-      }
-    }
-  }
-  if (entrySpec.runner !== undefined) validateKnowledgeAutomationRunnerConfig(entrySpec.runner, section);
-  const scopeOf = (entry: Record<string, unknown>) => ({
-    pluginId: String(entry.pluginId),
-    ...(entry.projectId !== undefined ? { projectId: String(entry.projectId) } : {}),
-    ...(entry.orgId !== undefined ? { orgId: String(entry.orgId) } : {}),
-    ...(entry.region !== undefined ? { region: String(entry.region) } : {}),
-  });
-  return {
-    ...(entrySpec.enabled !== undefined ? { enabled: entrySpec.enabled } : {}),
-    ...(entrySpec.maxAttemptsPerCase !== undefined ? { maxAttemptsPerCase: Number(entrySpec.maxAttemptsPerCase) } : {}),
-    ...(entrySpec.maxConcurrentPerOrg !== undefined ? { maxConcurrentPerOrg: Number(entrySpec.maxConcurrentPerOrg) } : {}),
-    ...(entrySpec.retryBaseMs !== undefined ? { retryBaseMs: Number(entrySpec.retryBaseMs) } : {}),
-    ...(entrySpec.pollLimit !== undefined ? { pollLimit: Number(entrySpec.pollLimit) } : {}),
-    ...(entrySpec.contextDirectory !== undefined ? { contextDirectory: String(entrySpec.contextDirectory) } : {}),
-    ...(entrySpec.scopes !== undefined
-      ? { scopes: (entrySpec.scopes as Record<string, unknown>[]).map(scopeOf) }
-      : {}),
-    ...(entrySpec.runner !== undefined ? { runner: entrySpec.runner as KnowledgeReviewRunnerConfig } : {}),
-  };
-};
-
-const validateKnowledgeReviewConfig = (value: unknown): KnowledgeAutomationDeploymentConfig =>
-  validateKnowledgeAutomationConfig(value, 'knowledgeReview');
-
-const validateKnowledgeCurationConfig = (value: unknown): KnowledgeAutomationDeploymentConfig =>
-  validateKnowledgeAutomationConfig(value, 'knowledgeCuration');
-
-/** 自动编排派发 runner 的封闭校验：应用版本 + 低权限主体引用。admin 角色显式拒绝（低权限前提）；
- *  kind='operator' 必须带显式角色（否则兼容路径是全量操作员，等于自造管理权限）。 */
-const validateKnowledgeAutomationRunnerConfig = (value: unknown, section: 'knowledgeReview' | 'knowledgeCuration'): void => {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) {
-    throw new PlatformError('PLATFORM_CONFIG_INVALID', `${section}.runner`);
-  }
-  const runner = value as Record<string, unknown>;
-  for (const key of Object.keys(runner)) {
-    if (!['appId', 'appVersion', 'principal'].includes(key)) {
-      throw new PlatformError('PLATFORM_CONFIG_INVALID', `${section}.runner.${key}`);
-    }
-  }
-  for (const key of ['appId', 'appVersion'] as const) {
-    if (typeof runner[key] !== 'string' || !(runner[key] as string).trim()) {
-      throw new PlatformError('PLATFORM_CONFIG_INVALID', `${section}.runner.${key}`);
-    }
-  }
-  const principal = runner.principal;
-  if (!principal || typeof principal !== 'object' || Array.isArray(principal)) {
-    throw new PlatformError('PLATFORM_CONFIG_INVALID', `${section}.runner.principal`);
-  }
-  const principalSpec = principal as Record<string, unknown>;
-  for (const key of Object.keys(principalSpec)) {
-    if (!['actorId', 'kind', 'role', 'orgId', 'region'].includes(key)) {
-      throw new PlatformError('PLATFORM_CONFIG_INVALID', `${section}.runner.principal.${key}`);
-    }
-  }
-  if (typeof principalSpec.actorId !== 'string' || !principalSpec.actorId.trim()) {
-    throw new PlatformError('PLATFORM_CONFIG_INVALID', `${section}.runner.principal.actorId`);
-  }
-  if (principalSpec.kind !== 'operator' && principalSpec.kind !== 'service') {
-    throw new PlatformError('PLATFORM_CONFIG_INVALID', `${section}.runner.principal.kind`);
-  }
-  const platformRoles: readonly string[] = ['admin', 'ops', 'publisher', 'reviewer', 'qa', 'qc', 'pilot', 'employee', 'legal', 'supply'];
-  if (principalSpec.role !== undefined) {
-    if (typeof principalSpec.role !== 'string' || !platformRoles.includes(principalSpec.role) || principalSpec.role === 'admin') {
-      throw new PlatformError('PLATFORM_CONFIG_INVALID', `${section}.runner.principal.role`);
-    }
-  }
-  if (principalSpec.kind === 'operator' && principalSpec.role === undefined) {
-    throw new PlatformError('PLATFORM_CONFIG_INVALID', `${section}.runner.principal.role`);
-  }
-  for (const key of ['orgId', 'region'] as const) {
-    if (principalSpec[key] !== undefined && (typeof principalSpec[key] !== 'string' || !(principalSpec[key] as string).trim())) {
-      throw new PlatformError('PLATFORM_CONFIG_INVALID', `${section}.runner.principal.${key}`);
-    }
-  }
-};
-
 const validateFormation = (value: unknown): { enabled: boolean } => {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
     throw new PlatformError('PLATFORM_CONFIG_INVALID', 'formation');
@@ -672,20 +500,6 @@ const validateDecisionSwitches = (value: unknown): DecisionSwitches => {
     ...DEFAULT_DECISION_SWITCHES,
     ...(switches as Partial<DecisionSwitches>),
   };
-};
-
-/** 生成类 Run 完成前知识检索门禁的模式解析：只收 off / observe / enforce 封闭枚举，缺省 observe。 */
-const validateKnowledgeRetrievalGate = (value: unknown): KnowledgeRetrievalGateMode => {
-  if (value === undefined) return 'observe';
-  if (value === 'off' || value === 'observe' || value === 'enforce') return value;
-  throw new PlatformError('PLATFORM_CONFIG_INVALID', 'knowledgeRetrievalGate');
-};
-
-/** 学习类供稿 Run 完成前知识沉淀回执门禁的模式解析：只收 off / observe / enforce 封闭枚举，缺省 off。 */
-const validateKnowledgeCaptureGate = (value: unknown): KnowledgeCaptureGateMode => {
-  if (value === undefined) return 'off';
-  if (value === 'off' || value === 'observe' || value === 'enforce') return value;
-  throw new PlatformError('PLATFORM_CONFIG_INVALID', 'knowledgeCaptureGate');
 };
 
 const validateKnowledgeScope = (value: unknown): KnowledgeDeploymentScope => {
@@ -838,6 +652,120 @@ function validateHttpIdentity(value: unknown): EnterpriseHttpIdentity {
   return { mode, audience, idpUrl, revocationUrl, issuerAllowlist: [...issuerAllowlist] };
 }
 
+const validateAutonomousLearningLoopsConfig = (value: unknown): AutonomousLearningLoopConfig[] => {
+  if (!Array.isArray(value) || value.length > 16) {
+    throw new PlatformError('PLATFORM_CONFIG_INVALID', 'autonomousLearningLoops');
+  }
+  const seen = new Set();
+  return value.map((entry, index) => {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+      throw new PlatformError('PLATFORM_CONFIG_INVALID', 'autonomousLearningLoops[' + index + ']');
+    }
+    const spec = entry;
+    const allowedKeys = ['loopId', 'enabled', 'projectId', 'workspaceId', 'appId', 'appVersion', 'generationScenarioId',
+      'learningScenarioId', 'targetOverallRatio', 'targetPerSheetRatio', 'maxRounds', 'maxWallMs', 'context', 'generationGoalTemplate',
+      'learningGoalTemplate', 'scorerModule', 'principal', 'activator'];
+    for (const key of Object.keys(spec)) {
+      if (!allowedKeys.includes(key)) throw new PlatformError('PLATFORM_CONFIG_INVALID', 'autonomousLearningLoops[' + index + '].' + key);
+    }
+    try {
+      validateAutonomousLearningLoopConfig(entry);
+    } catch (error) {
+      const detail = error instanceof PlatformError ? error.message : 'invalid';
+      throw new PlatformError('PLATFORM_CONFIG_INVALID', 'autonomousLearningLoops[' + index + ']:' + detail);
+    }
+    const loopId = entry.loopId;
+    if (seen.has(loopId)) throw new PlatformError('PLATFORM_CONFIG_INVALID', 'autonomousLearningLoops:' + loopId + ':duplicate');
+    seen.add(loopId);
+    if (spec.principal !== undefined) {
+      const principal = spec.principal;
+      if (!principal || typeof principal !== 'object' || Array.isArray(principal)
+        || typeof principal.actorId !== 'string' || !principal.actorId.trim()
+        || (principal.kind !== 'operator' && principal.kind !== 'service')
+        || Object.keys(principal).some((key) => key !== 'actorId' && key !== 'kind')) {
+        throw new PlatformError('PLATFORM_CONFIG_INVALID', 'autonomousLearningLoops[' + index + '].principal');
+      }
+    }
+    if (spec.activator !== undefined) {
+      const activator = spec.activator;
+      if (!activator || typeof activator !== 'object' || Array.isArray(activator)
+        || typeof activator.candidatesPathTemplate !== 'string' || !activator.candidatesPathTemplate.trim()
+        || typeof activator.activationPathTemplate !== 'string' || !activator.activationPathTemplate.trim()) {
+        throw new PlatformError('PLATFORM_CONFIG_INVALID', 'autonomousLearningLoops[' + index + '].activator');
+      }
+      const allowedActivator = ['candidatesPathTemplate', 'activationPathTemplate', 'knowledgeBaseUrl', 'serviceTokenEnv'];
+      for (const key of Object.keys(activator)) {
+        if (!allowedActivator.includes(key)) throw new PlatformError('PLATFORM_CONFIG_INVALID', 'autonomousLearningLoops[' + index + '].activator.' + key);
+      }
+      for (const key of ['knowledgeBaseUrl', 'serviceTokenEnv']) {
+        if (activator[key] !== undefined && (typeof activator[key] !== 'string' || !activator[key].trim())) {
+          throw new PlatformError('PLATFORM_CONFIG_INVALID', 'autonomousLearningLoops[' + index + '].activator.' + key);
+        }
+      }
+    }
+    if (spec.scorerModule !== undefined && (typeof spec.scorerModule !== 'string' || !spec.scorerModule.trim())) {
+      throw new PlatformError('PLATFORM_CONFIG_INVALID', 'autonomousLearningLoops[' + index + '].scorerModule');
+    }
+    if (spec.workspaceId !== undefined && (typeof spec.workspaceId !== 'string' || !spec.workspaceId.trim())) {
+      throw new PlatformError('PLATFORM_CONFIG_INVALID', 'autonomousLearningLoops[' + index + '].workspaceId');
+    }
+    return entry;
+  });
+};
+
+const validateAutonomousPlanningConfig = (value: unknown): DeploymentAutonomousPlanningConfig => {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new PlatformError('PLATFORM_CONFIG_INVALID', 'autonomousPlanning');
+  }
+  const spec = value as Record<string, unknown>;
+  const allowedKeys = ['enabled', 'format', 'baseUrl', 'model', 'apiKeyEnv', 'apiKey', 'maxTokens', 'timeoutMs', 'maxPlanAttempts', 'limits'];
+  for (const key of Object.keys(spec)) {
+    if (!allowedKeys.includes(key)) throw new PlatformError('PLATFORM_CONFIG_INVALID', `autonomousPlanning.${key}`);
+  }
+  if (spec.enabled !== undefined && typeof spec.enabled !== 'boolean') throw new PlatformError('PLATFORM_CONFIG_INVALID', 'autonomousPlanning.enabled');
+  if (spec.format !== undefined && spec.format !== 'openai-completions' && spec.format !== 'anthropic-messages') {
+    throw new PlatformError('PLATFORM_CONFIG_INVALID', 'autonomousPlanning.format');
+  }
+  for (const key of ['baseUrl', 'model', 'apiKeyEnv', 'apiKey'] as const) {
+    if (spec[key] !== undefined && (typeof spec[key] !== 'string' || !String(spec[key]).trim())) {
+      throw new PlatformError('PLATFORM_CONFIG_INVALID', `autonomousPlanning.${key}`);
+    }
+  }
+  for (const key of ['maxTokens', 'timeoutMs', 'maxPlanAttempts'] as const) {
+    if (spec[key] !== undefined && (!Number.isSafeInteger(spec[key]) || Number(spec[key]) < 1)) {
+      throw new PlatformError('PLATFORM_CONFIG_INVALID', `autonomousPlanning.${key}`);
+    }
+  }
+  let limits: Record<string, number> | undefined;
+  if (spec.limits !== undefined) {
+    if (!spec.limits || typeof spec.limits !== 'object' || Array.isArray(spec.limits)) {
+      throw new PlatformError('PLATFORM_CONFIG_INVALID', 'autonomousPlanning.limits');
+    }
+    limits = {};
+    for (const [key, raw] of Object.entries(spec.limits as Record<string, unknown>)) {
+      if (!['maxSteps', 'maxTokensPerStep', 'maxTotalTokens', 'maxStepDurationMs', 'maxWallMs', 'maxRetries', 'maxConcurrency'].includes(key)) {
+        throw new PlatformError('PLATFORM_CONFIG_INVALID', `autonomousPlanning.limits.${key}`);
+      }
+      if (typeof raw !== 'number' || !Number.isSafeInteger(raw) || raw < 0) {
+        throw new PlatformError('PLATFORM_CONFIG_INVALID', `autonomousPlanning.limits.${key}`);
+      }
+      limits[key] = raw;
+    }
+  }
+  return {
+    ...(spec.enabled === undefined ? {} : { enabled: spec.enabled as boolean }),
+    ...(spec.format === undefined ? {} : { format: spec.format as DeploymentAutonomousPlanningConfig['format'] }),
+    ...(spec.baseUrl === undefined ? {} : { baseUrl: spec.baseUrl as string }),
+    ...(spec.model === undefined ? {} : { model: spec.model as string }),
+    ...(spec.apiKeyEnv === undefined ? {} : { apiKeyEnv: spec.apiKeyEnv as string }),
+    ...(spec.apiKey === undefined ? {} : { apiKey: spec.apiKey as string }),
+    ...(spec.maxTokens === undefined ? {} : { maxTokens: spec.maxTokens as number }),
+    ...(spec.timeoutMs === undefined ? {} : { timeoutMs: spec.timeoutMs as number }),
+    ...(spec.maxPlanAttempts === undefined ? {} : { maxPlanAttempts: spec.maxPlanAttempts as number }),
+    ...(limits === undefined ? {} : { limits: limits as DeploymentAutonomousPlanningConfig['limits'] }),
+  };
+};
+
 export function validateConfig(value: unknown): Config {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
     throw new PlatformError('PLATFORM_CONFIG_INVALID');
@@ -881,10 +809,8 @@ export function validateConfig(value: unknown): Config {
         'spotCheck',
         'dataSecurity',
         'decisionSwitches',
-        'knowledgeRetrievalGate',
-        'knowledgeCaptureGate',
-        'knowledgeReview',
-        'knowledgeCuration',
+        'autonomousPlanning',
+        'autonomousLearningLoops',
       ].includes(key)
     ) {
       throw new PlatformError('PLATFORM_CONFIG_INVALID', key);
@@ -1065,19 +991,6 @@ export function validateConfig(value: unknown): Config {
     }
   }
   const allowedApps = Array.isArray(config.allowedApps) ? [...config.allowedApps] : undefined;
-  const knowledgeReview = config.knowledgeReview !== undefined
-    ? validateKnowledgeReviewConfig(config.knowledgeReview)
-    : undefined;
-  const knowledgeCuration = config.knowledgeCuration !== undefined
-    ? validateKnowledgeCurationConfig(config.knowledgeCuration)
-    : undefined;
-  // 同一 PENDING 个案不得被 review 与 curation 两套编排重复派发：同时 enabled 属部署配置冲突。
-  if (knowledgeReview?.enabled === true && knowledgeCuration?.enabled === true) {
-    throw new PlatformError(
-      'PLATFORM_CONFIG_INVALID',
-      'knowledgeCuration: 不可与 knowledgeReview 同时启用（同一 PENDING 个案只允许一套自动编排）',
-    );
-  }
   return {
     ...(config.knowledgeStorePath !== undefined ? { knowledgeStorePath: String(config.knowledgeStorePath) } : {}),
     ...(config.storePath !== undefined ? { storePath: String(config.storePath) } : {}),
@@ -1125,6 +1038,12 @@ export function validateConfig(value: unknown): Config {
       ? { maxConcurrentRuns: Number(config.maxConcurrentRuns) }
       : {}),
     ...(config.scheduler !== undefined ? { scheduler: validateScheduler(config.scheduler) } : {}),
+    ...(config.autonomousPlanning !== undefined
+      ? { autonomousPlanning: validateAutonomousPlanningConfig(config.autonomousPlanning) }
+      : {}),
+    ...(config.autonomousLearningLoops !== undefined
+      ? { autonomousLearningLoops: validateAutonomousLearningLoopsConfig(config.autonomousLearningLoops) }
+      : {}),
     ...(config.serviceIdentity !== undefined
       ? { serviceIdentity: validateServiceIdentity(config.serviceIdentity) }
       : {}),
@@ -1148,10 +1067,6 @@ export function validateConfig(value: unknown): Config {
     ...(config.decisionSwitches !== undefined
       ? { decisionSwitches: validateDecisionSwitches(config.decisionSwitches) }
       : {}),
-    knowledgeRetrievalGate: validateKnowledgeRetrievalGate(config.knowledgeRetrievalGate),
-    knowledgeCaptureGate: validateKnowledgeCaptureGate(config.knowledgeCaptureGate),
-    ...(knowledgeReview !== undefined ? { knowledgeReview } : {}),
-    ...(knowledgeCuration !== undefined ? { knowledgeCuration } : {}),
     formation: validateFormation(config.formation ?? {}),
     ...(config.reconcileOnStartup !== undefined ? { reconcileOnStartup: config.reconcileOnStartup } : {}),
     ...(config.knowledgeScope !== undefined ? { knowledgeScope: validateKnowledgeScope(config.knowledgeScope) } : {}),

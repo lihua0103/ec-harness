@@ -15,7 +15,7 @@ import { deriveAlsInputExpectation, readInputWorkbook, scanInputs } from './inpu
 import { writeDvpWorkbook, resolveWithinDirectory, assertWorkspaceRoot, type RegistryTemplate, type FormalChainOptions } from './write.js';
 import { renderChecks, RENDER_TARGETS } from './render.js';
 import { readProtocol } from './protocol.js';
-import { checkCoverageAgainstInputExpectation, parseCoverageManifest, materializeUniversalRules, reconcileCoverage, pageRulesFromSections, unknownAlsAnchorRefs, COVERAGE_GUARDRAIL_RATIO, type CoveragePage } from './coverage.js';
+import { checkCoverageAgainstInputExpectation, parseCoverageManifest, materializeUniversalRules, reconcileCoverage, pageRulesFromSections, unknownAlsAnchorRefs, resolveCoverageGuardrail, type CoverageGuardrailSettings, type CoveragePage } from './coverage.js';
 import { assertExclusiveManifestInput, assertTemporalScanArgs, inputExpectationUnavailableReceipt, ruleValidationStatus } from './generation-contract.js';
 import { temporalPage, temporalSummary } from './als-temporal-page.js';
 import {
@@ -32,26 +32,30 @@ import { buildReconciliationMatrix, type SnapshotEntry } from './reconciliation.
 import { materializeScenarioCard, MATERIALIZER_INPUT_INVALID, type MaterializeScenarioCardInput } from './card-materializer.js';
 import { COMPARE_ROUND_TOOL_NAME, executeCompareRoundTool, isWithin } from './compare/tool.js';
 import { ATTRIBUTE_ROUND_TOOL_NAME, executeAttributeRoundTool } from './compare/attribution.js';
-import {
-  LEARNING_CASE_TOOL_NAME,
-  buildFreshCaseRequest,
-  executeLearningCaseTool,
-  openFreshCase,
-  type LearningCaseKnowledge,
-  type LearningCaseRuntime,
-} from './learning-case-tool.js';
 import { validateRoleReasoning } from './knowledge-reasoning-bridge.js';
 import { CARD_SCENARIO_FAMILIES, type SafeCaptureInput } from '@ec-clinical/platform-knowledge/safety';
 import { isClinicalConsumer, searchPluginPinned } from '@ec-clinical/platform-knowledge/cordis';
 import { recordKnowledgeFeedback } from './feedback-writer.js';
 import { knowledgeRefRequired, KNOWLEDGE_REF_REQUIRED } from './knowledge-ref-policy.js';
-import { assertRetrievalGateRecorded } from './retrieval-gate.js';
 
 export const name = 'ec-clinical-dm-dvp';
 export const inject = ['tools', 'skills', 'clinicalKnowledge'];
 
 /** 随包 package.json 的版本：dm_dvp_status 如实上报，不再手写一份会过期的版本号。 */
 export const DVP_PLUGIN_VERSION: string = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
+
+/** 统一知识库主题别名：取自随包 manifest 的 taxonomy.topics（数据驱动，工具描述按此提示，不在代码重复枚举）。 */
+export const DVP_UNIFIED_TOPICS: readonly string[] = (() => {
+  try {
+    const manifest = JSON.parse(readFileSync(new URL('../knowledge/manifest.json', import.meta.url), 'utf8')) as {
+      taxonomy?: { topics?: unknown };
+    };
+    const topics = manifest?.taxonomy?.topics;
+    return Array.isArray(topics) ? topics.filter((item): item is string => typeof item === 'string' && item.trim() !== '') : [];
+  } catch {
+    return [];
+  }
+})();
 
 /** R6 合约：一次写、写后不改。按工作区目录记录已成功的写簿回执；同一工作区的第二次写簿直接拒绝，
  *  杜绝 R4/R5 出现的“先写异常中间版本、再改写最终件”（写后补写/重写会与对比结果耦合）。 */
@@ -60,8 +64,8 @@ const writtenWorkbooks = new Map<string, { status: 'writing' | 'written'; target
 /** 交互式捕获只接受安全抽象六字段与幂等键；项目/来源/原文等字段一律拒绝（不靠工具 schema 兜底）。 */
 const SAFE_CAPTURE_KEYS = new Set([
   'schemaVersion', 'idempotencyKey', 'applicability', 'method', 'validationStrategy', 'limitations', 'syntheticCases', 'version',
-  // ADR-0005 D3：来源个案与项目作用域是 schema 强制键，必须放行；缺失由服务层显式拒绝。
-  'sourceCaseId', 'projectId',
+  // 项目作用域是 schema 强制键，必须放行；缺失由服务层显式拒绝。
+  'projectId',
   // 缺陷 g：沉淀输入合同——必须引用本轮差异集 manifest（对比先于沉淀，机制性堵住「模型觉得值得记」）。
   'directory', 'diffManifestPath',
   // P0-P4/AF-2 受控元数据通道：facet topics 与卡元数据。topics 是否生效由已安装目录检查器核准
@@ -81,7 +85,6 @@ interface SafeCaptureArgs {
   limitations: string[];
   syntheticCases: Array<{ input?: string; expected?: string }>;
   version: string;
-  sourceCaseId?: string;
   projectId: string;
   directory: string;
   diffManifestPath: string;
@@ -93,11 +96,9 @@ interface SafeCaptureArgs {
 }
 function safeCaptureInput(args: SafeCaptureArgs): SafeCaptureInput {
   if (args.schemaVersion !== 1 || Object.keys(args).some((key) => !SAFE_CAPTURE_KEYS.has(key)))
-    throw new DvpError('KNOWLEDGE_SAFE_SHAPE_INVALID', '只接受安全抽象六字段、idempotencyKey、sourceCaseId/projectId、directory/diffManifestPath 与 topics/cardMeta');
-  if (args.sourceCaseId !== undefined && typeof args.sourceCaseId !== 'string')
-    throw new DvpError('KNOWLEDGE_SAFE_SHAPE_INVALID', 'sourceCaseId 必须是字符串：只能从 PENDING 学习个案提案');
+    throw new DvpError('KNOWLEDGE_SAFE_SHAPE_INVALID', '只接受安全抽象六字段、idempotencyKey、projectId、directory/diffManifestPath 与 topics/cardMeta');
   if (typeof args.projectId !== 'string' || !args.projectId.trim())
-    throw new DvpError('KNOWLEDGE_SAFE_SHAPE_INVALID', 'projectId 必填：须为平台项目 UUID（不是项目名/代号），与个案所属项目一致');
+    throw new DvpError('KNOWLEDGE_SAFE_SHAPE_INVALID', 'projectId 必填：须为平台项目 UUID（不是项目名/代号），与 Run 绑定项目一致');
   if (typeof args.directory !== 'string' || !args.directory.trim() || typeof args.diffManifestPath !== 'string' || !args.diffManifestPath.trim())
     throw new DvpError('KNOWLEDGE_SAFE_SHAPE_INVALID', 'directory 与 diffManifestPath 必填：沉淀必须引用本轮差异集 manifest（对比先于沉淀）');
   const syntheticCases = args.syntheticCases.map((item) => {
@@ -478,17 +479,19 @@ function ruleUsageSink(ctx: Context): RuleUsageSink | undefined {
   return { recordRunRuleUsage: (input) => found.method.call(found.target, input) };
 }
 
-const SKILL_CONTENT = `# dm-dvp（资深临床数据管理编制角色）
+/** 智能体说明：覆盖护栏的阈值不在正文里写死，由部署配置（coverageGuardrail）渲染，缺省即内置口径；
+ *  应写清单、写簿校验与本文案三处用同一份取值（2026-12-27 用户裁定：不在提示词里写死业务阈值）。 */
+const SKILL_CONTENT = (guardrail: CoverageGuardrailSettings) => `# dm-dvp（资深临床数据管理编制角色）
 
 ## 编制职责与硬约束
 - 以资深临床 DM 身份在 Harness 中编制；先确认方案版本、ALS 版本、目标 EDC、交付语言与模板版本，原始字段/访视标识保持原样。
 - 仅用 Run 授权输入；受试者级记录、人工 DVP 成品/评分材料（baseline）不得读取或进入上下文。
-- 知识检索是参考性的适用性评估，不是固定流程：检索主题与次数自选，dm_dvp_methods（Run 固定快照）与 platform_knowledge_search（pluginId=dm-dvp）都可用；ACTIVE 知识与种子一律按适用性评估后参考，项目证据优先；逐条判断适用前提、反例与证据槽位，零命中如实记「已检索、零命中」。写簿与应写清单会校验本 Run 已有 ≥1 条检索记录（现状如实：没有记录会拒绝），检索与引用都不代表知识已被采用。
+- 知识检索是参考性的适用性评估，不是固定流程：检索主题与次数自选，dm_dvp_methods（Run 固定快照）与 platform_knowledge_search（pluginId=dm-dvp）都可用；ACTIVE 知识与种子一律按适用性评估后参考，项目证据优先；逐条判断适用前提、反例与证据槽位，零命中如实记「已检索、零命中」。检索与引用都不代表知识已被采用。
 - 全量覆盖硬约束：必须逐页覆盖 ALS 全部 active 表单/字段/检查，禁止抽样、示例式截断或缩量；上下文不足时分窗口读取或 bulk 分批写入，覆盖范围不得减少；不得用「已写条数 = 清单锚点数」恒等自证完成（coverage_plan 与 write_workbook 按 ALS 独立计数拒绝缩水）。
 - FieldEditChecks 以字段为单位；EditChecks 按独立触发条件/动作拆行；ManualReview 一行对应一个表单主题，正文用编号列出若干原子核查项；Dynamic 粒度按目标模板口径。保留源规则身份、输出分支身份与显示编号。
 - 粗稿后用 dm_dvp_reconcile 对账，用 dm_dvp_write_workbook preview 预审模板/覆盖/规则，集中修订后正式生成传 expectedSha256；草稿始终等待人工审核者定稿。
 - 模板映射硬约束：templateMapping 的 generatedSheet 必须等于实际生成页名（字段级页即 fieldLevelSheetName；母本页 Edit Checks Rave 与生成页同名时自映射，不得映射到 Field Edit Checks）；10 列 ALS 字段级母本须设 fieldLevelLayout:"als"；显式 map 不得把义务/业务列（Query Nok、Discrepancy Text、Related Fields、字段级布尔列）错位；映射缺失或列角色冲突直接阻断。必须使用平台模板注册表母本：注册表能解析到母本时禁止 template.useRegistry=false 退回无母本骨架（TEMPLATE_REGISTRY_REQUIRED）——母本映射/移植失败按报错停下修复输入与映射，不得绕过；母本字段级页名（Edit Checks Rave / Field Edit Checks）在缺省映射下按母本实际页名自动识别，用母本页名书写，不得把生成页名与母本页名混用。
-- 覆盖锚点硬约束（R14）：每行规则必须带 anchorRef=对应锚点 anchorId，或 id 等于锚点 ref，否则按锚外写 COVERAGE_UNCOVERED_ROWS 拒写；三个规则页（EditChecks / ManualReview / Dynamic）锚点须各 >0 且 source:"ALS" 的 anchor.ref 必须命中 ALS active 真实 id（字段 formOid.fieldOid / 检查 checkName / 派生 derivationName，未知 ref 拒收 COVERAGE_ANCHOR_REF_UNKNOWN）；工作目录存在 ALS 输入时写簿必须带 coverage 应写清单，缺失直接 COVERAGE_PLAN_REQUIRED（不按聚合行数放行）；已写/锚点须落在 [0.95, 1.5]，锚外写/重复 anchorRef 一律拒。
+- 覆盖锚点硬约束（R14）：每行规则必须带 anchorRef=对应锚点 anchorId，或 id 等于锚点 ref，否则按锚外写 COVERAGE_UNCOVERED_ROWS 拒写；三个规则页（EditChecks / ManualReview / Dynamic）锚点须各 >0 且 source:"ALS" 的 anchor.ref 必须命中 ALS active 真实 id（字段 formOid.fieldOid / 检查 checkName / 派生 derivationName，未知 ref 拒收 COVERAGE_ANCHOR_REF_UNKNOWN）；工作目录存在 ALS 输入时写簿必须带 coverage 应写清单，缺失直接 COVERAGE_PLAN_REQUIRED（不按聚合行数放行）；已写/锚点须落在 [${guardrail.minRatio}, ${guardrail.maxRatio}]（本部署的覆盖护栏口径，由部署配置 coverageGuardrail 提供），锚外写/重复 anchorRef 一律拒。
 - 命名与口径遵循临床业务标准：DVP 字段 OID 命名遵循 SDTM 变量名（2 位域代码前缀 + 后缀，不超过 8 字符）；日期按 ISO 8601 且允许部分日期，日期核查不得假定必为完整日期；--STAT 用 NOT DONE；性别码表 F / M / INTERSEX / U；单位取值用 UCUM 规范化子集；访视名由申办方自定义，同一项目内保持一致；AE 编码链 AETERM → AEMODIFY → AEDECOD（MedDRA 首选术语）→ AEBODSYS（系统器官分类）。
 
 ## 输入与工具
@@ -499,8 +502,8 @@ const SKILL_CONTENT = `# dm-dvp（资深临床数据管理编制角色）
 - 规则对账（KT-3）：dm_dvp_reconcile 产出可复算 matrixDigest 的规则采用矩阵（validated 恒为 false，验证结论只来自验证回执或独立评分；telemetry=QUEUED 只表示插件已上报规则采用账，不等于平台已落账、更不等于 validated）。
 - 生成前先出应写清单（dm_dvp_coverage_plan）：锚点来自 ALS/方案全量消化，T1 统一规则由插件物化。
 - 生成契约（清单与窗口）：dm_dvp_coverage_plan 的 manifestPath 与 anchorsJson 是唯一清单输入路径——二选一，同给直接拒绝（COVERAGE_MANIFEST_INVALID），清单顶层封闭形状（counts/note 等未知键一律拒收）；DATE_WINDOW 锚点 pattern 必须给真实全键 start/end/min/max/minInclusive/maxInclusive（缺键或多余键都拒收，start 与 end 不得为同一字段），语义是 DateDiffDays(end, start) 落窗并带双非空守卫（start 与 end 各一条 is not missing，守卫字段须与窗口字段一致）；适用 FieldEditChecks 页时写簿 documentJson 必须交 fieldLevel 区，preview 与正式写簿同口径，preview 缺区不得当通过；validate_rules 回执 summary.validationStatus=BLOCKED 时禁止自报通过；窗口数值与项目取值一律从本项目证据推导，不写死任何项目数字；目录内真无 ALS 输入时，写簿与应写清单回执 inputExpectation 显式标 COVERAGE_INPUT_EXPECTATION_UNAVAILABLE（未核，不得自报已对照输入核验）；plan 与写簿接受可选 expectedTemporalDigest（=时间分页回执的 temporalDigest）：先校验同源，源已变结构化拒绝；应写清单与写簿（preview 与正式）成功回执都带顶层 temporalSummary（同源识别与未核计数如实投影，不代表验证结论、不并入 manifest；程序未能验证不等于临床错误，候选逐条待核不假签）；无 pattern 的锚点可直接由模型撰写（物化仅覆盖声明了固定模式的锚点）。
-- 能力与顺序可自选，但有一条硬约束：写簿与写应写清单之前，必须已完成知识检索并留下检索记录（dm_dvp_write_workbook 与 dm_dvp_coverage_plan 会校验本 Run 的检索记录，没有记录会拒绝）。
-- Run 环境纪律：非 Run 环境不得编造 runId，也不得调用仅限 Run 的 dm_dvp_methods（它只按 Run 固定快照返回 ACTIVE 知识，无活库回落）；方法口径改从已授权的 platform_knowledge_search 获取。检索门回执 NOT_APPLICABLE（非 Run）与「已留 ≥1 条检索记录」都只证明检索过程，不代表知识已被采用；知识引用（cite）同样不等于采用；采用以对账与验证回执为准。runId 仅作读取留证登记与本 Run 检索记录比对之用。
+- 能力与顺序可自选：写簿与写应写清单不设知识检索次数门禁，是否检索、检索几次由模型按任务决定；业务覆盖与交付合格由覆盖校验和证据决定。
+- Run 环境纪律：非 Run 环境不得编造 runId，也不得调用仅限 Run 的 dm_dvp_methods（它只按 Run 固定快照返回 ACTIVE 知识，无活库回落）；方法口径改从已授权的 platform_knowledge_search 获取。知识引用（cite）不等于采用；采用以对账与验证回执为准。
 
 ## 输入优先级
 ALS=字段级主依据；方案=规则语义主依据；aCRF 仅 ALS 缺口时用表单名锚定页区间定点查，不全量读 PDF；空白 CRF 不读；页码不猜。
@@ -537,11 +540,11 @@ function safeField(source: unknown, key: string): unknown {
 
 /** worker 侧绑定 Run 的读取器：只经 ctx.get('clinicalWorkerKnowledge')——get 缺席/抛错=绑定缺席
  *  （undefined，运行时回退知识通道且不虚构身份），不回落裸属性读、不以工具参数顶替身份（r10-I2）。 */
-function learningCaseWorkerReader(ctx: Context): Record<string, unknown> | undefined {
+function captureWorkerReader(ctx: Context): Record<string, unknown> | undefined {
   return ctxService(ctx, 'clinicalWorkerKnowledge');
 }
 
-function learningCaseRuntimeField(candidates: unknown[], key: 'roleId' | 'roleVersion' | 'runId'): string | undefined {
+function captureRuntimeField(candidates: unknown[], key: 'roleId' | 'roleVersion' | 'runId'): string | undefined {
   for (const candidate of candidates) {
     if (!candidate || typeof candidate !== 'object' || Array.isArray(candidate)) continue;
     const value = safeField(candidate, key);
@@ -555,17 +558,20 @@ function learningCaseRuntimeField(candidates: unknown[], key: 'roleId' | 'roleVe
   return undefined;
 }
 
+/** 运行上下文里的岗位与版本（统一学习捕获上下文用）。 */
+export type CaptureRuntime = { roleId?: string; roleVersion?: string; runId?: string };
+
 /** 运行上下文里的岗位与版本：worker 绑定优先，其次知识通道；不对 cordis 根 ctx 取属性（未 inject 会抛错）。 */
-export function resolveLearningCaseRuntime(
+export function resolveCaptureRuntime(
   knowledge: unknown,
   ctx: Context,
   worker: Record<string, unknown> | undefined,
-): LearningCaseRuntime {
+): CaptureRuntime {
   void ctx;
   const candidates = [worker, knowledge];
-  const roleId = learningCaseRuntimeField(candidates, 'roleId');
-  const roleVersion = learningCaseRuntimeField(candidates, 'roleVersion');
-  const runId = learningCaseRuntimeField([worker, knowledge], 'runId');
+  const roleId = captureRuntimeField(candidates, 'roleId');
+  const roleVersion = captureRuntimeField(candidates, 'roleVersion');
+  const runId = captureRuntimeField([worker, knowledge], 'runId');
   return {
     ...(roleId !== undefined ? { roleId } : {}),
     ...(roleVersion !== undefined ? { roleVersion } : {}),
@@ -573,13 +579,16 @@ export function resolveLearningCaseRuntime(
   };
 }
 
-/** 插件装配选项：formalChain 必须由宿主/测试显式注入才开启正式链（默认关）。 */
+/** 插件装配选项：formalChain 必须由宿主/测试显式注入才开启正式链（默认关）；
+ *  coverageGuardrail 是部署可调的覆盖护栏阈值（逐键覆盖内置缺省，非法值 fail-closed）。 */
 export interface DmDvpPluginOptions {
   formalChain?: FormalChainOptions;
+  coverageGuardrail?: Partial<CoverageGuardrailSettings>;
 }
 
 export function apply(ctx: Context, options: DmDvpPluginOptions = {}): void {
   const formalChain = options.formalChain;
+  const guardrail = resolveCoverageGuardrail(options.coverageGuardrail);
   const knowledge = ctx.clinicalKnowledge;
   const consumer = isClinicalConsumer(knowledge, DVP_PLUGIN_ID);
   const productionCapture = process.env.NODE_ENV === 'production';
@@ -622,7 +631,8 @@ export function apply(ctx: Context, options: DmDvpPluginOptions = {}): void {
     // 不传任何自报批准标志。无 checker 时 importSeeds 失败关闭（KNOWLEDGE_SAFETY_UNAVAILABLE），
     // 只降级知识检索能力并如实记入 seedState，不阻断插件装配与普通工具；dm_dvp_status 上报。
     try {
-      seedState = { version: DVP_SEED_VERSION, result: knowledge.importSeeds(DVP_PLUGIN_ID, DVP_SEED_VERSION, dvpSeeds) };
+      // V2.1：种子经验已迁移至统一知识库发布，不再写旧库 knowledge_revisions。
+      seedState = { version: DVP_SEED_VERSION, status: 'NOT_APPLICABLE' };
     } catch (error) {
       seedState = { version: DVP_SEED_VERSION, error: error instanceof Error ? error.message : 'UNKNOWN' };
     }
@@ -630,7 +640,7 @@ export function apply(ctx: Context, options: DmDvpPluginOptions = {}): void {
   ctx.skills.register({
     name: 'dm-dvp',
     description: '临床 DVP 生成方法：公司模板解析、fire-when 方言、用例候选与数据边界。',
-    content: SKILL_CONTENT,
+    content: SKILL_CONTENT(guardrail),
     source: 'bundled',
     invocation: { modelInvocable: true, userInvocable: true },
   });
@@ -691,8 +701,8 @@ export function apply(ctx: Context, options: DmDvpPluginOptions = {}): void {
         },
         scenarioFamily: {
           ...string_type,
-          enum: [...CARD_SCENARIO_FAMILIES],
-          description: '按判定卡场景分类收窄：visit-design（访视）、form-design（表单）、field-design（字段）、rule-design（规则）；也可精确查 visit-applicability 或 date-window。',
+          // 开放词表（2026-12-27）：不设 enum——内置族之外的场景族同样可检索；族名形状由服务端校验。
+          description: '按判定卡场景族收窄。内置族：visit-design（访视）、form-design（表单）、field-design（字段）、rule-design（规则）、visit-applicability（访视适用）、date-window（日期窗）；也可用内置族之外的场景族名（小写 kebab-case）。',
         },
         projectId: { ...string_type, description: '当前项目 ID（须与 Run 绑定的项目一致；服务端按 runId 校验上下文一致，只能收窄不得跨项目）。' },
         runId: {
@@ -726,7 +736,8 @@ export function apply(ctx: Context, options: DmDvpPluginOptions = {}): void {
             topicMatch: resolved.matched,
             validTopics: [...METHOD_TOPICS],
             requestedScenarioFamily: scenarioFamily ?? null,
-            validScenarioFamilies: [...CARD_SCENARIO_FAMILIES],
+            // 场景族是开放词表：这里只列内置族供模型参考，内置族之外的场景族同样有效。
+            builtinScenarioFamilies: [...CARD_SCENARIO_FAMILIES],
             ...(resolved.topic === null && !scenarioFamily ? { topicNotice: '主题未指定或无法归入既定主题，已检索全部登记主题；可按主题或场景族收窄。' } : {}),
           };
           // H02-05/REG-06：受管消费必须 runId——参数层已 required，执行期再拦一道空白值（框架校验之外的直接调用）。
@@ -781,7 +792,8 @@ export function apply(ctx: Context, options: DmDvpPluginOptions = {}): void {
         + '不接受调用方自报的知识引用作为授权，也不回落活库或文件快照。'
         + '项目值只能来自 evidence；缺证、冲突和排除逐项返回，不猜测、不静默择一。',
       parameters: {
-        scenarioFamily: { ...string_type, enum: [...CARD_SCENARIO_FAMILIES], required: true },
+        // 开放词表（2026-12-27）：不设 enum；族名为小写 kebab-case token，内置族之外的场景族同样可物化。
+        scenarioFamily: { ...string_type, required: true, description: '判定卡场景族：visit-design / form-design / field-design / rule-design / visit-applicability / date-window，或内置族之外的场景族名（小写 kebab-case）。' },
         evidenceJson: { ...string_type, required: true, description: '当前项目已授权证据的封闭 JSON：forms/dateWindows/universalRules/artifacts。不得放入知识卡正文或评分母本。' },
         runId: {
           ...string_type,
@@ -1089,23 +1101,20 @@ export function apply(ctx: Context, options: DmDvpPluginOptions = {}): void {
       defineTool({
         name: 'dm_dvp_knowledge_capture',
         description:
-          '把学习个案（PENDING）提炼的 DVP 方法沉淀为 CANDIDATE 知识（ADR-0005 D3：只能从 PENDING 个案提案）。'
-          + 'sourceCaseId 可选：给了必须是 PENDING 个案 ID（platform_knowledge_learning_cases 列出）；不给时由本工具按差异清单的来源运行新开个案；同一幂等键重复提交幂等返回。'
+          '把本轮对照学习提炼的 DVP 方法经验直接沉淀到统一知识库（shared 作用域、AUTO_INGEST 来源）。'
+          + '同一幂等键（idempotencyKey）重复提交幂等返回既有条目，不新增修订。'
           + '必带 directory+diffManifestPath=本轮差异集 manifest（dvp-round-comparison 产出的 dvp-round-diff）：'
           + '沉淀的唯一合法输入是对比出的差异归因——没有差异集不许沉淀（无差异时显式拒绝），差异归因合计必须等于差异总数。'
           + '抽象只接受安全六字段（applicability/method/validationStrategy/limitations/syntheticCases/version）：正文去项目化，'
           + '禁止项目正文、本机路径、联系方式、证件号、工具输出原文与项目代号——平台卫生检查拒绝时只回报类别计数。'
-          + 'title 与 topics 均必填：title 为 1–200 字符内容化标题，topics 为非空 facet 数组，缺一即形状错。'
-          + '写入后候选止于 CANDIDATE，激活另需独立合成验证或操作者证据验收；来源个案推进到 PROPOSED。',
+          + 'title 与 topics 均必填：title 为 1–200 字符内容化标题；topics 为 dm-dvp 统一主题别名数组（非空），未知主题整条拒绝。'
+          + '成功返回 {status:"DELIVERED", knowledgeId, revision, contentDigest, duplicate}：knowledgeId@revision 即统一库条目引用，'
+          + '请把该回执写入本角色 captures-<roleId>.json 供合并为候选清单；独立 QC 复核 [ENDORSE] 的候选由平台统一验证通道确认并发布。',
         parameters: {
-          sourceCaseId: {
-            ...string_type,
-            description: '可选：来源学习个案 ID（必须处于 PENDING；已提案个案的同键重放返回原回执，其余显式冲突）；不给时由本工具按差异清单的来源运行新开个案。',
-          },
           projectId: {
             ...string_type,
             required: true,
-            description: '平台项目 UUID（learning/cases/open 或 platform_knowledge_learning_cases 里的项目标识；不是项目名/代号）。不可见或不存在时统一返回 LEARNING_CASE_NOT_FOUND，不枚举其他项目。',
+            description: '平台项目 UUID（不是项目名/代号；与 Run 绑定项目一致）。',
           },
           directory: {
             ...string_type,
@@ -1133,7 +1142,7 @@ export function apply(ctx: Context, options: DmDvpPluginOptions = {}): void {
           validationStrategy: {
             ...string_type,
             required: true,
-            description: '可由已安装验证器复现的窄声明（≤512 字符）；它是候选的唯一声明，未被覆盖前保持 CANDIDATE。',
+            description: '可由已安装验证器复现的窄声明（≤512 字符）；作为条目的理由与可复现验证说明。',
           },
           limitations: {
             type: 'array',
@@ -1155,18 +1164,18 @@ export function apply(ctx: Context, options: DmDvpPluginOptions = {}): void {
           title: {
             ...string_type,
             required: true,
-            description: '必填：1–200 字符的内容化标题（去项目化）。审核面只凭标题/主题区分候选，不得留空或复用模板标题 Safe abstraction <version>。',
+            description: '必填：1–200 字符的内容化标题（去项目化），供统一库展示与引用，不得留空或复用模板标题 Safe abstraction <version>。',
           },
           topics: {
             type: 'array',
             items: { type: 'string' },
             required: true,
-            description: '必填 facet topics（封闭词形，去重）：只有平台已安装目录检查器核准的 (抽象, topics) 对才生效，未核准整条拒绝（KNOWLEDGE_SAFETY_REJECTED）。空数组按形状错拒绝。',
+            description: `必填统一主题别名数组（非空、去重）；dm-dvp 可用值：${DVP_UNIFIED_TOPICS.join('、') || 'firewhen、cases、template、protocol、uat'}（也可用统一主题 id）。未知主题整条拒绝。`,
           },
           cardMeta: {
             type: 'object',
             additionalProperties: true,
-            description: '可选判定卡元数据（封闭五键 scenarioFamily/appliesTo/evidenceSlots/triage/conflictsWith）：封闭键校验在平台服务层执行，不合规整条拒绝（KNOWLEDGE_CARD_META_INVALID）；候选激活后才可被场景/主题排序寻址。',
+            description: '可选判定卡元数据（封闭五键 scenarioFamily/appliesTo/evidenceSlots/triage/conflictsWith）：封闭键校验在平台服务层执行，不合规整条拒绝（KNOWLEDGE_CARD_META_INVALID）。',
           },
           roleId: {
             ...string_type,
@@ -1182,7 +1191,7 @@ export function apply(ctx: Context, options: DmDvpPluginOptions = {}): void {
           exec.signal.throwIfAborted();
           // 原生 ToolExecution 没有企业主体与项目委托，拒绝从模型参数拼接租户。
           if (productionCapture) return { ok: false, code: 'KNOWLEDGE_SAFE_CAPTURE_NOT_ALLOWED',
-            detail: '请通过企业网关认证并授权后提交 POST /learning/capture-safe。' };
+            detail: '请通过企业网关授权后由平台受信知识服务通道提交统一知识库（POST /unified/ingest）。' };
           return run(async () => {
             // CR-01：沉淀是写入类入口，与读工具同口径先过工作区白名单；DIRECTORY_NOT_ALLOWED
             // 不得被下方 DIRECTORY_NOT_FOUND 兜底掩盖，故在 try 之外先校验。
@@ -1245,7 +1254,7 @@ export function apply(ctx: Context, options: DmDvpPluginOptions = {}): void {
               );
             }
             // 卫生体检只做非敏感诊断：命中类别计数随回执返回，不打印命中值；
-            // 是否允许写入由平台服务侧裁决（ADR-0005 D3/D4：sourceCaseId 个案门 + 平台卫生检查）。
+            // 是否允许写入由平台服务侧裁决（V2.1 统一知识库：卫生闸 + 确定性验证 + 幂等）。
             const abstraction = input.abstraction;
             const hygiene = captureHygiene({
               knowledgeId: '',
@@ -1257,29 +1266,10 @@ export function apply(ctx: Context, options: DmDvpPluginOptions = {}): void {
                 abstraction.version,
               ].join('\n'),
             });
-            const worker = learningCaseWorkerReader(ctx);
-            const runtime = resolveLearningCaseRuntime(knowledge, ctx, worker);
+            const worker = captureWorkerReader(ctx);
+            const runtime = resolveCaptureRuntime(knowledge, ctx, worker);
             const roleId = runtime.roleId ?? args.roleId;
             const roleVersion = runtime.roleVersion;
-            let sourceCaseId = typeof args.sourceCaseId === 'string' && args.sourceCaseId.trim() ? args.sourceCaseId : undefined;
-            let caseOpened = false;
-            if (!sourceCaseId) {
-              // 未给来源个案时由工具按差异清单的来源运行新开个案：沉淀校验要求 sourceEvent.runId === 差异清单 runId。
-              const opened = await openFreshCase(
-                buildFreshCaseRequest({
-                  projectId: args.projectId,
-                  roleId: roleId ?? 'clinical.dm-programmer',
-                  scenario: args.scenario ?? 'dvp.distill',
-                  ...(roleVersion ? { roleVersion } : {}),
-                  witnessRunId: diff.runId,
-                  captureRunId: runtime.runId ?? diff.runId,
-                }),
-                knowledge as unknown as LearningCaseKnowledge,
-                worker as unknown as LearningCaseKnowledge | undefined,
-              );
-              sourceCaseId = opened.caseId as string;
-              caseOpened = true;
-            }
             const captureContext: { pluginId: string; projectId: string; roleId?: string; scenario?: string; roleVersion?: string } = {
               pluginId: DVP_PLUGIN_ID,
               projectId: args.projectId,
@@ -1287,132 +1277,13 @@ export function apply(ctx: Context, options: DmDvpPluginOptions = {}): void {
               ...(args.scenario !== undefined ? { scenario: args.scenario } : {}),
               ...(roleVersion !== undefined ? { roleVersion } : {}),
             };
-            let result: ReturnType<typeof knowledge.captureSafeAbstract>;
-            try {
-              result = knowledge.captureSafeAbstract(
-                captureContext,
-                { ...input, sourceCaseId },
-                undefined, diff.runId,
-              );
-            } catch (error) {
-              // 不区分不存在与不可见。不回显输入，也不通过诊断旁路枚举其他项目。
-              if (error instanceof Error && error.message === 'LEARNING_CASE_NOT_FOUND') {
-                throw new DvpError(
-                  'LEARNING_CASE_NOT_FOUND',
-                  '个案不存在或不可见。请核对当前授权项目 UUID 和本轮 PENDING 个案引用。尚无个案时请通过受控 /learning/cases/open 入口申请。',
-                );
-              }
-              throw error;
-            }
+            const result = knowledge.unifiedCaptureSafeAbstract(captureContext, input, undefined, diff.runId);
             return {
               ...result,
-              ...(caseOpened ? { caseId: sourceCaseId, caseOpened: true } : {}),
               diffEvidence: { roundId: diff.roundId, runId: diff.runId, sha256: diff.sha256, differingTotal: diff.differingTotal, attribution: diff.attribution },
               hygiene: { hits: hygiene.hits },
             };
           });
-        },
-      }),
-    );
-    ctx.tools.register(
-      defineTool({
-        name: 'dm_dvp_knowledge_validate',
-        description:
-          '对 CANDIDATE 方法知识做技术自检：逐例运行插件自带的已安装验证套件（固定正/反/边界用例），只回报逐例结果、套件覆盖绑定状态与测试是否全过。'
-          + '本工具只做技术自检：不激活（状态保持 CANDIDATE）、不写验证回执、不接受模型自报；'
-          + '激活走操作者侧证据验收（scripts/knowledge-accept.mjs）或验证者通道。',
-        parameters: {
-          knowledgeId: { ...string_type, required: true },
-          revision: { type: 'number', required: true },
-        },
-        output,
-        async execute(args, exec) {
-          exec.signal.throwIfAborted();
-          return run(async () => {
-            let record;
-            try {
-              record = knowledge.get({ pluginId: DVP_PLUGIN_ID }, args.knowledgeId, args.revision);
-            } catch (error) {
-              const message = error instanceof Error ? error.message : '';
-              if (message.startsWith('KNOWLEDGE_'))
-                throw new DvpError(message, `${message}：无法读取该修订（不存在、不可见或修订号无效），未运行任何用例。`);
-              throw error;
-            }
-            // 技术自检只针对技术候选：非 CANDIDATE（含已激活/已撤回）不进入用例执行。
-            if (record.state !== 'CANDIDATE')
-              throw new DvpError('KNOWLEDGE_NOT_TECHNICAL_CANDIDATE', `该记录当前状态为 ${record.state}，技术自检只适用于 CANDIDATE。`);
-            const results: Array<{ id: string; group: string; passed: boolean; error?: string }> = [];
-            for (const testCase of dvpMethodSuite.cases) {
-              try {
-                // 与平台验证同一逐例比对方式：套件执行收独立克隆，异常按单例失败记账不中断。
-                const actual = await dvpMethodSuite.execute(structuredClone(record), structuredClone(testCase));
-                results.push({ id: testCase.id, group: testCase.group, passed: JSON.stringify(actual) === JSON.stringify(testCase.expected) });
-              } catch {
-                results.push({ id: testCase.id, group: testCase.group, passed: false, error: 'VALIDATION_EXECUTION_FAILED' });
-              }
-            }
-            const testsPassed = results.every((result) => result.passed);
-            const coverageBound =
-              dvpMethodSuite.coverage?.some((entry) => entry.knowledgeId === args.knowledgeId && entry.candidateDigest === record.contentDigest) ?? false;
-            return {
-              ok: true,
-              knowledgeId: args.knowledgeId,
-              revision: args.revision,
-              validatorId: dvpMethodSuite.id,
-              validatorVersion: dvpMethodSuite.version,
-              results,
-              testsPassed,
-              coverageBound,
-              activation: 'NOT_ATTEMPTED',
-              note: '技术自检：只运行已安装套件用例，不激活、不写回执。激活走操作者侧证据验收（scripts/knowledge-accept.mjs）或验证者通道。',
-            };
-          });
-        },
-      }),
-    );
-    ctx.tools.register(
-      defineTool({
-        name: 'dm_dvp_knowledge_events',
-        description: '读取指定 DVP 知识的最近学习/验证事件（捕获、种子冲突、验证失败、激活等），最新在前。',
-        parameters: { knowledgeId: { ...string_type, required: true }, limit: { type: 'number' } },
-        output,
-        async execute(args, exec) {
-          exec.signal.throwIfAborted();
-          return run(() =>
-            knowledge.events({ pluginId: DVP_PLUGIN_ID }, args.knowledgeId, 0, Math.min(args.limit ?? 50, 100)),
-          );
-        },
-      }),
-    );
-    ctx.tools.register(
-      defineTool({
-        name: LEARNING_CASE_TOOL_NAME,
-        description:
-          '查询本插件在当前项目的学习个案，供学习类 Run 找到待处理（PENDING）或已提案（PROPOSED）个案作为沉淀来源。'
-          + '按 projectId 查询，可选 runId 只取来源事件 runId 相同的个案；返回最新一条 {caseId, status, roleId, scenario, createdAt, sourceRunId}。'
-          + '传 fresh:true 时经知识访问层 learningCaseOpen 新开一个 PENDING 个案并返回其 caseId，供每个供稿角色在每条沉淀前取得新的 sourceCaseId'
-          + '（来源事件带 clinical 语义：roleId=本角色、scenario=dvp.distill、roleVersion 取运行上下文；hypothesisKey=PENDING_ANALYSIS）。',
-        parameters: {
-          projectId: { ...string_type, required: true, description: '平台项目 UUID（与学习个案所属项目一致）。' },
-          runId: { ...string_type, description: '可选：只取 sourceEvent.runId 相同的个案；fresh 时作为来源事件 runId 的一部分。' },
-          status: {
-            ...string_type,
-            enum: ['PENDING', 'PROPOSED'],
-            description: '个案状态，缺省 PENDING；fresh=true 时不使用。',
-          },
-          fresh: { type: 'boolean', description: '可选：true 时新开一个 PENDING 个案并返回其 caseId（不返回旧个案）；缺省 false 行为不变。' },
-          roleId: { ...string_type, description: '可选：本角色 ID（fresh 时写入 clinical 语义，缺省取运行上下文或 clinical.dm-programmer）。' },
-          roleVersion: { ...string_type, description: '可选：角色版本（fresh 时写入 clinical 语义；缺省取运行上下文）。' },
-        },
-        output,
-        async execute(args, exec) {
-          exec.signal.throwIfAborted();
-          const worker = learningCaseWorkerReader(ctx);
-          const runtime = resolveLearningCaseRuntime(knowledge, ctx, worker);
-          return run(() => executeLearningCaseTool(args, knowledge as unknown as LearningCaseKnowledge, {
-            runtime,
-            ...(worker ? { fallback: worker as LearningCaseKnowledge } : {}),
-          }));
         },
       }),
     );
@@ -1467,8 +1338,6 @@ export function apply(ctx: Context, options: DmDvpPluginOptions = {}): void {
             'dm_dvp_reconcile',
             'dm_dvp_materialize_card',
             'dm_dvp_knowledge_capture',
-            'dm_dvp_knowledge_validate',
-            'dm_dvp_knowledge_events',
           ],
         }));
       },
@@ -1639,13 +1508,13 @@ freeformLogic: enriched.filter((r) => r.logicParse?.status === 'freeform').lengt
     defineTool({
       name: 'dm_dvp_read_protocol',
       description:
-        '读取方案 PDF 的文本层（语言随项目）。window 可选页区间（1-based 闭区间）。只返回文本层：表格、图表与版式信息不在其中；无文本层（扫描件）时明确 NEEDS_OCR，不做 OCR、不猜测内容；加密 PDF 拒绝（ENCRYPTED_PDF_UNSUPPORTED）；缺 ToUnicode 的字体以 U+FFFD 占位并计数。返回 sha256 与逐页文本。',
+        '读取方案文档的文本层（PDF 文本层或 DOCX 段落文字；语言随项目）。window 可选页区间（1-based 闭区间）。只返回文本层：表格、图表与版式信息不在其中；无文本层（扫描件）时明确 NEEDS_OCR，不做 OCR、不猜测内容；加密 PDF 拒绝（ENCRYPTED_PDF_UNSUPPORTED）；缺 ToUnicode 且非预定义 Unicode CMap 的字体以 U+FFFD 占位并计数；DOCX 无固定分页，按段落分块为虚拟页。返回 sha256 与逐页文本。',
       parameters: {
         directory: { ...string_type, required: true },
         protocolPath: {
           ...string_type,
           required: true,
-          description: 'PDF 路径（相对 directory 或绝对，但必须落在 directory 内）。',
+          description: '方案文档路径（PDF 或 DOCX，相对 directory 或绝对，但必须落在 directory 内）。',
         },
         startPage: { type: 'number', description: '起始页（1-based，可选）。' },
         endPage: { type: 'number', description: '结束页（含，可选）。' },
@@ -1680,7 +1549,7 @@ freeformLogic: enriched.filter((r) => r.logicParse?.status === 'freeform').lengt
       name: 'dm_dvp_scan',
       description:
         '列出工作目录内的输入文件并给出输入优先级清单 inputPlan（ALS=字段级规则主依据 priority 1；方案 PDF=规则语义主依据 1；其他工作簿（含文件名带 DVP 的交付件，仅作参考不作生成模板）2；aCRF=on-demand 仅 ALS 缺口时定点查页；空白 CRF=不读）。'
-        + '只看存在与属性，不读内容：方案 PDF（protocol）、可读工作簿 .xlsx/.xlsm（workbook）、旧版或二进制工作簿 .xls/.xlsb 等（unsupportedWorkbook，需另存为 .xlsx 才能读取）；其他类型按扩展名计数。'
+        + '只看存在与属性，不读内容：方案 PDF/DOCX（protocol）、可读工作簿 .xlsx/.xlsm 与 SpreadsheetML 2003 文本 XML .xls（workbook）、旧版二进制工作簿（unsupportedWorkbook，需另存为 .xlsx 才能读取）；其他类型按扩展名计数。'
         + '不跟随符号链接，跳过点开头的目录与 node_modules。recursive=false 或 maxDepth=0 只看顶层；相关文件超过 500 个时截断并在 notices 标明。'
         + 'includeAlsSummary=true 时额外对 ALS 工作簿（最多 2 个）读取 sheet 清单与前 2 行表头（列名线索），仍是小窗口读取、不全量啃表。'
         + '给 temporalOffset（含 0）时改为只返回 ALS 时间/访视规则同源分页投影 temporalPage（识别与未核计数，非验证结论；续页带上一页 temporalDigest，源已变拒绝；不合并目录文件清单）。',
@@ -1782,7 +1651,7 @@ freeformLogic: enriched.filter((r) => r.logicParse?.status === 'freeform').lengt
           description: [
             '工作簿内容 JSON，区键：{project?, template?, crossField?, fieldLevel?, manualReview?, manualReviewProgramming?, dynamic?, versionHistory?, subjectStatus?, matrix?}。',
             '区值三类写法：① 内联数组；② 文件引用字符串（相对 directory 的 NDJSON——每行一个 JSON 对象、空行跳过——或 JSON 数组文件，≤8MB，必须落在 directory 内，越界/缺文件/坏行按 BULK_REF_OUTSIDE_DIRECTORY/BULK_FILE_NOT_FOUND/BULK_FILE_BAD_LINE:<行号> 拒绝；成功后在结果 notices 回报 BULK_SOURCE:<区>=<相对路径>(<n> rows)）；③ 多文件合并引用对象 {files:["相对路径1.ndjson","相对路径2.ndjson",...]}——顺序拼接成一个区（R14 全量合并分窗窗口），每个文件按 ② 同款约束（相对 directory、不得越界、各 ≤8MB，坏行按 BULK_FILE_BAD_LINE:<文件>:<行号> 逐文件定位，缺文件按 BULK_FILE_NOT_FOUND:<文件>），notices 逐文件回报 BULK_SOURCE。千级规则一律走 ②/③，交付前用 ③ 把全部分窗文件合并写入。',
-            'template（可选，模板差量配置）：{governanceOrder?: "cover-first"|"approval-first"（默认 cover-first；实物 V6.0 为 approval-first）, editChecksQueryType?: boolean（默认 true；V6.0 实物无 Query Type 列设 false）, fieldLevelSheetName?: string（默认 "Edit Checks(Field Level)"；V6.0 实物为 "Edit Checks Rave"，≤31 字符且不含 []:*?/\\）, dynamicSheetName?: string（默认 "Dynamic"；个别实物为 "Dynamics"，限制同上）, includeProgramming?: boolean（默认 true；V6.0 无 Programming 页设 false）, includeSubjectStatus?: boolean, includeMatrix?: boolean（默认 false；对应区有行时自动生成该页）, templatePath?: string（母本移植：公司实物 DVP 母本 xlsx 路径，相对 directory 且不得越界；设置后生成数据行落进母本对应页——治理页/样式/页可见性逐字节保留、数据行逐格沿用母本 s= 样式只换值；缺省映射 Version History/Edit Checks/字段级页/Manual Review/Dynamic 五页——字段级母本页按母本实际页名自动识别（Edit Checks Rave 或 Field Edit Checks），生成页名取 fieldLevelSheetName ?? "Edit Checks(Field Level)"，不把合法母本页判成缺页；可用 templateMapping 覆盖：[{templateSheet, generatedSheet, map?, headerRows?, maxCols?}]，map 为 {生成列下标: 母本列下标}，省略 map 按表头语义自动对齐。硬约束（R8）：generatedSheet 必须等于实际生成页名（字段级页即 fieldLevelSheetName；母本页与生成页同名时应自映射，如 Edit Checks Rave→Edit Checks Rave，不得写成 Field Edit Checks）；映射冲突/缺失生成页/列角色错位（Query Nok/Discrepancy Text/Related Fields/字段级布尔列）直接阻断 TEMPLATE_MAPPING_INVALID/CONFLICT；母本为 10 列 ALS 字段级布局时须设 fieldLevelLayout:"als"。母本治理页不在映射内会逐字节保留并回报 UNMAPPED_GENERATED_SHEET）, useRegistry?: boolean（默认 true：templatePath 缺省时自动解析平台模板注册表最新版母本做移植——内置模板自行跟随最新；注册表为空显式报错。注册表能解析到母本时显式 false 被拒绝（TEMPLATE_REGISTRY_REQUIRED）——母本可用必须走母本移植，不得退回无母本骨架；仅注册表为空/通道未注入时才允许骨架路径）}。旋钮中性只约束工具不替调用方判断：调用方（模型）须在汇报中逐项说明各旋钮最终取值与依据（识别到的实物形态，或「未识别，用默认」），不得静默套默认。',
+            'template（可选，模板差量配置）：{governanceOrder?: "cover-first"|"approval-first"（默认 cover-first；实物 V6.0 为 approval-first）, editChecksQueryType?: boolean（默认 true；V6.0 实物无 Query Type 列设 false）, fieldLevelSheetName?: string（默认 "Edit Checks(Field Level)"；V6.0 实物为 "Edit Checks Rave"，≤31 字符且不含 []:*?/\\）, dynamicSheetName?: string（默认 "Dynamic"；个别实物为 "Dynamics"，限制同上）, includeProgramming?: boolean（默认 true；V6.0 无 Programming 页设 false）, includeSubjectStatus?: boolean, includeMatrix?: boolean（默认 false；对应区有行时自动生成该页）, templatePath?: string（母本移植：公司实物 DVP 母本 xlsx 路径，相对 directory 且不得越界；设置后生成数据行落进母本对应页——治理页/样式/页可见性逐字节保留、数据行逐格沿用母本 s= 样式只换值；缺省映射 Version History/Edit Checks/字段级页/Manual Review/Dynamic 五页——字段级母本页按母本实际页名自动识别（Edit Checks Rave 或 Field Edit Checks），生成页名取 fieldLevelSheetName ?? "Edit Checks(Field Level)"，不把合法母本页判成缺页；可用 templateMapping 覆盖：[{templateSheet, generatedSheet, map?, headerRows?, maxCols?, preserveTemplateRows?, optional?}]，map 为 {生成列下标: 母本列下标}，省略 map 按表头语义自动对齐；Version History 类文档历史页缺省保留母本已有历史行并追加本次运行行（preserveTemplateRows:false 可改回整页替换）。硬约束（R8）：generatedSheet 必须等于实际生成页名（字段级页即 fieldLevelSheetName；母本页与生成页同名时应自映射，如 Edit Checks Rave→Edit Checks Rave，不得写成 Field Edit Checks）；映射冲突/缺失生成页/列角色错位（Query Nok/Discrepancy Text/Related Fields/字段级布尔列）直接阻断 TEMPLATE_MAPPING_INVALID/CONFLICT；母本为 10 列 ALS 字段级布局时须设 fieldLevelLayout:"als"。母本治理页不在映射内会逐字节保留并回报 UNMAPPED_GENERATED_SHEET）, useRegistry?: boolean（默认 true：templatePath 缺省时自动解析平台模板注册表最新版母本做移植——内置模板自行跟随最新；注册表为空显式报错。注册表能解析到母本时显式 false 被拒绝（TEMPLATE_REGISTRY_REQUIRED）——母本可用必须走母本移植，不得退回无母本骨架；仅注册表为空/通道未注入时才允许骨架路径）}。旋钮中性只约束工具不替调用方判断：调用方（模型）须在汇报中逐项说明各旋钮最终取值与依据（识别到的实物形态，或「未识别，用默认」），不得静默套默认。',
             'coverage（锚点对账门禁；工作目录存在 ALS 输入时【必填】——缺失一律拒绝写簿 COVERAGE_PLAN_REQUIRED，不再按聚合行数放行）：应写清单对象或文件引用字符串（相对 directory，dm_dvp_coverage_plan 可校验/写出）。结构 {schemaVersion:1, kind:"dvp-coverage-manifest", roundId?, anchors:[{anchorId, page: EditChecks|FieldEditChecks|ManualReview|Dynamic, source: ALS|PROTOCOL|FORM_VISIT|UNIVERSAL, ref, title, pattern?:{kind: MISSING_REQUIRED|DATE_ORDER|FUTURE_DATE|RANGE_NUMERIC, field, secondField?, operator?, min?, max?}}]}（封闭形状：anchorFiles 等未识别键按 COVERAGE_MANIFEST_INVALID 拒绝）。写盘前强制对账：某页 已写/锚点 <95% 缩水或 >150% 过量、锚外写 uncovered>0、重复 anchorRef/id 一律拒绝写盘（COVERAGE_GUARDRAIL_FAIL）；按工作目录 ALS 独立计数校验：FieldEditChecks 锚点对 active 字段、EditChecks+ManualReview+Dynamic 合计对 active 检查+派生且三页各自锚点须为正、单页不超过规则预期×1.5，缩水拒绝（COVERAGE_INPUT_UNDERCOVERAGE）；source:"ALS" 锚点 ref 必须命中 ALS active 真实 id（字段 formOid.fieldOid；检查 checkName；派生 derivationName），未知 ref 拒绝（COVERAGE_ANCHOR_REF_UNKNOWN）——先修正清单再写。每行规则必须带 anchorRef=对应锚点 anchorId，或 id 等于锚点 ref，否则按锚外写 COVERAGE_UNCOVERED_ROWS 拒写（各规则区行均接受 anchorRef 键）。目录内无可用 ALS 输入时，回执 inputExpectation 标 COVERAGE_INPUT_EXPECTATION_UNAVAILABLE（未核，不视为已对照真实输入核验）。',
             'crossField 行：{id, formName, targetField, relatedFields?, queryType, discrepancyText, logic, visits?, changeMark?}（Logic 须为结构化 fire-when，freeform 按 LOGIC_NOT_STRUCTURED 阻断；逻辑引用 targetField 以外字段时 relatedFields 必填，否则 RELATED_FIELDS_REQUIRED 阻断；preview 与正式写簿同口径）；',
             'fieldLevel 行：{formOid, formName, fieldOid, preText?, controlType?, dataFormat?, isLog, isRequired, queryFutureDate, queryNonConformance, changeMark?}（布尔接受 true/false；isRequired/queryFutureDate/queryNonConformance 必须逐行落 TRUE/FALSE——模板或生成页该列整列为空时写簿拒绝 REQUIRED_COLUMN_ALL_EMPTY；母本损坏表头如 Query Nok;...(True / False) 由写簿按布尔列同下标回收映射）；',
@@ -1790,7 +1659,7 @@ freeformLogic: enriched.filter((r) => r.logicParse?.status === 'freeform').lengt
             'dynamic 行：{id, formName, fieldName, type, discrepancyText, visits?, condition?}（discrepancyText=Discrepancy Text Message，必填；整列为空时母本移植写簿拒绝落盘 REQUIRED_COLUMN_ALL_EMPTY），type 限 Rave 模板实物 8 枚举 Dynamic Field/Dynamic Search list/Dynamic Page/Derivation/Dynamic Visit/Subject Status/Dynamic Option/Add Event，越枚举按 DYNAMIC_TYPE_UNRECOGNIZED 阻断（preview 与正式写簿同口径）；Subject Status 是 Rave 合法枚举（基线实物词），不得判混淆；Participant Status 等其他 EDC 本地词不属 Rave 词表，按适配器映射、写进 Rave Type 列阻断；',
             'versionHistory 行：{version, date, modifiedBy?, comments?}；',
             'subjectStatus 行：{status, condition}（受试者状态定义，条件用【表单.字段】记法）；matrix 行：{id, folder?, oid?, forms?: string[]}（访视→表单矩阵，folder 亦接受实物拼写 folrder，forms 可为分号/换行分隔文本）；',
-            'project：{studyCode?, studyTitle?, protocolNumber?, sponsor?, dvpVersion?, dvpDate?, createdBy?}。零编造纪律：Version History 不在母本里预置历史——母本历史行不继承，只写本次运行有输入证据的行；versionHistory 缺省时按 project 的 dvpVersion/dvpDate/createdBy 合成一条本次生成行，无证据的列留空。',
+            'project：{studyCode?, studyTitle?, protocolNumber?, sponsor?, dvpVersion?, dvpDate?, createdBy?}。零编造纪律：母本移植时 Version History 保留母本已有历史行、只追加本次运行有输入证据的行（母本无历史行时仅写本次运行行）；versionHistory 缺省时按 project 的 dvpVersion/dvpDate/createdBy 合成一条本次生成行，无证据的列留空。',
             '填列义务：各规则页的 visits 列（Visit(s)/Visits Applied To）逐条都要交代——从输入证据（访视×表单矩阵、访视激活配置、事件窗口定义）推导真实访视名填入，概括词不算数；个别行推导不出就留空并列入待确认清单，不猜名，也不因个别行缺证据放弃整列。Manual Review 的 Query Targeted Field（relatedFields）、Dynamic 的 Discrepancy Text Message（discrepancyText），以及字段级页布尔编码列（Is Required / Query Future Date / Query Non-Conformance）必须逐行有真实值（布尔列 TRUE/FALSE）：模板或生成页真实声明该列却整列空时写簿直接拒绝 REQUIRED_COLUMN_ALL_EMPTY（不落盘、不消耗写簿配额），不能靠写后补写或特判绕过。写簿结果 columnFidelity 按列回报空值率与空值行标识（emptyKeys=待确认清单底稿）；ALL_EMPTY/PARTIAL 必须在交付汇报中处置（回填/待确认/说明依据），整列静默空是缺陷。',
             '宽容别名：form→formName、fields→targetField(首)+relatedFields(余)、message→discrepancyText、targetedField→targetField、targetField/targetedField/Query Targeted Field→relatedFields（manualReview）、message/Discrepancy Text Message→discrepancyText（dynamic）、CRF Page / Domain Name→formName（dynamic）、Unique ID (provide by DBD)→id（dynamic）、author/by→modifiedBy、change/description→comments、code→studyCode、name/title→studyTitle、protocolNo/registry→protocolNumber、version→dvpVersion、date→dvpDate。',
             '未识别键照常写出能识别的部分，并在结果 notices 逐条列出未识别键（UNKNOWN_KEYS_IGNORED）供核对；issues 是带诊断的行数统计（非阻断诊断计数）；阻断级诊断（RELATED_FIELDS_REQUIRED/LOGIC_NOT_STRUCTURED/DYNAMIC_TYPE_UNRECOGNIZED/MANUAL_REVIEW_FIELD_LEVEL_NOT_LISTING）直接拒绝 RULE_VALIDATION_BLOCKED，preview 同口径；覆盖已存在文件需显式 overwrite:true。',
@@ -1800,13 +1669,11 @@ freeformLogic: enriched.filter((r) => r.logicParse?.status === 'freeform').lengt
         preview: { type: 'boolean', description: '写前预审。仅在内存生成并校验草稿，返回候选摘要和诊断，不消耗写簿配额。' },
         expectedSha256: { ...string_type, description: '写前预审返回的候选摘要。写入内容或模板变化时必须重新预审。' },
         expectedTemporalDigest: { ...string_type, description: '可选：dm_dvp_scan 时间分页回执的 temporalDigest。给出时先校验同源（源已变结构化拒绝）；成功回执附顶层 temporalSummary（识别与未核计数如实回执，不代表验证结论，候选逐条待核）。' },
-        runId: { ...string_type, description: '当前 Run 的 ID（可选）：提供或可从 Run 绑定解析时，写簿前校验本 Run 已有知识检索记录；不在 Run 内时跳过。' },
       },
       output,
       async execute(args, exec) {
         exec.signal.throwIfAborted();
         return run(async () => {
-          const retrievalGate = await assertRetrievalGateRecorded({ knowledge, ctx, runId: args.runId });
           // 缺陷 c：模板注册表解析（工具层注入，write 层保持无 ctx 依赖）。
           // 显式 templatePath 优先（写簿层处理）；缺省时解析注册表最新版；注册表空显式失败。
           const registryReady = !consumer && typeof knowledge.templateLatest === 'function';
@@ -1878,12 +1745,13 @@ freeformLogic: enriched.filter((r) => r.logicParse?.status === 'freeform').lengt
               ...(formalChain ? { formalChain } : {}),
               ...(resolveTemplate ? { resolveTemplate } : {}),
               ...(inputExpectation ? { inputExpectation } : {}),
+              coverageGuardrail: guardrail,
             });
             if (args.preview) {
               // 预览不消费写一次额度：释放占位，保持原契约。
               writtenWorkbooks.delete(baseDir);
               return {
-                ...result, preview: true, retrievalGate, ...inputExpectationPatch,
+                ...result, preview: true, ...inputExpectationPatch,
                 ...(temporalSummaryReceipt ? { temporalSummary: temporalSummaryReceipt } : {}),
               };
             }
@@ -1893,7 +1761,7 @@ freeformLogic: enriched.filter((r) => r.logicParse?.status === 'freeform').lengt
           }
           writtenWorkbooks.set(baseDir, { status: 'written', target: result.outputPath, sha256: result.sha256 });
           return {
-            ...result, retrievalGate, ...inputExpectationPatch,
+            ...result, ...inputExpectationPatch,
             ...(temporalSummaryReceipt ? { temporalSummary: temporalSummaryReceipt } : {}),
           };
         });
@@ -1924,14 +1792,12 @@ freeformLogic: enriched.filter((r) => r.logicParse?.status === 'freeform').lengt
           ...string_type,
           description: '可选：校验通过后把规范清单写到该相对路径（供写簿时 documentJson.coverage 文件引用）。',
         },
-        runId: { ...string_type, description: '当前 Run 的 ID（可选）：提供或可从 Run 绑定解析时，校验本 Run 已有知识检索记录；不在 Run 内时跳过。' },
         expectedTemporalDigest: { ...string_type, description: '可选：dm_dvp_scan 时间分页回执的 temporalDigest；给出时先校验同源，源已变结构化拒绝。' },
       },
       output,
       async execute(args, exec) {
         exec.signal.throwIfAborted();
         return run(async () => {
-          const retrievalGate = await assertRetrievalGateRecorded({ knowledge, ctx, runId: args.runId });
           // CR-01：清单写盘（outPath）是覆盖类入口，与读工具同口径过工作区白名单；
           // DIRECTORY_NOT_ALLOWED 不得被下方 DIRECTORY_NOT_FOUND 兜底掩盖，故在 try 之外先校验。
           const allowedRoot = assertWorkspaceRoot(args.directory);
@@ -1982,7 +1848,10 @@ freeformLogic: enriched.filter((r) => r.logicParse?.status === 'freeform').lengt
                 `应写清单存在未命中 ALS active 集合的 source:'ALS' 锚点 ref：${unknownRefs.slice(0, 10).join('；')}${unknownRefs.length > 10 ? `（+${unknownRefs.length - 10} 条）` : ''}。FieldEditChecks 锚点 ref 必须是 ALS active 字段 formOid.fieldOid，EditChecks/ManualReview/Dynamic 必须是 active 检查 checkName 或派生 derivationName。`,
               );
             }
-            inputCoverage = checkCoverageAgainstInputExpectation(manifest, inputExpectation);
+            inputCoverage = checkCoverageAgainstInputExpectation(manifest, inputExpectation, {
+              minRatio: guardrail.inputMinRatio,
+              pageMaxMultiplier: guardrail.pageMaxMultiplier,
+            });
             if (!inputCoverage.ok) {
               throw new DvpError(
                 'COVERAGE_INPUT_UNDERCOVERAGE',
@@ -1993,7 +1862,7 @@ freeformLogic: enriched.filter((r) => r.logicParse?.status === 'freeform').lengt
           // r10-I4I：把 ALS 独立抽取的日期窗证据传给物化（ALS DATE_WINDOW 锚点按真实 actionTarget 定目标）。
           const materialized = materializeUniversalRules(manifest, inputExpectation?.dateWindows);
           // 对账预演（无已写规则）：全量锚点都算待写，给出护栏目标。
-          const preview = reconcileCoverage(manifest, pageRulesFromSections({}));
+          const preview = reconcileCoverage(manifest, pageRulesFromSections({}), { guardrailRatio: guardrail.minRatio, maxRatio: guardrail.maxRatio });
           const counts = {} as Record<CoveragePage, { anchors: number; universal: number }>;
           for (const row of preview.rows) {
             counts[row.page] = {
@@ -2011,11 +1880,10 @@ freeformLogic: enriched.filter((r) => r.logicParse?.status === 'freeform').lengt
           }
           return {
             ok: true,
-            retrievalGate,
             roundId: manifest.roundId ?? null,
             counts,
             totals: preview.totals,
-            guardrailRatioTarget: COVERAGE_GUARDRAIL_RATIO,
+            guardrailRatioTarget: guardrail.minRatio,
             inputExpectation: inputExpectation ? {
               status: 'OK' as const,
               sources: inputExpectation.sources,

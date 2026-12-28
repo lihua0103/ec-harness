@@ -273,7 +273,7 @@ test('ROL-09: stat programmer and EDC builder cards are registered in ROLE_CARDS
   const ids = ROLE_CARDS_V2.map((card) => card.id);
   assert.ok(ids.includes('clinical.stat-programmer'));
   assert.ok(ids.includes('clinical.edc-builder'));
-  assert.equal(ROLE_CARDS_V2.length, 10);
+  assert.equal(ROLE_CARDS_V2.length, 11);
   for (const id of ['clinical.stat-programmer', 'clinical.edc-builder']) {
     assert.equal(ROLE_CARDS_V2.find((card) => card.id === id)?.version, '2.0.0');
   }
@@ -285,9 +285,10 @@ test('ROL-09: stat programmer and EDC builder cards are registered in ROLE_CARDS
 test('SCN-06/SCN-09: review-board, consult and sparring scenarios exist with matching formations', (t) => {
   const byId = new Map(SCENARIOS_FORMATION_V1.map((scenario) => [scenario.id, scenario]));
   assert.equal(SCENARIOS_FORMATION_V1.length, 3);
-  assert.equal(formationForScenario(byId.get(FORMATION_SCENARIO_MAP['review-board'])!), 'review-board');
-  assert.equal(formationForScenario(byId.get(FORMATION_SCENARIO_MAP.consult)!), 'consult');
-  assert.equal(formationForScenario(byId.get(FORMATION_SCENARIO_MAP.sparring)!), 'sparring');
+  // 策略型场景：未给计划时标示为 autonomous；具体队形标签由计划依赖图推导。
+  assert.equal(formationForScenario(byId.get(FORMATION_SCENARIO_MAP['review-board'])!), 'autonomous');
+  assert.equal(formationForScenario(byId.get(FORMATION_SCENARIO_MAP.consult)!), 'autonomous');
+  assert.equal(formationForScenario(byId.get(FORMATION_SCENARIO_MAP.sparring)!), 'autonomous');
   for (const scenario of SCENARIOS_FORMATION_V1) {
     assert.equal(parseScenario(scenario).id, scenario.id);
   }

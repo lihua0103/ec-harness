@@ -29,6 +29,11 @@ const EXPECTED_ORDER = [
   'pgEl09DecisionEvidencePath',
   'pgEl09DecisionScopePath',
   'pgEl10ExperiencePatternPath',
+  'pgUk01UnifiedKnowledgePath',
+  'pgUk02UnifiedScopeRiskPath',
+  'pgUk03UnifiedCandidatePath',
+  'pgUk04UnifiedSignalIntakePath',
+  'pgUk05UnifiedReusePath',
 ];
 
 function between(source, startMarker, endMarker) {
@@ -54,7 +59,7 @@ test('scope 路径助手按既有模式指向 pg/migrations/el-09-decision-scope
   assert.ok(existsSync(join(pkgRoot, 'pg', 'migrations', 'el-09-decision-scope.sql')));
 });
 
-test('模板摘要按序纳入全部六个文件，scope 位于 evidence 之后、experience-pattern 之前', () => {
+test('模板摘要按序纳入全部七个文件，scope 位于 evidence 之后、experience-pattern 之前', () => {
   const digestReads = readFileCalls(digestBody, /readFileSync\((pg[A-Za-z0-9]+Path)\(\)\)/g);
   assert.deepEqual(digestReads, EXPECTED_ORDER);
   const evidenceIdx = digestBody.indexOf('pgEl09DecisionEvidencePath');
@@ -72,6 +77,11 @@ test('摘要分隔独立且顺序固定，最后取 sha256 前 8 位', () => {
     '\\n--el-09-decision-evidence\\n',
     '\\n--el-09-decision-scope\\n',
     '\\n--el-10-experience-pattern\\n',
+    '\\n--uk-01-unified-knowledge\\n',
+    '\\n--uk-02-unified-scope-risk\\n',
+    '\\n--uk-03-unified-candidate\\n',
+    '\\n--uk-04-unified-signal-intake\\n',
+    '\\n--uk-05-unified-reuse\\n',
   ]);
   assert.match(digestBody, /hash\.digest\('hex'\)\.slice\(0, 8\)/);
   // 每个分隔各自独立 hash.update，不与相邻文件拼接共用分隔。

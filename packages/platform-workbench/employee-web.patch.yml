@@ -1,9 +1,14 @@
-# 员工 Web profile 叠加层（单侧栏架构 2026-11-21 · ADR-0003 2026-11-25 修订）。
+# 员工 Web profile 叠加层（单侧栏架构 2026-11-21 · ADR-0003 2026-11-25 修订 · 2026-12-27 能力面修订）。
 #
 # 用途：员工界面只保留一套左侧导航——企业工作台的 `sidebar` 占位者。本文件按锁定版公开的
-# Cordis 配置语义（`disabled: true` 保留条目但跳过挂载）禁用默认 `ui-sidebar` 客户端 bundle，
-# 以及员工 Web 不得暴露的 agent 侧治理工具（插件管理/定时/目标）与 HMR。
-# 企业导航由此成为 `sidebar` slot 的唯一占位者；UI 隐藏不充当服务端授权，服务端授权仍由控制面承担。
+# Cordis 配置语义（`disabled: true` 保留条目但跳过挂载）只禁用默认 `ui-sidebar` 客户端 bundle，
+# 让企业导航成为 `sidebar` slot 的唯一占位者。UI 隐藏不充当服务端授权，服务端授权仍由控制面承担。
+#
+# Harness 原生能力不在本文件禁用（2026-12-27 用户裁定）：goal / schedule / 插件管理 / HMR 等原生行
+# 由上游 bundle 自己决定——web-app 把 goal、schedule 服务留在宿主面、由每个会话的 preset 决定
+# agent 可用的工具与命令；sdk-app 显式开启 tool-plugin-manager、自行关闭 hmr。本仓库的代码与叠加层
+# 不再写死覆盖这些行（旧 D10 冻结的 7 行治理禁用于当日撤销）。确需收紧的部署在自己的
+# cordis.patch.yml 用户层声明，属于部署策略，不是写死的代码。
 #
 # 应用方式（二选一，回退以移除叠加层/取消 disabled 为单位）：
 # 1. 启动叠加：dsh web 启动参数追加 `--patch <repo>/packages/platform-workbench/employee-web.patch.yml`
@@ -11,23 +16,8 @@
 # 2. profile 层合并：node scripts/apply-employee-web-profile.cjs --profile <DSH_HOME>/profiles/employee
 #    （幂等合并进该 profile 的 cordis.patch.yml 用户层；--rollback 移除；--check 只校验不改写）。
 #
-# D10 冻结（2026-11-26）：下列 disabled 行 id 集合就是员工宿主的有效配置契约，恰好 8 行，顺序即脚本
-# 写入顺序。增删任何一行都会改变员工默认可达面（原生 Chat 的会话/流/问答行不在其中，不得加入），
-# 必须同步 D10 的分流结论与 packages/platform-workbench/tests/host-profile-rows.test.ts 的断言，
-# 不允许静默漂移。运维宿主使用 operations-web.patch.yml，不叠加本文件。
+# 冻结断言：下列 disabled 行 id 集合就是员工宿主的有效界面配置契约，恰好 1 行。增删任何一行都必须
+# 同步 packages/platform-workbench/tests/host-profile-rows.test.ts 的断言，不允许静默漂移。
+# 运维宿主使用 operations-web.patch.yml，不叠加本文件。
 - id: ui-sidebar
-  disabled: true
-- id: tool-plugin-manager
-  disabled: true
-- id: schedule
-  disabled: true
-- id: tool-schedule
-  disabled: true
-- id: goal
-  disabled: true
-- id: command-goal
-  disabled: true
-- id: tool-goal
-  disabled: true
-- id: hmr
   disabled: true

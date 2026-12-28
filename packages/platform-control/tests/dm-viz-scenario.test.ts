@@ -11,6 +11,7 @@ import {
   type VizGrid,
 } from '../src/scenarios/plugin-source-cases.js';
 import { SCENARIOS_V1 } from '../src/scenarios/scenarios.v1.js';
+import { templateScenario } from '../src/scenarios/templates.v1.js';
 import { parseScenario } from '../src/scenarios/scenario-schema.js';
 import { createBuiltinScenarioRegistry, createScenarioRegistry, loadBuiltinScenarios } from '../src/scenarios/scenario-registry.js';
 import { matchScenario } from '../src/scenarios/scenario-match.js';
@@ -37,9 +38,10 @@ test('viz.produce 内置声明唯一、封闭解析通过且核验保持 pending
   assert.equal(matches.length, 1, 'viz.produce 在内置声明中唯一');
   const viz = matches[0]!;
   assert.deepEqual(viz.apps, ['ec.viz']);
-  assert.equal(viz.defaultFormation, 'production-qc');
-  assert.deepEqual(viz.requiredRoles, ['clinical.dm', 'clinical.stats']);
-  assert.deepEqual(viz.allowedRoles, ['clinical.dm', 'clinical.stats', 'clinical.qc']);
+  assert.equal(viz.planningMode, 'autonomous');
+  assert.equal(viz.defaultFormation, undefined);
+  assert.equal(viz.requiredRoles, undefined);
+  assert.equal(viz.allowedRoles, undefined);
   assert.deepEqual(viz.independenceConstraints, {
     reviewerMustDifferFromWritingRoles: true,
     reviewerMustBePeerRun: true,
@@ -66,7 +68,7 @@ test('viz.produce 可选择：按应用×工件与显式声明均唯一命中', 
   const matched = matchScenario(registry, { appId: 'ec.viz', inputArtifactTypes: ['viz_trend_data'] });
   assert.equal(matched.scenario?.id, 'viz.produce');
   assert.equal(matched.match, 'matched');
-  assert.equal(matched.formation, 'production-qc');
+  assert.equal(matched.formation, 'autonomous');
   const declared = matchScenario(registry, {
     appId: 'ec.viz',
     inputArtifactTypes: [],
@@ -87,14 +89,14 @@ test('viz.produce 过防复制校验；复制 DVP 场景、合著结构或专有
 
   const copiedScenario = validatePluginScenarioDeclarations({
     plugin: 'dm-viz',
-    scenario: scenarioById('dvp.produce'),
+    scenario: templateScenario('dvp.produce')!,
   });
   assert.equal(copiedScenario.ok, false);
   assert.ok(copiedScenario.reasonCodes.includes(DVP_SCENARIO_REUSE_FORBIDDEN));
 
   const copiedStructure = validatePluginScenarioDeclarations({
     plugin: 'dm-viz',
-    scenario: { ...viz, id: 'viz.copied', coauthorStructure: scenarioById('dvp.produce').coauthorStructure },
+    scenario: { ...viz, id: 'viz.copied', coauthorStructure: templateScenario('dvp.produce')!.coauthorStructure },
   });
   assert.equal(copiedStructure.ok, false);
   assert.ok(copiedStructure.reasonCodes.includes(DVP_SCENARIO_REUSE_FORBIDDEN));
@@ -160,14 +162,22 @@ test('viz.produce 交付与来源网格/标签/编码逐点核对，不支持的
   assert.equal(encodeSwapped.ok, false);
   assert.ok(encodeSwapped.reasonCodes.includes('VIZ_ENCODE_TAMPERED'), encodeSwapped.reasonCodes.join(','));
 
-  const unsupportedSubject = validateVizSourceCase({
+  // 2026-12-27：维度解释是开放词表——业务维度三方一致即通过，不再用写死清单拒绝。
+  const subjectDimension = validateVizSourceCase({
     core: { ...core, dimension: 'subject' },
     sourceCase,
     chart: { ...chart, dimension: 'subject' },
     grid: { ...grid, dimension: 'subject' },
   });
-  assert.equal(unsupportedSubject.ok, false);
-  assert.ok(unsupportedSubject.reasonCodes.includes('VIZ_DIMENSION_UNSUPPORTED:subject'), unsupportedSubject.reasonCodes.join(','));
+  assert.equal(subjectDimension.ok, true, subjectDimension.reasonCodes.join(','));
+  const malformedDimension = validateVizSourceCase({
+    core: { ...core, dimension: 'a'.repeat(65) },
+    sourceCase,
+    chart: { ...chart, dimension: 'a'.repeat(65) },
+    grid: { ...grid, dimension: 'a'.repeat(65) },
+  });
+  assert.equal(malformedDimension.ok, false);
+  assert.ok(malformedDimension.reasonCodes.includes('VIZ_DIMENSION_INVALID'), malformedDimension.reasonCodes.join(','));
 });
 
 test('viz 来源：按 core 中心集合拒绝未知标签与额外网格中心，合法稀疏背景格保留', () => {

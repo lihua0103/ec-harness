@@ -150,6 +150,9 @@ export function createClient({ controlBase, knowledgeBase, token, reviewCredenti
     createWork: (body) => control('POST', '/works', body),
     startFormation: (workId, body) => control('POST', `/works/${encodeURIComponent(workId)}/formation`, body),
     getFormation: (workId) => control('GET', `/works/${encodeURIComponent(workId)}/formation`),
+    // KENG-01：正式供稿证据只读回查，复用 getFormation 同一控制面通道；判定在服务端，脚本不本地兜底。
+    getContributionEvidence: (workId) =>
+      control('GET', `/works/${encodeURIComponent(workId)}/formation/contribution-evidence`),
     getRun: (runId) => control('GET', `/runs/${encodeURIComponent(runId)}`),
     getClinicalJudgments: (runId) => control('GET', `/runs/${encodeURIComponent(runId)}/clinical-judgments`),
   };

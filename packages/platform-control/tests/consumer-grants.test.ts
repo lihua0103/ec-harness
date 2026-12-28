@@ -4,14 +4,20 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import test from 'node:test';
-import { PlatformError } from '../src/registry.js';
-import { LocalOperatorPolicy, type Principal } from '../src/policy.js';
-import { PlatformControlService } from '../src/service.js';
-import { createWorkbenchServer } from '../src/http.js';
-import { InMemoryDeliveryFinalReceiptStore } from '../src/delivery/final-receipt-store.js';
-import { createServerFinalReceiptSources } from '../src/delivery/final-receipt-sources.js';
-import { createConsumerGrantService } from '../src/delivery/consumer-grant-service.js';
-import { consumerGrantInsert } from '../src/delivery/consumer-grant-store.js';
+import type { Principal } from '../src/policy.js';
+import { installFinalReceiptPgMock, createMockPgPlatformStore } from './final-receipt-pg-fixture.js';
+import { receiptStoreSelect, receiptStoreCommand } from './final-receipt-memory-sql.js';
+
+// EL03B5：生产签发入口只认真实 PgPlatformStore 绑定的受控写入器（同连接事务围栏）。
+// 受控连接桩必须先于任何 src 模块加载注册，故 src 模块一律在此之后动态导入。
+await installFinalReceiptPgMock();
+const { PlatformError } = await import('../src/registry.js');
+const { LocalOperatorPolicy } = await import('../src/policy.js');
+const { PlatformControlService } = await import('../src/service.js');
+const { createWorkbenchServer } = await import('../src/http.js');
+const { createServerFinalReceiptSources } = await import('../src/delivery/final-receipt-sources.js');
+const { createConsumerGrantService } = await import('../src/delivery/consumer-grant-service.js');
+const { consumerGrantInsert } = await import('../src/delivery/consumer-grant-store.js');
 
 process.env.DELIVERY_FINAL_RECEIPT_V1 = '1';
 
@@ -152,6 +158,8 @@ const GRANT_COLUMNS = [
 /** 非 PG 模拟 DB：按 SQL 语义读写内存账本与权威记录（不伪造调用者自报值）。 */
 function makeDb(state: TestState) {
   const rowsOf = (sql: string, params: readonly unknown[]): Record<string, unknown>[] => {
+    const storeRows = receiptStoreSelect(sql, params, state);
+    if (storeRows !== undefined) return storeRows;
     if (sql.includes('INSERT INTO delivery_consumer_grants')) return [];
     if (sql.includes('FROM delivery_consumer_grants')) {
       if (sql.includes('WHERE grant_id=?')) {
@@ -266,9 +274,15 @@ function makeDb(state: TestState) {
     return [];
   };
 
+  let transactionDepth = 0;
   return {
+    get transactionDepth() { return transactionDepth; },
+    exec(): void {},
+    close(): void {},
     prepare(sql: string) {
       const runRow = (params: readonly unknown[]): Record<string, unknown> | undefined => {
+        const storeCmd = receiptStoreCommand(sql, params, state);
+        if (storeCmd !== undefined) return storeCmd as Record<string, unknown> | undefined;
         if (sql.includes('INSERT INTO audit_events')) {
           if (state.failAudit === true) throw new Error('audit write failed');
           const [actor, action, target, details, createdAt, correlationId] = params;
@@ -301,6 +315,8 @@ function makeDb(state: TestState) {
         return rowsOf(sql, params)[0];
       };
       const allRows = (params: readonly unknown[]): Record<string, unknown>[] => {
+        const storeRows = receiptStoreSelect(sql, params, state);
+        if (storeRows !== undefined) return storeRows;
         if (sql.includes('FROM run_artifacts')) {
           const [runId, relativePath] = params;
           return state.artifacts.filter((row) => row.run_id === runId
@@ -315,14 +331,18 @@ function makeDb(state: TestState) {
       };
     },
     transaction<T>(action: () => T): T {
+      if (transactionDepth > 0) return action();
       const grantsSnapshot = state.grants.map((row) => ({ ...row }));
       const auditLength = state.audits.length;
+      transactionDepth += 1;
       try {
         return action();
       } catch (error) {
         state.grants.splice(0, state.grants.length, ...grantsSnapshot);
         state.audits.length = auditLength;
         throw error;
+      } finally {
+        transactionDepth -= 1;
       }
     },
   };
@@ -357,22 +377,17 @@ const issueBody = (patch: Record<string, unknown> = {}) => ({
   ...patch,
 });
 
-function fixture(state: TestState, authenticate: () => Principal = () => principal) {
-  const db = makeDb(state);
-  const store = Object.assign(new InMemoryDeliveryFinalReceiptStore(), {
-    db,
-    audit: (actor: string, action: string, target: string, details: unknown) => {
-      state.audits.push({ actor, action, target, details });
-    },
-  });
+async function fixture(state: TestState, authenticate: () => Principal = () => principal) {
+  const backend = makeDb(state);
+  const { store } = await createMockPgPlatformStore(backend);
   const policy = new LocalOperatorPolicy({ allowedProjects: [PROJECT] });
-  const service = Object.assign(Object.create(PlatformControlService.prototype), { policy, store }) as unknown as PlatformControlService;
+  const service = Object.assign(Object.create(PlatformControlService.prototype), { policy, store }) as unknown as InstanceType<typeof PlatformControlService>;
   const server = createWorkbenchServer({ service, authenticate });
-  return { server, db, store };
+  return { server, backend };
 }
 
 async function withServer<T>(state: TestState, fn: (port: number) => Promise<T>, authenticate?: () => Principal): Promise<T> {
-  const fx = fixture(state, authenticate);
+  const fx = await fixture(state, authenticate);
   fx.server.listen(0, '127.0.0.1');
   await once(fx.server, 'listening');
   try {

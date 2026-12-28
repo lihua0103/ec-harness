@@ -73,15 +73,6 @@ export const knowledgeSeeds: KnowledgeDraft[] = [
     ['一次性脚本经验在建立可复现窄声明前保持候选'],
     ['用"已入库"宣称"已被采用"', '把候选混进默认检索结果而不标注'],
     'docs/KNOWLEDGE-AGENT-CONTRACT.md §1、§5'),
-  seed('platform-knowledge.projection.idempotent', '事件投影的去重与失败隔离',
-    'captureFromProjection 以 (eventId, contributor, projectionVersion) 为去重键：重复投递返回原结局且不产生新修订；'
-    + '无证据时显式记 NO_REUSABLE_CONCLUSION / PENDING_ANALYSIS，修订冲突记 CONFLICT，其余暂态失败记 RETRY_REQUIRED。'
-    + '投影失败不改写业务 Run 状态，知识沉淀故障不得影响业务运行结论。',
-    ['governance', 'degrade'],
-    ['事件来自 Run/QC/复核的可信投影'],
-    ['人工直接录入不经过事件投影，但仍需留痕'],
-    ['重投事件生成第二条候选', '投影失败时把 Run 标成失败'],
-    'docs/KNOWLEDGE-AGENT-CONTRACT.md §4'),
 ];
 
 export const knowledgeKnowledgeContribution = {

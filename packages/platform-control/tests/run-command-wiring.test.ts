@@ -19,9 +19,9 @@ import type { Principal } from '../src/policy.js';
 import { draft, withDescriptor } from './helpers.js';
 import {
   createScenarioRegistry,
-  loadBuiltinScenarios,
   type ScenarioRegistry,
 } from '../src/scenarios/scenario-registry.js';
+import { templateScenario } from '../src/scenarios/templates.v1.js';
 
 const operator: Principal = { actorId: 'session:run-command-wiring', kind: 'operator' };
 const serviceActor: Principal = { actorId: 'service:run-command-wiring', kind: 'service' };
@@ -63,7 +63,11 @@ const knowledgeDraft = (id = 'kn-app'): ReturnType<typeof draft> => {
 
 const scenarioRegistry = (): ScenarioRegistry => {
   const registry = createScenarioRegistry({ roleExists: (roleId) => roleId.startsWith('clinical.') });
-  loadBuiltinScenarios(registry);
+  // 同步模板启动入口（startWorkFormation）配模板场景声明：内置 dvp.produce 已转自主规划，
+  // 模板声明保留合著结构供队形泵/绑定推迟用例使用。
+  const template = templateScenario('dvp.produce');
+  if (template === undefined) throw new Error('templateScenario(dvp.produce) missing');
+  registry.register(template, { purpose: 'evaluation' });
   return registry;
 };
 
@@ -112,6 +116,8 @@ const enqueueBindFor = (store: PlatformStore, runId: string, expectedRevision: n
     kind: BIND_KNOWLEDGE_KIND,
     runId,
     expectedRevision,
+    // C-48：入队侧 tenantId 必填，生产按 principal.orgId ?? 'default' 落正文；夹具主体无 orgId。
+    tenantId: operator.orgId ?? 'default',
     request: {
       idempotencyKey: `bind:${runId}`,
       appId: 'ec.dvp',

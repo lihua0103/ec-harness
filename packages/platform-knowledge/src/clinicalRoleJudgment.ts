@@ -51,9 +51,9 @@ const textField = (value: unknown, field: string, max: number): string => {
   if (typeof value !== 'string' || !value.trim() || value.length > max) fail(field);
   return value as string;
 };
-const stringList = (value: unknown, field: string, maxItems: number, maxLen: number): readonly string[] => {
+const stringList = (value: unknown, field: string, maxLen: number): readonly string[] => {
   if (value === undefined) return Object.freeze([]);
-  if (!Array.isArray(value) || value.length > maxItems) fail(field);
+  if (!Array.isArray(value)) fail(field);
   return Object.freeze((value as unknown[]).map((item) => textField(item, field, maxLen)));
 };
 
@@ -61,7 +61,8 @@ const stringList = (value: unknown, field: string, maxItems: number, maxLen: num
  *  未知多余键忽略并从规范化结果剔除（模型偶尔附带 conflictsNote 等字段），必需字段/类型/
  *  枚举/重复角色/长度上限仍严格拒绝。字符串输入视为提取回退上交的原始文本，重新解析以
  *  保留具体字段错误；完全无法解析报 `json`。
- *  角色 ≤ 16、每角色判断 ≤ 64、引用 ≤ 16 条；文本长度有上限——这是结构化元数据，不是报告正文。 */
+ *  角色、判断与引用条目数量不设任意上限（M3/D07：规格校验不丢合法条目）；文本长度仍有上限——
+ *  这是结构化元数据，不是报告正文。 */
 export function parseClinicalRoleJudgments(value: unknown): ClinicalRoleJudgmentDocument {
   let candidate: unknown = value;
   if (typeof candidate === 'string') {
@@ -75,22 +76,24 @@ export function parseClinicalRoleJudgments(value: unknown): ClinicalRoleJudgment
   const record = candidate as Record<string, unknown>;
   if (record.protocol !== 'clinical-role-judgment/1') fail('protocol');
   const rawRoles: unknown = record.roles;
-  if (!Array.isArray(rawRoles) || rawRoles.length > 16) fail('roles');
+  if (!Array.isArray(rawRoles)) fail('roles');
   const roles = Object.freeze((rawRoles as unknown[]).map((entry): ClinicalRoleJudgmentEntry => {
     if (!entry || typeof entry !== 'object' || Array.isArray(entry)) fail('role');
     const role = entry as Record<string, unknown>;
     if (role.verdict !== 'endorse' && role.verdict !== 'concern' && role.verdict !== 'object') fail('verdict');
     const rawClaims: unknown = role.claims;
-    if (!Array.isArray(rawClaims) || rawClaims.length > 64) fail('claims');
+    if (!Array.isArray(rawClaims)) fail('claims');
     const claims = Object.freeze((rawClaims as unknown[]).map((raw): ClinicalRoleJudgmentClaim => {
       if (!raw || typeof raw !== 'object' || Array.isArray(raw)) fail('claim');
       const claim = raw as Record<string, unknown>;
       return Object.freeze({
         claim: textField(claim.claim, 'claim', 2000),
-        evidence: stringList(claim.evidence, 'evidence', 16, 160),
-        conflicts: stringList(claim.conflicts, 'conflicts', 16, 500),
-        openQuestions: stringList(claim.openQuestions, 'openQuestions', 16, 500),
-        suggestedActions: stringList(claim.suggestedActions, 'suggestedActions', 16, 500),
+        // 证据引用/冲突/待确认/建议动作为模型自然语言要点（真实复核常见 100–300 字描述）；
+        // 上限与 claim 同口径（2000），仍封闭有界并拒绝非字符串/空串。
+        evidence: stringList(claim.evidence, 'evidence', 2000),
+        conflicts: stringList(claim.conflicts, 'conflicts', 2000),
+        openQuestions: stringList(claim.openQuestions, 'openQuestions', 2000),
+        suggestedActions: stringList(claim.suggestedActions, 'suggestedActions', 2000),
       });
     }));
     const identity = roleIdentity(role.id, role.version);

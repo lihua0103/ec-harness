@@ -1,10 +1,7 @@
 /** A5 回归（chat 通道知识 capture 死锁）：工具 schema 与卫生体检必须接受同一组键。
- *  历史缺陷：schema 只列 8 键、skill 文本却称 sourceCaseId/projectId 必填，而 safeCaptureInput
- *  把多出的 sourceCaseId/projectId 当未知键拒为 KNOWLEDGE_SAFE_SHAPE_INVALID——正反双向都走不通。
- *  本测试锁定：完整载荷通过形状门（到达服务层）、未知键仍被拒、sourceCaseId/projectId 必填。
+ *  本测试锁定：完整载荷通过形状门（到达服务层）、未知键仍被拒、projectId 必填。
  *  缺陷 g：沉淀必带差异集 manifest（缺失/空差异/attribution 不合拒绝）。
- *  缺陷 b：LEARNING_CASE_NOT_FOUND 富化（UUID 提示，不得枚举或回显）。
- *  全部合成夹具：captureSafeAbstract 用桩记录入参，不触真实数据。 */
+ *  全部合成夹具：unifiedCaptureSafeAbstract 用桩记录入参，不触真实数据。 */
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
@@ -56,7 +53,7 @@ function diffWorkspace(over: Record<string, unknown> = {}): { dir: string; relPa
   return { dir, relPath, cleanup: () => rmSync(dir, { recursive: true, force: true }) };
 }
 
-/** 只实现 apply 用到的注册面；captureSafeAbstract 用桩记录入参并回哨兵值，隔离形状门与服务层。 */
+/** 只实现 apply 用到的注册面；unifiedCaptureSafeAbstract 用桩记录入参并回哨兵值，隔离形状门与服务层。 */
 function pluginTools(over: Record<string, unknown> = {}): { tools: Map<string, Tool>; captured: Array<{ context: unknown; input: unknown }> } {
   const tools = new Map<string, Tool>();
   const captured: Array<{ context: unknown; input: unknown }> = [];
@@ -66,9 +63,9 @@ function pluginTools(over: Record<string, unknown> = {}): { tools: Map<string, T
       registerValidator: () => () => {},
       registerAgentManifest: () => {},
       importSeeds: () => ({}),
-      captureSafeAbstract: (context: unknown, input: unknown) => {
+      unifiedCaptureSafeAbstract: (context: unknown, input: unknown) => {
         captured.push({ context, input });
-        return { status: 'CANDIDATE', knowledgeId: 'k-1', revision: 1 };
+        return { status: 'DELIVERED', knowledgeId: 'uk-1', revision: 1, duplicate: false };
       },
       templateBySha: (input: { pluginId: string; sha256: string; includeAsset?: boolean }) => ({
         template: input.sha256 === SYNTH_BASELINE_SHA
@@ -95,9 +92,8 @@ function pluginTools(over: Record<string, unknown> = {}): { tools: Map<string, T
   return { tools, captured };
 }
 
-/** 完整合法载荷：安全六字段 + idempotencyKey + sourceCaseId + projectId + 差异集引用（schema 全 required）。 */
+/** 完整合法载荷：安全六字段 + idempotencyKey + projectId + title/topics + 差异集引用（schema 全 required）。 */
 const VALID = {
-  sourceCaseId: 'case-1',
   projectId: 'proj-1',
   schemaVersion: 1,
   idempotencyKey: '11111111-1111-4111-8111-111111111111',
@@ -109,10 +105,10 @@ const VALID = {
   version: '1.0.0',
   // R6 合约：title/topics 必填，审核面可仅凭标题/主题区分候选。
   title: '字段级必填与未来日期列位映射',
-  topics: ['field-level-column-mapping'],
+  topics: ['firewhen'],
 };
 
-test('完整载荷通过形状门并携带 sourceCaseId/projectId 到达服务层（A5 死锁回归 + 缺陷 g 差异集合同）', async () => {
+test('完整载荷通过形状门并携带 projectId 到达服务层（统一捕获回归 + 缺陷 g 差异集合同）', async () => {
   const { tools, captured } = pluginTools();
   const ws = diffWorkspace();
   try {
@@ -121,10 +117,10 @@ test('完整载荷通过形状门并携带 sourceCaseId/projectId 到达服务�
     const result = await capture.execute({ ...VALID, directory: ws.dir, diffManifestPath: ws.relPath }, exec);
     // 形状门放行：不是 KNOWLEDGE_SAFE_SHAPE_INVALID，服务层哨兵原样透出。
     assert.notEqual(result.code, 'KNOWLEDGE_SAFE_SHAPE_INVALID');
-    assert.equal(result.status, 'CANDIDATE');
-    assert.equal(captured.length, 1, 'captureSafeAbstract 应被调用一次');
-    assert.equal((captured[0].input as { sourceCaseId: string }).sourceCaseId, 'case-1');
+    assert.equal(result.status, 'DELIVERED');
+    assert.equal(captured.length, 1, 'unifiedCaptureSafeAbstract 应被调用一次');
     assert.equal((captured[0].context as { projectId: string }).projectId, 'proj-1');
+    assert.equal((captured[0].context as { pluginId: string }).pluginId, 'dm-dvp');
     // 缺陷 g 回执：差异集证据随回执透出（roundId/runId/差异合计/attribution）。
     const evidence = result.diffEvidence as { roundId: string; runId: string; differingTotal: number; attribution: Record<string, number> };
     assert.equal(evidence.roundId, 'R2-synth');
@@ -135,16 +131,18 @@ test('完整载荷通过形状门并携带 sourceCaseId/projectId 到达服务�
   }
 });
 
-test('未知键仍被拒为 KNOWLEDGE_SAFE_SHAPE_INVALID，且不触达服务层', async () => {
+test('未知键（含已移除的 sourceCaseId）仍被拒为 KNOWLEDGE_SAFE_SHAPE_INVALID，且不触达服务层', async () => {
   const ws = diffWorkspace();
   try {
     const { tools, captured } = pluginTools();
     const capture = tools.get('dm_dvp_knowledge_capture');
     assert.ok(capture);
-    const result = await capture.execute({ ...VALID, directory: ws.dir, diffManifestPath: ws.relPath, unexpectedKey: 'x' }, exec);
-    assert.equal(result.ok, false);
-    assert.equal(result.code, 'KNOWLEDGE_SAFE_SHAPE_INVALID');
-    assert.equal(captured.length, 0, '形状门拒绝时不得调用 captureSafeAbstract');
+    for (const extra of [{ unexpectedKey: 'x' }, { sourceCaseId: 'case-1' }]) {
+      const result = await capture.execute({ ...VALID, directory: ws.dir, diffManifestPath: ws.relPath, ...extra }, exec);
+      assert.equal(result.ok, false);
+      assert.equal(result.code, 'KNOWLEDGE_SAFE_SHAPE_INVALID');
+      assert.equal(captured.length, 0, '形状门拒绝时不得调用 unifiedCaptureSafeAbstract');
+    }
   } finally {
     ws.cleanup();
   }
@@ -192,29 +190,27 @@ test('缺陷 g：沉淀必带差异集 manifest——缺失/形状不符/空差�
   const missingGenerated = await capture.execute({ ...VALID, directory: missingGeneratedWs.dir, diffManifestPath: missingGeneratedWs.relPath }, exec);
   assert.equal(missingGenerated.ok, false);
   assert.equal(missingGenerated.code, 'DIFF_GENERATED_NOT_FOUND');
-  assert.equal(captured.length, 0, '差异集门拒绝时不得触达 captureSafeAbstract');
+  assert.equal(captured.length, 0, '差异集门拒绝时不得触达 unifiedCaptureSafeAbstract');
 });
 
-test('sourceCaseId 与 projectId 为必填：缺失时不成功也不触达服务层', async () => {
+test('projectId 必填：缺失时不成功也不触达服务层', async () => {
   const ws = diffWorkspace();
   try {
     const { tools, captured } = pluginTools();
     const capture = tools.get('dm_dvp_knowledge_capture');
     assert.ok(capture);
-    for (const missing of ['sourceCaseId', 'projectId'] as const) {
-      const args = { ...VALID, directory: ws.dir, diffManifestPath: ws.relPath };
-      delete (args as Record<string, unknown>)[missing];
-      let result: Record<string, unknown> | undefined;
-      let threw = false;
-      try {
-        result = await capture.execute(args, exec);
-      } catch {
-        threw = true;
-      }
-      const succeeded: boolean = !threw && result?.status === 'CANDIDATE';
-      assert.equal(succeeded, false, `缺 ${missing} 不得成功`);
-      assert.equal(captured.length, 0, `缺 ${missing} 不得触达 captureSafeAbstract`);
+    const args = { ...VALID, directory: ws.dir, diffManifestPath: ws.relPath };
+    delete (args as Record<string, unknown>).projectId;
+    let result: Record<string, unknown> | undefined;
+    let threw = false;
+    try {
+      result = await capture.execute(args, exec);
+    } catch {
+      threw = true;
     }
+    const succeeded: boolean = !threw && result?.status === 'DELIVERED';
+    assert.equal(succeeded, false, '缺 projectId 不得成功');
+    assert.equal(captured.length, 0, '缺 projectId 不得触达 unifiedCaptureSafeAbstract');
   } finally {
     ws.cleanup();
   }
@@ -246,7 +242,7 @@ test('title/topics 必填：缺失或空值拒绝为 KNOWLEDGE_SAFE_SHAPE_INVALI
         threw || result?.code === 'KNOWLEDGE_SAFE_SHAPE_INVALID',
         `${c.label} 必须被 schema 或形状门拒绝`,
       );
-      assert.equal(captured.length, 0, `${c.label} 不得触达 captureSafeAbstract`);
+      assert.equal(captured.length, 0, `${c.label} 不得触达 unifiedCaptureSafeAbstract`);
     }
   } finally {
     ws.cleanup();
@@ -272,11 +268,12 @@ test('topics/cardMeta 合法形状透传服务层（目录核准与封闭键校�
       triage: [{ page: 'EC', rule: 'one_row_per_check_with_visit_column_filled' }],
       conflictsWith: [],
     };
-    const result = await capture.execute({ ...VALID, directory: ws.dir, diffManifestPath: ws.relPath, topics: ['visit-applicability'], cardMeta }, exec);
+    const result = await capture.execute({ ...VALID, directory: ws.dir, diffManifestPath: ws.relPath, topics: ['uat'], cardMeta }, exec);
     assert.notEqual(result.code, 'KNOWLEDGE_SAFE_SHAPE_INVALID');
+    assert.equal(result.status, 'DELIVERED');
     assert.equal(captured.length, 1);
     const input = captured[0].input as { topics?: string[]; cardMeta?: unknown };
-    assert.deepEqual(input.topics, ['visit-applicability'], 'topics 原样透传（核准在服务层）');
+    assert.deepEqual(input.topics, ['uat'], 'topics 原样透传（核准在服务层）');
     assert.deepEqual(input.cardMeta, cardMeta, 'cardMeta 原样透传（封闭键校验在服务层）');
   } finally {
     ws.cleanup();
@@ -307,63 +304,7 @@ test('topics/cardMeta 非法形状一律拒绝且不触达服务层（schema 层
       const rejected = threw || (result?.ok === false && result.code === 'KNOWLEDGE_SAFE_SHAPE_INVALID');
       assert.ok(rejected, `非法形状必须被拒：${JSON.stringify(bad)}`);
     }
-    assert.equal(captured.length, 0, '形状拒绝时不得调用 captureSafeAbstract');
-  } finally {
-    ws.cleanup();
-  }
-});
-
-// ── 缺陷 b：LEARNING_CASE_NOT_FOUND 富化 ──────────────────────────
-test('缺陷 b：个案不可见时提供 UUID 指引，禁止枚举项目和回显提交值', async () => {
-  const ws = diffWorkspace();
-  try {
-    let enumerated = false;
-    const { tools } = pluginTools({
-      captureSafeAbstract: () => {
-        throw new Error('LEARNING_CASE_NOT_FOUND');
-      },
-      learningCaseProjects: () => {
-        enumerated = true;
-        return [
-          { projectId: 'a5d2c33e-f7b8-4323-a7d9-a2a578f16113', total: 2, pending: 2 },
-          { projectId: '0f0f0f0f-1111-4222-8333-444444444444', total: 1, pending: 0 },
-        ];
-      },
-    });
-    const capture = tools.get('dm_dvp_knowledge_capture');
-    assert.ok(capture);
-    // 模型按项目名传 projectId（真实缺陷场景）。
-    const result = await capture.execute({ ...VALID, projectId: 'SHC-2020', directory: ws.dir, diffManifestPath: ws.relPath }, exec);
-    assert.equal(result.ok, false);
-    assert.equal(result.code, 'LEARNING_CASE_NOT_FOUND', '错误码保持原语义（服务端掩蔽合同不变）');
-    const detail = String(result.detail);
-    assert.ok(detail.includes('UUID'), '提示 projectId 必须是平台 UUID');
-    assert.equal(enumerated, false, '错误处理不得调用项目枚举通道');
-    assert.match(detail, /PENDING/);
-    assert.doesNotMatch(JSON.stringify(result), /a5d2c33e|0f0f0f0f|SHC-2020|共 [0-9]/);
-  } finally {
-    ws.cleanup();
-  }
-});
-
-test('缺陷 b：枚举通道缺席或为空时错误仍可读（不掩盖原错误）', async () => {
-  const ws = diffWorkspace();
-  try {
-    // ① 通道缺席（consume 模式旧客户端）：不抛基础设施错，回结构化错误。
-    const { tools: bare } = pluginTools({ captureSafeAbstract: () => { throw new Error('LEARNING_CASE_NOT_FOUND'); } });
-    const capture = bare.get('dm_dvp_knowledge_capture')!;
-    const bareResult = await capture.execute({ ...VALID, directory: ws.dir, diffManifestPath: ws.relPath }, exec);
-    assert.equal(bareResult.ok, false);
-    assert.equal(bareResult.code, 'LEARNING_CASE_NOT_FOUND');
-    assert.ok(String(bareResult.detail).includes('UUID'));
-    // ② 枚举为空：提示先供给个案。
-    const { tools: none } = pluginTools({
-      captureSafeAbstract: () => { throw new Error('LEARNING_CASE_NOT_FOUND'); },
-      learningCaseProjects: () => [],
-    });
-    const noneResult = await none.get('dm_dvp_knowledge_capture')!.execute({ ...VALID, directory: ws.dir, diffManifestPath: ws.relPath }, exec);
-    assert.match(String(noneResult.detail), /learning\/cases\/open/);
-    assert.deepEqual(noneResult, bareResult, '结果不因后台枚举通道变化');
+    assert.equal(captured.length, 0, '形状拒绝时不得调用 unifiedCaptureSafeAbstract');
   } finally {
     ws.cleanup();
   }

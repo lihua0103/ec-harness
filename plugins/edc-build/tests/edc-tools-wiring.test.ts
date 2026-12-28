@@ -33,9 +33,9 @@ function setupPlugin(knowledgeOverrides: Record<string, unknown> = {}): { tools:
         ? { version: 1, sha256: BASELINE_SHA, sourceProject: 'SYNTH' }
         : null,
     }),
-    captureSafeAbstract: (context: unknown, input: unknown, proposedBy: unknown, runId: unknown) => {
+    unifiedCaptureSafeAbstract: (context: unknown, input: unknown, proposedBy: unknown, runId: unknown) => {
       captured.push({ context, input, proposedBy, runId });
-      return { status: 'CANDIDATE', knowledgeId: 'k-1', revision: 1 };
+      return { status: 'DELIVERED', knowledgeId: 'k-1', revision: 1, contentDigest: 'd'.repeat(64), duplicate: false };
     },
     ...knowledgeOverrides,
   };
@@ -127,12 +127,13 @@ function designInput(): Record<string, unknown> {
 
 // ---------- 工具注册与 ALS 对照 ----------
 
-test('edc-build registers the four new tools alongside the original three', () => {
+test('edc-build registers the five new tools alongside the original three', () => {
   const { tools } = setupPlugin();
   assert.deepEqual([...tools.keys()], [
+    'edc_build_als_evidence_verify',
     'edc_build_compile', 'edc_build_reconcile', 'edc_build_benchmark',
     'edc_build_als_diff', 'edc_build_from_design', 'edc_build_als_normalize',
-    'edc_build_attribute_round', 'edc_build_knowledge_capture',
+    'edc_build_attribute_round', 'edc_build_als_dictionary_rebind', 'edc_build_knowledge_capture',
   ]);
 });
 
@@ -284,7 +285,6 @@ const REFERENCE_TEXT = '表单字段文案应当只写入界面提示列并保�
 const VALID_METHOD = '在初始草稿编译阶段，若字段同时提供可见标签与辅助说明，应遵循统一处理原则：将界面文案集中到提示列并保持标题列与帮助列空值，以便导入器只读取一处文案；'
   + '当遇到历史迁移字段时仍按同一判据处理，避免审核阶段出现多处重复提示，确保结构评审可复现。';
 const VALID_CAPTURE_ARGS = {
-  sourceCaseId: 'case-1',
   projectId: '11111111-1111-4111-8111-111111111112',
   schemaVersion: 1,
   idempotencyKey: '11111111-1111-4111-8111-111111111111',
@@ -451,11 +451,15 @@ test('edc_build_knowledge_capture submits one safe capture for valid T2 evidence
     ...VALID_CAPTURE_ARGS, directory: ws.dir, diffManifestPath: basename(ws.manifestPath),
   });
   assert.equal(result.ok, true);
-  assert.equal(result.status, 'CANDIDATE');
+  assert.equal(result.status, 'DELIVERED');
+  assert.equal(result.knowledgeId, 'k-1');
+  assert.equal(result.revision, 1);
   assert.equal(captured.length, 1);
   const record = captured[0] as { context: Record<string, unknown>; input: Record<string, unknown>; runId: unknown };
   assert.deepEqual(record.context, { pluginId: 'edc-build', projectId: VALID_CAPTURE_ARGS.projectId });
-  assert.equal(record.input.sourceCaseId, 'case-1');
+  assert.equal('sourceCaseId' in record.input, false);
+  assert.equal(record.input.title, VALID_CAPTURE_ARGS.title);
+  assert.deepEqual(record.input.topics, VALID_CAPTURE_ARGS.topics);
   assert.equal(record.runId, 'run-1');
   const evidence = result.diffEvidence as { roundId: string; differingTotal: number; attribution: Record<string, number> };
   assert.equal(evidence.roundId, 'R1');

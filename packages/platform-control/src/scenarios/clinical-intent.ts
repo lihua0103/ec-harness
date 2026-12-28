@@ -7,6 +7,7 @@ import { parseRunInputManifest } from '@ec-clinical/platform-knowledge/retrieval
 import type { Principal } from '../policy.js';
 import type { PlatformControlService } from '../service.js';
 import { inspectRunScenario } from './scenario-match.js';
+import { roleCatalogueForPlanner, isIndependentReviewRole } from '@ec-clinical/platform-knowledge/role-cards';
 import { createBuiltinScenarioRegistry, type ScenarioRegistry } from './scenario-registry.js';
 import { SCENARIOS_V1 } from './scenarios.v1.js';
 
@@ -295,11 +296,21 @@ function rolesFor(task: Task, artifactTypes: readonly string[], registry: Pick<S
     || !artifactTypes.some(type => scenario.inputArtifacts.includes(type) && material.get(task)?.includes(type))) {
     return null;
   }
+  // 策略型场景不写死角色：候选岗位由 ROLE_CARDS_V2 岗位目录按特质派生（编写类岗位为作者，
+  // independent-review 特质岗位为独立复核），供临床意向提示参考；真正选角由 Harness 规划器决定。
+  const catalogue = roleCatalogueForPlanner().filter((entry) => entry.id.startsWith('clinical.') && !entry.traits.includes('platform'));
+  const authors = catalogue.filter((entry) => entry.traits.includes('authoring') && !entry.traits.includes('independent-review')).map((entry) => entry.id);
+  const reviewers = catalogue.filter((entry) => entry.traits.includes('independent-review')).map((entry) => entry.id);
+  const declaredRequired = scenario.requiredRoles ?? [];
   const coauthors = scenario.coauthorStructure?.contributions.flatMap(row => row.contributorRoles) ?? [];
-  const roles = [...new Set([...scenario.requiredRoles, ...coauthors])].filter(id => id !== 'clinical.qc');
-  const allowed = scenario.allowedRoles ?? scenario.requiredRoles;
+  const explicit = [...new Set([...declaredRequired, ...coauthors])];
+  const roles = explicit.length > 0 ? explicit.filter(id => !isIndependentReviewRole(id)) : authors;
+  const allowed = scenario.allowedRoles ?? [...catalogue.map((entry) => entry.id)];
   if (!roles.length || roles.some(role => !allowed.includes(role))) return null;
-  return { roles, verification: scenario.verification.status, inScenario: allowed.includes('clinical.qc') };
+  const reviewerInScenario = explicit.length > 0
+    ? allowed.some(id => isIndependentReviewRole(id))
+    : reviewers.some(id => allowed.includes(id));
+  return { roles, verification: scenario.verification.status, inScenario: reviewerInScenario };
 }
 
 export function createClinicalIntentService(host: ClinicalIntentHost) {

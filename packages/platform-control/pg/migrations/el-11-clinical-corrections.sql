@@ -34,6 +34,29 @@ CREATE TABLE IF NOT EXISTS clinical_corrections (
   confirmed_at         TEXT NOT NULL,
   created_at           TEXT NOT NULL
 );
+-- 旧形状补列（2026-12-27 迁移缺陷修复）：CREATE TABLE IF NOT EXISTS 对既有旧表是空操作，早期试图
+-- 缺的列必须逐列 ADD COLUMN IF NOT EXISTS 补齐，否则后续索引（42703 列不存在）与应用层写入失败。
+-- 与下方 correction_previews.run_id 同一口径：expand-only、幂等；带 DEFAULT 的列沿用建表定义，
+-- 既有行由 DEFAULT 回填。
+ALTER TABLE clinical_corrections ADD COLUMN IF NOT EXISTS before_display TEXT NOT NULL DEFAULT 'REDACTED' CHECK (before_display = 'REDACTED');
+ALTER TABLE clinical_corrections ADD COLUMN IF NOT EXISTS after_display TEXT NOT NULL DEFAULT 'REDACTED' CHECK (after_display = 'REDACTED');
+ALTER TABLE clinical_corrections ADD COLUMN IF NOT EXISTS effect_label TEXT NOT NULL DEFAULT '操作已确认、未证明改善';
+-- 建表定义为 NOT NULL 且无 DEFAULT 的列同样补齐（不带 NOT NULL：旧行无合法值可回填，新写入由应用层始终提供）。
+ALTER TABLE clinical_corrections ADD COLUMN IF NOT EXISTS plan_version TEXT;
+ALTER TABLE clinical_corrections ADD COLUMN IF NOT EXISTS edc_version TEXT;
+ALTER TABLE clinical_corrections ADD COLUMN IF NOT EXISTS visit_id TEXT;
+ALTER TABLE clinical_corrections ADD COLUMN IF NOT EXISTS form_id TEXT;
+ALTER TABLE clinical_corrections ADD COLUMN IF NOT EXISTS field_name TEXT;
+ALTER TABLE clinical_corrections ADD COLUMN IF NOT EXISTS condition_text TEXT;
+ALTER TABLE clinical_corrections ADD COLUMN IF NOT EXISTS before_type TEXT;
+ALTER TABLE clinical_corrections ADD COLUMN IF NOT EXISTS after_type TEXT;
+ALTER TABLE clinical_corrections ADD COLUMN IF NOT EXISTS artifact_id TEXT;
+ALTER TABLE clinical_corrections ADD COLUMN IF NOT EXISTS artifact_sha256 TEXT;
+ALTER TABLE clinical_corrections ADD COLUMN IF NOT EXISTS target_revision BIGINT;
+ALTER TABLE clinical_corrections ADD COLUMN IF NOT EXISTS evidence_digest TEXT;
+ALTER TABLE clinical_corrections ADD COLUMN IF NOT EXISTS decision_evidence_ref TEXT;
+ALTER TABLE clinical_corrections ADD COLUMN IF NOT EXISTS operator_ref TEXT;
+ALTER TABLE clinical_corrections ADD COLUMN IF NOT EXISTS confirmed_at TEXT;
 CREATE UNIQUE INDEX IF NOT EXISTS clinical_corrections_preview_uq
   ON clinical_corrections (preview_id);
 CREATE INDEX IF NOT EXISTS clinical_corrections_project_field_idx
@@ -54,6 +77,11 @@ CREATE TABLE IF NOT EXISTS correction_claims (
   created_at          TEXT NOT NULL,
   UNIQUE (correction_id, attempt_no)
 );
+-- 旧形状补列（同上）：认领人/认领时间/重开原因/上一次尝试号。
+ALTER TABLE correction_claims ADD COLUMN IF NOT EXISTS claimed_by TEXT;
+ALTER TABLE correction_claims ADD COLUMN IF NOT EXISTS claimed_at TEXT;
+ALTER TABLE correction_claims ADD COLUMN IF NOT EXISTS reopen_reason TEXT;
+ALTER TABLE correction_claims ADD COLUMN IF NOT EXISTS previous_attempt_no INTEGER CHECK (previous_attempt_no IS NULL OR previous_attempt_no >= 1);
 CREATE INDEX IF NOT EXISTS correction_claims_correction_idx
   ON correction_claims (correction_id, attempt_no DESC);
 CREATE INDEX IF NOT EXISTS correction_claims_state_idx
@@ -88,6 +116,21 @@ CREATE TABLE IF NOT EXISTS correction_audit (
   auto_action          TEXT NOT NULL DEFAULT 'NONE' CHECK (auto_action = 'NONE'),
   created_at           TEXT NOT NULL
 );
+-- 旧形状补列（同上）：早期试图只有 audit_id/action/project_id/operator_ref/audit_date/created_at。
+ALTER TABLE correction_audit ADD COLUMN IF NOT EXISTS correction_id TEXT;
+ALTER TABLE correction_audit ADD COLUMN IF NOT EXISTS preview_id TEXT;
+ALTER TABLE correction_audit ADD COLUMN IF NOT EXISTS edc_version TEXT;
+ALTER TABLE correction_audit ADD COLUMN IF NOT EXISTS visit_id TEXT;
+ALTER TABLE correction_audit ADD COLUMN IF NOT EXISTS form_id TEXT;
+ALTER TABLE correction_audit ADD COLUMN IF NOT EXISTS field_name TEXT;
+ALTER TABLE correction_audit ADD COLUMN IF NOT EXISTS before_display TEXT CHECK (before_display IS NULL OR before_display ~ '^[a-z]+:REDACTED$');
+ALTER TABLE correction_audit ADD COLUMN IF NOT EXISTS after_display TEXT CHECK (after_display IS NULL OR after_display ~ '^[a-z]+:REDACTED$');
+ALTER TABLE correction_audit ADD COLUMN IF NOT EXISTS reason_code TEXT CHECK (reason_code IS NULL OR reason_code IN ('PROTOCOL','METADATA','MEDICAL_REVIEW','QC','EXCEPTION'));
+ALTER TABLE correction_audit ADD COLUMN IF NOT EXISTS artifact_sha256 TEXT CHECK (artifact_sha256 IS NULL OR artifact_sha256 ~ '^[a-f0-9]{64}$');
+ALTER TABLE correction_audit ADD COLUMN IF NOT EXISTS target_revision BIGINT CHECK (target_revision IS NULL OR target_revision >= 1);
+ALTER TABLE correction_audit ADD COLUMN IF NOT EXISTS receipt_id TEXT;
+ALTER TABLE correction_audit ADD COLUMN IF NOT EXISTS detail JSONB NOT NULL DEFAULT '{}'::jsonb;
+ALTER TABLE correction_audit ADD COLUMN IF NOT EXISTS auto_action TEXT NOT NULL DEFAULT 'NONE' CHECK (auto_action = 'NONE');
 CREATE INDEX IF NOT EXISTS correction_audit_correction_idx
   ON correction_audit (correction_id, created_at);
 CREATE INDEX IF NOT EXISTS correction_audit_project_idx
@@ -107,6 +150,15 @@ CREATE TABLE IF NOT EXISTS correction_receipts (
   effect_label         TEXT NOT NULL DEFAULT '操作已确认、未证明改善',
   created_at           TEXT NOT NULL
 );
+-- 旧形状补列（同上）：早期试图只有 receipt_id/correction_id/preview_id/idempotency_key/created_at。
+-- 建表定义为 NOT NULL 且无 DEFAULT 的三列在补列时不加 NOT NULL：旧行没有合法值可回填，
+-- 强加非空会让升级在既有行上失败；新写入由应用层始终提供这三列。
+ALTER TABLE correction_receipts ADD COLUMN IF NOT EXISTS operator_ref TEXT;
+ALTER TABLE correction_receipts ADD COLUMN IF NOT EXISTS decision_evidence_ref TEXT;
+ALTER TABLE correction_receipts ADD COLUMN IF NOT EXISTS receipt_digest TEXT;
+ALTER TABLE correction_receipts ADD COLUMN IF NOT EXISTS state TEXT NOT NULL DEFAULT 'CORRECTED' CHECK (state = 'CORRECTED');
+ALTER TABLE correction_receipts ADD COLUMN IF NOT EXISTS effect TEXT NOT NULL DEFAULT 'NOT_PROVEN' CHECK (effect = 'NOT_PROVEN');
+ALTER TABLE correction_receipts ADD COLUMN IF NOT EXISTS effect_label TEXT NOT NULL DEFAULT '操作已确认、未证明改善';
 CREATE UNIQUE INDEX IF NOT EXISTS correction_receipts_idempotency_uq
   ON correction_receipts (idempotency_key);
 CREATE INDEX IF NOT EXISTS correction_receipts_correction_idx
@@ -168,7 +220,10 @@ CREATE TABLE IF NOT EXISTS correction_decision_outbox (
   correction_id     TEXT NOT NULL,
   receipt_id        TEXT NOT NULL,
   idempotency_key   TEXT NOT NULL,
-  state             TEXT NOT NULL DEFAULT 'PENDING' CHECK (state IN ('PENDING','DELIVERED','DEAD')),
+  -- 投递状态机（store/clinical-corrections.ts）：PENDING →（认领租约）CLAIMED → DELIVERED；毒消息 DEAD。
+  state             TEXT NOT NULL DEFAULT 'PENDING'
+                     CONSTRAINT correction_decision_outbox_state_check
+                     CHECK (state IN ('PENDING','CLAIMED','DELIVERED','DEAD')),
   attempts          INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
   next_attempt_at   TEXT,
   payload           JSONB NOT NULL,
@@ -182,6 +237,17 @@ CREATE TABLE IF NOT EXISTS correction_decision_outbox (
 );
 -- 部分缺列旧库（早期试图只建了缺 claim_token 的表）补列：expand-only 幂等，可重放。
 ALTER TABLE correction_decision_outbox ADD COLUMN IF NOT EXISTS claim_token TEXT;
+-- 同一旧形状的其余后加列（重试/认领/投递账）：下方 (state, next_attempt_at) 索引依赖 next_attempt_at。
+ALTER TABLE correction_decision_outbox ADD COLUMN IF NOT EXISTS next_attempt_at TEXT;
+ALTER TABLE correction_decision_outbox ADD COLUMN IF NOT EXISTS claimed_by TEXT;
+ALTER TABLE correction_decision_outbox ADD COLUMN IF NOT EXISTS claim_expires_at TEXT;
+ALTER TABLE correction_decision_outbox ADD COLUMN IF NOT EXISTS last_error TEXT;
+ALTER TABLE correction_decision_outbox ADD COLUMN IF NOT EXISTS delivered_at TEXT;
+-- 状态域纠偏（2026-12-27 迁移缺陷修复）：早期 CHECK 漏了 CLAIMED，应用层认领租约时写入即被 23514 拒绝。
+-- 约束按固定名先删后建：只放宽取值域（超集），存量行全部仍合法，重放幂等。
+ALTER TABLE correction_decision_outbox DROP CONSTRAINT IF EXISTS correction_decision_outbox_state_check;
+ALTER TABLE correction_decision_outbox ADD CONSTRAINT correction_decision_outbox_state_check
+  CHECK (state IN ('PENDING','CLAIMED','DELIVERED','DEAD'));
 CREATE UNIQUE INDEX IF NOT EXISTS correction_decision_outbox_correction_uq
   ON correction_decision_outbox (correction_id);
 CREATE INDEX IF NOT EXISTS correction_decision_outbox_pending_idx

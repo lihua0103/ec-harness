@@ -543,6 +543,12 @@ function coerceTemplateOptions(raw: unknown, unknownOut: string[]): TemplateOpti
       if (m.maxCols !== undefined && (typeof m.maxCols !== 'number' || !Number.isInteger(m.maxCols) || m.maxCols < 1 || m.maxCols > 256)) {
         throw new InputError('TEMPLATE_BAD_TEMPLATE_MAPPING');
       }
+      if (m.preserveTemplateRows !== undefined && typeof m.preserveTemplateRows !== 'boolean') {
+        throw new InputError('TEMPLATE_BAD_TEMPLATE_MAPPING');
+      }
+      if (m.optional !== undefined && typeof m.optional !== 'boolean') {
+        throw new InputError('TEMPLATE_BAD_TEMPLATE_MAPPING');
+      }
     }
   }
   const templateMapping = templateMappingRaw === undefined || templateMappingRaw === null
@@ -555,6 +561,9 @@ function coerceTemplateOptions(raw: unknown, unknownOut: string[]): TemplateOpti
         : {}),
       ...(m.headerRows !== undefined ? { headerRows: Number(m.headerRows) } : {}),
       ...(m.maxCols !== undefined ? { maxCols: Number(m.maxCols) } : {}),
+      ...(m.preserveTemplateRows === true ? { preserveTemplateRows: true } : {}),
+      ...(m.preserveTemplateRows === false ? { preserveTemplateRows: false } : {}),
+      ...(m.optional === true ? { optional: true } : {}),
     }));
   return {
     governanceOrder,

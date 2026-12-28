@@ -93,8 +93,12 @@ const makeAuditStore = ({ drift = false, missingRecent = false } = {}) => {
       return [validationReceipt('knw-1', 1)];
     },
     experiencePatternList: () => [
-      { patternId: 'pat-active', status: 'ACTIVE', orgId: 'acme', topic: 'topics' },
-      { patternId: 'pat-other', status: 'ACTIVE', orgId: 'other' },
+      { schemaVersion: 'experience-pattern/v1', patternId: 'pat-active', revision: 1, status: 'ACTIVE',
+        scope: { orgId: 'acme', regionId: 'eu', projectId: 'p1', shared: false, sceneId: 'scene-1', roleScope: ['dm'] },
+        condition: { edc: 'Rave' }, conflictsWith: [] },
+      { schemaVersion: 'experience-pattern/v1', patternId: 'pat-other', revision: 1, status: 'ACTIVE',
+        scope: { orgId: 'other', regionId: 'eu', projectId: 'p1', shared: false, sceneId: 'scene-1', roleScope: ['dm'] },
+        condition: { edc: 'Rave' }, conflictsWith: [] },
     ],
   };
   if (!missingRecent) {

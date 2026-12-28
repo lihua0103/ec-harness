@@ -9,13 +9,6 @@
  */
 import type { PgKnowledgeConn } from './connection.js';
 import { buildUsageFact, type UsageFact } from '../../usage/usage-facts.js';
-import {
-  LEARNING_BUDGET_DEFAULT_CAP_PCT,
-  LEARNING_BUDGET_MAX_CAP_PCT,
-  type LearningBudgetGate,
-  type LearningBudgetOptions,
-  type LearningBudgetSnapshot,
-} from '../../learning/learning-budget-schema.js';
 
 const USAGE_FACT_KINDS: ReadonlySet<string> = new Set([
   'RECALLED',
@@ -100,57 +93,3 @@ export function usageFactsFor(conn: PgKnowledgeConn, runId: string): UsageFact[]
   return facts;
 }
 
-/** 打开一个预算闸：缺行时按选项播种（幂等，已有行不被覆盖）。 */
-export function learningBudgetGate(conn: PgKnowledgeConn, options: LearningBudgetOptions): LearningBudgetGate {
-  const scopeId = options.scopeId;
-  if (typeof scopeId !== 'string' || !scopeId) throw new Error('LEARNING_BUDGET_INVALID');
-  if (!Number.isSafeInteger(options.totalCases) || options.totalCases < 0) throw new Error('LEARNING_BUDGET_INVALID');
-  const capPct = options.capPct ?? LEARNING_BUDGET_DEFAULT_CAP_PCT;
-  if (!Number.isSafeInteger(capPct) || capPct <= 0 || capPct > LEARNING_BUDGET_MAX_CAP_PCT)
-    throw new Error('LEARNING_BUDGET_INVALID');
-  const now = options.now ?? (() => new Date().toISOString());
-  conn.execute(
-    'INSERT INTO learning_budget(scope_id,total_cases,succeeded_cases,cap_pct,updated_at) VALUES(?,?,?,?,?) ON CONFLICT(scope_id) DO NOTHING',
-    [scopeId, options.totalCases, 0, capPct, now()],
-  );
-  const current = (): LearningBudgetSnapshot => {
-    const row = conn.query('SELECT scope_id,total_cases,succeeded_cases,cap_pct,updated_at FROM learning_budget WHERE scope_id=?', [scopeId])[0];
-    if (!row) throw new Error('LEARNING_BUDGET_NOT_FOUND');
-    const totalCases = Number(row.total_cases);
-    const succeededCases = Number(row.succeeded_cases);
-    const storedCapPct = Number(row.cap_pct);
-    return {
-      scopeId: String(row.scope_id),
-      totalCases,
-      succeededCases,
-      capPct: storedCapPct,
-      maxSucceededCases: Math.floor((totalCases * storedCapPct) / 100),
-      updatedAt: String(row.updated_at),
-    };
-  };
-  return {
-    tryReserveSucceeded(): boolean {
-      const row = current();
-      if (row.succeededCases + 1 > row.maxSucceededCases) return false;
-      const changes = conn.execute('UPDATE learning_budget SET succeeded_cases=?, updated_at=? WHERE scope_id=? AND succeeded_cases=?', [
-        row.succeededCases + 1,
-        now(),
-        scopeId,
-        row.succeededCases,
-      ]);
-      return changes === 1;
-    },
-    releaseSucceeded(): void {
-      // K-11：归还改原子递减并检查返回值——原读后写 UPDATE 不检查 changes，并发下归还静默丢失。
-      // 无行/已为 0 时失败关闭抛错，不静默吞掉归还。
-      const changes = conn.execute(
-        'UPDATE learning_budget SET succeeded_cases=succeeded_cases-1, updated_at=? WHERE scope_id=? AND succeeded_cases>0',
-        [now(), scopeId],
-      );
-      if (changes !== 1) throw new Error('LEARNING_BUDGET_RELEASE_FAILED');
-    },
-    snapshot(): LearningBudgetSnapshot {
-      return current();
-    },
-  };
-}

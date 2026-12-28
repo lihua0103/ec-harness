@@ -6,7 +6,8 @@
 import type { CorrectionDecisionOutboxMessage } from './correction-pg.js';
 
 export interface CorrectionDecisionOutboxPort {
-  clinicalCorrectionDecisionOutboxClaim(nowIso: string, limit: number, claimTtlMs: number): readonly CorrectionDecisionOutboxMessage[];
+  /** 认领持有者 ownerRef 即行上落下的 claimedBy：complete/retry 必须原样携带它；缺省服务主体。 */
+  clinicalCorrectionDecisionOutboxClaim(nowIso: string, limit: number, claimTtlMs: number, ownerRef?: string): readonly CorrectionDecisionOutboxMessage[];
   clinicalCorrectionDecisionOutboxComplete(messageId: string, claimedBy: string, claimToken: string): void;
   clinicalCorrectionDecisionOutboxRetry(messageId: string, claimedBy: string, claimToken: string, error: string, nextAttemptAt: string): void;
   clinicalCorrectionDecisionOutboxCounts(): { pending: number; delivered: number; dead: number };
@@ -44,10 +45,21 @@ export class CorrectionOutboxDrainError extends Error {
   }
 }
 
+/** 受控投递失败码（与 correction-outbox-deliver 的封闭回执错误同源）：仅此类错误允许把受控码
+ *  写进 outbox.lastError 便于排障（码后可带一个 TOKEN 形状的拒绝后缀）；其余原始错误一律收敛为
+ *  DELIVERY_FAILED，绝不外泄原始文本/令牌。 */
+const CONTROLLED_DELIVERY_FAILURE = /^(?:CORRECTION_OUTBOX_RECEIPT_INVALID|CORRECTION_OUTBOX_PAYLOAD_INVALID)(?::[A-Za-z0-9][A-Za-z0-9._:/-]{0,159})?$/;
+function deliveryFailureCode(error: unknown): string {
+  const text = error instanceof Error ? error.message : '';
+  return CONTROLLED_DELIVERY_FAILURE.test(text) ? text : 'DELIVERY_FAILED';
+}
+
 const DEFAULT_LIMIT = 50;
 const DEFAULT_CLAIM_TTL_MS = 60_000;
 const RETRY_BASE_MS = 60_000;
 const DEAD_ATTEMPTS = 5;
+/** 认领缺省持有者：未指定 operatorRef 的排水泵与存储端口认领同一值。 */
+export const DEFAULT_CORRECTION_OUTBOX_HOLDER = 'service:platform-control';
 
 export function correctionDecisionOutboxRetryDelay(attempts: number, now = new Date()): string {
   return new Date(now.getTime() + RETRY_BASE_MS * 2 ** Math.max(0, attempts)).toISOString();
@@ -75,10 +87,10 @@ async function processClaimedRow(
   }
   try {
     await deliver(message);
-  } catch {
+  } catch (error) {
     try {
       port.clinicalCorrectionDecisionOutboxRetry(
-        message.messageId, holder, claimToken, 'DELIVERY_FAILED',
+        message.messageId, holder, claimToken, deliveryFailureCode(error),
         correctionDecisionOutboxRetryDelay(message.attempts, now),
       );
     } catch (retryError) {
@@ -103,13 +115,14 @@ export async function drainClinicalCorrectionDecisionOutbox(
 ): Promise<CorrectionDecisionOutboxDrainResult> {
   const now = options.now ?? new Date();
   const nowIso = now.toISOString();
-  const holder = options.operatorRef ?? 'service:platform-control';
+  const holder = options.operatorRef ?? DEFAULT_CORRECTION_OUTBOX_HOLDER;
   const before = port.clinicalCorrectionDecisionOutboxCounts();
   if (options.deliver === undefined) {
     return { pending: before.pending, delivered: 0, retried: 0, dead: before.dead, deliverConfigured: false };
   }
+  // 认领持有者就是本次结算要携带的 claimedBy：行上落谁，complete/retry 就用谁。
   const claimed = port.clinicalCorrectionDecisionOutboxClaim(
-    nowIso, options.limit ?? DEFAULT_LIMIT, options.claimTtlMs ?? DEFAULT_CLAIM_TTL_MS,
+    nowIso, options.limit ?? DEFAULT_LIMIT, options.claimTtlMs ?? DEFAULT_CLAIM_TTL_MS, holder,
   );
   let delivered = 0;
   let retried = 0;

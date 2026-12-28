@@ -8,6 +8,7 @@ import { ROLE_CARD_EDC_BUILDER_V2 } from './role-card-edc-builder.v2.js';
 import { ROLE_CARD_STAT_PROGRAMMER_V2 } from './role-card-stat-programmer.v2.js';
 import { ROLE_CARD_KNOWLEDGE_ENGINEER_V2 } from './role-card-knowledge-engineer.v2.js';
 import { standardsForRole } from '../clinical-standards.js';
+import { deriveRoleExperienceCard } from './role-card-derivation.js';
 
 const roleStandards = (roleId: string): readonly string[] =>
   standardsForRole(roleId).map((standard) => standard.id);
@@ -18,7 +19,7 @@ const PLATFORM_PROVIDER = {
   agentVersion: '1.1.0',
 } as const;
 
-export const ROLE_CARDS_V2: readonly ClinicalRoleCardV2[] = [
+const RAW_CARD_LIST: readonly ClinicalRoleCardV2[] = [
   {
     id: 'clinical.pm',
     version: '2.0.0',
@@ -194,3 +195,6 @@ export const ROLE_CARDS_V2: readonly ClinicalRoleCardV2[] = [
   // 知识库工程师（能力清单 v1）：平台角色，2.0 卡（卡片内容见 role-card-knowledge-engineer.v2.ts）。
   ROLE_CARD_KNOWLEDGE_ENGINEER_V2,
 ];
+
+/** 岗位经验字段（完成判据/检查清单/决策权/可见面/经验档/特质）从标准与职责确定性派生后冻结。 */
+export const ROLE_CARDS_V2: readonly ClinicalRoleCardV2[] = Object.freeze(RAW_CARD_LIST.map(deriveRoleExperienceCard));

@@ -1,15 +1,14 @@
 /** O1：知识捕获/学习连续区段（控制面）——自 service.ts 整体平移的捕获/学习域编排。
  *
- *  职责：终态 / QC 复核 / 决定包 / 人工纠正 / 候选登记的学习信号捕获，学习个案事件持久入队
+ *  职责：终态 / QC 复核 / 决定包 / 人工纠正 / 候选登记的学习信号捕获，学习信号事件持久入队
  *  （封闭事件体断言，契约见 knowledge-case-payload.ts：只有 id/摘要，绝无正文/路径/工具输出），
- *  投递泵（租约认领 + 退避重试 + 死信 + 人工重放 + 状态读口）与候选自动验证泵。
+ *  投递泵（唯一投递目标＝统一知识库；租约认领 + 退避重试 + 死信 + 人工重放 + 状态读口）与候选自动验证泵。
  *
  *  依赖经 createKnowledgeCapture(deps) 显式注入；运行期可变面（policy / closed /
- *  knowledgeAccess / knowledgeCaptureSink）用访问器注入，与原 service 字段读取保持同一时点语义。
+ *  knowledgeAccess）用访问器注入，与原 service 字段读取保持同一时点语义。
  *  service.ts 只保留同签名转发入口（外部调用点与测试探针不受迁移影响）。
  */
 import { executionRoleOf } from '../execution-role.js';
-import { clinicalRoleContextOf } from '../clinical-role-context.js';
 import { lockReviewRun } from '../review/clinical-review.js';
 import { correctionEvidence, splitCorrection } from './correction-evidence.js';
 import { randomUUID } from 'node:crypto';
@@ -25,22 +24,11 @@ import { runInAuthenticatedTenantTransaction, runInTenantTransaction } from '../
 import { assertKnowledgeCaseEvent, parseKnowledgeCaseEvent, type KnowledgeCaseEventSemantics } from '../knowledge-case-payload.js';
 import type { KnowledgeCaptureEvent } from '../service.js';
 
-// 学习个案投递 outbox（ADR-0005 D2）：先入队再投递；有限重试 + 死信 + 人工重放
+// 学习信号投递 outbox（M2/D03）：唯一 outbox 投递统一知识库；有限重试 + 死信 + 人工重放
 // （退避写法照 replayKnowledgeUsage：attempts ≥ 5 死信，60s × 2^attempts）。
 const KNOWLEDGE_CAPTURE_MAX_ATTEMPTS = 5;
 const KNOWLEDGE_CAPTURE_CLAIM_TTL_MS = 5 * 60 * 1000;
 const KNOWLEDGE_CAPTURE_RETRY_BASE_MS = 60 * 1000;
-
-/** ADR-0005 D2：学习个案投递 sink（部署装配）；接收标识/摘要事件与按其派生的知识上下文，
- *  只能记录个案结局，不能改写运行事实或激活知识。reason 只在知识侧返回稳定拒绝码时出现
- *  （如 KNW-06 预算闸的 BUDGET_EXCEEDED），泵只认确切拒绝码，不透传下游任意文本。 */
-export type KnowledgeCaptureSink = (input: {
-  event: KnowledgeCaptureEvent;
-  context: {
-    pluginId: string; projectId?: string; orgId?: string; region?: string;
-    roleId?: string; scenario?: string; roleVersion?: string;
-  };
-}) => { outcome?: string; reason?: string } | void | Promise<{ outcome?: string; reason?: string } | void>;
 
 /** 知识捕获/学习域依赖面：service 装配时注入；可变依赖一律访问器，其余为只读引用。 */
 export interface KnowledgeCaptureDeps {
@@ -49,7 +37,6 @@ export interface KnowledgeCaptureDeps {
   readonly policy: () => PlatformPolicy;
   readonly isClosed: () => boolean;
   readonly knowledgeAccess: () => KnowledgeAccess | undefined;
-  readonly knowledgeCaptureSink: () => KnowledgeCaptureSink | undefined;
   readonly knowledgeScope: () => KnowledgeDeploymentScope | undefined;
   readonly membershipChannel: () => MembershipChannelPort | undefined;
   readonly toKnowledgePrincipal: (principal: Principal) => KnowledgePrincipal;
@@ -65,17 +52,15 @@ export function createKnowledgeCapture(deps: KnowledgeCaptureDeps) {
     const files = deps.store.artifacts(runId);
     return files.length === 1 ? files[0]?.digest : undefined;
   }
-  /** ADR-0005 D2 / KNW-05：FAILED / UNKNOWN / SUCCEEDED(非复盘自身) 终态且绑定了知识插件与
-   *  项目上下文的运行才打开学习个案；事件体只有标识与摘要（受限键集合），绝不放正文、路径、
-   *  工具输出或错误消息。CANCELLED / 复盘自身（input.kind='knowledge-review'，防学习→复盘→学习
-   *  递归）/ 无知识插件 / 无项目上下文 → 不入队。 */
+  /** M2/D03：FAILED / UNKNOWN / SUCCEEDED 终态且绑定了知识插件与项目上下文的运行才入队待学习信号；
+   *  事件体只有标识与摘要（受限键集合），绝不放正文、路径、工具输出或错误消息。CANCELLED /
+   *  无知识插件 / 无项目上下文 → 不入队。 */
   function captureKnowledge(run: RunRecord): void {
     const state = run.snapshot.state
-    const reviewSelf = (run.input as { kind?: unknown } | undefined)?.kind === 'knowledge-review';
     const kind: KnowledgeCaptureEvent['kind'] | null =
       state === 'FAILED' ? 'run.failed'
         : state === 'UNKNOWN' ? 'run.unknown'
-          : state === 'SUCCEEDED' && !reviewSelf ? 'run.succeeded' : null;
+          : state === 'SUCCEEDED' ? 'run.succeeded' : null;
     if (!kind) return;
     if (!run.knowledge?.pluginId) return;
     const projectId = run.knowledge.projectId ?? deps.runProjectId(run);
@@ -321,17 +306,55 @@ export function createKnowledgeCapture(deps: KnowledgeCaptureDeps) {
     try { return deps.runs.get(runId); } catch { return undefined; }
   }
 
-  /** T04 泵（ADR-0005 D2）：把 outbox 中的学习个案事件投递给捕获 sink。
-   *  payload 键集合不在允许集内 → 死信（PAYLOAD_SHAPE_INVALID）；sink 返回显式结局即交付完成；
-   *  确切 reason=BUDGET_EXCEEDED（KNW-06 预算闸拒绝，个案未开立）→ 死信：不计 done、不自动重试、
-   *  审计 reason 固定（终态收尾同 PAYLOAD_SHAPE_INVALID，人工重放保留）；死信按 claim_token CAS
-   *  结算，失配记 STALE_CLAIM 不冒认；
-   *  RETRY_REQUIRED 或抛错按退避重试（attempts ≥ 5 死信，60s × 2^attempts），死信写审计。 */
+  /** M2/D03：统一库唯一投递（不接旧学习个案）。
+   *  - 终态事件：读取统一闭合事实，把零命中/无适用决策点登记为缺口（只建缺口，不凭空生成规则）。
+   *  - 纠正/QC/评审/决定信号：以 eventId 幂等登记到统一待学习队列（只带标识/枚举/摘要，不带自由文本）。
+   *  重复投递由事件幂等键与统一库 eventId 唯一索引双重去重；失败由调用方按既有退避重试。 */
+  async function deliverUnifiedCapture(
+    event: KnowledgeCaptureEvent,
+    access: KnowledgeAccess,
+    scope?: { orgId?: string; region?: string },
+  ): Promise<void> {
+    if (!access.unifiedReportGap) throw new PlatformError('KNOWLEDGE_CAPTURE_SINK_UNAVAILABLE', '未装配统一知识库投递通道');
+    const terminal = event.kind === 'run.failed' || event.kind === 'run.succeeded' || event.kind === 'run.unknown';
+    if (terminal) {
+      if (!access.unifiedClosure) throw new PlatformError('KNOWLEDGE_CAPTURE_SINK_UNAVAILABLE', '未装配统一闭合事实通道');
+      const closure = await access.unifiedClosure(event.runId, scope);
+      for (const fact of closure.decisions ?? []) {
+        if (!fact.zeroHit && !fact.noApplicable) continue;
+        await access.unifiedReportGap({
+          runId: event.runId,
+          decisionPointId: fact.decisionPointId,
+          trigger: fact.noApplicable ? 'NO_APPLICABLE_KNOWLEDGE' : 'ZERO_HIT',
+        }, scope);
+      }
+      return;
+    }
+    const trigger = event.kind === 'qc.completed' ? 'QC_COMPLETED'
+      : event.kind === 'decision.approved' ? 'DECISION_APPROVED'
+        : event.kind === 'review.commented' ? 'REVIEW_COMMENTED'
+          : event.semantics?.clinical ? 'USER_CORRECTION' : 'REVISION_MANUAL_EDITED';
+    await access.unifiedReportGap({
+      runId: event.runId,
+      eventId: event.eventId,
+      trigger,
+      ...(event.artifactDigest ?? event.inputDigest ? { payloadDigest: event.artifactDigest ?? event.inputDigest } : {}),
+      // 仅传受控枚举（纠正原因码），不传备注或临床正文。
+      ...(trigger === 'USER_CORRECTION' && event.semantics?.clinical
+        ? { categories: [`CLINICAL_REASON:${event.semantics.clinical.reasonCode}`] }
+        : {}),
+    }, scope);
+  }
+
+  /** T04 泵（M2/D03）：把 outbox 中的学习信号投递给统一知识库（唯一投递目标）。
+   *  payload 键集合不在允许集内 → 死信（PAYLOAD_SHAPE_INVALID）；投递失败按退避重试
+   *  （attempts ≥ 5 死信，60s × 2^attempts），死信写审计；死信按 claim_token CAS 结算，
+   *  失配记 STALE_CLAIM 不冒认；回放只重新投递，不授予任何发布/激活权限。 */
   async function drainKnowledgeCaptureOutbox(
     options: { limit?: number; now?: Date } = {},
   ): Promise<{ claimed: number; done: number; retried: number; dead: number }> {
-    const sink = deps.knowledgeCaptureSink();
-    if (!sink) return { claimed: 0, done: 0, retried: 0, dead: 0 };
+    const access = deps.knowledgeAccess();
+    if (!access?.unifiedReportGap) return { claimed: 0, done: 0, retried: 0, dead: 0 };
     const limit = Math.min(Math.max(options.limit ?? 10, 1), 100);
     const now = options.now ?? new Date();
     const scope = captureScope();
@@ -379,43 +402,13 @@ export function createKnowledgeCapture(deps: KnowledgeCaptureDeps) {
             }
           }
           return {
-            pluginId: bound?.pluginId ?? payload.pluginId,
-            ...(payload.projectId !== undefined ? { projectId: payload.projectId } : {}),
             ...(bound?.orgId !== undefined ? { orgId: bound.orgId } : {}),
             ...(bound?.region !== undefined ? { region: bound.region } : {}),
-            // 人工纠正事件自带 clinical 语义（含岗位与引用），保持既有上下文形状不变；
-            // 其余学习信号（终态/复核/决定）补临床岗位上下文，供知识侧开立角色个案。
-            ...(payload.semantics?.clinical === undefined ? clinicalRoleContextOf(origin) : {}),
           };
         });
-        const outcome = await Promise.resolve(sink({ event: payload, context }));
-        const code =
-          outcome && typeof outcome === 'object' && 'outcome' in outcome ? String((outcome as { outcome?: unknown }).outcome) : 'DELIVERED';
-        // KNW-06：预算闸的明确拒绝（确切 reason=BUDGET_EXCEEDED，个案未开立）不是交付——不计 done、
-        // 不自动重试，复用无效 payload 的死信终态收尾（人工重放保留）；审计 reason 固定，不透传下游文本。
-        // 死信走 CAS（完结同款 claim_token 校验）：租约已被回收/被 B 接管时不冒认死信，A 的迟到结果不改写终态。
-        if (outcome !== null && typeof outcome === 'object' && (outcome as { reason?: unknown }).reason === 'BUDGET_EXCEEDED') {
-          if (!deps.store.knowledgeOutboxDeadLetter(message.messageId, message.claimToken, 'BUDGET_EXCEEDED')) {
-            deps.store.audit('service:platform-control', 'KNOWLEDGE_CAPTURE_STALE_CLAIM', message.eventId, {
-              messageId: message.messageId,
-              kind: message.kind,
-              attempts: message.attempts,
-            });
-            continue;
-          }
-          deps.store.audit('service:platform-control', 'KNOWLEDGE_CAPTURE_DEAD_LETTERED', message.eventId, {
-            messageId: message.messageId,
-            kind: message.kind,
-            attempts: message.attempts,
-            reason: 'BUDGET_EXCEEDED',
-          });
-          result.dead++;
-          continue;
-        }
-        if (code === 'RETRY_REQUIRED' || (process.env.NODE_ENV === 'production' &&
-            (!outcome || !['PENDING_ANALYSIS', 'CANDIDATE', 'NO_REUSABLE_CONCLUSION', 'CONFLICT'].includes(code)))) {
-          throw new PlatformError('KNOWLEDGE_PROJECTION_RETRY_REQUIRED');
-        }
+        // M2/D03：唯一投递目标为统一知识库（缺口/学习信号）；旧学习个案投递已删除。
+        // 同进程实现用运行绑定租户解析统一运行时；HTTP 实现忽略 scope（租户只取服务端凭据）。
+        await deliverUnifiedCapture(payload, access, context);
         // H02-03：完结必须携带 claim_token（CAS）——租约过期后 B 已领取/完结时 A 晚到不覆盖。
         if (!deps.store.knowledgeOutboxComplete(message.messageId, message.claimToken)) {
           // A 的租约已被回收/被 B 接管：本条已被他人结算，A 的迟到结果不改写终态。

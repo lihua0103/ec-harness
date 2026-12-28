@@ -258,7 +258,7 @@ test('实际注入指导语漂移/缺指导语：生产校验逐个角色比对�
     assert.ok(drifted.differences.some((item) => item.reason === 'DECLARED_DIGEST_MISMATCH' && item.atHop === 'releaseRoles'));
     assert.ok(drifted.differences.some((item) => item.reason === 'MISSING_GUIDANCE' && item.atHop === 'workerRoles'));
     assert.notEqual(
-      createHash('sha256').update(JSON.stringify({ version: '1', roles: [], requirements: [] })).digest('hex'),
+      createHash('sha256').update('{"requirements":[],"roles":[],"version":"1"}').digest('hex'),
       fixture.declaration.guidanceDigest,
     );
   } finally {

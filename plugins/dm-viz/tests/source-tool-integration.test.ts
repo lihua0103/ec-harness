@@ -127,7 +127,7 @@ test('CR02 回归：重复格点显式拒绝不再静默覆盖', () => {
     grid: duplicated,
   });
   assert.equal(result.ok, false);
-  assert.ok(result.reasonCodes.includes('VIZ_GRID_CELL_DUPLICATE:1,2'), result.reasonCodes.join(','));
+  assert.ok(result.reasonCodes.includes('VIZ_GRID_CELL_DUPLICATE:[1,2]'), result.reasonCodes.join(','));
 });
 
 test('CR03 单元：无绑定/错版/未绑摘要拒绝；绑定摘要与自算摘要不同', () => {

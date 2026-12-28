@@ -2,12 +2,10 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import test from 'node:test';
-import { parseLearningCaseSourceEvent } from '@ec-clinical/platform-knowledge/learning';
 import { createWorkbenchServer } from '../src/http.js';
 import { parseKnowledgeCaseEvent } from '../src/knowledge-case-payload.js';
-import { toLearningCaseSourceEvent } from '../src/learning/case-source-event.js';
 import { bindClinicalCorrection } from '../src/learning/clinical-correction.js';
-import { createKnowledgeCapture, type KnowledgeCaptureDeps, type KnowledgeCaptureSink } from '../src/learning/knowledge-capture.js';
+import { createKnowledgeCapture, type KnowledgeCaptureDeps } from '../src/learning/knowledge-capture.js';
 import { LocalOperatorPolicy, type Principal } from '../src/policy.js';
 import { PlatformControlService, type KnowledgeCaptureEvent } from '../src/service.js';
 import type { RunRecord } from '../src/store.js';
@@ -32,14 +30,18 @@ function fixture() {
   const state = { current: run as RunRecord | undefined, offline: false,
     files: [{name: 'rules.xlsx', digest:'2'.repeat(64), createdAt:'2026-12-17'}] };
   const policy = new LocalOperatorPolicy({ allowedProjects: ['P1'] });
-  const sink: KnowledgeCaptureSink = ({event,context}) => {
-    delivered.push({context,source:parseLearningCaseSourceEvent(toLearningCaseSourceEvent(event), context.pluginId)});
+  const access = {
+    unifiedClosure: async () => ({ runId: 'run1', releaseVersion: 1, decisions: [] }),
+    unifiedReportGap: async (input: Record<string, unknown>) => {
+      delivered.push(input);
+      return { gapId: 'gap-' + String(delivered.length), duplicate: false };
+    },
   };
   const capture = createKnowledgeCapture({
     isClosed: () => false, policy: () => policy, knowledgeScope: () => ({ mode: 'local' }),
     runProjectId: () => 'P1',
     runs: { get: () => state.current },
-    knowledgeCaptureSink: () => sink,
+    knowledgeAccess: () => access,
     auditWithRedaction: (...args: unknown[]) => audit.push(args),
     authorizeCorrection: (user: Principal, record: RunRecord) => policy.authorize(user,'work.edit', {projectId:record.knowledge?.projectId}),
     store: {
@@ -93,7 +95,10 @@ test('HTTP 纠正经 outbox 到知识个案，岗位取 Run，人工备注不离
   assert.equal(queue[0].semantics?.note,annotation.reasonCode);
   assert.equal(queue[0].semantics?.evidence.correctionId,stored[0][0]);
   assert.equal((await capture.drainKnowledgeCaptureOutbox()).done,1);
-  assert.deepEqual(delivered,[{context:run.knowledge, source:toLearningCaseSourceEvent(queue[0])}]);
+  assert.deepEqual(delivered,[{
+    runId: 'run1', eventId: queue[0].eventId, trigger: 'USER_CORRECTION',
+    payloadDigest: '2'.repeat(64), categories: ['CLINICAL_REASON:PROTOCOL'],
+  }]);
   assert.ok(!JSON.stringify({audit,queue,delivered}).includes(note));
 });
 

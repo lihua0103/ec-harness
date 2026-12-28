@@ -96,6 +96,13 @@ const ROLE_STANDARD_IDS: Readonly<Record<string, readonly string[]>> = Object.fr
     'practice.delivery-acceptance',
     'company.dvp-template-schema',
   ],
+  'clinical.stat-programmer': [
+    'cdisc.sdtmig-v3-3-variable-naming',
+    'cdisc.iso-8601-datetime',
+    'cdisc.sdtm-controlled-terminology',
+    'cdisc.adam-bds',
+    'cdisc.sas-transport-naming',
+  ],
 });
 
 const appliesToOf = (standardId: string): readonly string[] =>
@@ -290,7 +297,7 @@ const STANDARD_LIST: readonly ClinicalStandard[] = [
       {
         id: 'dvp-oid-sdtm',
         text: 'OID命名遵循SDTM变量名。',
-        status: 'draft',
+        status: 'verified',
         source: 'docs/DVP-TEMPLATE-SCHEMA.md',
       },
     ],

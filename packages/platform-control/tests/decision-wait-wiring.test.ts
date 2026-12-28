@@ -13,9 +13,9 @@ import { packageIdOfError, RUN_DECISION_PENDING } from '../src/autonomy/decision
 import { draft, withDescriptor } from './helpers.js';
 import {
   createScenarioRegistry,
-  loadBuiltinScenarios,
   type ScenarioRegistry,
 } from '../src/scenarios/scenario-registry.js';
+import { templateScenario } from '../src/scenarios/templates.v1.js';
 
 const operator: Principal = { actorId: 'dev:gate-operator', kind: 'operator' };
 const service: Principal = { actorId: 'service:gate-worker', kind: 'service' };
@@ -286,7 +286,11 @@ test('全局停止激活：dispatchOutbox 不认领，直接 dispatchRun 记 DEA
 
 test('全局停止激活：pumpFormations 不派新步', async () => {
   const registry = createScenarioRegistry({ roleExists: () => true });
-  loadBuiltinScenarios(registry);
+  // 同步模板启动入口（startWorkFormation）配模板场景声明（templates.v1）：内置场景已转自主规划；
+  // 本用例只验证全局停止期间模板队形不派新步。
+  const template = templateScenario('dvp.produce');
+  assert.ok(template !== undefined, 'templateScenario(dvp.produce) missing');
+  registry.register(template, { purpose: 'evaluation' });
   const ctx = await setup({ scenarios: registry });
   try {
     ctx.service.registerApp(withDescriptor(draft('ec.dvp'), { defaultScenario: 'dvp.produce' }), operator);

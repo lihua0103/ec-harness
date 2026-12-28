@@ -19,7 +19,9 @@ CREATE TABLE IF NOT EXISTS scheduler_jobs (
                          state IN ('QUEUED','RUNNING','COMPLETED','DEGRADED','FAILED','TIMEOUT','DEAD_LETTER')),
   lease_owner          TEXT,
   lease_epoch          INTEGER NOT NULL DEFAULT 0 CHECK (lease_epoch >= 0),
-  lease_expires_at_ms  INTEGER NOT NULL DEFAULT 0 CHECK (lease_expires_at_ms >= 0),
+  -- 租约到期时间是 epoch 毫秒：必须 BIGINT。INTEGER（int4 上限 2147483647）在 PostgreSQL 上写入即溢出
+  -- （SQLite INTEGER 是 64 位不报，迁移到 PG 后才暴露）；旧库由下方守护式 ALTER 就地改型。
+  lease_expires_at_ms  BIGINT NOT NULL DEFAULT 0 CHECK (lease_expires_at_ms >= 0),
   lease_ttl_ms         INTEGER NOT NULL DEFAULT 30000 CHECK (lease_ttl_ms > 0),
   lease_takeover_count INTEGER NOT NULL DEFAULT 0 CHECK (lease_takeover_count >= 0),
   heartbeat_at         TEXT,
@@ -58,7 +60,23 @@ BEGIN
   IF to_regclass('scheduler_outbox_dedup') IS NOT NULL THEN
     ALTER TABLE scheduler_outbox_dedup ADD COLUMN IF NOT EXISTS tenant_id TEXT NOT NULL DEFAULT '';
     ALTER TABLE scheduler_outbox_dedup ADD COLUMN IF NOT EXISTS project_id TEXT NOT NULL DEFAULT '';
+    -- 派发状态（2026-12-27 补齐同步原子占位端口）：ACCOUNTED（未派纯记账/历史行缺省）、DISPATCHED、
+    -- ASYNC_UNKNOWN，以及同步占位在途 HOLD（唯一键即占位，跨进程原子；由 outboxDedupTryHold/ReleaseHold 维护）。
+    ALTER TABLE scheduler_outbox_dedup ADD COLUMN IF NOT EXISTS dispatch_state TEXT NOT NULL DEFAULT 'ACCOUNTED';
     CREATE INDEX IF NOT EXISTS scheduler_outbox_dedup_scope_idx
       ON scheduler_outbox_dedup (tenant_id, project_id, event_id);
+  END IF;
+END $$;
+
+-- 3) 租约到期列改型（2026-12-27 PG 迁移缺陷修复）：按旧 DDL（INTEGER）建成的 scheduler_jobs 在 PG 上
+--    写入 epoch 毫秒即溢出。探测到 integer 才改型为 BIGINT；已是 BIGINT 时不执行，重复执行无副作用。
+DO $$
+BEGIN
+  IF EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = current_schema() AND table_name = 'scheduler_jobs'
+      AND column_name = 'lease_expires_at_ms' AND data_type = 'integer'
+  ) THEN
+    ALTER TABLE scheduler_jobs ALTER COLUMN lease_expires_at_ms TYPE BIGINT;
   END IF;
 END $$;

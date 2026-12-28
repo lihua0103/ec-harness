@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { KnowledgeService } from '../src/service.ts';
 import { digest } from '../src/schema.ts';
-import { safeSeed } from './fixtures/safe-catalogue.mjs';
+import { safeChecker, safeSeed } from './fixtures/safe-catalogue.mjs';
 import { authorizeAndNarrow, resolveTrustedRole, TrustedRoleError, TRUSTED_ROLE_MISMATCH } from '../src/retrieval/trusted-role.ts';
 import { classifyRetrievalOutcome, RETRIEVAL_NO_HIT, RETRIEVAL_ERROR } from '../src/retrieval/outcome-codes.ts';
 
@@ -17,11 +17,14 @@ const setup = (roleOfCapture) => {
   const root = mkdtempSync(join(tmpdir(), 'pk-trusted-role-'));
   const path = join(root, 'knowledge.sqlite');
   const refs = [];
-  const writer = new KnowledgeService(path, {});
+  const writer = new KnowledgeService(path, { safetyChecker: safeChecker });
   try {
     for (const [id, roleId] of roleOfCapture) {
       const ctx = roleId === undefined ? { ...CTX } : { ...CTX, roleId };
       const record = writer.capture(ctx, safeSeed(id));
+      // 默认读取面排除 CANDIDATE（校验/激活前），固定快照消费按 ACTIVE 口径验收岗位收窄。
+      writer['store'].setState(record.knowledgeId, record.revision, 'ACTIVE', { reason: 'test-seed-active' },
+        { orgId: 'acme', region: 'eu' });
       refs.push({ knowledgeId: record.knowledgeId, revision: record.revision, contentDigest: record.contentDigest });
     }
   } finally {

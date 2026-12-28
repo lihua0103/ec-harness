@@ -196,18 +196,29 @@ test('structured role judgment contract (target §6) is closed-validated and rej
     protocol: 'clinical-role-judgment/1',
     roles: [{ id: 'r', version: '1', verdict: 'endorse', claims: [{ ...claim, evidence: [42] }] }],
   }), /CLINICAL_ROLE_JUDGMENT_INVALID:evidence/);
-  // 单角色 20 条 claims 合法（上限 64），65 条仍拒绝。
+  // M3/D07：角色判断数量不设任意上限（20/65 条均合法，不再按固定上限拒绝）。
   const manyClaims = Array.from({ length: 20 }, (_, index) => ({ ...claim, claim: `Synthetic check ${index + 1}.` }));
   const accepted = parseClinicalRoleJudgments({
     protocol: 'clinical-role-judgment/1',
     roles: [{ id: 'clinical.qc', version: '1.0.0', verdict: 'endorse', claims: manyClaims }],
   });
   assert.equal(accepted.roles[0].claims.length, 20);
-  const tooManyClaims = Array.from({ length: 65 }, () => claim);
+  const sixtyFiveClaims = Array.from({ length: 65 }, (_, index) => ({ ...claim, claim: `Synthetic check ${index + 1}.` }));
+  const acceptedMany = parseClinicalRoleJudgments({
+    protocol: 'clinical-role-judgment/1',
+    roles: [{ id: 'clinical.qc', version: '1.0.0', verdict: 'endorse', claims: sixtyFiveClaims }],
+  });
+  assert.equal(acceptedMany.roles[0].claims.length, 65);
+  // 证据等自然语言要点上限与 claim 同口径（2000）：278 字证据真实模型输出可接受，超 2000 仍封闭拒绝。
+  const longEvidence = parseClinicalRoleJudgments({
+    protocol: 'clinical-role-judgment/1',
+    roles: [{ id: 'clinical.qc', version: '1.0.0', verdict: 'endorse', claims: [{ ...claim, evidence: ['x'.repeat(278)] }] }],
+  });
+  assert.equal(longEvidence.roles[0].claims[0].evidence[0].length, 278);
   assert.throws(() => parseClinicalRoleJudgments({
     protocol: 'clinical-role-judgment/1',
-    roles: [{ id: 'clinical.qc', version: '1.0.0', verdict: 'endorse', claims: tooManyClaims }],
-  }), /CLINICAL_ROLE_JUDGMENT_INVALID:claims/);
+    roles: [{ id: 'clinical.qc', version: '1.0.0', verdict: 'endorse', claims: [{ ...claim, evidence: ['x'.repeat(2001)] }] }],
+  }), /CLINICAL_ROLE_JUDGMENT_INVALID:evidence/);
 });
 
 test('fenced judgment blocks are extracted from the final reply; absent stays absent, broken blocks stay broken', () => {

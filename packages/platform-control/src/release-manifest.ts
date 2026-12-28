@@ -105,9 +105,7 @@ const snapshotFrom = (value: unknown): SnapshotLike | undefined => {
 };
 /** 与 platform-knowledge clinicalRoles.ts 同一快照内容摘要定义（sha256(JSON.stringify({version,roles,requirements}))）。 */
 export function snapshotContentDigest(snapshot: { version: unknown; roles: unknown; requirements: unknown }): string {
-  return createHash('sha256')
-    .update(JSON.stringify({ version: snapshot.version, roles: snapshot.roles, requirements: snapshot.requirements }))
-    .digest('hex');
+  return sha256Buffer(canonical({ version: snapshot.version, roles: snapshot.roles, requirements: snapshot.requirements }));
 }
 function readTrustedManifestSource(root: string): { source: TrustedManifestSource; input: ClinicalRoleManifestInput } | null {
   if (typeof root !== 'string' || !root || !isAbsolute(root)) {

@@ -377,6 +377,8 @@ const projectMethodsOf = (ctx: TrainingContext) => {
      *  C-05：按可见项目过滤——逐项目做带 {projectId} 的鉴权，被策略拒绝的不进清单
      *  （与 service.visibleProjectIds 的逐项目探测同口径；策略未限定项目时全部可见）。 */
     listProjects(principal: Principal): ProjectView[] {
+      // 空清单也必须先做动作级授权：逐项目过滤会被空集合短路，绝不能因此对无权限主体回 200。
+      deps.authorize(principal, 'training.read');
       return viaLedger(() => deps.ledger.projectList()).filter((project) => {
         try {
           deps.authorize(principal, 'training.read', { projectId: project.projectId });

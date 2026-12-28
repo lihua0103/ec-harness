@@ -15,7 +15,7 @@ import {
   scenarioCatalogGet,
   scenarioCatalogListActive,
 } from '../src/scenario-catalog.js';
-import { SCENARIOS_V1 } from '../src/scenarios/scenarios.v1.js';
+import { templateScenario } from '../src/scenarios/templates.v1.js';
 import { runScenarioOf } from '../src/scenarios/scenario-match.js';
 import {
   createScenarioRegistry,
@@ -82,7 +82,7 @@ test('store 初始化幂等 seed 内置目录与队形声明；重启不报错�
     const db = ctx.store.db;
     const active = scenarioCatalogListActive(db);
     assert.deepEqual(active.map((row) => row.scenarioId),
-      ['dvp.produce', 'dvp.revise', 'listing.produce', 'listing.rerun-batch', 'participants.produce', 'edc.build', 'dvp.distill', 'edc.distill'].sort());
+      ['dvp.produce', 'dvp.revise', 'listing.produce', 'listing.rerun-batch', 'participants.produce', 'viz.produce', 'edc.build', 'dvp.distill', 'edc.distill'].sort());
     const createdAtById = new Map(active.map((row) => [row.scenarioId, row.createdAt]));
     const declarationBefore = formationDeclarationGet(db, 'coauthor', 'dvp.produce')!;
 
@@ -96,7 +96,7 @@ test('store 初始化幂等 seed 内置目录与队形声明；重启不报错�
     try {
       const again = probe(service).store.db;
       const reloaded = scenarioCatalogListActive(again);
-      assert.equal(reloaded.length, 8, '重复启动不得新增目录行');
+      assert.equal(reloaded.length, 9, '重复启动不得新增目录行');
       for (const row of reloaded) {
         assert.equal(row.createdAt, createdAtById.get(row.scenarioId), `${row.scenarioId} 登记时间应保持首次 seed 值`);
       }
@@ -117,7 +117,7 @@ test('dvp.produce 合著声明与架构 §4.6 表逐行一致（SCN-02）', asyn
     const row = formationDeclarationGet(ctx.store.db, 'coauthor', 'dvp.produce');
     assert.ok(row, 'dvp.produce 合著声明必须已 seed 落库');
     assert.deepEqual(row.coauthorStructure, DVP_PRODUCE_COAUTHOR_DECLARATION);
-    const dvp = SCENARIOS_V1.find((scenario) => scenario.id === 'dvp.produce')!;
+    const dvp = templateScenario('dvp.produce')!;
     assert.equal(row.coauthorStructure!.leadAuthor.roleId, 'clinical.dm-programmer');
     assert.equal(row.coauthorStructure!.leadAuthor.section, '文档结构、术语、编号、总则');
     assert.deepEqual(row.coauthorStructure!.contributions.map((item) => [item.section, item.contributorRoles, item.arbitrationRole]),
@@ -145,11 +145,11 @@ test('五个场景各登记一条端到端 Run，Run 记录引用其场景 ID（
       ctx.service.setDefaultRelease(appId, '1.0.0', { expectedRevision: null }, operator);
     }
     const cases = [
-      ['ec.dvp', 'dvp.produce', 'coauthor'],
-      ['ec.dvp', 'dvp.revise', 'production-qc'],
-      ['ec.listing', 'listing.produce', 'production-qc'],
-      ['ec.listing', 'listing.rerun-batch', 'single-direct'],
-      ['ec.participants', 'participants.produce', 'production-qc'],
+      ['ec.dvp', 'dvp.produce', 'autonomous'],
+      ['ec.dvp', 'dvp.revise', 'autonomous'],
+      ['ec.listing', 'listing.produce', 'autonomous'],
+      ['ec.listing', 'listing.rerun-batch', 'autonomous'],
+      ['ec.participants', 'participants.produce', 'autonomous'],
     ] as const;
     for (const [appId, scenarioId, formation] of cases) {
       assert.ok(scenarioCatalogGet(ctx.store.db, scenarioId), `${scenarioId} 目录行应已落库`);
@@ -188,7 +188,7 @@ test('库内目录匹配：声明优先、应用 × 工件次之、匹配不上�
       { appId: 'ec.dvp', inputArtifactTypes: ['unrelated_sheet'], appDefaultScenarioId: 'dvp.produce' }, operator);
     assert.equal(fallbackDefault.match, 'default');
     assert.equal(fallbackDefault.scenario?.scenarioId, 'dvp.produce');
-    assert.equal(fallbackDefault.formation, 'coauthor');
+    assert.equal(fallbackDefault.formation, 'autonomous');
     assert.equal(fallbackDefault.annotation, 'SCENARIO_FALLBACK_DEFAULT');
 
     const fallbackApp = ctx.service.matchScenario(

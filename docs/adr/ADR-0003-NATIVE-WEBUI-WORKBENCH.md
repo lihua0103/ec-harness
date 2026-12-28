@@ -64,3 +64,15 @@
 4. 保留中央原生 Chat、授权普通操作与问答体验；窄屏/设置入口由企业导航承载（后续 R3 浏览器实测 WEB-03 补证）。
 
 **后果**：员工 Web 默认不再能装卸插件/设定时任务/续跑 goal；运维 profile 不受影响。回退以移除叠加层行为单位（`--rollback`）。
+
+## 修订 2026-12-27（撤销对 Harness 原生能力的写死禁用）
+
+**背景**：用户裁定（2026-12-27）：本平台基于 DeepSeek Harness 构建，使用的是 Harness 能力；此前的设计意图是丰富 Harness 的临床经验，不是用写死的代码或配置去限制它的智能体能力，任何硬编码限制都按缺陷处理。复核上游事实：`bundle/base` 默认挂载 `goal`/`command-goal`/`tool-goal`；`bundle/web-app` 把 goal、schedule 服务留在宿主面、由每个会话的 preset 决定 agent 可用的工具与命令；`bundle/sdk-app` 显式 `tool-plugin-manager: disabled: false` 并自行关闭 `hmr`。本仓库的叠加层与生成器在这些上游默认之上再写死禁用，属于对原生能力的硬覆盖——其中员工叠加层禁掉的是 `goal`/`schedule` 服务本身，preset 也无法再提供。
+
+**决策**（取代 2026-11-25 修订决策第 2 条）：
+1. `employee-web.patch.yml` 只保留界面行 `ui-sidebar`（企业导航是 `sidebar` slot 的唯一占位者）；撤销 `tool-plugin-manager`/`schedule`/`tool-schedule`/`goal`/`command-goal`/`tool-goal`/`hmr` 七行。
+2. `scripts/setup-worker-profile.cjs` 不再写任何 `disabled` 行：worker 的 goal/schedule/插件管理启停与上游 sdk-app 一致。
+3. 原生能力的启停只由两处决定：上游 bundle 的默认，以及部署自己声明的 `cordis.patch.yml` 用户层（如 `worker.patches`）。部署策略是数据，不是代码。
+4. 2026-11-25 记录的风险（会话内装卸插件/定时落在共享宿主、不在 Run 治理内）不靠禁用能力来处理：UI/叠加层本来就不充当服务端授权，边界仍由控制面 policy、Run 治理与部署声明承担；确需收紧的共享宿主由该部署自行声明。
+
+**后果**：员工会话与 worker 回到 Harness 原生能力面（agent 可按 preset 规划 goal、调度、管理插件）。契约断言同步改为"员工恰 1 行、worker 0 行、任何宿主不得禁用原生能力行"（`packages/platform-workbench/tests/host-profile-rows.test.ts`）。回退以恢复对应行为单位。

@@ -46,10 +46,6 @@ begin
     end if;
     -- ADD CHECK 逐行验证存量；混租、未归属、空串任一情况均由 PG 拒绝，不使用 NOT VALID。
     if not exists (select from pg_constraint where conrelid=tbl.oid and conname='knowledge_instance_org_check') then
-      -- 升级路径只接受新增且空的处置账，原 27 张表仍须保留完整的已校验机构约束。
-      if tbl.table_name <> 'learning_case_decisions' or exists (select from public.learning_case_decisions) then
-        previously_bound := false;
-      end if;
       execute format('alter table public.%I add constraint knowledge_instance_org_check check (org_id is not null and org_id = %L::text)', tbl.table_name, tenant);
     end if;
     if not exists (
@@ -62,9 +58,7 @@ begin
     seen := seen+1;
     seen_events := seen_events or tbl.table_name='knowledge_events';
   end loop;
-  if seen <> 29 or not seen_events or not exists (
-    select from app.rls_ledger where store_kind='knowledge' and rls_enabled and table_name='learning_case_decisions'
-  ) then
+  if seen <> 25 or not seen_events then
     raise exception 'KNOWLEDGE_CONFIG_INVALID:instanceOrgRegistry';
   end if;
   -- 已登记的权威 ID 随库迁移。受限应用无需建表、改表或取得旧权限。

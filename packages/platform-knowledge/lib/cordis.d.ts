@@ -6,9 +6,10 @@ import { KnowledgeService, type SearchOptions } from './service.js';
 import type { SafetyChecker } from './safety.js';
 import { type KnowledgeScopeDeclaration } from './scope.js';
 import { type KnowledgeContext } from './schema.js';
-import { type KnowledgeHttpSecurity, type KnowledgeReviewSecurity } from './http.js';
+import { type KnowledgeHttpSecurity } from './http.js';
 import { type KnowledgeConsumeConfig } from './consume.js';
 import type { RunBindingResolution } from './binding.js';
+import type { NextRoundAuthorityLookup } from './feedback/next-round-authority.js';
 import { type ClinicalConsumer, type PinnedCitationAuthority } from './consume-plugin.js';
 import { type HybridSearchConfigInput, type EmbeddingEndpointConfigInput, type RerankEndpointConfigInput } from './embedding/index.js';
 export { createPinnedCitationAuthority, type RegisteredRunGrant } from './consume-plugin.js';
@@ -24,14 +25,32 @@ type PluginTemplateLatestInput = {
     orgId?: string;
     region?: string;
 };
+/** A01-01 r8 裁决：宿主按实际 bindingPath 显式声明给插件的检索上下文（只读）。
+ *  NOT_APPLICABLE 只能由宿主装配闭包给出（无 bindingPath，cordis 装配处统一构造）；
+ *  有绑定则走与 clinicalWorkerKnowledge 相同的权威绑定 reader，读取异常一律拒绝——
+ *  插件门禁不得以「reader 读不到」自行推断非 Run。 */
+export type KnowledgeRetrievalContext = {
+    status: 'NOT_APPLICABLE';
+} | {
+    status: 'BOUND';
+    runId: string;
+    retrievalCalls: (runId: string) => unknown;
+};
 interface PluginTemplateMethods {
     templateBySha(input: PluginTemplateByShaInput): {
         template: ReturnType<KnowledgeService['templateBySha']>;
     };
     templateLatest(input: PluginTemplateLatestInput): ReturnType<KnowledgeService['templateLatest']>;
 }
-type PluginKnowledge = Pick<KnowledgeService, 'registerContribution' | 'registerAgentManifest' | 'registerValidator' | 'importSeeds' | 'validatorIds' | 'search' | 'searchPinnedForRun' | 'captureSafeAbstract' | 'events' | 'get' | 'validate' | 'recordFeedback'> & PluginTemplateMethods;
-export declare function productionPluginKnowledge(service: KnowledgeService, bindingPath?: string): PluginKnowledge;
+type PluginKnowledge = Pick<KnowledgeService, 'registerContribution' | 'registerAgentManifest' | 'registerValidator' | 'importSeeds' | 'validatorIds' | 'search' | 'searchPinnedForRun' | 'unifiedPluginSearch' | 'unifiedCaptureSafeAbstract' | 'events' | 'get' | 'validate' | 'recordFeedback'> & PluginTemplateMethods & {
+    retrievalContext?: () => KnowledgeRetrievalContext;
+};
+/** 非生产插件面：保留 KnowledgeService 全部能力，只把模板查询替换为绑定 Run 租户的单参形状。 */
+/** A01-01 r8 导出供宿主适配与测试：非生产插件面（检索调用账按绑定隐藏，见 get 陷阱）；
+ *  retrievalContext 由装配闭包注入（bindingPath 为空明示 NOT_APPLICABLE），未注入即裸面
+ *  （属性缺席 → 插件门禁按未知宿主拒绝，绝不代推非 Run）。 */
+export declare function pluginKnowledgeFacade(service: KnowledgeService, bindingPath?: string, retrievalContext?: () => KnowledgeRetrievalContext): KnowledgeService;
+export declare function productionPluginKnowledge(service: KnowledgeService, bindingPath?: string, retrievalContext?: () => KnowledgeRetrievalContext): PluginKnowledge;
 declare module '@deepseek-ai/cordis' {
     interface Context {
         clinicalKnowledge: KnowledgeService | PluginKnowledge | ClinicalConsumer;
@@ -46,9 +65,11 @@ declare module '@deepseek-ai/cordis' {
         clinicalKnowledgeSafetyChecker: SafetyChecker;
         /** Approved catalogue topic union; installed code only. */
         clinicalKnowledgeTopicVocabulary: ReadonlySet<string>;
+        /** DE-08：下一轮验证回执独立服务端只读查证端口；仅受信宿主安装代码注入，不能写进模型或部署 JSON。 */
+        clinicalKnowledgeNextRoundAuthority: NextRoundAuthorityLookup;
     }
 }
-type WorkerKnowledgeService = Pick<KnowledgeService, 'readPinned'> & Partial<Pick<KnowledgeService, 'retrievalCalls' | 'learningCaseOpen' | 'recordFeedback'>>;
+type WorkerKnowledgeService = Pick<KnowledgeService, 'readPinned'> & Partial<Pick<KnowledgeService, 'retrievalCalls' | 'recordFeedback' | 'unifiedPluginSearch'>>;
 interface WorkerRetrievalCallView {
     callId: string;
     runId: string;
@@ -91,6 +112,8 @@ export declare function createWorkerKnowledgeReader(path: string, service: Worke
         } | null;
         missingSlots: import("./retrieval.js").MissingSlotDisclosure[];
         conflicts: import("./retrieval.js").ConflictDisclosure[];
+        semanticMatched?: string[] | undefined;
+        roleFilter?: import("./applicability/role-narrowing.ts").RoleFilterMeta | undefined;
         profileBasis?: {
             revision: number;
             status: "draft" | "confirmed";
@@ -129,12 +152,9 @@ export declare function createWorkerKnowledgeReader(path: string, service: Worke
         actorId?: string;
         kind?: string;
     }, input: Parameters<KnowledgeService["recordFeedback"]>[2]): ReturnType<KnowledgeService["recordFeedback"]>;
-    /** 新开学习个案（PENDING）：按绑定文件还原受信上下文，与同进程/HTTP learningCaseOpen 同输入形状；
-     *  兼容 (context, input) 与 (principal, context, input) 两种调用。 */
-    learningCaseOpen(...callArgs: unknown[]): Promise<{
-        case: import("./learning.js").LearningCaseRecord;
-        duplicate: boolean;
-    }>;
+    /** M3/D04：插件统一知识适配——固定绑定文件校验（摘要/作用域/上下文一致）后，
+     *  经服务端统一知识库按同一 Run 绑定检索；不经旧库 readPinned，不回落活库。 */
+    unifiedPluginSearch(request: KnowledgeContext, expectedRun: string, options?: SearchOptions): import("./index.ts").UnifiedPluginPage;
     read(pluginId: string, topics: string[]): {
         knowledgeId: string;
         revision: number;
@@ -146,84 +166,55 @@ export declare function createWorkerKnowledgeReader(path: string, service: Worke
     }[] | undefined;
 };
 export declare function isClinicalConsumer(knowledge: Context['clinicalKnowledge'], pluginId: string): knowledge is ClinicalConsumer;
-/** Unmanaged hosts retain the original strict service call. A worker failure is always terminal. */
-export declare function searchPluginPinned(ctx: Context, request: KnowledgeContext, runId: string, options: SearchOptions, legacyTopic?: string): {
-    reason?: import("./retrieval.js").ZeroMatchReason | undefined;
-    escalations?: import("./authority/escalation.ts").AuthorityEscalation[] | undefined;
-    contextAssembly?: import("./context-assembly.ts").ContextAssembly | undefined;
-    evidence: import("./evidence.ts").KnowledgeEvidence;
-    matched: number;
-    ranking: "slots-scenario-topics" | "scenario-topics" | "topics-only";
-    inputManifest: {
+/** 插件固定快照消费页形状（统一库适配层输出；与既有插件消费面兼容）。 */
+export interface PluginPinnedItem {
+    knowledgeId: string;
+    revision: number;
+    contentDigest: string;
+    state?: string;
+    scope?: string;
+    projectId?: string;
+    pluginId?: string;
+    kind?: string;
+    title?: string;
+    method?: string;
+    scenarios?: string[];
+    edc?: string[];
+    topics?: string[];
+    preconditions?: string[];
+    notApplicable?: string[];
+    counterexamples?: string[];
+    sources?: string[];
+    cardMeta?: {
+        scenarioFamily: string;
+        appliesTo?: {
+            edcFamilies?: string[];
+        };
+    };
+    [key: string]: unknown;
+}
+export interface PluginPinnedPage {
+    items: PluginPinnedItem[];
+    total: number;
+    offset?: number;
+    nextOffset: number | null;
+    missingSlots?: Array<{
+        knowledgeId: string;
+    }>;
+    conflicts?: Array<{
+        knowledgeId: string;
+        with: string;
+    }>;
+    inputManifest?: {
         digest: string;
         artifacts: string[];
     } | null;
-    missingSlots: import("./retrieval.js").MissingSlotDisclosure[];
-    conflicts: import("./retrieval.js").ConflictDisclosure[];
-    profileBasis?: {
-        revision: number;
-        status: "draft" | "confirmed";
-        pendingRevision?: number;
-    } | undefined;
-    pendingEvidence?: {
-        knowledgeId: string;
-        revision: number;
-        fields: string[];
-    }[] | undefined;
-    applicabilityUnknown?: Pick<import("./applicability/profile-narrowing.ts").ApplicabilityUnknown, "knowledgeId" | "revision" | "reason">[] | undefined;
-    items: (import("./schema.js").KnowledgeRecord & {
-        currencyUnknown?: true;
-    } & {
-        applicabilityUnknown?: true;
-    } & {
-        sourceCount?: 0;
-        redacted?: true;
-    })[];
-    total: number;
-    offset: number;
-    nextOffset: number | null;
-    resultDigest: string;
-    searchMode: "PINNED_SNAPSHOT";
-    excludedReasons: Pick<import("./applicability/profile-narrowing.ts").ApplicabilityExclusion, "knowledgeId" | "revision" | "reason">[];
-} | Promise<{
-    reason?: import("./retrieval.js").ZeroMatchReason | undefined;
-    escalations?: import("./authority/escalation.ts").AuthorityEscalation[] | undefined;
-    contextAssembly?: import("./context-assembly.ts").ContextAssembly | undefined;
-    evidence: import("./evidence.ts").KnowledgeEvidence;
-    matched: number;
-    ranking: "slots-scenario-topics" | "scenario-topics" | "topics-only";
-    inputManifest: {
-        digest: string;
-        artifacts: string[];
-    } | null;
-    missingSlots: import("./retrieval.js").MissingSlotDisclosure[];
-    conflicts: import("./retrieval.js").ConflictDisclosure[];
-    profileBasis?: {
-        revision: number;
-        status: "draft" | "confirmed";
-        pendingRevision?: number;
-    } | undefined;
-    pendingEvidence?: {
-        knowledgeId: string;
-        revision: number;
-        fields: string[];
-    }[] | undefined;
-    applicabilityUnknown?: Pick<import("./applicability/profile-narrowing.ts").ApplicabilityUnknown, "knowledgeId" | "revision" | "reason">[] | undefined;
-    items: (import("./schema.js").KnowledgeRecord & {
-        currencyUnknown?: true;
-    } & {
-        applicabilityUnknown?: true;
-    } & {
-        sourceCount?: 0;
-        redacted?: true;
-    })[];
-    total: number;
-    offset: number;
-    nextOffset: number | null;
-    resultDigest: string;
-    searchMode: "PINNED_SNAPSHOT";
-    excludedReasons: Pick<import("./applicability/profile-narrowing.ts").ApplicabilityExclusion, "knowledgeId" | "revision" | "reason">[];
-}>;
+    evidence?: unknown;
+    [key: string]: unknown;
+}
+/** M3/D04：插件固定快照消费统一走统一知识库适配层（同一授权/同一快照引用），
+ *  不再回退旧 knowledge_revisions 检索或活库；适配层缺席一律失败关闭。 */
+export declare function searchPluginPinned(ctx: Context, request: KnowledgeContext, runId: string, options: SearchOptions, _legacyTopic?: string): PluginPinnedPage;
 export interface KnowledgeServiceCredentialConfig {
     /** Bearer 凭据值；支持 `env:VAR` 引用环境变量（DSH-007：实际密钥只在启动解析结果中，不写配置、不进日志）。 */
     token: string;
@@ -241,7 +232,6 @@ export interface ResolvedHttpConfig {
     host?: string;
     token?: string;
     serviceCredentials?: KnowledgeServiceCredentialConfig[];
-    reviewSecurity?: KnowledgeReviewSecurity;
 }
 export interface Config {
     /** Absolute, or relative to `DSH_HOME`. 显式传入按该路径派生 PG 命名空间（KnowledgeStore 门面命名契约）；
@@ -263,7 +253,7 @@ export interface Config {
     /** H02-01 / REG-07：审计链独立受控锚点的库外文件（只增、自带哈希链）。应位于知识服务数据库
      *  之外的受控位置（独立盘/只增存储，由运维提供）。相对路径按 DSH_HOME 解析。未配置 = 只有库内锚点。 */
     auditAnchorFile?: string;
-    /** 复盘工具面开关（默认关闭）：learning_cases / learning_case_dispose / candidates 与 knowledge-review 技能
+    /** 复盘工具面开关（默认关闭）：工具面捕获（platform_knowledge_capture_safe）只在显式复盘 profile 放行。
      *  只在操作者复盘 profile 显式开启。生成面（web/worker）不开启时，模型在生成阶段无法读取候选/个案元数据，
      *  候选与个案的阅读收口到操作者复盘 principal，而不是靠提示词自律。 */
     reviewTools?: boolean;
@@ -286,11 +276,6 @@ export interface Config {
         token?: string;
         host?: string;
         serviceCredentials?: KnowledgeServiceCredentialConfig[];
-        /** 本地受信复核安全配置（JSON 文件）：Ed25519 公钥、独立复核 operator 凭据、
-         *  服务信任、允许的项目与在岗复核来源。密钥只在启动解析结果中。 */
-        reviewSecurity?: {
-            configFile: string;
-        };
     };
     /** D17 Worker 固定消费（跨 home/机器）：配置后本进程不建/不读本机活库，
      *  知识检索只走中心服务的 R-01 readPinned。未配置 knowledgePluginId = 应用声明不消费知识。 */
@@ -306,6 +291,8 @@ export interface Config {
      *  配置后在装配期读入并注入 KnowledgeService；hybrid flag 开启而基线缺失/不达门禁 → 服务拒绝启用
      *  hybrid（词法 + DEGRADED，fail-closed）。文件不可读/不可解析在装配期显式失败（配置错误，不静默）。 */
     evalBaselineFile?: string;
+    /** 语义命中相似度下限（0..1，可选）：固定快照补召回与活库向量通道共用；缺省 0.55。 */
+    semanticMinScore?: number;
     /** (i) 执行端 Run 绑定随单投递：dispatch 把本 Run 的知识绑定（只含标识与摘要）写进 job
      *  目录，并经 per-run cordis patch 把该路径注入本 bundle（worker profile 中真实存在、
      *  承载快照解析器的实体）。配置后，Run 快照解析器本地未命中时同步读该文件还原绑定，
@@ -315,10 +302,6 @@ export interface Config {
     /** 同 runBindingFile 的目录形态（可选）：无 runBindingFile 时按 `worker-<runId>-…/knowledge-binding.json`
      *  查找本 Run 的绑定文件（取 mtime 最新），供未逐单注入路径的宿主回落解析；缺省不启用。 */
     runBindingDir?: string;
-    /** KNW-10 验证镜头查看者名册（可选）：只读 JSON 文件（dsh.lens-viewers/1）路径。配置后，
-     *  候选仅可由名册登记的主体（按 actorId 匹配）经验证镜头读取；文件缺失/形状不符启动即失败。
-     *  相对路径按 DSH_HOME 解析。未配置 = 名册端口未装配，镜头读取一律拒绝（失败关闭）。 */
-    lensViewerDirectoryFile?: string;
 }
 /** DSH-007 启动前解析与校验（在 validateConfig/apply 内强制执行，配置错误拒绝启动）：
  *  - `env:VAR` secretRef 就地解析；env 缺失拒绝。解析值只存在于返回对象，不写回配置、不进日志。
@@ -327,4 +310,45 @@ export interface Config {
  *    解析后 token 不重复、员工通道与服务凭据不同值（通道隔离是"普通 token 不进服务路由"的前提）。
  *  返回解析后的 http 配置段；`config.http` 未配置时返回 undefined。 */
 export declare function resolveHttpConfig(config: Config): ResolvedHttpConfig | undefined;
+/** EL-08：search_run 真实纯页包装（withCards + withOutcome）——不依赖授权上下文、不调用服务，
+ *  供 search_run 执行与纯页测试共用同一真实包装；原页字段原样保留。 */
+export declare function searchRunPage<T extends {
+    items: ReadonlyArray<{
+        knowledgeId: string;
+        revision: number;
+        cardMeta?: unknown;
+    }>;
+}>(page: T): T & {
+    cards: Array<{
+        knowledgeId: string;
+        revision: number;
+        isCard: boolean;
+        scenarioFamily: string | null;
+    }>;
+} & {
+    outcomeCode: string | null;
+    countedAsNoHit: boolean;
+    hitCount: number | null;
+};
+/** EL-08F6：文件绑定岗位决策的生产共用工厂（live/混合、search_pinned、searchBound 三入口共用）。
+ *  依赖可注入（读 runId、严格解析绑定、权威授岗源、绑定租户）供测试直接驱动同一真实逻辑，不启动 apply；
+ *  生产装配仍注入真实 readRunBindingRunId / resolveRunBindingFile / authoritativeGrantedRole / bindingTemplateTenant。
+ *  规则：缺 runId 或解析失败一律拒 KNOWLEDGE_RUN_BINDING_UNAVAILABLE；role 只取严格解析对象，绝不回读 raw；
+ *  无岗不派生 roleId；有授予时绑定岗位不属于授予拒 TRUSTED_ROLE_MISMATCH，无授予源沿用 resolveTrustedRole 原判。 */
+export interface FileBindingDecisionDeps {
+    readRunId: (bindingPath: string) => string | undefined;
+    resolveBinding: (bindingPath: string, runId: string, requireService: boolean) => (RunBindingResolution & {
+        role?: unknown;
+    }) | undefined;
+    grantedRole: (runId: string) => string | undefined;
+    bindingTenant: (bindingPath: string | undefined) => {
+        orgId: string;
+        region: string;
+    } | undefined;
+}
+export declare function createFileBindingDecision(deps: FileBindingDecisionDeps, requireService: boolean): (bindingPath: string) => {
+    runId: string;
+    resolved: RunBindingResolution;
+    roleId: SearchOptions["roleId"];
+};
 export declare function apply(ctx: Context, config?: Config): void;

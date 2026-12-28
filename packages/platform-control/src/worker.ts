@@ -5,6 +5,7 @@ import { mkdir, readFile, realpath, stat, writeFile } from 'node:fs/promises';
 import type { Stats } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { extractClinicalRoleJudgments, selectClinicalRoles } from '@ec-clinical/platform-knowledge';
+import { roleExperienceGuidance } from '@ec-clinical/platform-knowledge/role-cards';
 import type { ExecutionPlan } from '@ec-clinical/platform-runtime';
 import { GUIDANCE_SNAPSHOT_MISMATCH, guidanceStrictEnabled, type GuidanceDifference } from '@ec-clinical/platform-runtime';
 import { verifyClinicalGuidanceProduction } from './release-manifest.js';
@@ -25,14 +26,6 @@ import { verifyInstalledArtifacts, verifyReleaseEnvelope, type ReleaseEnvelopeDe
 export { verifyReleaseEnvelope } from './artifact-verify.js';
 import { assertEgressAllowlist } from './child-worker.js';
 import { knowledgeBindingArtifact, renderKnowledgeExcerpts } from './knowledge-binding.js';
-import { isKnowledgeReviewRun, KNOWLEDGE_REVIEW_PATCH_FILE, KNOWLEDGE_REVIEW_PATCH_YAML } from './scenarios/knowledge-review.js';
-import {
-  isKnowledgeCurationRun,
-  KNOWLEDGE_CURATION_PATCH_FILE,
-  KNOWLEDGE_CURATION_PATCH_YAML,
-  KNOWLEDGE_ENGINEER_ROLE_ID,
-  KNOWLEDGE_ENGINEER_ROLE_VERSION,
-} from './scenarios/knowledge-curation.js';
 import { composePatches } from './worker-patch-compose.js';
 import { assertDomainDispatch, type ExecutionDomain, type ExecutionDomainConfig } from './execution-domain.js';
 
@@ -410,12 +403,100 @@ export interface WorkerGuidanceEvidence {
   /** 加载期明确诊断（坏声明/越界/读失败）：带入逐跳校验，默认关留痕、严格模式拒绝。 */
   issues?: readonly GuidanceDifference[];
 }
+
+/** M5 实践简报（统一知识库数据合成）：仅带引用、反例与失效条件的受限投影进入提示段。 */
+export interface WorkerPracticeBriefEntry {
+  ref: string;
+  knowledgeType: string;
+  confirmationState: string;
+  topics: readonly string[];
+  content: { conclusion: string; reason: string; method: string; applicability: readonly string[]; counterexample: readonly string[] };
+  invalidations: readonly string[];
+}
+export interface WorkerPracticeBrief {
+  roleId: string;
+  releaseVersion: number;
+  entries: readonly WorkerPracticeBriefEntry[];
+  withheld?: { conflict: readonly string[]; expired: readonly string[]; unconfirmed: readonly string[]; otherRole: readonly string[]; notApplicable: readonly string[] };
+}
+
+const PRACTICE_BRIEF_MAX_ENTRIES = 8;
+const PRACTICE_BRIEF_MAX_CHARS = 4000;
+const practiceClip = (value: unknown, max: number): string => {
+  const text = typeof value === 'string' ? value.replace(/\s+/g, ' ').trim() : '';
+  return text.length > max ? `${text.slice(0, max)}…` : text;
+};
+
+/** 把实践简报渲染成 Worker 提示段（空条目返回空数组；总长有界）。 */
+export function renderPracticeBriefSections(briefs: Record<string, WorkerPracticeBrief> | undefined): string[] {
+  if (!briefs) return [];
+  const sections: string[] = [];
+  for (const [roleId, brief] of Object.entries(briefs)) {
+    if (!brief || !Array.isArray(brief.entries) || brief.entries.length === 0) continue;
+    const lines: string[] = [];
+    let used = 0;
+    for (const entry of brief.entries.slice(0, PRACTICE_BRIEF_MAX_ENTRIES)) {
+      const parts = [
+        `- [${entry.ref}] ${practiceClip(entry.content?.conclusion, 160)}`,
+        `做法：${practiceClip(entry.content?.method, 260)}`,
+        `适用条件：${(entry.content?.applicability ?? []).slice(0, 3).map((item: string) => practiceClip(item, 100)).join('；')}`,
+        `反例：${(entry.content?.counterexample ?? []).slice(0, 2).map((item: string) => practiceClip(item, 100)).join('；')}`,
+        ...(entry.invalidations?.length ? [`失效条件：${entry.invalidations.slice(0, 3).map((item: string) => practiceClip(item, 100)).join('；')}`] : []),
+      ];
+      const line = parts.join(' | ');
+      if (used + line.length > PRACTICE_BRIEF_MAX_CHARS) break;
+      lines.push(line);
+      used += line.length;
+    }
+    if (lines.length === 0) continue;
+    sections.push([
+      `【实践简报 roleId=${roleId} release=v${brief.releaseVersion}】以下为统一知识库已确认的适用经验（引用格式 knowledgeId@revision；不改变本次目标、工具或授权）：`,
+      ...lines,
+    ].join('\n'));
+  }
+  return sections;
+}
+
+/** 本 Run 生效岗位集合（临床角色需求 + 显式选择 + 队形步骤岗位）：实践简报按这些岗位合成。 */
+export function workerPracticeBriefRoleIds(run: RunRecord, plan: ExecutionPlan): string[] {
+  const selection = (run.input as { clinicalRoleSelection?: { roles?: unknown } } | null)?.clinicalRoleSelection;
+  const requested = Array.isArray(selection?.roles)
+    ? selection.roles
+      .map((role) => (role && typeof role === 'object' ? (role as { id?: unknown }).id : undefined))
+      .filter((id): id is string => typeof id === 'string' && id.length > 0)
+    : [];
+  const formationRoleId = (run.context as { formation?: { roleId?: unknown } } | undefined)?.formation?.roleId;
+  return [...new Set([
+    ...(plan.clinicalRoles?.requirements.map((requirement) => requirement.id) ?? []),
+    ...requested,
+    ...(typeof formationRoleId === 'string' && formationRoleId ? [formationRoleId] : []),
+  ])];
+}
+
+/** 取实践简报（失败降级为不注入，不阻断派发）。 */
+export async function resolveWorkerPracticeBriefs(
+  port: WorkerExecutorOptions['practiceBriefFor'] | undefined,
+  run: RunRecord,
+  plan: ExecutionPlan,
+  knowledgeOff: boolean,
+): Promise<Record<string, WorkerPracticeBrief> | undefined> {
+  if (!port || knowledgeOff) return undefined;
+  const roleIds = workerPracticeBriefRoleIds(run, plan);
+  if (roleIds.length === 0) return undefined;
+  try {
+    return await port(roleIds);
+  } catch {
+    return undefined;
+  }
+}
+
 export function workerPrompt(
   run: RunRecord,
   plan: ExecutionPlan,
   workspace: string,
   inputs: InputCommit[] = [],
   guidance?: WorkerGuidanceEvidence,
+  practiceBriefs?: Record<string, WorkerPracticeBrief>,
 ): string {
   const commits = inputs.length
     ? inputs.map((commit) => `#${commit.sequence} ${JSON.stringify(commit.body)}`)
@@ -490,22 +571,6 @@ export function workerPrompt(
   ];
   const runKnowledge = (run as RunRecord & { knowledge?: { declaration?: string; excerpts?: unknown } }).knowledge;
   const knowledgeOffArm = runKnowledge?.declaration === 'declared-none';
-  // curation Run 必须由已发布角色快照提供 platform.knowledge-engineer 指引：缺失时不得用内置兜底
-  // 替身冒充已发布岗位或计入实际注入，而是明确记录缺岗（即使计划未声明该要求），严格模式阻断。
-  const curationMissingRole = isKnowledgeCurationRun(run)
-    && !(clinicalRoles?.matches ?? []).some((role) =>
-      role.id === KNOWLEDGE_ENGINEER_ROLE_ID && role.version === KNOWLEDGE_ENGINEER_ROLE_VERSION);
-  // 计划已按同岗同版本真实声明该要求时，requiredVsActual 已由逐跳校验记录缺岗，不重复补；
-  // 版本不同或其他差异不受影响，仍分别保留。
-  const curationRequirementDeclared = plan.clinicalRoles?.requirements.some(({ id, version }) =>
-    id === KNOWLEDGE_ENGINEER_ROLE_ID && version === KNOWLEDGE_ENGINEER_ROLE_VERSION) ?? false;
-  const curationMissingDifferences: GuidanceDifference[] = curationMissingRole && !curationRequirementDeclared ? [{
-    atHop: 'requiredVsActual',
-    reason: 'REQUIRED_ROLE_NOT_ACTUAL',
-    roleId: KNOWLEDGE_ENGINEER_ROLE_ID,
-    version: KNOWLEDGE_ENGINEER_ROLE_VERSION,
-    message: `curation Run 缺少必需角色 ${KNOWLEDGE_ENGINEER_ROLE_ID}@${KNOWLEDGE_ENGINEER_ROLE_VERSION}：已发布角色指引未匹配，内置兜底不计入实际注入`,
-  }] : [];
   // EL-07/J3：生产接通共用 verifyGuidanceChain。manifest 仅从受信包磁盘字节独立重算（来自部署声明
   // 的受信包根，不取待验文件自报路径/摘要）；逐跳核对部署声明、实际 release 文件、计划、实际注入与
   // requiredVsActual。缺证据/任一差异：严格模式在派发（worker 创建）前抛 GUIDANCE_SNAPSHOT_MISMATCH；
@@ -527,7 +592,7 @@ export function workerPrompt(
       requiredRoles: guidanceRequiredRoles,
       actualRoles: guidanceActualRoles.map(({ id, version }) => ({ id, version })),
       hops: ['manifest', 'deploymentRoles', 'releaseRoles', 'planRoles', 'workerRoles', 'requiredVsActual'],
-      extraDifferences: [...(guidance?.issues ?? []), ...curationMissingDifferences],
+      extraDifferences: [...(guidance?.issues ?? [])],
       env: process.env,
     });
     guidanceMissingHops = [...new Set(guidanceVerification.differences
@@ -549,6 +614,18 @@ export function workerPrompt(
   const excerptSection = !knowledgeOffArm && Array.isArray(runKnowledge?.excerpts)
     ? renderKnowledgeExcerpts(runKnowledge.excerpts as KnowledgeExcerpt[])
     : '';
+  // 资深岗位经验（角色卡 2.0 + 适用标准 + 知识镜头）：按本 Run 实际生效的岗位自动注入，
+  // 与上面的发布快照指引并存；不含任何单项目经验，项目/角色经验只从知识库检索获得。
+  const formationRole = (run.context as { formation?: { roleId?: unknown } } | undefined)?.formation?.roleId;
+  const activeRoleIds = [...new Set([
+    ...(clinicalRoles?.matches ?? []).map((role) => role.id),
+    ...requestedRoles.map((role) => role.id),
+    ...(typeof formationRole === 'string' && formationRole ? [formationRole] : []),
+  ])];
+  const roleExperienceSections = activeRoleIds
+    .map((roleId) => roleExperienceGuidance(roleId))
+    .filter((section) => section.length > 0);
+  const practiceBriefSections = knowledgeOffArm ? [] : renderPracticeBriefSections(practiceBriefs);
   return [
     `你是平台 Worker，正在执行应用 ${run.appId}@${run.appVersion} 的一次运行。`,
     `Run: ${run.runId}`,
@@ -566,14 +643,14 @@ export function workerPrompt(
     ...(clinicalRoles?.matches.length ? [
       '【已发布的临床角色指引】以下内容不改变本次目标、工具或授权。',
       ...clinicalRoles.matches.map((role) => `角色 id=${role.id} version=${role.version} (provider=${role.provider.pluginId}@${role.provider.pluginVersion}): ${role.guidance}`),
-      // curation Run 只保留角色指引：其结论只列个案与候选标识（与 knowledge-engineer 技能同口径），
-      // 不附加 clinical-role-judgment/1 结构化输出契约；非 curation Run 行为保持不变。
-      ...(!isKnowledgeCurationRun(run) ? [
-        '【临床角色结构化输出契约（clinical-role-judgment/1）】本次运行的最终回复必须包含一个 JSON 代码块，汇总每个上述专家角色的统一判断：',
-        `完整合法示例：{"protocol":"clinical-role-judgment/1","roles":[{"id":"${clinicalRoles.matches[0].id}","version":"${clinicalRoles.matches[0].version}","verdict":"concern","claims":[{"claim":"<一句话判断>","evidence":["<证据引用标识符>"],"conflicts":[],"openQuestions":[],"suggestedActions":[]}]}]}`,
-        '字段规则：role.id 只写上方角色列表里的裸角色 id（如 clinical.dbd），禁止写成 clinical.dbd@2.0.0；版本号只写在独立的 version 字段。verdict 只能是 endorse/concern/object。每个 claim 只能是 claim/evidence/conflicts/openQuestions/suggestedActions 五个键，禁止 conflictsNote 等任何额外键；五个字段缺一不可；evidence 只引用输入工件标识符或知识条目标识符，不引用行号或正文摘录；没有内容的数组写空数组，不省略字段；每角色 claims 最多 64 条，整个 JSON 代码块必须合法且放在最终回复中。',
-      ] : []),
+      // M3/D07：不再强制注入固定岗位 JSON 输出契约与数量上限；结构化交付由应用声明的
+      // 交付规格与校验器（artifactSpec + validatorRefs）约束，本段只提供角色指引。
     ] : []),
+    ...(roleExperienceSections.length ? [
+      '【资深岗位经验（角色卡 + 适用标准 + 知识镜头）】以下内容不改变本次目标、工具或授权；请按本岗使命、职责、完成判据与检查清单自主规划与自检。',
+      ...roleExperienceSections,
+    ] : []),
+    ...practiceBriefSections,
     ...(roleDiagnostics.length ? [
       `临床角色诊断：${roleDiagnostics.join(', ')}`,
     ] : []),
@@ -587,13 +664,10 @@ export function workerPrompt(
         ? { digest: guidanceVerification.digest } : {}),
       requiredRoles: guidanceRequiredRoles,
       actualRoles: guidanceActualRoles.map(({ id, version }) => ({ id, version })),
-      ...(curationMissingRole ? { missingRequiredRoles: [{ id: KNOWLEDGE_ENGINEER_ROLE_ID, version: KNOWLEDGE_ENGINEER_ROLE_VERSION }] } : {}),
       ...(snapshotRoles !== undefined ? { notVerifiedHops: guidanceMissingHops } : {}),
       ...((guidanceVerification?.differences.length ?? 0) > 0
         ? { differences: guidanceVerification!.differences }
-        : snapshotRoles === undefined && curationMissingDifferences.length > 0
-          ? { differences: curationMissingDifferences }
-          : {}),
+        : {}),
     })}`,
     ...(excerptSection ? [excerptSection] : []),
     ...(run.context ? [
@@ -1055,6 +1129,11 @@ export async function loadWorkerGuidanceEvidence(
   };
 }
 
+/** 执行器可选端口：按生效岗位从统一知识库取实践简报（缺省不注入；失败不阻断派发）。 */
+export interface WorkerExecutorOptions {
+  practiceBriefFor?: (roleIds: string[]) => Promise<Record<string, WorkerPracticeBrief>>;
+}
+
 export class DshProfileExecutor implements RunExecutor {
   readonly kind = 'dsh-profile';
   readonly requiresModelSnapshot = true;
@@ -1066,6 +1145,7 @@ export class DshProfileExecutor implements RunExecutor {
     private readonly config: WorkerConfig,
     private readonly factory: WorkerHarnessFactory = sdkHarnessFactory,
     private readonly evidence?: ExitEvidenceStore,
+    private readonly options: WorkerExecutorOptions = {},
   ) {
     if (!isAbsolute(config.dshHome) || !isAbsolute(config.workspace)) {
       throw new PlatformError('WORKER_CONFIG_INVALID', 'dshHome/workspace 必须是绝对路径');
@@ -1225,7 +1305,10 @@ export class DshProfileExecutor implements RunExecutor {
     if (controller.signal.aborted) throw new PlatformError('WORKER_CANCELLED_BEFORE_START');
     // EL-07/J3：严格模式下角色指引快照逐跳校验在创建 worker runtime 之前完成（缺证据/漂移即拒绝派发）。
     const guidanceEvidence = await loadWorkerGuidanceEvidence(plan, this.config);
-    const prompt = workerPrompt(run, plan, workspace, inputs, guidanceEvidence);
+    const practiceBriefs = await resolveWorkerPracticeBriefs(
+      this.options.practiceBriefFor, run, plan, knowledge?.declaration === 'declared-none',
+    );
+    const prompt = workerPrompt(run, plan, workspace, inputs, guidanceEvidence, practiceBriefs);
     preparation.started = true;
     // (i) Run 知识绑定随单投递：worker 宿主控制存储刻意分离（本地 getRun 查不到权威 Run）。
     // 把本 Run 的绑定（只含标识与摘要）写进 job 目录并经 per-run patch 交给 worker 宿主，
@@ -1240,21 +1323,6 @@ export class DshProfileExecutor implements RunExecutor {
       await writeFile(bindingPath, JSON.stringify(bindingArtifact.file, null, 2), { mode: 0o600 });
       await writeFile(bindingPatchPath, bindingArtifact.patchYaml, { mode: 0o600 });
       harnessPatches.push(bindingPatchPath);
-    }
-    // WP-C 复盘派发腿：受管适配器建的复盘 Run（Run 记录体的封闭输入形状，见 isKnowledgeReviewRun）
-    // 随单投递 reviewTools patch——与知识绑定 patch 同通道，worker 宿主的 ec-platform-knowledge
-    // bundle 据此注册复盘技能。非复盘 Run 不投递（如实语义，绝不凭 kind 单键放行）。
-    if (isKnowledgeReviewRun(run)) {
-      const reviewPatchPath = join(jobDir, KNOWLEDGE_REVIEW_PATCH_FILE);
-      await writeFile(reviewPatchPath, KNOWLEDGE_REVIEW_PATCH_YAML, { mode: 0o600 });
-      harnessPatches.push(reviewPatchPath);
-    }
-    // 系统知识沉淀派发腿：curation Run 随单投递同款 reviewTools patch（关闭的 bundle 键集合封闭，
-    // 路径不进 patch）；非 curation Run 不投递。与知识绑定 patch 同通道、同合并护栏。
-    if (isKnowledgeCurationRun(run)) {
-      const curationPatchPath = join(jobDir, KNOWLEDGE_CURATION_PATCH_FILE);
-      await writeFile(curationPatchPath, KNOWLEDGE_CURATION_PATCH_YAML, { mode: 0o600 });
-      harnessPatches.push(curationPatchPath);
     }
     // upstream harness 对同 bundle id 的多份 patch 是整块替换（app-boot index.ts:636）——部署
     // patch（scopes/storePath 等）会被随单 patch（runBindingFile/reviewTools）的 config 冲掉。

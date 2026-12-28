@@ -38,8 +38,10 @@ export interface SchedulerOptions {
   spotCheckBatchSize?: number;
   /** OPS-02 审计链完整性增量推进泵（只读 worker）；缺省时拍内该步为无操作。 */
   auditIntegrity?: { advance(): Promise<unknown> };
-  /** WP-C：学习个案自动复盘泵（部署显式开启时注入）；缺省时拍内该步为无操作。 */
-  knowledgeReview?: { poll(): Promise<{ scanned: number; dispatched: number }> };
+  /** 平台级自主编排学习闭环推进（部署配置 autonomousLearningLoops 启用时注入）。 */
+  autonomousLearningLoop?: { tick(): Promise<{ loops: number; advanced: number; errors: number }> };
+  /** M5 统一知识库维护任务（再验证/补盲/去项目化自动调度；按 intervalMs 节流）。 */
+  knowledgeMaintenance?: { run(): Promise<unknown>; intervalMs?: number };
   /** EL-06 M2：SCHEDULER_PROGRESS_V2 启用时注入的 PG 持久租约/进展账端口
    *  （SchedulerProgressBridge：store: PgSchedulerProgressStore + scope）；缺省时开关开启在
    *  恢复拍显式阻断（SCHEDULER_PROGRESS_NOT_WIRED），关闭时本拍完全跳过（无新写）。 */
@@ -65,6 +67,8 @@ export class RunScheduler {
   /** W4 召回拍错误日志降频：同错误码 60s 内只记一次 error（避免逐拍重复刷屏）。 */
   private recallFailureLogCode = '';
   private recallFailureLogAt = 0;
+  /** 统一知识库维护任务节流时间戳。 */
+  private lastKnowledgeMaintenanceAt = 0;
   constructor(
     private readonly service: PlatformControlService,
     private readonly intervalMs: number,
@@ -342,19 +346,34 @@ export class RunScheduler {
           });
         }
       }
-      // WP-C 学习个案自动复盘泵：拉 PENDING 个案 + 泵重试/预算暂存（部署显式开启才注入）。
-      if (this.options.knowledgeReview !== undefined) {
+      // 自主编排学习闭环拍：按部署配置自动推进 生成→评分→学习→激活→下一轮。
+      if (this.options.autonomousLearningLoop !== undefined) {
         try {
-          const reviewed = await this.options.knowledgeReview.poll();
-          if (reviewed.dispatched > 0) {
-            metrics.counter('platform_scheduler_tick_knowledge_review', undefined, reviewed.dispatched);
-            logger.debug('scheduler.knowledge_review', reviewed);
+          const loopResult = await this.options.autonomousLearningLoop.tick();
+          if (loopResult.advanced > 0 || loopResult.errors > 0) {
+            logger.debug('scheduler.autonomous_learning_loop', loopResult);
           }
         } catch (error) {
           metrics.counter('platform_scheduler_tick_failed');
-          logger.error('scheduler.knowledge_review_failed', {
+          logger.error('scheduler.autonomous_learning_loop_failed', {
             error: error instanceof Error ? error.message.slice(0, 2000) : 'UNKNOWN',
           });
+        }
+      }
+      // 统一知识库维护拍（M5）：再验证队列 / 补盲队列 / 去项目化 Job，节流执行；失败不阻断后续拍。
+      if (this.options.knowledgeMaintenance !== undefined) {
+        const every = this.options.knowledgeMaintenance.intervalMs ?? 300_000;
+        if (Date.now() - this.lastKnowledgeMaintenanceAt >= every) {
+          this.lastKnowledgeMaintenanceAt = Date.now();
+          try {
+            await this.options.knowledgeMaintenance.run();
+            logger.debug('scheduler.knowledge_maintenance_ran');
+          } catch (error) {
+            metrics.counter('platform_scheduler_tick_failed');
+            logger.error('scheduler.knowledge_maintenance_failed', {
+              error: error instanceof Error ? error.message.slice(0, 2000) : 'UNKNOWN',
+            });
+          }
         }
       }
       // R2 撤回水位对账拍：补写权威已撤回但本地缺水位的发布撤回水位（幂等）；单拍失败不阻断后面的拍。

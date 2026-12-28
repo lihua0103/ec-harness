@@ -101,6 +101,13 @@ export interface FormationExecutorPorts {
    *  false=缺 wiring/缺计划或最新物化未完成/目标不符，暂不派复核；true=当前物化与目标已核，放行复核；
    *  抛出（含服务层审计写失败）由内核预检整批上抛且本批零创建，不吞错。 */
   reviewReadyOf?(formationId: string, stepId: string): boolean | undefined;
+  /** R1-C/r1（QA02）：派步预检核本步角色卡现值。未注入按旧语义放行（合成夹具与评测路径不受影响）；
+   *  注入即强制：false=未核验，暂缓该步（保持 PENDING、本拍不建 Run，核验恢复后下一拍按原规则
+   *  派发，可恢复），其他合法步不受影响；检查抛出=异常不放行，整批上抛且本批零创建（K16 同语义）。 */
+  roleCardVerified?(roleId: string): boolean;
+  /** R1-C/r1（QA02）：角色卡暂缓/放行的受控审计通道（去重与清签名由注入方负责，避免逐拍无界刷屏）；
+   *  blocked=true 记暂缓、false 清该步签名（恢复后再次撤卡按首次重记）；未注入时只暂缓不留痕。 */
+  roleCardGateAudit?(formationId: string, stepId: string, roleId: string, blocked: boolean): void;
 }
 
 /** 读取开关：端口显式注入优先，否则读环境变量 SCHEDULER_PROGRESS_V2（默认关）。 */
@@ -237,7 +244,7 @@ export function startFormation(
     formationRecordOf(input.formationId, input.workId, formation, input.formationKind, input.initiator),
     stepRecordsOf(input.formationId, { ...formation, steps: stepsWithLevel }),
   );
-  return toFormationView(formation);
+  return toFormationView(formation, input.formationId);
 }
 
 /** 按 formationId 从快照还原 runtime 队形；不存在返回 undefined。 */
@@ -255,7 +262,7 @@ export function formationStepView(
   formationId: string,
 ): FormationView | undefined {
   const formation = formationOf(ports, formationId);
-  return formation === undefined ? undefined : toFormationView(formation);
+  return formation === undefined ? undefined : toFormationView(formation, formationId);
 }
 
 /** 已用尽轮次的步骤：级别、已用尝试数与兜底方式，供接线方转入兜底处置。 */
@@ -399,6 +406,14 @@ export function launchReadySteps(
       // K12/K16：修订计划复核派发前核最新物化完成与目标；无计划（undefined）按旧行为兼容放行；
       // false 暂缓该步（不越过其它可派步骤），抛出则整批上抛且本批零创建。
       if (ports.reviewReadyOf?.(formationId, step.stepId) === false) continue;
+    }
+    // R1-C/r1（QA02）：派步预检核本步角色卡现值，早于 Run 创建；未注入按旧语义放行，注入即强制。
+    // false=未核验：暂缓该步（保持 PENDING、本拍不建 Run、核验恢复后下一拍按原规则派发，可恢复；
+    // 不改已启动结算），其他合法步保原规则；检查抛出=异常不放行，整批上抛且本批零创建。
+    if (ports.roleCardVerified !== undefined) {
+      const blocked = ports.roleCardVerified(step.roleId) === false;
+      ports.roleCardGateAudit?.(formationId, step.stepId, step.roleId, blocked);
+      if (blocked) continue;
     }
     dispatchable.push(step);
   }

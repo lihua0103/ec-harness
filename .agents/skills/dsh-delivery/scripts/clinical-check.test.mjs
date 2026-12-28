@@ -55,7 +55,8 @@ test('同人自审与错人：开发兼 review、build 换人、跨版本换 ac 
   rejects({ run: RUN, revision: 2, events: [...full, ...substitute(v2, 'ac', { actor: 'A7' })] });
 });
 
-test('跳步与失败续跑：不从 ac 起步、依赖未收齐、FAIL/BLOCKED 后继续放行均拒绝', () => {
+test('跳步与失败续跑：不从 ac 起步、依赖未收齐、同版重复节点、FAIL/BLOCKED 后继续放行均拒绝', () => {
+  rejects({ run: RUN, revision: 1, events: section(['ac', 'ac'], 1) }); // 同版同节点同人、新 E 仍拒
   rejects({ run: RUN, revision: 1, events: section(['arch'], 1) });
   rejects({ run: RUN, revision: 1, events: section(['ac', 'answer'], 1) });
   rejects({ run: RUN, revision: 1, events: section(['ac', 'feasible'], 1) });
@@ -97,6 +98,15 @@ test('输入与事件形状：多余/缺失键、非完成状态、非法 actor/
   rejects({ run: RUN, revision: 1, events: [{ id: 'ac', revision: 1, actor: 'A1', status: 'PASS', evidence: 'E0' }] });
   rejects({ run: RUN, revision: 1, events: [{ id: 'ac', revision: 1, actor: 'A1', status: 'PASS', evidence: 'E1', attempt: 'R1/ac/1' }] });
   rejects({ run: RUN, revision: 1, events: [{ id: 'ac', actor: 'A1', status: 'PASS', evidence: 'E1' }] });
+  // 原始值/小数版本/数组协变/版本回退/空 events 版本不符
+  rejects({ run: RUN, revision: 1, events: ['x'] });
+  rejects({ run: RUN, revision: 1.5, events: [] });
+  rejects({ run: RUN, revision: 1, events: [{ id: 'ac', revision: 1.5, actor: 'A1', status: 'PASS', evidence: 'E1' }] });
+  rejects({ run: RUN, revision: 1, events: [{ id: ['ac'], revision: 1, actor: 'A1', status: 'PASS', evidence: 'E1' }] });
+  rejects({ run: RUN, revision: 1, events: [{ id: 'ac', revision: 1, actor: ['A1'], status: 'PASS', evidence: 'E1' }] });
+  rejects({ run: RUN, revision: 1, events: [{ id: 'ac', revision: 1, actor: 'A1', status: 'PASS', evidence: ['E1'] }] });
+  rejects({ run: RUN, revision: 2, events: [] });
+  rejects({ run: RUN, revision: 1, events: [ev('ac', 1), ev('ac', 2), ev('arch', 1)] });
 });
 
 test('完整 CLI：缺步给 IN_PROGRESS+缺阶段 id，非法 JSON/事件给 INVALID，非 0 退出且不回显哨兵', () => {

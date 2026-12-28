@@ -23,26 +23,47 @@ function stepsIncomplete(steps) {
   return steps.some((step) => !STEP_DONE_STATES.has(String(step?.state ?? '').toUpperCase()));
 }
 
+/** R1-QC AC4 §9：正式 QC 封存终稿判定输入校验——结构化对象全字段齐备才算受权，
+ *  不接受裸布尔或残缺对象；任一条件缺失/为假即不构成受权（mismatch 维持 STALE_ARTIFACT）。 */
+function qcSealAuthorityComplete(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  return typeof value.leadRunId === 'string' && value.leadRunId.trim() !== ''
+    && value.producerMatch === true
+    && value.roundEchoMatch === true
+    && typeof value.consumerRunId === 'string' && value.consumerRunId.trim() !== ''
+    && value.verdictAuthorized === true
+    && value.registeredMatch === true
+    && value.diskDigestMatch === true
+    && typeof value.parentReceiptId === 'string' && value.parentReceiptId.trim() !== '';
+}
+
 /** 终态分类（纯函数）。
- *  优先级：超时→TIMEOUT；队形失败→FAILED；无生成件→FAILED；sha 校验 skipped/缺回执→MISSING_DIGEST；
- *  sha 不一致/旧件→STALE_ARTIFACT；步骤未全部完成→PARTIAL；全部满足→COMPLETE。 */
+ *  优先级：超时→TIMEOUT；查询失败受控失败→PARTIAL（AC3，非成功不评分）；队形失败→FAILED；无生成件→FAILED；
+ *  sha 校验 skipped/缺回执→MISSING_DIGEST；sha 不一致/旧件→STALE_ARTIFACT；步骤未全部完成→PARTIAL；全部满足→COMPLETE。
+ *  AC4：sha 不一致但受权 QC 封存终稿判定输入（qcSealAuthoritative）§9 全条件核验通过时，按封存终稿继续判定，不降级 STALE_ARTIFACT。 */
 export function classifyTerminalState({
   timedOut = false,
   formationFailed = false,
+  formationQueryFailed = false,
   generatedProduced = null,
   steps = null,
   shaVerdict = null,
   receipt = null,
+  qcSealAuthoritative = null,
   partial = false,
 } = {}) {
   const reasons = [];
   if (timedOut) reasons.push('FORMATION_TIMEOUT');
+  if (formationQueryFailed) reasons.push('FORMATION_QUERY_FAILED');
   if (formationFailed) reasons.push('FORMATION_FAILED');
   if (generatedProduced === false) reasons.push('GENERATED_NOT_FOUND');
   if (partial === true) reasons.push('PARTIAL_MARKED');
   let state;
   if (timedOut) {
     state = 'TIMEOUT';
+  } else if (formationQueryFailed) {
+    // AC3：查询连续失败受控失败按 PARTIAL 非成功口径，不进入正式评分/学习。
+    state = 'PARTIAL';
   } else if (formationFailed) {
     state = 'FAILED';
   } else if (generatedProduced === false) {
@@ -51,10 +72,18 @@ export function classifyTerminalState({
     state = 'PARTIAL';
   } else {
     const status = shaVerdict?.status ?? null;
-    if (status === 'mismatch') {
+    // AC4：受权 QC 封存终稿（§9 全条件核验通过）时，sha 不一致不降级 STALE_ARTIFACT，
+    // 改按封存终稿继续其余守卫（步骤/回执/资格）；lead 差异仍留审计 reason，不新增终态。
+    const qcAuthorized = qcSealAuthorityComplete(qcSealAuthoritative);
+    const leadMismatchAuthorized = status === 'mismatch' && qcAuthorized;
+    if (leadMismatchAuthorized) {
+      reasons.push(shaVerdict?.reason ?? 'GENERATED_SHA_MISMATCH', 'QC_SEALED_FINAL_AUTHORITY');
+    }
+    const effectiveStatus = leadMismatchAuthorized ? 'match' : status;
+    if (status === 'mismatch' && !leadMismatchAuthorized) {
       state = 'STALE_ARTIFACT';
       reasons.push(shaVerdict?.reason ?? 'GENERATED_SHA_MISMATCH');
-    } else if (status !== 'match') {
+    } else if (effectiveStatus !== 'match') {
       state = 'MISSING_DIGEST';
       reasons.push(shaVerdict?.reason ?? 'LEAD_SHA_FIELD_MISSING');
     } else if (stepsIncomplete(steps)) {

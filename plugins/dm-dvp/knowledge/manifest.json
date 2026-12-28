@@ -1,12 +1,20 @@
 {
-  "schemaVersion": 2,
+  "schemaVersion": 3,
   "pluginId": "dm-dvp",
   "clinicalRoleRequirements": [
-    {"id": "clinical.dbd", "version": "2.0.0"},
-    {"id": "clinical.dm", "version": "2.0.0"},
-    {"id": "clinical.stats", "version": "2.0.0"}
+    {
+      "id": "clinical.dbd",
+      "version": "2.0.0"
+    },
+    {
+      "id": "clinical.dm",
+      "version": "2.0.0"
+    },
+    {
+      "id": "clinical.stats",
+      "version": "2.0.0"
+    }
   ],
-
   "owner": "dm-dvp 维护者",
   "source": "src/knowledge-seeds.ts",
   "taxonomy": {
@@ -23,7 +31,14 @@
       "design",
       "change-mark",
       "standards"
-    ]
+    ],
+    "topicGroups": {
+      "template": ["template", "writer"],
+      "firewhen": ["firewhen", "render"],
+      "protocol": ["protocol", "extraction"],
+      "uat": ["uat", "boundary"],
+      "cases": ["cases", "design"]
+    }
   },
   "seeds": [
     {
@@ -479,5 +494,175 @@
   },
   "scope": {
     "projects": "all"
-  }
+  },
+  "artifactSpec": {
+    "specId": "dm-dvp.delivery",
+    "version": "1.0.0",
+    "requirements": [
+      { "id": "rule-table", "description": "规则页清单（关键要求）", "key": true, "kind": "content" },
+      { "id": "visit-matrix", "description": "访视适用矩阵", "required": true, "kind": "content" },
+      { "id": "counterexample-notes", "description": "反例与例外说明", "required": false, "kind": "content" }
+    ],
+    "validatorRefs": [
+      { "id": "dm-dvp.methods-suite", "version": "1.2.0", "kind": "suite" }
+    ]
+  },
+  "topicMap": {
+    "template": "check-sheet-authoring",
+    "writer": "check-sheet-authoring",
+    "firewhen": "check-trigger-conditions",
+    "render": "check-sheet-authoring",
+    "protocol": "protocol-rule-extraction",
+    "extraction": "protocol-rule-extraction",
+    "uat": "user-acceptance",
+    "boundary": "check-cases-and-boundaries",
+    "cases": "check-cases-and-boundaries",
+    "design": "check-trigger-conditions",
+    "change-mark": "check-sheet-authoring",
+    "standards": "data-standards"
+  },
+  "decisionPoints": [
+    {
+      "id": "dvp.produce.read-protocol",
+      "scenario": "dvp.produce",
+      "stage": "读取方案与规则抽取",
+      "retrievalRequirement": "CONDITIONAL",
+      "topics": [
+        "protocol",
+        "extraction",
+        "standards"
+      ],
+      "failurePolicy": "CONTINUE_WITH_ANNOTATION"
+    },
+    {
+      "id": "dvp.produce.check-logic-design",
+      "scenario": "dvp.produce",
+      "stage": "检查逻辑设计与触发条件",
+      "retrievalRequirement": "REQUIRED",
+      "topics": [
+        "firewhen",
+        "design"
+      ],
+      "failurePolicy": "DRAFT_FOR_HUMAN"
+    },
+    {
+      "id": "dvp.produce.suggest-cases",
+      "scenario": "dvp.produce",
+      "stage": "案例建议",
+      "retrievalRequirement": "CONDITIONAL",
+      "topics": [
+        "cases"
+      ],
+      "failurePolicy": "CONTINUE_WITH_ANNOTATION"
+    },
+    {
+      "id": "dvp.produce.write-render",
+      "scenario": "dvp.produce",
+      "stage": "写簿与呈现",
+      "retrievalRequirement": "CONDITIONAL",
+      "topics": [
+        "writer",
+        "render",
+        "template"
+      ],
+      "failurePolicy": "CONTINUE_WITH_ANNOTATION"
+    },
+    {
+      "id": "dvp.produce.user-acceptance",
+      "scenario": "dvp.produce",
+      "stage": "用户验收",
+      "retrievalRequirement": "CONDITIONAL",
+      "topics": [
+        "uat"
+      ],
+      "failurePolicy": "CONTINUE_WITH_ANNOTATION"
+    },
+    {
+      "id": "dvp.revise.impact-assessment",
+      "scenario": "dvp.revise",
+      "stage": "修订影响评估",
+      "retrievalRequirement": "CONDITIONAL",
+      "topics": [
+        "change-mark",
+        "boundary"
+      ],
+      "failurePolicy": "KEEP_ORIGINAL_ANNOTATE_PENDING"
+    },
+    {
+      "id": "dvp.revise.rule-revalidation",
+      "scenario": "dvp.revise",
+      "stage": "规则重校",
+      "retrievalRequirement": "CONDITIONAL",
+      "topics": [
+        "firewhen"
+      ],
+      "failurePolicy": "KEEP_ORIGINAL_ANNOTATE_PENDING"
+    },
+    {
+      "id": "dvp.distill.extract-norms",
+      "scenario": "dvp.distill",
+      "stage": "抽取规范与反例",
+      "retrievalRequirement": "CONDITIONAL",
+      "topics": [
+        "cases",
+        "design"
+      ],
+      "failurePolicy": "CONTINUE_WITH_ANNOTATION"
+    },
+    {
+      "id": "dvp.review-board.role-review",
+      "scenario": "dvp.review-board",
+      "stage": "各评议角色按主题检索",
+      "retrievalRequirement": "CONDITIONAL",
+      "topics": [
+        "firewhen",
+        "protocol",
+        "cases"
+      ],
+      "failurePolicy": "ANNOTATE_NO_KNOWLEDGE_BASIS"
+    },
+    {
+      "id": "dvp.consult.question-routing",
+      "scenario": "dvp.consult",
+      "stage": "按问题主题路由",
+      "retrievalRequirement": "CONDITIONAL",
+      "topics": [
+        "protocol",
+        "firewhen",
+        "cases",
+        "design"
+      ],
+      "failurePolicy": "DECLARE_NO_APPLICABLE_AND_ESCALATE"
+    },
+    {
+      "id": "dvp.sparring.trainee-review",
+      "scenario": "dvp.sparring",
+      "stage": "被训者写点评前",
+      "retrievalRequirement": "CONDITIONAL",
+      "topics": [
+        "firewhen",
+        "protocol"
+      ],
+      "failurePolicy": "RECORD_GAP_NOT_FAIL"
+    },
+    {
+      "id": "dvp.sparring.reviewer-demo",
+      "scenario": "dvp.sparring",
+      "stage": "点评者准备示范",
+      "retrievalRequirement": "CONDITIONAL",
+      "topics": [
+        "cases",
+        "design"
+      ],
+      "failurePolicy": "RECORD_GAP_NOT_FAIL"
+    }
+  ],
+  "applicabilityDimensions": [
+    "edcFamilies",
+    "scenarioFamilies",
+    "pageSets",
+    "studyDesigns",
+    "analysisApproaches",
+    "dataStandardVersions"
+  ]
 }

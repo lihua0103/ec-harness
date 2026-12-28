@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { reviewDirectory } from './clinical-review-fixture.js';
 import {
-  createKnowledgeCapture, type KnowledgeCaptureDeps, type KnowledgeCaptureSink,
+  createKnowledgeCapture, type KnowledgeCaptureDeps,
 } from '../src/learning/knowledge-capture.js';
 import { PlatformControlService, type KnowledgeCaptureEvent } from '../src/service.js';
 import { LocalOperatorPolicy, type Principal, type KnowledgeDeploymentScope } from '../src/policy.js';
@@ -35,7 +35,7 @@ function fixture() {
     clinicalRoleSelection: { roles: [{ id: 'clinical.dm', version: '2' }] },
   } as unknown as RunRecord;
   const queue: KnowledgeCaptureEvent[] = [];
-  const delivered: KnowledgeCaptureEvent[] = [];
+  const delivered: Array<Record<string, unknown>> = [];
   const audit: unknown[][] = [];
   const stored: unknown[][] = [];
   const dead: unknown[][] = [];
@@ -90,17 +90,20 @@ function fixture() {
     knowledgeOutboxDeadLetter: (...args: unknown[]) => { dead.push(args); return !state.stale; },
     knowledgeOutboxRetry: (...args: unknown[]) => { retries.push(args); return true; },
   };
-  const sink: KnowledgeCaptureSink = ({ event }) => {
-    state.sinkTenants.push(state.org);
-    if (state.fail) throw Error(note);
-    delivered.push(event);
-    return state.outcome ? { outcome: state.outcome } : undefined;
+  const access = {
+    unifiedClosure: async () => ({ runId: 'r', releaseVersion: 1, decisions: [] }),
+    unifiedReportGap: async (input: Record<string, unknown>) => {
+      state.sinkTenants.push(state.org);
+      if (state.fail) throw Error(note);
+      delivered.push(input);
+      return { gapId: 'gap-' + String(delivered.length), duplicate: false };
+    },
   };
   const runs = { get: () => run };
   const capture = createKnowledgeCapture({
     policy: () => policy, knowledgeScope: () => state.scope, membershipChannel: () => state.channel,
     store, runs, isClosed: () => false, runProjectId: () => 'study',
-    auditWithRedaction: store.audit, authorizeCorrection: () => undefined, knowledgeCaptureSink: () => sink,
+    auditWithRedaction: store.audit, authorizeCorrection: () => undefined, knowledgeAccess: () => access,
   } as unknown as KnowledgeCaptureDeps);
   const service = Object.assign(Object.create(PlatformControlService.prototype), {
     runs, store, policy, knowledgeScope: scope, knowledgeCapture: capture, works: { get: () => work },
@@ -144,7 +147,9 @@ test('生产模式仍可投递受控临床标注，伪装为临床的备注不�
   capture.recordHumanCorrection('r', note, principal, annotation);
   assert.equal(queue[0].semantics?.note, 'PROTOCOL');
   await capture.drainKnowledgeCaptureOutbox();
-  assert.equal(delivered[0].semantics?.clinical?.roleId, 'clinical.dm');
+  assert.equal(delivered[0].trigger, 'USER_CORRECTION');
+  assert.deepEqual(delivered[0].categories, ['CLINICAL_REASON:PROTOCOL']);
+  assert.equal('semantics' in delivered[0], false, '统一投递不带临床语义字段');
   assert.ok(!JSON.stringify([audit, queue, delivered]).includes(note));
   queue[0].semantics!.note = note;
   assert.equal((await capture.drainKnowledgeCaptureOutbox()).dead, 1);
@@ -215,15 +220,15 @@ test('具名生产纠正和预览先绑定可信租户，拒绝缺租户、内�
   assert.equal(stored.length, 1);
 });
 
-test('生产投递缺乏确认或返回未知状态时不计为成功', async t => {
+test('生产模式统一投递异常按重试处理，不伪造成功', async t => {
   setProduction(t);
   const { capture, state, retries } = fixture();
   capture.recordHumanCorrection('r', note, principal, annotation);
-  for (const outcome of ['', 'UNKNOWN', 'RETRY_REQUIRED']) {
-    state.outcome = outcome;
-    assert.deepEqual(await capture.drainKnowledgeCaptureOutbox(), { claimed: 1, done: 0, dead: 0, retried: 1 });
-  }
-  assert.equal(retries.length, 3);
+  state.fail = true;
+  assert.deepEqual(await capture.drainKnowledgeCaptureOutbox(), { claimed: 1, done: 0, dead: 0, retried: 1 });
+  state.fail = false;
+  assert.deepEqual(await capture.drainKnowledgeCaptureOutbox(), { claimed: 1, done: 1, dead: 0, retried: 0 });
+  assert.equal(retries.length, 1);
 });
 
 test('纠正要求当前项目有效授权，错误项目、无目录、未来授权、同刻撤权均无法读取预览或写入', t => {

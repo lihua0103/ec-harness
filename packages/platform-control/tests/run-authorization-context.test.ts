@@ -409,14 +409,17 @@ test('wiring: real Pg store binds trusted reader; tenant from principal, project
   assert.equal(row.project_id, 'proj-1', 'project 取同连接 works.body.projectId');
 });
 
-test('wiring: pending/unverified cards are never signed (learning-only denial keeps run)', () => {
-  const cards = ROLE_CARDS_V2 as unknown as readonly { id: string; verification: { status: string } }[];
+test('wiring: pending cards sign only with a content-bound validation receipt; receipt-less pending stays denied', () => {
+  const cards = ROLE_CARDS_V2 as unknown as readonly { id: string; version?: unknown; verification: { status: string } }[];
   const pending = cards.find((card) => card.verification.status !== 'verified');
   assert.ok(pending !== undefined, '公开 role-cards 目录必须含未核签卡');
+  assert.equal(pending.verification.status, 'pending', '回执不冒签业务/QA 核验，状态仍为 pending');
+  // 无回执的未签卡（改 id 即内容摘要变化，不匹配任何已签发回执）；授权覆盖它，保证拒绝只来自缺回执。
+  const noReceiptCard = { ...pending, id: 'test.pending-noreceipt' } as unknown as ClinicalRoleCardV2;
   const storeP = new PgPlatformStore('postgres://stub.invalid:5432/rb3c-pending') as unknown as PlatformStorePort;
   const policy = {
     authorize: () => undefined,
-    clinicalGrant: () => rb3cGrant([pending.id]),
+    clinicalGrant: () => rb3cGrant([pending.id, noReceiptCard.id]),
   } as unknown as PlatformPolicy;
   configureRunAuthorization(storeP, policy);
   assert.equal(pgRunAuthorizationReadyForIssue(storeP), true, '真实 Pg store 已受控装配');
@@ -424,9 +427,23 @@ test('wiring: pending/unverified cards are never signed (learning-only denial ke
   new RunRepository(storeP).createStep(app, {}, 'op-1', null, 'w1', {}, 'run-wire-pending', {
     principal: principal(), formationRoleId: pending.id, verdict,
   });
-  assert.deepEqual(denialOfVerdict(verdict), ['NO_QUALIFICATION', 'version-missing']);
-  assert.equal(backend.runs.has('run-wire-pending'), true, '只拒学习保留 run');
-  assert.equal(backend.auths.has('run-wire-pending'), false, '绝不冒签');
+  // 2026-12-26 契约：确定性验证套件签发且与卡内容摘要绑定的回执可放行生产；卡本身仍为 pending。
+  assert.equal(verdict.denial, undefined, '内容摘要绑定回执通过生产判定');
+  const signed = backend.auths.get('run-wire-pending') as Record<string, string>;
+  assert.equal(signed.role, pending.id);
+  assert.equal(signed.role_version, String(pending.version));
+
+  // 无回执的未签卡仍恒拒（只拒学习，保留 run，不冒签）。
+  const storeN = new PgPlatformStore('postgres://stub.invalid:5432/rb3c-noreceipt') as unknown as PlatformStorePort;
+  const trusted = buildRunAuthorizationTrusted(storeN, policy, [noReceiptCard]);
+  assert.notEqual(bindPgRunAuthorizationWriter(storeN as unknown as object, trusted), undefined);
+  const denied: RunAuthorizationVerdict = {};
+  new RunRepository(storeN).createStep(app, {}, 'op-1', null, 'w1', {}, 'run-wire-noreceipt', {
+    principal: principal(), formationRoleId: noReceiptCard.id, verdict: denied,
+  });
+  assert.deepEqual(denialOfVerdict(denied), ['NO_QUALIFICATION', 'version-missing']);
+  assert.equal(backend.runs.has('run-wire-noreceipt'), true, '只拒学习保留 run');
+  assert.equal(backend.auths.has('run-wire-noreceipt'), false, '绝不冒签');
 });
 
 test('wiring: explicit no-grant and unknown card are learning-only denials keeping the run', () => {
@@ -668,8 +685,8 @@ test('RB3CR: trusted configure after an untrusted first bind is rejected explici
   assert.equal(backend.auths.has('run-late-bind'), false, '拒后零授权原件');
 });
 
-test('RB3CR: fresh configure regression binds once and keeps 11 pending cards unsigned', () => {
-  const cards = ROLE_CARDS_V2 as unknown as readonly { id: string; verification: { status: string } }[];
+test('RB3CR: fresh configure regression binds once; 11 pending cards stay pending and sign only via receipts', () => {
+  const cards = ROLE_CARDS_V2 as unknown as readonly { id: string; version?: unknown; verification: { status: string } }[];
   assert.equal(cards.length, 11, '公开 role-cards 目录 11 卡');
   assert.equal(cards.every((card) => card.verification.status !== 'verified'), true, '11 卡仍全为 pending');
   const storeR = new PgPlatformStore('postgres://stub.invalid:5432/rb3c-fresh') as unknown as PlatformStorePort;
@@ -685,9 +702,10 @@ test('RB3CR: fresh configure regression binds once and keeps 11 pending cards un
   new RunRepository(storeR).createStep(app, {}, 'op-1', null, 'w1', {}, 'run-fresh-cfg', {
     principal: principal(), formationRoleId: cards[0].id, verdict,
   });
-  assert.deepEqual(denialOfVerdict(verdict), ['NO_QUALIFICATION', 'version-missing'], 'pending 卡绝不签发');
-  assert.equal(backend.runs.has('run-fresh-cfg'), true);
-  assert.equal(backend.auths.has('run-fresh-cfg'), false);
+  assert.equal(verdict.denial, undefined, '内容摘要绑定回执放行生产');
+  const row = backend.auths.get('run-fresh-cfg') as Record<string, string>;
+  assert.equal(row.role, cards[0].id);
+  assert.equal(row.role_version, String(cards[0].version));
 });
 
 test('RB3CR: trusted binding passes real principal kind/role to clinicalGrant', () => {

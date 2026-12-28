@@ -121,3 +121,61 @@ test('EL-02 回执非 ACTIVE/非 final 时不被当 COMPLETE', () => {
   });
   assert.equal(ok.state, 'COMPLETE');
 });
+
+// R1-QC AC4：受权 QC 封存终稿判定输入（结构化对象，非裸布尔）
+const qcSealAuthority = {
+  leadRunId: 'run-lead-1',
+  producerMatch: true,
+  roundEchoMatch: true,
+  consumerRunId: 'run-consumer-1',
+  verdictAuthorized: true,
+  registeredMatch: true,
+  diskDigestMatch: true,
+  parentReceiptId: 'receipt-parent-1',
+};
+
+test('R1-QC AC4 sha 不一致：无受权 QC 封存仍 STALE_ARTIFACT，受权全条件通过才按封存终稿 COMPLETE', () => {
+  const base = {
+    generatedProduced: true,
+    steps: doneSteps,
+    shaVerdict: { status: 'mismatch', reason: 'GENERATED_SHA_MISMATCH' },
+    receipt: formalReceipt,
+  };
+  const rejected = classifyTerminalState(base);
+  assert.equal(rejected.state, 'STALE_ARTIFACT');
+  assert.equal(rejected.formalScorable, false);
+
+  // 裸布尔、残缺对象与任一条件为假一律不构成受权（非裸布尔绕过）
+  for (const broken of [
+    { ...qcSealAuthority, producerMatch: false },
+    { ...qcSealAuthority, verdictAuthorized: false },
+    { ...qcSealAuthority, diskDigestMatch: false },
+    { ...qcSealAuthority, registeredMatch: false },
+    { ...qcSealAuthority, roundEchoMatch: false },
+    { ...qcSealAuthority, leadRunId: '' },
+    { ...qcSealAuthority, consumerRunId: '' },
+    { ...qcSealAuthority, parentReceiptId: '' },
+    { leadRunId: 'run-lead-1', producerMatch: true },
+    true,
+    null,
+  ]) {
+    const stale = classifyTerminalState({ ...base, qcSealAuthoritative: broken });
+    assert.equal(stale.state, 'STALE_ARTIFACT', `受权输入 ${JSON.stringify(broken)} 不得放行`);
+  }
+
+  const authorized = classifyTerminalState({ ...base, qcSealAuthoritative: qcSealAuthority });
+  assert.equal(authorized.state, 'COMPLETE');
+  assert.equal(authorized.exitCode, 0);
+  assert.equal(authorized.formalScorable, true);
+  assert.ok(authorized.reasons.includes('QC_SEALED_FINAL_AUTHORITY'));
+  assert.ok(authorized.reasons.includes('GENERATED_SHA_MISMATCH'));
+
+  // 受权不放宽其余守卫：回执非 ACTIVE 仍不得 COMPLETE
+  const revoked = classifyTerminalState({
+    ...base,
+    receipt: { ...formalReceipt, state: 'REVOKED' },
+    qcSealAuthoritative: qcSealAuthority,
+  });
+  assert.notEqual(revoked.state, 'COMPLETE');
+  assert.equal(revoked.formalScorable, false);
+});

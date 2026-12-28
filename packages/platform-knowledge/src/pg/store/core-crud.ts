@@ -116,11 +116,8 @@ export function listByStates(
       args.push(page.pluginId);
     }
     if (page.projectId !== undefined) {
-      // 去项目化的临床正文按来源个案入选。业务层仍须核对来源绑定和独立复核权。
-      clauses.push(`AND (r.project_id=? OR r.id IN (
-        SELECT c.proposal::jsonb ->> 'knowledgeId' FROM learning_cases c
-        WHERE c.org_id=? AND c.region=? AND c.project_id=? AND c.proposal IS NOT NULL))`);
-      args.push(page.projectId, orgId, region, page.projectId);
+      clauses.push('AND r.project_id=?');
+      args.push(page.projectId);
     }
     if (page.after) {
       clauses.push('AND (r.id COLLATE "C" > ? OR (r.id=? AND r.revision<?))');
@@ -202,11 +199,6 @@ export function insert(conn: PgKnowledgeConn, value: KnowledgeDraft, expectedRev
   if (previous && !sameApplicabilityBoundary(previous, body)) throw new Error('KNOWLEDGE_VARIANT_REQUIRES_NEW_ID');
   const hash = digest(body);
   if (previous?.contentDigest === hash) return previous;
-  // KG5-TX r3：行锁后判定隔离——已暂挂（held=true）的当前 CANDIDATE 拒绝在其上 capture 新修订
-  // （暂挂不得由 capture 穿透）；上方同摘要幂等重放无副作用不受影响。与 setState 一致仅约束
-  // CANDIDATE：ACTIVE/终态修订残留的旧标记不拦截 capture（其解除走 setRevisionHold 恢复路径）。
-  if (previous && previous.state === 'CANDIDATE' && revisionHeld(conn, body.knowledgeId, previous.revision, namespace))
-    throw new Error('KNOWLEDGE_REVISION_HELD');
   const revision = expectedRevision + 1;
   const createdAt = new Date().toISOString();
   conn.execute(
@@ -248,24 +240,11 @@ export function lockRevisionRow(conn: PgKnowledgeConn, id: string, revision: num
   );
 }
 
-/** KG5 r1 AC3 隔离读：精确租户 + 修订的 hold 行；无行或 held=false = 未隔离。
- *  表缺失原样抛错（fail-closed，与 inventory 同口径：不可用 ≠ 未隔离）。 */
-export function revisionHeld(conn: PgKnowledgeConn, id: string, revision: number, tenant: Namespace): boolean {
-  const rows = conn.query(
-    'SELECT held FROM knowledge_revision_holds WHERE org_id=? AND region=? AND knowledge_id=? AND revision=?',
-    [tenant.orgId, tenant.region, id, revision],
-  );
-  return rows.length > 0 && rows[0].held === true;
-}
-
 export function setState(conn: PgKnowledgeConn, id: string, revision: number, state: State, details: unknown, namespace?: Namespace): void {
   const tenant = writeNamespace(conn, id, revision, namespace);
   lockRevisionRow(conn, id, revision, tenant);
   const record = get(conn, id, revision, tenant);
   if (!record) throw new Error('KNOWLEDGE_NOT_FOUND');
-  // KG5 r1 AC3：隔离中的 CANDIDATE 冻结——行锁后拒绝该修订的一切状态迁移（先解除 hold 才可激活/处置）。
-  // 仅 CANDIDATE 受 hold 约束：现有 ACTIVE 与终态行即使残留 hold 行也不受影响（ACTIVE 不可改口径）。
-  if (record.state === 'CANDIDATE' && revisionHeld(conn, id, revision, tenant)) throw new Error('KNOWLEDGE_REVISION_HELD');
   const updated = conn.execute(
     "UPDATE knowledge_revisions SET state=? WHERE id=? AND revision=? AND COALESCE(org_id,'')=? AND COALESCE(region,'')=? AND state=?",
     [state, id, revision, tenant.orgId, tenant.region, record.state],

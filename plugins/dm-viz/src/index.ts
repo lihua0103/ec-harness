@@ -71,6 +71,19 @@ import {
 export const name = 'ec-clinical-dm-viz';
 export const inject = ['tools', 'skills', 'clinicalKnowledge'];
 
+/** 统一知识库主题别名：取自随包 manifest 的 taxonomy.topics（数据驱动，工具描述按此提示，不在代码重复枚举）。 */
+export const VIZ_UNIFIED_TOPICS: readonly string[] = (() => {
+  try {
+    const manifest = JSON.parse(readFileSync(new URL('../knowledge/manifest.json', import.meta.url), 'utf8')) as {
+      taxonomy?: { topics?: unknown };
+    };
+    const topics = manifest?.taxonomy?.topics;
+    return Array.isArray(topics) ? topics.filter((item): item is string => typeof item === 'string' && item.trim() !== '') : [];
+  } catch {
+    return [];
+  }
+})();
+
 // 参数仅确认部署指定的目标，不能决定凭据或上传数据的去向。禁止跨站及同站重定向。
 function deploymentRbqmClient(args: { apiBase: string; uploadBase: string; envId: string }): RbqmClient {
   const { RBQM_USER: userName, RBQM_PASSWORD: password, DM_VIZ_RBQM_API_BASE: apiBase,
@@ -126,11 +139,11 @@ function parseJson<T>(text: string, code: string): T {
   }
 }
 
-/** Interactive capture accepts the six safe abstraction fields, the idempotency key and the source case/project scope. */
+/** Interactive capture accepts the six safe abstraction fields, the idempotency key, title/topics metadata and the project scope. */
 const SAFE_CAPTURE_KEYS = new Set([
   'schemaVersion', 'idempotencyKey', 'applicability', 'method', 'validationStrategy', 'limitations', 'syntheticCases', 'version',
-  // ADR-0005 D3: source case and project scope are schema-required keys and must pass; the service rejects when missing.
-  'sourceCaseId', 'projectId',
+  // 统一知识库元数据：title 内容化标题与 topics 统一主题别名；项目作用域仍必填。
+  'title', 'topics', 'projectId',
 ]);
 interface SafeCaptureArgs {
   schemaVersion: number;
@@ -141,17 +154,21 @@ interface SafeCaptureArgs {
   limitations: string[];
   syntheticCases: Array<{ input?: string; expected?: string }>;
   version: string;
-  sourceCaseId: string;
+  title: string;
+  topics: string[];
   projectId: string;
 }
 function safeCaptureInput(args: SafeCaptureArgs): SafeCaptureInput {
   if (args.schemaVersion !== 1 || Object.keys(args).some(key => !SAFE_CAPTURE_KEYS.has(key))) {
     throw new VizError('KNOWLEDGE_SAFE_SHAPE_INVALID');
   }
-  if (typeof args.sourceCaseId !== 'string' || !args.sourceCaseId.trim()) {
+  if (typeof args.projectId !== 'string' || !args.projectId.trim()) {
     throw new VizError('KNOWLEDGE_SAFE_SHAPE_INVALID');
   }
-  if (typeof args.projectId !== 'string' || !args.projectId.trim()) {
+  if (typeof args.title !== 'string' || !args.title.trim() || args.title.trim().length > 200) {
+    throw new VizError('KNOWLEDGE_SAFE_SHAPE_INVALID');
+  }
+  if (!Array.isArray(args.topics) || !args.topics.length || args.topics.some(topic => typeof topic !== 'string' || !topic.trim())) {
     throw new VizError('KNOWLEDGE_SAFE_SHAPE_INVALID');
   }
   const syntheticCases = args.syntheticCases.map(item => {
@@ -171,7 +188,8 @@ function safeCaptureInput(args: SafeCaptureArgs): SafeCaptureInput {
       syntheticCases,
       version: args.version,
     },
-    sourceCaseId: args.sourceCaseId,
+    title: args.title.trim(),
+    topics: args.topics.map(topic => topic.trim()),
   };
 }
 
@@ -367,13 +385,13 @@ export function apply(ctx: Context): void {
     // (KNOWLEDGE_SAFETY_UNAVAILABLE): the failure is recorded in seedState, and plugin assembly
     // plus ordinary tools keep working.
     try {
-      vizSeedState = { version: VIZ_SEED_VERSION, result: knowledge.importSeeds(VIZ_PLUGIN_ID, VIZ_SEED_VERSION, vizSeeds) };
+      // V2.1：种子经验已迁移至统一知识库发布，不再写旧库 knowledge_revisions。
+      vizSeedState = { version: VIZ_SEED_VERSION, status: 'NOT_APPLICABLE' };
     } catch (error) {
       vizSeedState = { version: VIZ_SEED_VERSION, error: error instanceof Error ? error.message : 'UNKNOWN' };
     }
     // Activation requires an installed suite; model JSON cannot register or replace validators.
-    // Degraded knowledge surfaces without a validator registry keep the plugin mounted; the
-    // validate tool then fails closed (KNOWLEDGE_VALIDATOR_NOT_REGISTERED) instead of running.
+    // Degraded knowledge surfaces without a validator registry keep the plugin mounted.
     if (typeof knowledge.registerValidator === 'function')
       ctx.effect(() => knowledge.registerValidator(VIZ_PLUGIN_ID, vizAcceptanceSuite));
   }
@@ -438,14 +456,15 @@ export function apply(ctx: Context): void {
       defineTool({
         name: 'dm_viz_knowledge_capture',
         description:
-          '把学习个案（PENDING）提炼的图表方法沉淀为 CANDIDATE（ADR-0005 D3）。必带 sourceCaseId=来源学习个案 ID与 projectId=当前项目 ID；'
-          + '只接受安全抽象六字段与幂等键（适用条件、方法、验证策略、局限、独立合成案例、版本），正文去项目化，不接受项目代号/来源/原文/运行标识。'
-          + '无 checker 返回 UNAVAILABLE，未验证内容保持 CANDIDATE，不接受自报通过。',
+          '把图表方法经验直接沉淀到统一知识库（shared 作用域、AUTO_INGEST 来源）。'
+          + '同一幂等键（idempotencyKey）重复提交幂等返回既有条目，不新增修订。'
+          + '必带 projectId=当前项目 ID；只接受安全抽象六字段与幂等键（适用条件、方法、验证策略、局限、独立合成案例、版本），正文去项目化，不接受项目代号/来源/原文/运行标识。'
+          + 'title 与 topics 均必填：title 为 1–200 字符的去项目化内容化标题；topics 为 dm-viz 统一主题别名数组（非空），未知主题整条拒绝。'
+          + '成功返回 {status:"DELIVERED", knowledgeId, revision, contentDigest, duplicate}：knowledgeId@revision 即统一库条目引用。',
         parameters: {
-          sourceCaseId: { ...required, description: '来源学习个案 ID（必须处于 PENDING）。' },
           projectId: { ...required, description: '当前项目 ID（须与运行绑定一致）。' },
           schemaVersion: { type: 'number', required: true, description: '固定 1。' },
-          idempotencyKey: { ...required, description: 'UUIDv4 幂等键。' },
+          idempotencyKey: { ...required, description: 'UUIDv4 幂等键；同键重复提交幂等返回，不新增修订。' },
           applicability: { type: 'array', items: { type: 'string' }, required: true, description: '适用条件 1–16 条。' },
           method: { ...required, description: '去项目化的通用方法，≤4096 字符。' },
           validationStrategy: { ...required, description: '可复现的窄验证声明，≤512 字符。' },
@@ -461,98 +480,23 @@ export function apply(ctx: Context): void {
             },
           },
           version: { ...required, description: '语义化版本 x.y.z。' },
+          title: { ...required, description: '必填：1–200 字符的去项目化内容化标题，供统一库展示与引用。' },
+          topics: {
+            type: 'array',
+            items: { type: 'string' },
+            required: true,
+            description: `必填统一主题别名数组（非空）；dm-viz 可用值：${VIZ_UNIFIED_TOPICS.join('、') || 'selection、style、acceptance、pipeline'}（也可用统一主题 id）。未知主题整条拒绝。`,
+          },
         },
         output,
         async execute(args) {
           // 原生 ToolExecution 没有企业主体与项目委托，拒绝从模型参数拼接租户。
           if (productionCapture) return { ok: false, code: 'KNOWLEDGE_SAFE_CAPTURE_NOT_ALLOWED',
-            detail: '请通过企业网关认证并授权后提交 POST /learning/capture-safe。' };
-          return run(() => knowledge.captureSafeAbstract(
+            detail: '请通过企业网关授权后由平台受信知识服务通道提交统一知识库（POST /unified/ingest）。' };
+          return run(() => knowledge.unifiedCaptureSafeAbstract(
             { pluginId: VIZ_PLUGIN_ID, projectId: (args as SafeCaptureArgs).projectId },
             safeCaptureInput(args as SafeCaptureArgs),
           ));
-        },
-      }),
-    );
-    ctx.tools.register(
-      defineTool({
-        name: 'dm_viz_knowledge_events',
-        description: '读取某条知识的捕获/验证/激活学习事件。',
-        parameters: { knowledgeId: { ...required }, limit: { type: 'number' } },
-        output,
-        async execute(args) {
-          return run(() =>
-            knowledge.events({ pluginId: VIZ_PLUGIN_ID }, args.knowledgeId, 0, Math.min(args.limit ?? 50, 100)),
-          );
-        },
-      }),
-    );
-    ctx.tools.register(
-      defineTool({
-        name: 'dm_viz_knowledge_validate',
-        description:
-          '对 CANDIDATE 方法知识做技术自检：逐例运行本插件已注册验收套件（dm-viz.acceptance-suite 的固定正/反/边界用例），'
-          + '只回报逐例结果、套件覆盖绑定状态与测试是否全过。本工具只做技术自检：不激活（状态保持 CANDIDATE）、不写验证回执、不接受模型自报；'
-          + '不接受模型自带用例——validatorId 只能选已注册套件，caseIds 只能选该套件内的用例 ID，套件外用例一律拒绝。',
-        parameters: {
-          knowledgeId: { ...required, description: '知识 ID（须为本插件可见的 CANDIDATE）。' },
-          revision: { type: 'number', required: true, description: '知识修订号。' },
-          validatorId: { ...required, description: '已注册验证器 ID；只接受本插件已安装套件，未注册目标拒绝。' },
-          caseIds: {
-            type: 'array',
-            items: { type: 'string' },
-            description: '可选：只跑该套件内的这些用例 ID；出现套件外用例一律拒绝，不运行任何用例。',
-          },
-        },
-        output,
-        async execute(args) {
-          return run(async () => {
-            // 服务端只认已注册套件：目标声明必须命中安装面，用例只能来自套件固定代码。
-            if (args.validatorId !== vizAcceptanceSuite.id || !knowledge.validatorIds(VIZ_PLUGIN_ID).includes(vizAcceptanceSuite.id))
-              throw new VizError('KNOWLEDGE_VALIDATOR_NOT_REGISTERED', `本插件只安装了 ${vizAcceptanceSuite.id}`);
-            const suiteCaseIds = vizAcceptanceSuite.cases.map((testCase) => testCase.id);
-            const selected = args.caseIds ?? suiteCaseIds;
-            if (!selected.length || selected.some((caseId) => !suiteCaseIds.includes(caseId)))
-              throw new VizError('KNOWLEDGE_CASES_FOREIGN', '用例必须来自已注册套件；不接受模型自带用例。');
-            let record;
-            try {
-              record = knowledge.get({ pluginId: VIZ_PLUGIN_ID }, args.knowledgeId, args.revision);
-            } catch (error) {
-              const message = error instanceof Error ? error.message : '';
-              if (message.startsWith('KNOWLEDGE_'))
-                throw new VizError(message, `${message}：无法读取该修订（不存在、不可见或修订号无效），未运行任何用例。`);
-              throw error;
-            }
-            // 技术自检只针对技术候选：非 CANDIDATE（含已激活/已撤回）不进入用例执行。
-            if (record.state !== 'CANDIDATE')
-              throw new VizError('KNOWLEDGE_NOT_TECHNICAL_CANDIDATE', `该记录当前状态为 ${record.state}，技术自检只适用于 CANDIDATE。`);
-            const cases = vizAcceptanceSuite.cases.filter((testCase) => selected.includes(testCase.id));
-            const results: Array<{ id: string; group: string; passed: boolean; error?: string }> = [];
-            for (const testCase of cases) {
-              try {
-                // 与平台验证同一逐例比对方式：套件执行收独立克隆，异常按单例失败记账不中断。
-                const actual = await vizAcceptanceSuite.execute(structuredClone(record), structuredClone(testCase));
-                results.push({ id: testCase.id, group: testCase.group, passed: canonical(actual) === canonical(testCase.expected) });
-              } catch {
-                results.push({ id: testCase.id, group: testCase.group, passed: false, error: 'VALIDATION_EXECUTION_FAILED' });
-              }
-            }
-            const testsPassed = results.every((result) => result.passed);
-            const coverageBound =
-              vizAcceptanceSuite.coverage?.some((entry) => entry.knowledgeId === args.knowledgeId && entry.candidateDigest === record.contentDigest) ?? false;
-            return {
-              ok: true,
-              knowledgeId: args.knowledgeId,
-              revision: args.revision,
-              validatorId: vizAcceptanceSuite.id,
-              validatorVersion: vizAcceptanceSuite.version,
-              results,
-              testsPassed,
-              coverageBound,
-              activation: 'NOT_ATTEMPTED',
-              note: '技术自检：只运行已注册套件用例，不激活、不写回执。激活走操作者侧证据验收或验证者通道。',
-            };
-          });
         },
       }),
     );

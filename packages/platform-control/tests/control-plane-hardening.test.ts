@@ -20,11 +20,6 @@ import type { KnowledgeAccess } from '@ec-clinical/platform-knowledge/access';
 import { startWorkbenchServer, type RunningWorkbenchApi } from '../src/http.js';
 import { knowledgeBindingTtlSeconds } from '../src/bootstrap.js';
 import { validateConfig } from '../src/config.js';
-import {
-  evaluateKnowledgeRetrievalGate,
-  isKnowledgeRetrievalGateApplicable,
-  knowledgeRetrievalSubjectOf,
-} from '../src/knowledge-retrieval-gate.js';
 import type { Principal } from '../src/policy.js';
 import { draft, withDescriptor } from './helpers.js';
 
@@ -137,13 +132,14 @@ const attachFormationStep = (
   service: PlatformControlService,
   runId: string,
   kind: string,
+  roleIdOverride?: string,
 ): void => {
   const run = service.getRun(runId, operator);
   const store = probe(service).store;
   const now = new Date().toISOString();
   const formationId = `form-${runId}`;
   const stepId = 'step-gate';
-  const roleId = 'clinical.dm-programmer';
+  const roleId = roleIdOverride ?? 'clinical.dm-programmer';
   store.formationInsert(
     {
       formationId, workId: run.workId ?? '', runId: 'seed-run', scenarioId: 'dvp.produce',
@@ -156,6 +152,9 @@ const attachFormationStep = (
       attempts: 0, updatedAt: now,
     }],
   );
+  store.db.prepare('UPDATE formation_steps SET active_run_id=?, state=? WHERE formation_id=? AND step_id=?').run(runId, 'RUNNING', formationId, stepId);
+  store.db.prepare('INSERT INTO formation_step_claims(formation_id, step_id, run_id, claimed_at) VALUES(?,?,?,?)').run(formationId, stepId, runId, now);
+  store.db.prepare('INSERT INTO formation_step_attempts(formation_id, step_id, attempt, run_id, outcome, claimed_at, settled_at) VALUES(?,?,?,?,?,?,?)').run(formationId, stepId, 1, runId, null, now, null);
   attachFormationContext(service, runId, {
     formationId, planId: `plan-${runId}`, stepId, roleId, attempt: 1,
   });
@@ -285,245 +284,44 @@ test('绑定 TTL 推算三种取值：缺 worker 配置 7200、短超时 7200、
   assert.equal(knowledgeBindingTtlSeconds(2_700_001), 7202);
 });
 
-test('config knowledgeRetrievalGate 默认 observe、接受封闭枚举、拒绝其他值', () => {
-  assert.equal(validateConfig({}).knowledgeRetrievalGate, 'observe');
-  assert.equal(validateConfig({ knowledgeRetrievalGate: 'off' }).knowledgeRetrievalGate, 'off');
-  assert.equal(validateConfig({ knowledgeRetrievalGate: 'enforce' }).knowledgeRetrievalGate, 'enforce');
-  assert.throws(
-    () => validateConfig({ knowledgeRetrievalGate: 'warn' }),
-    (error: unknown) => error instanceof PlatformError
-      && error.code === 'PLATFORM_CONFIG_INVALID'
-      && error.message === 'knowledgeRetrievalGate',
-  );
+test('D06 旧知识门禁开关不再接受：配置键按未知键拒绝', () => {
+  for (const key of ['knowledgeRetrievalGate', 'knowledgeCaptureGate', 'knowledgeDecisionClosure']) {
+    assert.throws(
+      () => validateConfig({ [key]: 'observe' }),
+      (error: unknown) => error instanceof PlatformError
+        && error.code === 'PLATFORM_CONFIG_INVALID'
+        && error.message === key,
+    );
+  }
 });
 
-test('config knowledgeCaptureGate 默认 off、接受封闭枚举、拒绝其他值', () => {
-  assert.equal(validateConfig({}).knowledgeCaptureGate, 'off');
-  assert.equal(validateConfig({ knowledgeCaptureGate: 'observe' }).knowledgeCaptureGate, 'observe');
-  assert.equal(validateConfig({ knowledgeCaptureGate: 'enforce' }).knowledgeCaptureGate, 'enforce');
-  assert.throws(
-    () => validateConfig({ knowledgeCaptureGate: 'warn' }),
-    (error: unknown) => error instanceof PlatformError
-      && error.code === 'PLATFORM_CONFIG_INVALID'
-      && error.message === 'knowledgeCaptureGate',
-  );
-});
-
-interface GateCtx {
-  root: string;
-  service: PlatformControlService;
-  runId: string;
-  terminal: RunRecord;
-}
-
-interface LearningCall {
-  principal: unknown;
-  context: unknown;
-  runId: string;
-  options: unknown;
-}
-
-const setupGateRun = async (options: {
-  gate: 'off' | 'observe' | 'enforce';
-  captureGate?: 'off' | 'observe' | 'enforce';
-  appId: string;
-  defaultScenario: string;
-  scenario: string;
-  retrievalCalls?: (runId: string) => Promise<readonly unknown[]>;
-  learningCasesByRun?: (
-    principal: unknown,
-    context: unknown,
-    runId: string,
-    options?: unknown,
-  ) => Promise<readonly unknown[]>;
-  runKnowledge?: { pluginId: string; projectId?: string; orgId?: string; region?: string };
-  beforeDispatch?: (service: PlatformControlService, runId: string) => void;
-}): Promise<GateCtx & { retrievalRequests: string[]; learningRequests: string[]; learningCalls: LearningCall[] }> => {
-  const root = await mkdtemp(join(tmpdir(), 'platform-hardening-gate-'));
+test('D06 生成类 Run 无检索记录也可完成：不再调用检索/学习回执查询，不写旧门禁审计', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'platform-hardening-d06-'));
   const service = new PlatformControlService(join(root, 'control.sqlite'), new OutcomeExecutor(succeededOutcome), undefined, {
     requireArtifacts: false,
-    knowledgeRetrievalGate: options.gate,
-    knowledgeCaptureGate: options.captureGate ?? 'off',
   });
-  service.registerApp(withDescriptor(draft(options.appId), { defaultScenario: options.defaultScenario }), operator);
-  service.setDefaultRelease(options.appId, '1.0.0', { expectedRevision: null }, operator);
-  const work = service.createWork({ projectId: 'SYN-001', appId: options.appId, appVersion: '1.0.0', title: '门禁' }, operator);
-  const run = service.createWorkRun(work.workId, {}, operator, { scenario: options.scenario });
-  if (options.runKnowledge !== undefined) {
-    const knowledge = options.runKnowledge;
-    mutateRunBody(service, run.runId, (record) => {
-      (record as { knowledge?: unknown }).knowledge = {
-        snapshotDigest: 'c'.repeat(64),
-        total: 0,
-        pluginId: knowledge.pluginId,
-        ...(knowledge.projectId !== undefined ? { projectId: knowledge.projectId } : {}),
-        ...(knowledge.orgId !== undefined ? { orgId: knowledge.orgId } : {}),
-        ...(knowledge.region !== undefined ? { region: knowledge.region } : {}),
-        boundAt: new Date().toISOString(),
-      };
-    });
-  }
-  if (options.beforeDispatch) options.beforeDispatch(service, run.runId);
   const retrievalRequests: string[] = [];
   const learningRequests: string[] = [];
-  const learningCalls: LearningCall[] = [];
-  if (options.retrievalCalls || options.learningCasesByRun) {
-    const access: Record<string, unknown> = {};
-    if (options.retrievalCalls) {
-      const calls = options.retrievalCalls;
-      access.retrievalCalls = async (runId: string) => {
-        retrievalRequests.push(runId);
-        return calls(runId);
-      };
-    }
-    if (options.learningCasesByRun) {
-      const cases = options.learningCasesByRun;
-      access.learningCasesByRun = async (
-        principal: unknown,
-        context: unknown,
-        runId: string,
-        queryOptions?: unknown,
-      ) => {
-        learningRequests.push(runId);
-        learningCalls.push({ principal, context, runId, options: queryOptions });
-        return cases(principal, context, runId, queryOptions);
-      };
-    }
-    service.setKnowledgeAccess(access as unknown as KnowledgeAccess);
-  }
-  await service.dispatchRun(run.runId, run.snapshot.revision, serviceActor);
-  const terminal = await waitForTerminal(service, run.runId);
-  return { root, service, runId: run.runId, terminal, retrievalRequests, learningRequests, learningCalls };
-};
-
-test('enforce 无检索记录 → RUN_KNOWLEDGE_RETRIEVAL_MISSING 失败收口', async () => {
-  const ctx = await setupGateRun({
-    gate: 'enforce', appId: 'ec.dvp', defaultScenario: 'dvp.produce', scenario: 'dvp.produce',
-    retrievalCalls: async () => [],
-  });
   try {
-    assert.equal(ctx.terminal.snapshot.state, 'FAILED');
-    assert.match(ctx.terminal.snapshot.reason ?? '', /^RUN_KNOWLEDGE_RETRIEVAL_MISSING/);
-    assert.deepEqual(ctx.retrievalRequests, [ctx.runId]);
+    service.registerApp(withDescriptor(draft('ec.dvp'), { defaultScenario: 'dvp.produce' }), operator);
+    service.setDefaultRelease('ec.dvp', '1.0.0', { expectedRevision: null }, operator);
+    const work = service.createWork({ projectId: 'SYN-001', appId: 'ec.dvp', appVersion: '1.0.0', title: 'D06' }, operator);
+    const run = service.createWorkRun(work.workId, {}, operator, { scenario: 'dvp.produce' });
+    service.setKnowledgeAccess({
+      retrievalCalls: async (runId: string) => { retrievalRequests.push(runId); return []; },
+      learningCasesByRun: async (_principal: unknown, _context: unknown, runId: string) => { learningRequests.push(runId); return []; },
+    } as unknown as KnowledgeAccess);
+    await service.dispatchRun(run.runId, run.snapshot.revision, serviceActor);
+    const terminal = await waitForTerminal(service, run.runId);
+    assert.equal(terminal.snapshot.state, 'SUCCEEDED', '旧知识门禁已删除，无检索记录不得使 Run 失败');
+    assert.deepEqual(retrievalRequests, [], '完成路径不得再查询检索调用账');
+    assert.deepEqual(learningRequests, [], '完成路径不得再查询沉淀回执');
+    const gateAudits = service.audit(0, 100, operator).items
+      .filter((entry) => /RUN_KNOWLEDGE_(RETRIEVAL|CAPTURE|DECISION_CLOSURE)_GATE/.test(entry.action));
+    assert.deepEqual(gateAudits, [], '旧门禁审计事件不得再写出');
   } finally {
-    await teardown(ctx.root, ctx.service);
+    await teardown(root, service);
   }
-});
-
-test('enforce 有检索记录 → 通过完成', async () => {
-  const ctx = await setupGateRun({
-    gate: 'enforce', appId: 'ec.dvp', defaultScenario: 'dvp.produce', scenario: 'dvp.produce',
-    retrievalCalls: async () => [{
-      callId: 'call-1', runId: 'any', roleId: 'clinical.dm', query: 'q', hits: 1, loaded: 1,
-      createdAt: new Date().toISOString(),
-    }],
-  });
-  try {
-    assert.equal(ctx.terminal.snapshot.state, 'SUCCEEDED');
-    assert.equal(ctx.terminal.snapshot.reason, undefined);
-  } finally {
-    await teardown(ctx.root, ctx.service);
-  }
-});
-
-test('observe 无检索记录 → 不失败且写一条 RUN_KNOWLEDGE_RETRIEVAL_GATE 审计', async () => {
-  const ctx = await setupGateRun({
-    gate: 'observe', appId: 'ec.dvp', defaultScenario: 'dvp.produce', scenario: 'dvp.produce',
-    retrievalCalls: async () => [],
-  });
-  try {
-    assert.equal(ctx.terminal.snapshot.state, 'SUCCEEDED');
-    const entries = ctx.service.audit(0, 100, operator).items.filter((entry) => entry.action === 'RUN_KNOWLEDGE_RETRIEVAL_GATE');
-    assert.equal(entries.length, 1);
-    const details = entries[0]?.details as Record<string, unknown>;
-    assert.deepEqual(details, {
-      runId: ctx.runId, scenarioId: 'dvp.produce', roleId: null, calls: 0, outcome: 'missing',
-    });
-  } finally {
-    await teardown(ctx.root, ctx.service);
-  }
-});
-
-test('知识检索查询出错 → enforce 失败码 RUN_KNOWLEDGE_RETRIEVAL_UNVERIFIED', async () => {
-  const ctx = await setupGateRun({
-    gate: 'enforce', appId: 'ec.dvp', defaultScenario: 'dvp.produce', scenario: 'dvp.produce',
-    retrievalCalls: async () => { throw new Error('knowledge unreachable'); },
-  });
-  try {
-    assert.equal(ctx.terminal.snapshot.state, 'FAILED');
-    assert.match(ctx.terminal.snapshot.reason ?? '', /^RUN_KNOWLEDGE_RETRIEVAL_UNVERIFIED/);
-  } finally {
-    await teardown(ctx.root, ctx.service);
-  }
-});
-
-test('observe 下知识检索查询出错只记审计 outcome=unverified，不失败', async () => {
-  const ctx = await setupGateRun({
-    gate: 'observe', appId: 'ec.dvp', defaultScenario: 'dvp.produce', scenario: 'dvp.produce',
-    retrievalCalls: async () => { throw new Error('knowledge unreachable'); },
-  });
-  try {
-    assert.equal(ctx.terminal.snapshot.state, 'SUCCEEDED');
-    const entry = ctx.service.audit(0, 100, operator).items.find((item) => item.action === 'RUN_KNOWLEDGE_RETRIEVAL_GATE');
-    assert.ok(entry);
-    const details = entry.details as Record<string, unknown>;
-    assert.equal(details.outcome, 'unverified');
-    assert.equal(details.calls, null);
-    assert.equal(details.runId, ctx.runId);
-  } finally {
-    await teardown(ctx.root, ctx.service);
-  }
-});
-
-test('非生成类场景跳过门禁：不调用知识服务、不阻断完成', async () => {
-  const ctx = await setupGateRun({
-    gate: 'enforce', appId: 'ec.listing', defaultScenario: 'listing.produce', scenario: 'listing.produce',
-    retrievalCalls: async () => { throw new Error('must not be called'); },
-  });
-  try {
-    assert.equal(ctx.terminal.snapshot.state, 'SUCCEEDED');
-    assert.deepEqual(ctx.retrievalRequests, []);
-  } finally {
-    await teardown(ctx.root, ctx.service);
-  }
-});
-
-test('qc 角色跳过门禁：clinical.qc 不检查检索记录即通过', async () => {
-  const ctx = await setupGateRun({
-    gate: 'enforce', appId: 'ec.dvp', defaultScenario: 'dvp.produce', scenario: 'dvp.produce',
-    retrievalCalls: async () => { throw new Error('must not be called'); },
-    beforeDispatch: (service, runId) => {
-      attachFormationContext(service, runId, {
-        formationId: 'form-qc', planId: 'plan-qc', stepId: 'step-qc', roleId: 'clinical.qc', attempt: 1,
-      });
-    },
-  });
-  try {
-    assert.equal(ctx.terminal.snapshot.state, 'SUCCEEDED');
-    assert.deepEqual(ctx.retrievalRequests, []);
-  } finally {
-    await teardown(ctx.root, ctx.service);
-  }
-});
-
-test('门禁适用性纯判定：非生成场景、qc 角色与 declared-none 均不适用', () => {
-  assert.equal(isKnowledgeRetrievalGateApplicable({ runId: 'r', scenarioId: null, roleId: null, knowledgeDeclaredNone: false }), false);
-  assert.equal(isKnowledgeRetrievalGateApplicable({ runId: 'r', scenarioId: 'listing.produce', roleId: null, knowledgeDeclaredNone: false }), false);
-  assert.equal(isKnowledgeRetrievalGateApplicable({ runId: 'r', scenarioId: 'dvp.revise', roleId: 'clinical.qc', knowledgeDeclaredNone: false }), false);
-  assert.equal(isKnowledgeRetrievalGateApplicable({ runId: 'r', scenarioId: 'edc.build', roleId: null, knowledgeDeclaredNone: true }), false);
-  assert.equal(isKnowledgeRetrievalGateApplicable({ runId: 'r', scenarioId: 'edc.build', roleId: 'clinical.dbd', knowledgeDeclaredNone: false }), true);
-  assert.equal(isKnowledgeRetrievalGateApplicable({ runId: 'r', scenarioId: 'dvp.produce', roleId: 'clinical.dm-programmer', knowledgeDeclaredNone: false, stepKind: 'integration' }), false);
-  assert.equal(isKnowledgeRetrievalGateApplicable({ runId: 'r', scenarioId: 'dvp.produce', roleId: 'clinical.dm-programmer', knowledgeDeclaredNone: false, stepKind: 'integrate' }), false);
-  assert.equal(isKnowledgeRetrievalGateApplicable({ runId: 'r', scenarioId: 'dvp.produce', roleId: 'clinical.dm-programmer', knowledgeDeclaredNone: false, stepKind: 'lead' }), true);
-  const verdict = evaluateKnowledgeRetrievalGate('enforce',
-    { runId: 'r', scenarioId: 'dvp.produce', roleId: null, knowledgeDeclaredNone: false },
-    { ok: false, error: 'boom' });
-  assert.equal(verdict.failureCode, 'RUN_KNOWLEDGE_RETRIEVAL_UNVERIFIED');
-  assert.equal(knowledgeRetrievalSubjectOf({
-    runId: 'r',
-    knowledge: { declaration: 'declared-none' },
-    context: { scenario: { id: 'dvp.produce', formation: 'coauthor', match: 'declared' } },
-  } as unknown as RunRecord).knowledgeDeclaredNone, true);
 });
 
 test('队形视图每个步骤带 runId 与 lastReason，无 Run 或无原因时为 null', async () => {
@@ -640,174 +438,6 @@ test('手动 rebind 在 refreshKey 已写且绑定过期时仍调用绑定器', 
     const refreshCalls = ctx.binder.calls.filter((call) => call.request.idempotencyKey === `bind:refresh:${runId}:1`);
     assert.equal(refreshCalls.length, 2);
     assert.equal(runKnowledgeOf(ctx.service.getRun(runId, operator))?.bindId, 'bind-3');
-  } finally {
-    await teardown(ctx.root, ctx.service);
-  }
-});
-
-test('enforce 下 integrate 步骤 Run 零检索不被判失败，lead 步骤同样情况判失败', async () => {
-  const integrate = await setupGateRun({
-    gate: 'enforce', appId: 'ec.dvp', defaultScenario: 'dvp.produce', scenario: 'dvp.produce',
-    retrievalCalls: async () => [],
-    beforeDispatch: (service, runId) => attachFormationStep(service, runId, 'integration'),
-  });
-  try {
-    assert.equal(integrate.terminal.snapshot.state, 'SUCCEEDED');
-    assert.deepEqual(integrate.retrievalRequests, []);
-  } finally {
-    await teardown(integrate.root, integrate.service);
-  }
-  const lead = await setupGateRun({
-    gate: 'enforce', appId: 'ec.dvp', defaultScenario: 'dvp.produce', scenario: 'dvp.produce',
-    retrievalCalls: async () => [],
-    beforeDispatch: (service, runId) => attachFormationStep(service, runId, 'lead'),
-  });
-  try {
-    assert.equal(lead.terminal.snapshot.state, 'FAILED');
-    assert.match(lead.terminal.snapshot.reason ?? '', /^RUN_KNOWLEDGE_RETRIEVAL_MISSING/);
-    assert.deepEqual(lead.retrievalRequests, [lead.runId]);
-  } finally {
-    await teardown(lead.root, lead.service);
-  }
-});
-
-test('enforce 判失败写审计并在结果落库前收口：不调 runSetResult 与 recordArtifacts', async () => {
-  let setResultCalls = 0;
-  let artifactCalls = 0;
-  const ctx = await setupGateRun({
-    gate: 'enforce', appId: 'ec.dvp', defaultScenario: 'dvp.produce', scenario: 'dvp.produce',
-    retrievalCalls: async () => [],
-    beforeDispatch: (service) => {
-      const store = probe(service).store;
-      const originalSetResult = store.runSetResult.bind(store);
-      store.runSetResult = ((...args: Parameters<PlatformStore['runSetResult']>) => {
-        setResultCalls++;
-        return originalSetResult(...args);
-      }) as PlatformStore['runSetResult'];
-      const holder = service as unknown as {
-        recordArtifacts: (...args: unknown[]) => Promise<unknown[]>;
-      };
-      const originalRecordArtifacts = holder.recordArtifacts.bind(service);
-      holder.recordArtifacts = async (...args: unknown[]) => {
-        artifactCalls++;
-        return originalRecordArtifacts(...args);
-      };
-    },
-  });
-  try {
-    assert.equal(ctx.terminal.snapshot.state, 'FAILED');
-    assert.match(ctx.terminal.snapshot.reason ?? '', /^RUN_KNOWLEDGE_RETRIEVAL_MISSING/);
-    assert.equal(setResultCalls, 0);
-    assert.equal(artifactCalls, 0);
-    const entries = ctx.service.audit(0, 100, operator).items
-      .filter((entry) => entry.action === 'RUN_KNOWLEDGE_RETRIEVAL_GATE');
-    assert.equal(entries.length, 1);
-    const details = entries[0]?.details as Record<string, unknown>;
-    assert.equal(details.verdict, 'missing');
-    assert.equal(details.failureCode, 'RUN_KNOWLEDGE_RETRIEVAL_MISSING');
-    assert.equal(details.outcome, 'missing');
-    assert.equal(details.calls, 0);
-  } finally {
-    await teardown(ctx.root, ctx.service);
-  }
-});
-
-const distillKnowledge = { pluginId: 'kn-p', projectId: 'SYN-001', orgId: 'ORG', region: 'CN' };
-
-test('学习类供稿 enforce 无沉淀回执 → RUN_KNOWLEDGE_CAPTURE_MISSING 失败收口', async () => {
-  const ctx = await setupGateRun({
-    gate: 'off', captureGate: 'enforce',
-    appId: 'ec.dvp', defaultScenario: 'dvp.distill', scenario: 'dvp.distill',
-    runKnowledge: distillKnowledge,
-    learningCasesByRun: async () => [],
-    beforeDispatch: (service, runId) => attachFormationStep(service, runId, 'contribution'),
-  });
-  try {
-    assert.equal(ctx.terminal.snapshot.state, 'FAILED');
-    assert.match(ctx.terminal.snapshot.reason ?? '', /^RUN_KNOWLEDGE_CAPTURE_MISSING:/);
-    assert.deepEqual(ctx.learningRequests, [ctx.runId]);
-    const entry = ctx.service.audit(0, 100, operator).items
-      .find((item) => item.action === 'RUN_KNOWLEDGE_CAPTURE_GATE');
-    assert.ok(entry);
-    const details = entry.details as Record<string, unknown>;
-    assert.equal(details.failureCode, 'RUN_KNOWLEDGE_CAPTURE_MISSING');
-    assert.equal(details.outcome, 'missing');
-    assert.equal(details.captures, 0);
-  } finally {
-    await teardown(ctx.root, ctx.service);
-  }
-});
-
-test('学习类供稿 observe 无沉淀回执 → 不失败且写一条 RUN_KNOWLEDGE_CAPTURE_GATE 审计', async () => {
-  const ctx = await setupGateRun({
-    gate: 'off', captureGate: 'observe',
-    appId: 'ec.dvp', defaultScenario: 'dvp.distill', scenario: 'dvp.distill',
-    runKnowledge: distillKnowledge,
-    learningCasesByRun: async () => [],
-    beforeDispatch: (service, runId) => attachFormationStep(service, runId, 'contribution'),
-  });
-  try {
-    assert.equal(ctx.terminal.snapshot.state, 'SUCCEEDED');
-    const entries = ctx.service.audit(0, 100, operator).items
-      .filter((entry) => entry.action === 'RUN_KNOWLEDGE_CAPTURE_GATE');
-    assert.equal(entries.length, 1);
-    assert.deepEqual(entries[0]?.details, {
-      runId: ctx.runId, scenarioId: 'dvp.distill', roleId: 'clinical.dm-programmer', captures: 0, outcome: 'missing',
-    });
-    assert.deepEqual(ctx.learningCalls, [{
-      principal: { actorId: 'service:platform-control', kind: 'service', orgId: 'ORG', region: 'CN' },
-      context: { pluginId: 'kn-p', projectId: 'SYN-001', orgId: 'ORG', region: 'CN' },
-      runId: ctx.runId,
-      options: { status: 'PROPOSED' },
-    }]);
-  } finally {
-    await teardown(ctx.root, ctx.service);
-  }
-});
-
-test('学习类供稿 enforce 有沉淀回执 → 通过完成', async () => {
-  const ctx = await setupGateRun({
-    gate: 'off', captureGate: 'enforce',
-    appId: 'ec.dvp', defaultScenario: 'dvp.distill', scenario: 'dvp.distill',
-    runKnowledge: distillKnowledge,
-    learningCasesByRun: async () => [{ caseId: 'case-1', status: 'PROPOSED' }],
-    beforeDispatch: (service, runId) => attachFormationStep(service, runId, 'contribution'),
-  });
-  try {
-    assert.equal(ctx.terminal.snapshot.state, 'SUCCEEDED');
-    assert.equal(ctx.terminal.snapshot.reason, undefined);
-  } finally {
-    await teardown(ctx.root, ctx.service);
-  }
-});
-
-test('学习个案回执查询出错 → enforce 失败码 RUN_KNOWLEDGE_CAPTURE_UNVERIFIED', async () => {
-  const ctx = await setupGateRun({
-    gate: 'off', captureGate: 'enforce',
-    appId: 'ec.dvp', defaultScenario: 'dvp.distill', scenario: 'dvp.distill',
-    runKnowledge: distillKnowledge,
-    learningCasesByRun: async () => { throw new Error('knowledge unreachable'); },
-    beforeDispatch: (service, runId) => attachFormationStep(service, runId, 'contribution'),
-  });
-  try {
-    assert.equal(ctx.terminal.snapshot.state, 'FAILED');
-    assert.match(ctx.terminal.snapshot.reason ?? '', /^RUN_KNOWLEDGE_CAPTURE_UNVERIFIED:/);
-  } finally {
-    await teardown(ctx.root, ctx.service);
-  }
-});
-
-test('学习类非供稿步骤跳过沉淀门禁：不调用知识服务、不阻断完成', async () => {
-  const ctx = await setupGateRun({
-    gate: 'off', captureGate: 'enforce',
-    appId: 'ec.dvp', defaultScenario: 'dvp.distill', scenario: 'dvp.distill',
-    runKnowledge: distillKnowledge,
-    learningCasesByRun: async () => { throw new Error('must not be called'); },
-    beforeDispatch: (service, runId) => attachFormationStep(service, runId, 'lead'),
-  });
-  try {
-    assert.equal(ctx.terminal.snapshot.state, 'SUCCEEDED');
-    assert.deepEqual(ctx.learningRequests, []);
   } finally {
     await teardown(ctx.root, ctx.service);
   }

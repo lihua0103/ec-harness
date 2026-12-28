@@ -27,7 +27,7 @@ export function openClinicalConsumer(
   config: KnowledgeConsumeConfig, path: string, scopes: readonly KnowledgeScopeDeclaration[],
   authority?: PinnedCitationAuthority,
   access: Pick<KnowledgeAccess, 'readPinned'>
-    & Partial<Pick<KnowledgeAccess, 'recordFeedback' | 'retrievalCalls'>> =
+    & Partial<Pick<KnowledgeAccess, 'recordFeedback' | 'retrievalCalls' | 'unifiedPluginSearch'>> =
     new HttpKnowledgeAccess(config.baseUrl, config.token),
 ) {
   const pluginId = config.knowledgePluginId;
@@ -88,8 +88,11 @@ export function openClinicalConsumer(
            (!Number.isSafeInteger(page.nextOffset) || page.nextOffset <= page.offset))) return unavailable();
       const bound = new Set(fixed.snapshot.records.map(key));
       const returned = new Set(page.evidence.returned.filter(r => r.state === 'ACTIVE').map(key));
-      if (page.items.some(item => item.state !== 'ACTIVE' || item.pluginId !== pluginId ||
-          !(item.scope === 'plugin' || (item.scope === 'project' && item.projectId === fixed.context.projectId)) ||
+      // 统一知识库（设计 6.9）：知识经验不设访问授权，接受所有处于生效状态的条目（含共享范围与其他插件）；
+      // 仅拒绝非生效状态的条目。绑定集合仍以本 Run 冻结修订为限。
+      if (page.items.some(item => item.state !== 'ACTIVE' ||
+          !(item.scope === 'shared' || item.scope === 'plugin'
+            || (item.scope === 'project' && item.projectId === fixed.context.projectId)) ||
           !bound.has(key(item)) || !returned.has(key(item)))) return unavailable();
       return page;
     } catch { return unavailable(); }
@@ -153,6 +156,36 @@ export function openClinicalConsumer(
       const { bind: _bind, ...page } = await search(request, expectedRun, options);
       remember(page.items);
       return page;
+    },
+    /** M3/D04：统一知识适配（消费面）——固定绑定校验后经服务端统一库检索，不回落旧库/活库。 */
+    async unifiedPluginSearch(request: KnowledgeContext, expectedRun: string, options: SearchOptions = {}) {
+      try {
+        const fixed = check();
+        if (expectedRun !== runId || request.pluginId !== pluginId || options.states?.some(state => state !== 'ACTIVE'))
+          return unavailable();
+        for (const field of ['orgId', 'region', 'projectId', 'scenario', 'edc', 'locale'] as const) {
+          if (request[field] !== undefined && request[field] !== fixed.context[field]) return unavailable();
+        }
+        const callSearch = access.unifiedPluginSearch;
+        if (typeof callSearch !== 'function') return unavailable();
+        const page = await callSearch.call(access, principal, {
+          runId,
+          pluginId: request.pluginId,
+          ...(fixed.context.projectId !== undefined ? { projectId: fixed.context.projectId } : {}),
+          ...(fixed.context.scenario !== undefined ? { scenario: fixed.context.scenario } : {}),
+          options: {
+            ...(options.topics !== undefined ? { topics: options.topics } : {}),
+            ...(options.scenarioFamilies !== undefined ? { scenarioFamilies: options.scenarioFamilies } : {}),
+            ...(options.query !== undefined ? { query: options.query } : {}),
+            ...(options.offset !== undefined ? { offset: options.offset } : {}),
+            ...(options.limit !== undefined ? { limit: options.limit } : {}),
+          },
+        }) as { searchMode?: unknown; items?: unknown; snapshotDigest?: unknown } | undefined;
+        check();
+        if (!page || page.searchMode !== 'UNIFIED_SNAPSHOT' || !Array.isArray(page.items)
+            || typeof page.snapshotDigest !== 'string' || !page.snapshotDigest) return unavailable();
+        return page;
+      } catch { return unavailable(); }
     },
     async review(requestPlugin: string, topics: string[], family: string) {
       const page = await search({ pluginId: requestPlugin }, runId, { topics, limit: 32 });

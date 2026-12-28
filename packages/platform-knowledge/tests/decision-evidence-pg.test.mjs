@@ -51,7 +51,7 @@ try {
 `, 'utf8');
   const childEnv = { ...env, KNOWLEDGE_PG_URL: testPgUrl(database) };
   if (gates) { childEnv.DECISION_EVIDENCE_V1 = '1'; childEnv.EXPERIENCE_PATTERN_V1 = '1'; }
-  const result = spawnSync(process.execPath, ['--import', TSX_LOADER, file], { env: childEnv, encoding: 'utf8' });
+  const result = spawnSync(process.execPath, ['--import', pathToFileURL(TSX_LOADER).href, file], { env: childEnv, encoding: 'utf8' });
   assert.equal(result.status, 0, `子进程失败：${result.stderr}`);
   const line = (result.stdout + result.stderr).split('\n').find((text) => text.startsWith('RESULT:') || text.startsWith('ERROR:'));
   assert.ok(line, `子进程无结果输出：${result.stderr}`);
@@ -473,7 +473,8 @@ const multiRegionScenario = `
     preconditions: [], notApplicable: [], counterexamples: [], sources: [] };
   const knA = store.insert({ ...draft, region: 'r-a' }, 0);
   const knB = store.insert({ ...draft, region: 'r-b' }, 0);
-  out.sameVersionMultiRegion = knA.revision === knB.revision && knA.contentDigest === knB.contentDigest;
+  // 同内容跨区域：contentDigest 覆盖规范化草稿（含租户 region 维度），同修订但摘要不同；域隔离仍按原始域绑定。
+  out.sameVersionDistinctRegionDigest = knA.revision === knB.revision && knA.contentDigest !== knB.contentDigest;
   const ro = (region) => ({ trustedRole: 'dm', trustedProjectId: 'proj-1', trustedRegion: region });
   const base = { schemaVersion: 'decision-evidence/v1', idempotencyKey: 'evid-m-a', runId: 'run-1', projectId: 'proj-1',
     scenarioId: 'sc-1', target: { objectType: 'rule', businessObjectId: 'rule-1', version: 'v1', revision: 3, sha256: '${SHA}' },
@@ -552,7 +553,7 @@ const scopeScenario = `
     preconditions: [], notApplicable: [], counterexamples: [], sources: [] };
   const knA = store.insert({ ...draft, region: 'r-a' }, 0);
   const knB = store.insert({ ...draft, region: 'r-b' }, 0);
-  out.sameVersionSameDigest = knA.revision === knB.revision && knA.contentDigest === knB.contentDigest;
+  out.sameVersionDistinctRegionDigest = knA.revision === knB.revision && knA.contentDigest !== knB.contentDigest;
   const ro = (region) => ({ trustedRole: 'dm', trustedProjectId: 'proj-1', trustedRegion: region });
   const base = { schemaVersion: 'decision-evidence/v1', idempotencyKey: 'scope-ev-a', runId: 'run-1', projectId: 'proj-1',
     scenarioId: 'sc-1', target: { objectType: 'rule', businessObjectId: 'rule-1', version: 'v1', revision: 3, sha256: '${SHA}' },
@@ -562,7 +563,8 @@ const scopeScenario = `
     usageEvents: [], observedAt: t0, sourceEventId: 'src-s1', state: 'ACTIVE' };
   const evA = store['decisionEvidenceSubmit'](base, ro('r-a'));
   const evB = store['decisionEvidenceSubmit']({ ...base, idempotencyKey: 'scope-ev-b',
-    target: { ...base.target, businessObjectId: 'rule-2' }, sourceEventId: 'src-s2' }, ro('r-b'));
+    target: { ...base.target, businessObjectId: 'rule-2' }, sourceEventId: 'src-s2',
+    knowledgeRef: { entryId: 'kn-s', revision: knB.revision, contentDigest: knB.contentDigest, scope: 'project' } }, ro('r-b'));
   out.bothBound = evA.duplicate === false && evB.duplicate === false;
   // 跨区重放：r-a 原键在 r-b（同版本同 digest 存档存在）不得幂等命中，也不泄露原编号或新增行。
   let crossReplay = false;

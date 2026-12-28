@@ -1,5 +1,5 @@
 /** Phase 0 反馈账写入方 + 知识引用按场景强制（docs/KNOWLEDGE-UPGRADE-PLAN-20261221.md ⑥）。
- *  合成夹具：stub 知识通道（searchPinnedForRun 返回固定命中、recordFeedback 捕获调用），无真实数据。
+ *  合成夹具：stub 知识通道（unifiedPluginSearch 返回固定命中、recordFeedback 捕获调用），无真实数据。
  *  核对：dm_dvp_methods 命中 → 每条命中写 RETRIEVED 且带真实 runId；写入失败不中断检索且回执留痕；
  *  通道缺席回执 CHANNEL_UNAVAILABLE；物化缺引用按场景拒绝（KNOWLEDGE_REF_REQUIRED）、部署 flag 关闭回
  *  旧行为、带引用物化成功写 USED（带 runId）。 */
@@ -40,7 +40,7 @@ function mount(channelOverrides: Record<string, unknown> = {}): { tools: Map<str
     registerValidator: () => {},
     registerAgentManifest: () => {},
     importSeeds: () => ({}),
-    searchPinnedForRun: () => ({
+    unifiedPluginSearch: () => ({
       items: [{ knowledgeId: REF.knowledgeId, revision: REF.revision, contentDigest: REF.contentDigest, state: 'ACTIVE', cardMeta: { scenarioFamily: 'rule-design' } }],
       total: 1,
     }),
@@ -95,7 +95,7 @@ test('反馈通道缺席如实回报 CHANNEL_UNAVAILABLE，不静默吞', async 
     registerValidator: () => {},
     registerAgentManifest: () => {},
     importSeeds: () => ({}),
-    searchPinnedForRun: () => ({
+    unifiedPluginSearch: () => ({
       items: [{ knowledgeId: REF.knowledgeId, revision: REF.revision, contentDigest: REF.contentDigest, state: 'ACTIVE' }],
       total: 1,
     }),
@@ -162,10 +162,12 @@ test('部署 flag DVP_KNOWLEDGE_REF_ENFORCEMENT=off 显式关闭强制（旧行�
   }
 });
 
-test('引用按场景强制的默认映射：全部封闭场景族必填，flag off 全部可空', () => {
-  for (const family of ['visit-applicability', 'date-window', 'visit-design', 'form-design', 'field-design', 'rule-design']) {
+test('引用按场景强制：全部场景族（含内置族之外）默认必填，flag off 全部可空', () => {
+  // 2026-12-27：场景族是开放词表——强制口径按"默认一律要求"覆盖全部形状合法的族名，不依赖内置族清单。
+  for (const family of ['visit-applicability', 'date-window', 'visit-design', 'form-design', 'field-design', 'rule-design', 'lab-range']) {
     assert.equal(knowledgeRefRequired(family), true, `默认 ${family} 必须携带知识引用`);
     assert.equal(knowledgeRefRequired(family, { [KNOWLEDGE_REF_ENFORCEMENT_FLAG]: 'off' }), false);
   }
-  assert.equal(knowledgeRefRequired('unknown-family'), false, '未登记族不按强制处理（走物化既有校验）');
+  // 形状非法的族名在物化入口即被拒绝（SCENARIO_FAMILY），这里不按强制处理。
+  assert.equal(knowledgeRefRequired('Not A Family'), false, '非法族名由物化入口拒绝');
 });

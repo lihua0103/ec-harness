@@ -8,7 +8,8 @@
  *  列对齐按表头语义归一（去空白/标点后相等或互为前缀），不按位置照搬；调用方经 templateMapping.map
  *  显式给「生成列下标 → 模板列下标」可覆盖自动对齐。治理页（Cover/Approval Form）不在默认映射内：
  *  母本治理内容逐字节保留，生成簿对应页不落位并如实回报（UNMAPPED_GENERATED_SHEET 由写簿层根据
- *  receipts 汇报）。Version History 不是治理页——母本不预置历史行，该页在默认映射内，由本次运行写入。
+ *  receipts 汇报）。Version History 是文档控制历史页：母本已有历史行逐行保留，本次运行行追加其后
+ *  （保留模板文档的修订沿革，不把模板作者/日期历史清空）；其余数据页按本次生成行替换母本旧规则行。
  *
  *  数据边界：本模块只做盘上字节手术与样式元数据读取；回执只含行/列计数与页名，绝不回显单元格内容。
  *  固定 zip mtime：同输入产出字节一致（sha256 可复现）。 */
@@ -30,6 +31,9 @@ export interface TemplateSheetMapping {
   /** 可选页：母本缺该页时只回报 TEMPLATE_SHEET_MISSING，不算映射失败、不阻断写盘
    *  （如 Version History 并非每份母本都有）。数据页默认必需。 */
   optional?: boolean;
+  /** 保留母本该页表头之后已有数据行（文档控制历史类页，如 Version History），本次生成行追加在后。
+   *  省略时：Version History 类页缺省保留（显式 false 关闭，回到旧行替换口径）；其他页缺省不保留。 */
+  preserveTemplateRows?: boolean;
 }
 
 export type TransplantStatus =
@@ -43,8 +47,10 @@ export interface TransplantReceipt {
   templateSheet: string;
   generatedSheet: string;
   status: TransplantStatus;
-  /** 落位的数据行数（表头之后）。 */
+  /** 落位的数据行数（表头之后）。preserveTemplateRows 页为本次追加的生成行数。 */
   dataRows?: number;
+  /** preserveTemplateRows 页：保留的母本历史行数（未保留/不适用时省略）。 */
+  preservedRows?: number;
   /** 落位列数。 */
   columns?: number;
   /** 语义映射到的生成列数。 */
@@ -94,9 +100,18 @@ export interface TransplantResult {
 }
 
 /** 治理页：母本逐字节保留、生成侧不落位属设计意图（架构 D-GAP3）。移植侧映射外母本页的分类也用它，
- *  两处共用同一集合，避免"治理页"口径分裂。Version History 不在此列：它是运行时记录页，
- *  母本里的历史行必须被本次运行行替换，不能作为"治理内容"保留下来。 */
+ *  两处共用同一集合，避免"治理页"口径分裂。Version History 不在 GOVERNANCE_SHEETS 内（它经默认映射
+ *  preserveTemplateRows 逐行保留母本历史并追加本次运行行，不是逐字节原样保留页）。 */
 export const GOVERNANCE_SHEETS = new Set(['Cover', 'DVP Approval Form']);
+
+/** 文档控制历史类页（按页名语义识别，跨项目通用）：母本已有历史行缺省保留、本次运行行追加其后。 */
+export function isHistorySheetName(name: unknown): boolean {
+  const normalized = String(name ?? '').replace(/\s+/g, ' ').trim();
+  return /^version\s*history$/i.test(normalized) || /^版本历史$/.test(normalized);
+}
+
+const preservesTemplateRows = (spec: TemplateSheetMapping): boolean =>
+  spec.preserveTemplateRows ?? (isHistorySheetName(spec.templateSheet) || isHistorySheetName(spec.generatedSheet));
 
 export class TransplantError extends Error {
   constructor(readonly code: string) { super(code); }
@@ -555,10 +570,18 @@ export function transplantToTemplate(
       const dataRows = generated.rows
         .slice(genHeaderIdx + 1)
         .filter((cells) => cells.some((v) => String(v ?? '').trim() !== ''));
-      // 空数据行时回退母本骨架行，保持必需页结构完整（零残留前提是母本表头下仅骨架行）。
-      const bodyRows = dataRows.length ? dataRows : (skeleton ? [Array.from(skeleton.cells.keys()).map(() => '')] : []);
+      // 文档控制历史页（preserveTemplateRows，Version History 缺省保留）：母本已有历史行逐行原样保留，本次生成行追加在后。
+      const preserved = preservesTemplateRows(spec)
+        ? rows.slice(tplHeaderIdx + 1).filter((row) => [...row.cells.values()].some((cell) => cell.text.trim() !== ''))
+        : [];
+      const preservedXml = preserved.map((row) => row.raw).join('');
+      const bodyStart = preserved.length ? Math.max(...preserved.map((row) => row.num)) + 1 : tplHeader.num + 1;
+      // 空数据行时回退母本骨架行，保持必需页结构完整（零残留前提是母本表头下仅骨架行）；
+      // 保留历史行且本次无新行时不补骨架行。
+      const bodyRows = dataRows.length ? dataRows
+        : (preserved.length ? [] : (skeleton ? [Array.from(skeleton.cells.keys()).map(() => '')] : []));
       const body = bodyRows.map((cells, i) => {
-        const r = tplHeader.num + 1 + i;
+        const r = bodyStart + i;
         const parts: string[] = [];
         for (let c = 0; c < maxCols; c++) {
           const ref = `r="${colLetter(c)}${r}"`;
@@ -573,10 +596,11 @@ export function transplantToTemplate(
         return `<row r="${r}"${heightAttr}>${parts.join('')}</row>`;
       }).join('');
 
-      // 表头及其之上的说明行逐字节保留；dimension 引用同步到新行数（母本没有 dimension 则不动）。
+      // 表头及其之上的说明行逐字节保留；保留历史页的历史行原样夹在表头与追加行之间。
       const headerEnd = tplHeader.end;
-      let outXml = xml.slice(0, openEnd) + inner.slice(0, headerEnd) + body + xml.slice(closeTag);
-      const lastRow = bodyRows.length ? tplHeader.num + bodyRows.length : tplHeader.num;
+      let outXml = xml.slice(0, openEnd) + inner.slice(0, headerEnd) + preservedXml + body + xml.slice(closeTag);
+      const lastRow = bodyRows.length ? bodyStart + bodyRows.length - 1
+        : (preserved.length ? Math.max(...preserved.map((row) => row.num)) : tplHeader.num);
       outXml = outXml.replace(
         /<dimension ref="[^"]*"\s*\/>/,
         `<dimension ref="A1:${colLetter(Math.max(0, maxCols - 1))}${Math.max(1, lastRow)}"/>`,
@@ -587,6 +611,7 @@ export function transplantToTemplate(
       receipt.columns = maxCols;
       receipt.mappedColumns = genToTpl.size;
       receipt.headerRow = tplHeader.num;
+      if (preserved.length) receipt.preservedRows = preserved.length;
       if (spec.map === undefined && unmappedColumns.length) receipt.unmappedGeneratedColumns = unmappedColumns;
       receipt.unfilledTemplateColumns = Array.from({ length: maxCols }, (_, c) => c)
         .filter((c) => ![...genToTpl.values()].includes(c));
@@ -643,9 +668,9 @@ export function transplantToTemplate(
 }
 
 /** SHC 标准母本（7 页：Approval Form/Cover/Version History/Field Edit Checks/Edit Checks/Manual Review/Dynamic）缺省页映射。
- *  Version History 按运行时数据行替换母本历史（治理页 Cover/Approval Form 仍逐字节保留）。 */
+ *  Version History 保留母本历史行并追加本次运行行（preserveTemplateRows）；治理页 Cover/Approval Form 仍逐字节保留。 */
 export const TEMPLATE_TRANSPLANT_DEFAULT_MAPPINGS: readonly TemplateSheetMapping[] = [
-  { templateSheet: 'Version History', generatedSheet: 'Version History', optional: true },
+  { templateSheet: 'Version History', generatedSheet: 'Version History', optional: true, preserveTemplateRows: true },
   { templateSheet: 'Edit Checks', generatedSheet: 'Edit Checks' },
   // 字段级页 H/I/J 三列是写簿义务列：母本 J 列头在实物中可能为乱码/异体（如 "Query Nok;156a4g0e21h"），
   // 语义自动对齐会丢列。此映射是 ALS 10 列布局（无 IsLog）的显式落位：H=Is Required、I=Query Future Date、

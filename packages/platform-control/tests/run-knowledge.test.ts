@@ -1,6 +1,7 @@
 // KA11：Run 创建时绑定只读知识快照。绑定语义、无源缺省、在途不漂移与只读性。纯函数级断言。
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { captureSyntheticSeed } from './synthetic-seed.js';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -65,6 +66,15 @@ test('run creation binds a read-only knowledge snapshot for apps declaring knowl
     assert.ok(facadeUrl, 'bootstrap KnowledgeService 已按同一路径建好门面库');
     knowledgeStore = new PgKnowledgeStore({ connectionString: facadeUrl });
     const snapshotStore = knowledgeStore;
+    // D04：无发布指针不再回退活库快照；先发布合法空清单（与生产切换后一致）。
+    snapshotStore.getConnection().execute(
+      `INSERT INTO knowledge_releases(release_id,plugin_id,org_id,region,audience,entries,manifest_digest,approver,state,stage,created_at)
+       VALUES('rel-empty','dm-listing','','','org:default','[]','m-empty','approver','CURRENT','ACTIVE','2026-12-20T00:00:00.000Z')`,
+    );
+    snapshotStore.getConnection().execute(
+      `INSERT INTO knowledge_release_pointers(plugin_id,org_id,region,release_id,version,updated_at)
+       VALUES('dm-listing','','','rel-empty',1,'2026-12-20T00:00:00.000Z')`,
+    );
     service.setKnowledgeSnapshotSource((app, projectId, scope, options) =>
       bindKnowledgeSnapshotPg(snapshotStore.getConnection(), app, projectId, scope, options),
     );
@@ -84,7 +94,7 @@ test('run creation binds a read-only knowledge snapshot for apps declaring knowl
     // 知识更新后：旧 Run 的绑定不变（在途不漂移），新 Run 绑定新摘要
     const knowledge = new KnowledgeService(knowledgePath, { safetyChecker: checker });
     try {
-      const captured = knowledge.capture({ pluginId: 'dm-listing' }, runBoundSeed);
+      const captured = captureSyntheticSeed(knowledge, { pluginId: 'dm-listing' }, runBoundSeed);
       assert.ok(captured.claims?.length, 'capture must expose the abstraction claim');
       knowledge.registerValidator('dm-listing', {
         id: 'run-bound-suite', version: '1', knowledgeIds: ['dm-listing.run-bound'],
@@ -101,6 +111,19 @@ test('run creation binds a read-only knowledge snapshot for apps declaring knowl
     } finally {
       knowledge.close();
     }
+    // 发布包含新激活修订的新清单（新 Run 绑定新摘要；旧 Run 不漂移）。
+    const publishedRecord = snapshotStore.getConnection().query(
+      `SELECT id, revision, digest FROM knowledge_revisions WHERE id='dm-listing.run-bound' ORDER BY revision DESC`,
+    )[0] as { id: string; revision: string | number; digest: string } | undefined;
+    assert.ok(publishedRecord, '已激活修订行存在');
+    snapshotStore.getConnection().execute(
+      `INSERT INTO knowledge_releases(release_id,plugin_id,org_id,region,audience,entries,manifest_digest,approver,state,stage,created_at)
+       VALUES('rel-2','dm-listing','','','org:default',?,'m-2','approver','CURRENT','ACTIVE','2026-12-21T00:00:00.000Z')`,
+      [JSON.stringify([{ knowledgeId: String(publishedRecord.id), revision: Number(publishedRecord.revision), contentDigest: String(publishedRecord.digest) }])],
+    );
+    snapshotStore.getConnection().execute(
+      `UPDATE knowledge_release_pointers SET release_id='rel-2', version=2, updated_at='2026-12-21T00:00:00.000Z' WHERE plugin_id='dm-listing' AND org_id='' AND region=''`,
+    );
     const run2Work = service.createWork({ projectId: 'SYN-001', appId: 'listing', appVersion: '1.0.0', title: '知识绑定二' }, operator);
     const run2 = service.createWorkRun(run2Work.workId, {}, operator);
     assert.notEqual(run2.knowledge?.snapshotDigest, run.knowledge.snapshotDigest, '知识变化后新 Run 绑定新摘要');

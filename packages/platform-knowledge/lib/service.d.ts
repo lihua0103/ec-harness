@@ -2,22 +2,23 @@
  *  HTTP 路由体上限必须覆盖 base64 膨胀（约 4/3）与 JSON 包装；两处常量同源，避免 413 早于业务校验。 */
 export declare const TEMPLATE_MAX_ASSET_BYTES = 32000000;
 export declare const TEMPLATE_MAX_BASE64_CHARS = 43000000;
-import { type SafeSeed, type SafetyChecker, type SafeAbstraction, type SafeCaptureInput, type SafeCaptureResult, type CardScenarioFamily } from './safety.js';
+import { type SafeSeed, type SafetyChecker, type SafeCaptureInput, type SafeCaptureResult, type CardScenarioFamily } from './safety.js';
 import { type HygieneChecker } from './hygiene.js';
 import { KnowledgeStore } from './store.js';
-import { type ActivationContextResult } from './feedback/activation-context.js';
 import { type CorrectionDeliveryAck } from './feedback/correction-delivery.js';
-import type { AuditAnchorSink, CitationRecord, ImpactChangeKind, ProjectionOutcome, ProjectionRecord, ReceiptRecord, RevalidationRequestRow, RunKnowledgeOutcome, RunUsageRow, RunUsageSummary, RunRuleUsageRow, TemplateRegistryRecord, TemplateRegistrySummary, TriageDecisionRow, ValidationRequestRow, ValidationTaskRow } from './store.js';
+import type { AuditAnchorSink, CitationRecord, ImpactChangeKind, ReceiptRecord, RevalidationRequestRow, RunKnowledgeOutcome, RunUsageRow, RunUsageSummary, RunRuleUsageRow, TemplateRegistryRecord, TemplateRegistrySummary, ValidationRequestRow, ValidationTaskRow } from './store.js';
 import type { CorpusChunk } from './corpus.js';
 import type { ConsumptionStore } from './consumption/consumption-store.js';
 import { type KnowledgeSnapshot, type ReadOnlySnapshot } from './snapshot-readonly.js';
 import type { PgKnowledgeConn } from './pg/store/connection.js';
 import { type RunInputManifest } from './retrieval.js';
-import { type AdoptionEligibility, type TriageDecision } from './triage/learning-triage.js';
 import { type ContextBudget } from './context-assembly.js';
 import { type BindInput, type KnowledgeBind, type ReadPinnedInput, type RevalidateResult, type RunBindingResolution } from './binding.js';
 import { KnowledgeAgentRegistry } from './manifest.js';
-import { type RunBindingEdcSource } from './learning/edc-tagging.js';
+import { UnifiedKnowledgeRuntime, type UnifiedRuntimeOptions } from './unified/runtime.js';
+import { type UnifiedPluginSearchOptions } from './unified/plugin-adapter.js';
+import { type LegacyMigrationReport, type LegacyScopeApproval } from './unified/migration.js';
+import { type PracticeBrief } from './unified/practice-brief.js';
 import type { KnowledgeEvidence, KnowledgeRef } from './evidence.js';
 import { type ProjectProfile } from './profile/project-profile.js';
 import { type ApplicabilityExclusion, type ApplicabilityUnknown } from './applicability/profile-narrowing.js';
@@ -27,7 +28,7 @@ import type { EdcApplicabilityCard } from './applicability/edc-narrowing.js';
 import { type AuthorityEscalation } from './authority/escalation.js';
 import type { RetrievalProfile } from './profile/confirm.js';
 import { type PersonalDraftRecord, type PersonalSettingRecord, type PreferenceRef } from './preferences.js';
-import { type KnowledgeReleaseEntry, type KnowledgeReleasePointer, type KnowledgeReleaseRecord, type LearningCaseProposal, type LearningCaseRecord, type LearningCaseSourceEvent, type LearningCaseStatus } from './learning.js';
+import { type KnowledgeReleaseEntry, type KnowledgeReleasePointer, type KnowledgeReleaseRecord } from './learning.js';
 import type { KnowledgePrincipal } from './identity-scope.js';
 import { type FeedbackInput, type FeedbackKind, type FeedbackRecord, type LearningFlagCode, type RevocationCode } from './feedback.js';
 import { type ValidationReceipt, type ValidationReceiptV2, type ValidationRequest, type ValidationRequestV2 } from './validation-protocol.js';
@@ -35,11 +36,6 @@ import { type ApprovedSuiteRecord } from './validation/suite-catalogue.js';
 import { type DraftedSuite } from './validation/suite-drafting.js';
 import { type KnowledgeContext, type KnowledgeDraft, type KnowledgeRecord, type PluginContribution, type State, type ValidationSuite } from './schema.js';
 import * as releaseModule from './release.js';
-import * as reviewModule from './review.js';
-import { type ClinicalReviewAuthority, type ClinicalReviewScope } from './learning/clinical-review.js';
-export type { ClinicalReviewAuthority, ClinicalReviewRequest } from './learning/clinical-review.js';
-import { type ResolveClinicalGrant } from './learning/clinical-patterns.js';
-import type { LearningBudgetGate } from './learning/learning-budget-schema.js';
 import { type UsageFact } from './usage/usage-facts.js';
 import { type RetrievalCallRow } from './retrieval/retrieval-call-ledger.js';
 import { type ReadableVerdict } from './i18n/translation-freshness.js';
@@ -48,8 +44,6 @@ import * as validationTaskModule from './validation-task.js';
 import * as scopePromotionModule from './scope-promotion/promote.js';
 import * as businessDecisionModule from './consumption/business-decision.js';
 import type * as businessOwnerModule from './consumption/business-owners.js';
-import * as lensReadServiceModule from './lens/lens-read-service.js';
-import { type ReviewLensResult, type ReviewProjectScope } from './lens/review-detail.js';
 import { type SourceRegistration, type SourceRegistrationResult } from './sources/registry.js';
 import { type RunCitationFact, type ValidationEvidence } from './read-facts/citation-facts.js';
 import { type CoverageFact } from './read-facts/coverage-facts.js';
@@ -112,9 +106,11 @@ export interface HybridSearchAssembly {
     evalBaseline?: unknown;
     /** golden 文件 sha256 预期值（基线与 golden 错版防护）。 */
     expectedGoldenSha256?: string;
+    /** 固定快照语义命中的相似度下限（0..1）；缺省 HYBRID_DEFAULT_SEMANTIC_MIN_SCORE，部署可调。 */
+    semanticMinScore?: number;
 }
 export interface HybridDegradedEntry {
-    channel: 'vector' | 'rerank' | 'embedding';
+    channel: 'vector' | 'rerank' | 'embedding' | 'fusion';
     reason: string;
 }
 interface HybridRuntime {
@@ -132,11 +128,16 @@ interface HybridRuntime {
     capabilityNames: string[];
     gateRefusal?: string;
     pgvectorOverride?: boolean;
+    semanticMinScore?: number;
 }
 export interface HybridAug {
     searchMode: 'FTS5_TRIGRAM' | 'HYBRID_RRF_PGVECTOR' | 'HYBRID_RRF_APP_COSINE';
     items: KnowledgeRecord[];
     total: number;
+    /** EL-08F4：收窄后准确命中数（未知为 null；未收窄为原始 total）。 */
+    narrowedTotal?: number | null;
+    /** EL-08F5M：真实匹配总数（与最终 narrowedTotal 同源；同池词法降级复用 narrowedTotal，融合不可证实为 null）。 */
+    matched?: number | null;
     nextOffset: number | null;
     resultDigest: string;
     ranking: string;
@@ -151,9 +152,7 @@ export interface HybridAug {
  *  评测门禁不通过 → lexical-only + DEGRADED（fail-closed，绝不静默放行向量通道，QA-5）；
  *  embedding 未装配/不可用 → lexical-only + DEGRADED（词法永远保留）。 */
 export declare function resolveHybridRuntime(input: HybridSearchAssembly): HybridRuntime | undefined;
-/** 服务实际用到的存储成员面（WP-A）：SQLite 的 KnowledgeStore 与 PG 的 PgKnowledgeStore 都按
- *  结构满足本接口，服务不再绑死 SQLite 实现。签名以 SQLite 口为合同原文；PG 侧缺失参数
- *  （get/setState/event 的 tenant 尾参）按「少参可赋值」结构兼容。 */
+export declare function isRetryableStorageError(error: unknown): boolean;
 export interface KnowledgeStoreLike {
     /** 受控宿主的同步事务入口。未装配原生 PG 连接时不可进入多租户学习执行域。 */
     getConnection?(): PgKnowledgeConn;
@@ -439,7 +438,6 @@ export interface KnowledgeStoreLike {
         knowledgeId: string;
         revision: number;
     }>): Set<string>;
-    learningBudgetGate(scopeId: string, totalCases: number, capPct?: number): LearningBudgetGate;
     usageFactRecord(fact: UsageFact): boolean;
     usageFactsFor(runId: string): UsageFact[];
     retrievalCallRecord(call: RetrievalCallRow, tenant?: {
@@ -455,23 +453,10 @@ export interface KnowledgeStoreLike {
         watermark: number;
         raised: boolean;
     };
-    triageDecisionUpsert(record: TriageDecisionRow): void;
-    triageDecisionGet(caseId: string): TriageDecisionRow | undefined;
     runUsageUpsert(rows: ReadonlyArray<RunUsageRow>): void;
     runUsageFor(knowledgeId: string, revision: number): RunUsageSummary;
     runRuleUsageUpsert(rows: ReadonlyArray<RunRuleUsageRow>): void;
     runRuleUsageFor(runId: string): RunRuleUsageRow[];
-    projection(key: string): ProjectionRecord | undefined;
-    projectionsFor(pluginId: string, limit: number, outcome: ProjectionOutcome | undefined, scope: string): ProjectionRecord[];
-    recordProjection(value: ProjectionRecord): void;
-    claimProjection(projectionKey: string, claimant: string, claimedAt: string, scope: string): boolean;
-    projectionMetrics(pluginId: string, scope: string): {
-        delivered: number;
-        pendingAnalysis: number;
-        claimed: number;
-        candidate: number;
-        noReusable: number;
-    };
     seedImport(pluginId: string, version: string, hash: string): 'new' | 'existing';
     seedState(pluginId: string, knowledgeId: string): {
         digest: string;
@@ -524,23 +509,6 @@ export interface KnowledgeStoreLike {
         state: State;
         cardMeta: unknown;
     }>;
-    learningCaseGet(caseId: string): LearningCaseRecord | undefined;
-    learningCaseUpdateStatus(caseId: string, status: LearningCaseStatus, proposal?: LearningCaseProposal, decision?: import('./learning.js').LearningDisposition): LearningCaseRecord;
-    learningCaseProjectStats(tenant: {
-        orgId?: string;
-        region?: string;
-    }, pluginId: string, status?: LearningCaseStatus, projectId?: string): Array<{
-        projectId: string;
-        total: number;
-        pending: number;
-    }>;
-    learningCasesByRun(tenant: {
-        orgId?: string;
-        region?: string;
-    }, pluginId: string, runId: string, options?: {
-        status?: LearningCaseStatus;
-        projectId?: string;
-    }): LearningCaseRecord[];
     ftsPage(match: string, states: readonly State[], pluginId: string, projectId: string | undefined, facets: Partial<Record<'scenarios' | 'edc' | 'topics', string[]>>, offset: number, limit: number, tenant?: {
         orgId?: string;
         region?: string;
@@ -566,6 +534,11 @@ export declare class KnowledgeService {
     private readonly store;
     private readonly contributions;
     private readonly suites;
+    /** 统一知识库 HTTP/工具共用实例（按租户缓存任务索引/使用缓存/台账水位）。 */
+    private readonly sharedUnifiedRuntimes;
+    /** M5 实践简报缓存（随发布版本/撤回水位失效）。 */
+    private readonly practiceBriefCache;
+    private readonly unifiedManifests;
     /** KNW-26：套件换版检测——记住每个 pluginId:suiteId 曾注册过的版本（dispose 后仍保留），
      *  仅在同 id 版本变化时把受影响知识置待验证，避免启动期重复注册产生噪声。 */
     private readonly suiteVersions;
@@ -594,8 +567,6 @@ export declare class KnowledgeService {
     /** H04-01：组织发布策略与强制模式（未强制时保留旧兼容调用）。 */
     private releasePolicy?;
     private readonly enforceReleasePolicy;
-    /** KNW-05：学习预算容量（成功轮个案上限 = floor(容量 × 20%)）；缺省 100。 */
-    private readonly learningBudgetTotalCases;
     /** TRN-04：EDC 适配器注册表（缺省即 KNW-02 九族）；族归一与按族收窄都经此。 */
     private readonly edcAdapters;
     /** Phase 1 混合检索运行时：undefined = 未装配/flag off（search() 行为与现状完全一致）。 */
@@ -629,15 +600,86 @@ export declare class KnowledgeService {
          *  一律词法降级 + DEGRADED，绝不抛崩检索主链路，也绝不静默放行。 */
         hybridSearch?: HybridSearchAssembly;
     });
+    /** 统一知识库运行时（设计 V1.0）：平台级单一知识库的决策点/检索/自动录入/依赖边/模板授权入口。
+     *  与既有知识服务共用同一 PostgreSQL 权威存储（UK-01 增量表）；服务自身不代理任何权限。 */
+    unifiedRuntime(options?: Omit<UnifiedRuntimeOptions, 'tenant'> & {
+        tenant?: {
+            orgId: string;
+            region: string;
+        };
+    }): UnifiedKnowledgeRuntime;
+    /** HTTP/工具面共用运行时：同租户复用同一实例以保留任务绑定与台账水位缓存。
+     *  默认注入平台确定性验证器（五要素/作用域/卫生闸三组用例）；无套件/迁移条目不伪造验证。 */
+    sharedUnifiedRuntime(tenant: {
+        orgId: string;
+        region: string;
+    }): UnifiedKnowledgeRuntime;
+    /** V2.1 统一学习捕获（插件知识沉淀工具的唯一后端）：受限方法抽象经形状/卫生闸校验后直接写入
+     *  统一知识库（shared 作用域、AUTO_INGEST 来源、可核对的幂等指针），由统一确定性验证器标注确认态；
+     *  不再创建学习个案/旧 CANDIDATE。返回与 SafeCaptureResult 兼容（DELIVERED/NO_OUTPUT）。 */
+    unifiedCaptureSafeAbstract(context: Pick<KnowledgeContext, 'pluginId' | 'orgId' | 'region' | 'projectId' | 'roleId' | 'scenario' | 'roleVersion'>, input: SafeCaptureInput, proposedBy?: string, expectedSourceRunId?: string): SafeCaptureResult;
+    /** M5 实践简报：按租户/岗位/适用条件从统一发布版本合成（仅 VERIFIED/EXPERT_CONFIRMED 适用条目），
+     *  带引用、反例、失效条件与 withheld 统计；缓存随发布/撤回水位失效。 */
+    unifiedPracticeBrief(input: {
+        tenant?: {
+            orgId: string;
+            region: string;
+        };
+        roleId: string;
+        applicability?: Record<string, unknown>;
+        limit?: number;
+        now?: string;
+    }): PracticeBrief;
+    /** M5 统一知识库维护（自动调度任务入口）：再验证队列 / 补盲优先队列 / 开放冲突计数；
+     *  executeDeprojectize=true 时对项目作用域条目执行去项目化泛化 Job（新建共享条目、保留血缘、
+     *  原条目不原地提级、卫生闸复检），每拍有界。 */
+    unifiedMaintenance(input?: {
+        tenant?: {
+            orgId: string;
+            region: string;
+        };
+        executeDeprojectize?: boolean;
+        limit?: number;
+        now?: string;
+    }): {
+        tenant: {
+            orgId: string;
+            region: string;
+        };
+        generatedAt: string;
+        revalidation: ReturnType<UnifiedKnowledgeRuntime['revalidationQueue']>;
+        priorityGaps: ReturnType<UnifiedKnowledgeRuntime['priorityGapQueue']>;
+        conflicts: number;
+        deprojectized: Array<{
+            from: string;
+            to: string;
+        }>;
+        deprojectizeSkipped: Array<{
+            from: string;
+            reason: string;
+        }>;
+    };
+    /** 旧知识库 → 统一知识库一次性迁移/对账（运维动作）：按操作者显式批准把隔离项归入核定作用域，
+     *  返回闭合分类报告；不自动共享、不复活撤回/候选条目。 */
+    unifiedMigrateLegacy(input?: {
+        tenant?: {
+            orgId: string;
+            region: string;
+        };
+        includeTenantless?: boolean;
+        approvals?: readonly LegacyScopeApproval[];
+        limit?: number;
+    }): LegacyMigrationReport & {
+        approvedCount: number;
+    };
+    /** M3/D04 插件统一知识适配：dm-dvp / dm-listing 等插件的固定快照消费改读统一知识库
+     *  （同一 Run 绑定、同一授权、同一快照引用），不回读旧 knowledge_revisions，也不回退活库。
+     *  绑定缺失/插件不一致/状态非法按 KNOWLEDGE_ 语义错误失败关闭。 */
+    unifiedPluginSearch(context: KnowledgeContext, runId: string, options?: UnifiedPluginSearchOptions): import("./unified/plugin-adapter.js").UnifiedPluginPage;
     /** TRN-04：按族取 EDC 适配器；族名先经注册表归一，未知族抛 EDC_FAMILY_UNKNOWN。 */
     edcAdapterFor(familyId: string): EdcAdapter;
     /** TRN-04：按项目档案（优先）或调用方上下文收窄知识；两者都解析不出族时原样返回，本次不做 EDC 收窄。 */
     narrowKnowledgeForProject<T extends EdcApplicabilityCard>(records: readonly T[], profile: ProjectProfile | null, context: KnowledgeContext): readonly T[];
-    /** Only restricted, independently checked abstractions may enter experience storage.
-     * The checker is trusted installed code, never a request/model-supplied approval.
-     * ADR-0005 D3/D4：学习候选必须带 PENDING 来源个案（sourceCaseId），经平台卫生检查器放行后
-     * 止于 CANDIDATE，并把个案推进到 PROPOSED（回写提案人/修订）；种子导入不受本方法影响。 */
-    captureSafeAbstract(context: Pick<KnowledgeContext, 'pluginId' | 'orgId' | 'region' | 'projectId' | 'roleId' | 'scenario' | 'roleVersion'>, input: SafeCaptureInput, proposedBy?: string, expectedSourceRunId?: string): SafeCaptureResult;
     private safeDraft;
     /** KNW-15：从项目档案（检索口径）派生沉淀用维度属性——只取高置信 phase/studyType；edcFamily 以
      *  本次 Run 绑定解析到的 EDC 为准（CR-03 主控裁定），绑定空才回退档案高置信 edcFamily；
@@ -653,9 +695,8 @@ export declare class KnowledgeService {
     /** 由插件 bundle 在装配时注册自己的 manifest；卸载时只撤销本次注册的版本。 */
     registerAgentManifest(value: unknown): () => void;
     close(): void;
-    /** WP-A：旧辅助模块（validation/release/review/personal/learning-cases/feedback-ledger 等域文件）
-     *  仍按 SQLite 实现的 KnowledgeStore 形状收参，注入 PG 存储时这些路径是未收口的遗留面；
-     *  断言只放宽编译期形状，不改变运行时行为，域文件收口后应删除。 */
+    /** WP-A：仍按 SQLite 实现的 KnowledgeStore 形状收参的辅助域文件（validation/release/personal/feedback-ledger 等）；
+     *  断言只放宽编译期形状，不改变运行时行为。 */
     private get legacyStore();
     /** 库文件路径（快照公式与只读绑定口共用；HTTP /snapshot/resolve 用它读库）。 */
     get storePath(): string;
@@ -714,27 +755,11 @@ export declare class KnowledgeService {
     admitDraftedSuite(pluginId: string, drafted: DraftedSuite, installed: ValidationSuite, admittedAt?: string): ApprovedSuiteRecord;
     /** KNW-08 读口：当前批准目录条目（按插件:套件@版本排序）。 */
     approvedValidationSuites(): ApprovedSuiteRecord[];
+    /** 固定快照读取：先按可信租户命名空间精确取行；缺失时仅允许受控种子（importSeeds 登记的无租户
+     *  plug-in 记录）回落无命名空间读，非种子旧行/他租户行不回退（K-14 不变）。 */
+    private readPinnedRevision;
     private visible;
     get(context: KnowledgeContext, id: string, revision?: number): KnowledgeRecord;
-    /** 只读候选内容投影（operator/service）：返回 title、topics、state、claims、method 与
-     *  abstraction 六字段。abstraction 从落库字段还原：applicability 取 problemSignal 按行拆分
-     *  （缺省回退 preconditions），validationStrategy 取 claims[0]，limitations 取 notApplicable，
-     *  syntheticCases 取 counterexamples，version 仅在默认标题中可还原、否则记为 unknown。 */
-    readKnowledgeRevision(principal: KnowledgePrincipal, input: {
-        pluginId: string;
-        knowledgeId: string;
-        revision?: number;
-    }): {
-        pluginId: string;
-        knowledgeId: string;
-        revision: number;
-        title: string;
-        topics: string[];
-        state: KnowledgeRecord['state'];
-        claims: string[];
-        method: string;
-        abstraction: SafeAbstraction;
-    };
     private rejectLegacyExperienceWrite;
     /** FAL-10：登记区域可信撤回水位（operator/service 治理动作）。只升不降；
      *  区域有撤回台账而水位缺失或落后时，相关读取一律关闭。 */
@@ -757,46 +782,6 @@ export declare class KnowledgeService {
         revision: number;
         readable: ReadableVerdict;
     };
-    capture(context: KnowledgeContext & RunBindingEdcSource, value: KnowledgeDraft | SafeSeed, expectedRevision?: number): KnowledgeRecord;
-    /** KA12：从可信运行事件自动提炼候选。事件由平台/Worker 提供，模型只可补充方法语义；
-     *  runId 与摘要不可由模型自报为“已验证”。候选仍为 CANDIDATE，激活仍走 claims/coverage。 */
-    captureFromRunEvent(context: KnowledgeContext, event: {
-        kind: NonNullable<KnowledgeDraft['eventRef']>['kind'];
-        runId: string;
-        inputDigest?: string;
-        artifactDigest?: string;
-    }, draft: Omit<KnowledgeDraft, 'eventRef'>): KnowledgeRecord;
-    /** 运行事件投影（M2-02 / ADR-0005 D2）：同一 (eventId, contributor, projectionVersion) 只产生一个结局。
-     *  重复投递返回原结局；无证据时显式记录待处理/无法提炼；失败只记台账，不改写业务 Run 状态。
-     *  L-B 收窄：投影只接受无 draft 的个案结局（draft 路径保持关闭）；PENDING_ANALYSIS 同时打开
-     *  学习个案（幂等键自带），个案永远不是知识——不进修订表、不进索引、不进快照。 */
-    captureFromProjection(context: KnowledgeContext, input: {
-        event: LearningCaseSourceEvent & {
-            /** KNW-30：事件关联的个案；显式 adoption 缺省时按它读持久化分诊记录重建采用资格。 */
-            caseId?: string;
-            /** KNW-30：个案 ID 的兼容字段名；caseId 缺省时按它回退。 */
-            sourceCaseId?: string;
-        };
-        draft?: Omit<KnowledgeDraft, 'eventRef'>;
-        disposition?: 'PENDING_ANALYSIS' | 'NO_REUSABLE_CONCLUSION';
-        /** KNW-30：分诊采用资格（显式优先）；缺省时按事件个案读持久化分诊记录，仍无记录则跳过门、保持现状。 */
-        adoption?: AdoptionEligibility;
-    }): {
-        projectionKey: string;
-        outcome: ProjectionOutcome;
-        duplicate: boolean;
-        knowledgeId?: string;
-        reason?: string;
-    };
-    /** KNW-30：登记分诊决定——先过闸门（个案/授权/独立/计划），过则 UPSERT 持久化。
-     *  拒绝时抛 KNOWLEDGE_TRIAGE_REJECTED:<门码>，不落库；adoption 只收采用四项前提，
-     *  个案与类别取自决定本身，避免两处口径漂移。 */
-    recordTriageDecision(input: {
-        decision: TriageDecision;
-        authorizedSubjects: readonly string[];
-        approvedPlanIds: readonly string[];
-        adoption?: Omit<AdoptionEligibility, 'caseId' | 'category'>;
-    }): TriageDecisionRow;
     /** KNW-19：通用 taxonomy 登记（operator/service 治理动作；actor 取连接身份）。 */
     registerTaxonomyTerm(principal: KnowledgePrincipal, term: TaxonomyTermInput): TaxonomyTermView;
     /** KNW-19：按版本/命名空间读取术语（检索与装配按命名空间过滤的读口）。 */
@@ -809,25 +794,6 @@ export declare class KnowledgeService {
      *  operator/service 治理动作，actor 取连接身份（请求体不得自报）。同输入幂等返回原修订；
      *  方案换版产生新修订并对该项目下已有知识记 INPUT_PROTOCOL_CHANGED（经 store 影响口落库）。 */
     registerProfileExtraction(principal: KnowledgePrincipal, input: Omit<ProfileRegistrationInput, 'actor'>): ProfileRegistrationResult;
-    /** KNW-30：按事件个案读持久化分诊记录并重建采用资格；无个案或未登记时 undefined。 */
-    private triageAdoption;
-    /** M2-02 智能体侧链路：按插件读取最近的投影台账，供智能体把 PENDING_ANALYSIS 事故
-     *  提炼为候选（候选仍走 capture/validate，不可由模型自报通过）。只读，在分页前按组织、区域、插件、项目等值过滤。 */
-    listProjections(context: KnowledgeContext, options?: {
-        outcome?: ProjectionOutcome;
-        limit?: number;
-    }): ProjectionRecord[];
-    /** R5：分析主体认领一条待分析投影（经认证的 principal 派生 claimant，不接受请求体自报）。
-     *  认领后仍需产出候选或显式 NO_REUSABLE_CONCLUSION；outbox delivered 不等于学习完成。 */
-    claimProjection(context: KnowledgeContext, projectionKey: string, principal: KnowledgePrincipal): ProjectionRecord | undefined;
-    /** R5 指标：投递数、待分析（未认领）、已认领、候选产出、明确不产出。不把 delivered 当完成。 */
-    projectionMetrics(context: KnowledgeContext): {
-        delivered: number;
-        pendingAnalysis: number;
-        claimed: number;
-        candidate: number;
-        noReusable: number;
-    };
     importSeeds(pluginId: string, packageVersion: string, records: readonly (SafeSeed | KnowledgeDraft)[]): {
         imported: number;
         revised: number;
@@ -849,6 +815,11 @@ export declare class KnowledgeService {
     private withApplicabilityUnknownFlags;
     /** KNW-24：来源披露按调用方权限收窄——无权视角把来源标题/ID/计数置空并标 redacted，授权视角原样。 */
     private withSourceRedaction;
+    /** EL12LIVE1：实时召回受信同域（缺省空域 '' 归一，非通配）；固定快照/绑定路径同口径。 */
+    private liveRecallTenant;
+    /** EL12LIVE1：实时召回统一失效闸（新召回口径）。逐条按精确 id/revision 与受信同域核对修订真实状态、
+     *  最新修订与发布撤回台账；显式 states 不能绕过；存储错误不吞，fail-closed。历史读取不经过本闸。 */
+    private liveRecallExclusion;
     search(context: KnowledgeContext, options?: SearchOptions): {
         degraded?: HybridDegradedEntry[] | undefined;
         hybrid?: Record<string, unknown> | undefined;
@@ -861,7 +832,8 @@ export declare class KnowledgeService {
         nextOffset: number | null;
         resultDigest: string;
         searchMode: "FTS5_TRIGRAM" | "HYBRID_RRF_PGVECTOR" | "HYBRID_RRF_APP_COSINE";
-        matched: number;
+        matched: number | null;
+        narrowedTotal: number | null;
         ranking: string;
         reason?: "FILTERS_EXCLUDED_ALL" | undefined;
         profileBasis?: {
@@ -869,6 +841,7 @@ export declare class KnowledgeService {
             status: "draft" | "confirmed";
             pendingRevision?: number;
         } | undefined;
+        excludedTruncated?: boolean | undefined;
         narrowedOut?: number | undefined;
         truncated?: boolean | undefined;
         offset: number;
@@ -923,6 +896,267 @@ export declare class KnowledgeService {
         degraded?: HybridDegradedEntry[];
         hybrid?: Record<string, unknown>;
     }>;
+    /** 查询向量化：装配了 embedding 才有值；未装配/调用失败 → undefined，调用方按纯词法继续，绝不抛崩检索。
+     *  这是把向量能力接入各检索入口的统一入口（2026-12-27 之前 searchHybrid 没有任何生产调用方，
+     *  同步 search()/固定快照检索拿不到查询向量，向量通道从未在生产路径运行）。 */
+    embedQuery(query: string | undefined): Promise<number[] | undefined>;
+    /** 有查询文本且未带查询向量时先向量化；否则原样返回（词法路径零变化）。 */
+    private withQueryEmbedding;
+    /** 活库检索的自适应入口（异步）：装配了混合检索走 searchHybrid（向量 + RRF 融合 + 可选 rerank），
+     *  否则与同步 search() 逐字段一致。 */
+    searchAdaptive(context: KnowledgeContext, options?: SearchOptions): Promise<{
+        degraded?: HybridDegradedEntry[] | undefined;
+        hybrid?: Record<string, unknown> | undefined;
+        roleFilter?: {} | null | undefined;
+        pendingEvidence?: {} | null | undefined;
+        applicabilityUnknown?: {} | null | undefined;
+        excludedReasons?: {} | null | undefined;
+        items: KnowledgeRecord[];
+        total: number;
+        nextOffset: number | null;
+        resultDigest: string;
+        searchMode: "FTS5_TRIGRAM" | "HYBRID_RRF_PGVECTOR" | "HYBRID_RRF_APP_COSINE";
+        matched: number | null;
+        narrowedTotal: number | null;
+        ranking: string;
+        reason?: "FILTERS_EXCLUDED_ALL" | undefined;
+        profileBasis?: {
+            revision: number;
+            status: "draft" | "confirmed";
+            pendingRevision?: number;
+        } | undefined;
+        excludedTruncated?: boolean | undefined;
+        narrowedOut?: number | undefined;
+        truncated?: boolean | undefined;
+        offset: number;
+    } | {
+        reason?: "FILTERS_EXCLUDED_ALL" | "NO_RECORD_IN_SCOPE" | undefined;
+        matched: number;
+        ranking: "topics-only";
+        roleFilter?: import("./applicability/role-narrowing.js").RoleFilterMeta | undefined;
+        profileBasis?: {
+            revision: number;
+            status: "draft" | "confirmed";
+            pendingRevision?: number;
+        } | undefined;
+        pendingEvidence?: {
+            knowledgeId: string;
+            revision: number;
+            fields: string[];
+        }[] | undefined;
+        applicabilityUnknown?: Pick<ApplicabilityUnknown, "knowledgeId" | "revision" | "reason">[] | undefined;
+        items: (KnowledgeRecord & {
+            revalidationPending?: true;
+        } & {
+            currencyUnknown?: true;
+        } & {
+            applicabilityUnknown?: true;
+        } & {
+            sourceCount?: 0;
+            redacted?: true;
+        })[];
+        total: number;
+        offset: number;
+        nextOffset: number | null;
+        resultDigest: string;
+        searchMode: "SCOPED_UNICODE_SUBSTRING";
+        excludedReasons: Pick<ApplicabilityExclusion, "knowledgeId" | "revision" | "reason">[];
+    }>;
+    /** 固定快照检索的语义增强入口（异步）：先向量化查询，再走同步 searchPinned——只放宽"词面全含"的匹配谓词，
+     *  可用性/篡改/撤回/适用性/岗位等每一道闸门照旧逐条生效。 */
+    searchPinnedSmart(context: KnowledgeContext, snapshot: KnowledgeSnapshot, options?: SearchOptions, retrieval?: Parameters<KnowledgeService['searchPinned']>[3]): Promise<{
+        reason?: import("./retrieval.js").ZeroMatchReason | undefined;
+        escalations?: AuthorityEscalation[] | undefined;
+        contextAssembly?: import("./context-assembly.js").ContextAssembly | undefined;
+        evidence: KnowledgeEvidence;
+        matched: number;
+        ranking: "slots-scenario-topics" | "scenario-topics" | "topics-only";
+        inputManifest: {
+            digest: string;
+            artifacts: string[];
+        } | null;
+        missingSlots: import("./retrieval.js").MissingSlotDisclosure[];
+        conflicts: import("./retrieval.js").ConflictDisclosure[];
+        semanticMatched?: string[] | undefined;
+        roleFilter?: import("./applicability/role-narrowing.js").RoleFilterMeta | undefined;
+        profileBasis?: {
+            revision: number;
+            status: "draft" | "confirmed";
+            pendingRevision?: number;
+        } | undefined;
+        pendingEvidence?: {
+            knowledgeId: string;
+            revision: number;
+            fields: string[];
+        }[] | undefined;
+        applicabilityUnknown?: Pick<ApplicabilityUnknown, "knowledgeId" | "revision" | "reason">[] | undefined;
+        items: (KnowledgeRecord & {
+            currencyUnknown?: true;
+        } & {
+            applicabilityUnknown?: true;
+        } & {
+            sourceCount?: 0;
+            redacted?: true;
+        })[];
+        total: number;
+        offset: number;
+        nextOffset: number | null;
+        resultDigest: string;
+        searchMode: "PINNED_SNAPSHOT";
+        excludedReasons: Pick<ApplicabilityExclusion, "knowledgeId" | "revision" | "reason">[];
+    }>;
+    searchPinnedForRunSmart(context: KnowledgeContext, runId: string, options?: SearchOptions): Promise<{
+        reason?: import("./retrieval.js").ZeroMatchReason | undefined;
+        escalations?: AuthorityEscalation[] | undefined;
+        contextAssembly?: import("./context-assembly.js").ContextAssembly | undefined;
+        evidence: KnowledgeEvidence;
+        matched: number;
+        ranking: "slots-scenario-topics" | "scenario-topics" | "topics-only";
+        inputManifest: {
+            digest: string;
+            artifacts: string[];
+        } | null;
+        missingSlots: import("./retrieval.js").MissingSlotDisclosure[];
+        conflicts: import("./retrieval.js").ConflictDisclosure[];
+        semanticMatched?: string[] | undefined;
+        roleFilter?: import("./applicability/role-narrowing.js").RoleFilterMeta | undefined;
+        profileBasis?: {
+            revision: number;
+            status: "draft" | "confirmed";
+            pendingRevision?: number;
+        } | undefined;
+        pendingEvidence?: {
+            knowledgeId: string;
+            revision: number;
+            fields: string[];
+        }[] | undefined;
+        applicabilityUnknown?: Pick<ApplicabilityUnknown, "knowledgeId" | "revision" | "reason">[] | undefined;
+        items: (KnowledgeRecord & {
+            currencyUnknown?: true;
+        } & {
+            applicabilityUnknown?: true;
+        } & {
+            sourceCount?: 0;
+            redacted?: true;
+        })[];
+        total: number;
+        offset: number;
+        nextOffset: number | null;
+        resultDigest: string;
+        searchMode: "PINNED_SNAPSHOT";
+        excludedReasons: Pick<ApplicabilityExclusion, "knowledgeId" | "revision" | "reason">[];
+        bind: {
+            bindId: string | null;
+            bindingEpoch: number;
+            bindDigest: string | null;
+            snapshotDigest: string;
+            total: number;
+        };
+    }>;
+    readPinnedSmart(context: KnowledgeContext, input: ReadPinnedInput, options?: SearchOptions & {
+        topics?: string[];
+    }): Promise<{
+        reason?: import("./retrieval.js").ZeroMatchReason | undefined;
+        escalations?: AuthorityEscalation[] | undefined;
+        contextAssembly?: import("./context-assembly.js").ContextAssembly | undefined;
+        evidence: KnowledgeEvidence;
+        matched: number;
+        ranking: "slots-scenario-topics" | "scenario-topics" | "topics-only";
+        inputManifest: {
+            digest: string;
+            artifacts: string[];
+        } | null;
+        missingSlots: import("./retrieval.js").MissingSlotDisclosure[];
+        conflicts: import("./retrieval.js").ConflictDisclosure[];
+        semanticMatched?: string[] | undefined;
+        roleFilter?: import("./applicability/role-narrowing.js").RoleFilterMeta | undefined;
+        profileBasis?: {
+            revision: number;
+            status: "draft" | "confirmed";
+            pendingRevision?: number;
+        } | undefined;
+        pendingEvidence?: {
+            knowledgeId: string;
+            revision: number;
+            fields: string[];
+        }[] | undefined;
+        applicabilityUnknown?: Pick<ApplicabilityUnknown, "knowledgeId" | "revision" | "reason">[] | undefined;
+        items: (KnowledgeRecord & {
+            currencyUnknown?: true;
+        } & {
+            applicabilityUnknown?: true;
+        } & {
+            sourceCount?: 0;
+            redacted?: true;
+        })[];
+        total: number;
+        offset: number;
+        nextOffset: number | null;
+        resultDigest: string;
+        searchMode: "PINNED_SNAPSHOT";
+        excludedReasons: Pick<ApplicabilityExclusion, "knowledgeId" | "revision" | "reason">[];
+        bind: {
+            bindId: string | null;
+            bindingEpoch: number;
+            bindDigest: string | null;
+            snapshotDigest: string;
+            total: number;
+        };
+    }>;
+    readPinnedByBindSmart(context: KnowledgeContext, input: Parameters<KnowledgeService['readPinnedByBind']>[1], options?: SearchOptions & {
+        topics?: string[];
+    }): Promise<{
+        reason?: import("./retrieval.js").ZeroMatchReason | undefined;
+        escalations?: AuthorityEscalation[] | undefined;
+        contextAssembly?: import("./context-assembly.js").ContextAssembly | undefined;
+        evidence: KnowledgeEvidence;
+        matched: number;
+        ranking: "slots-scenario-topics" | "scenario-topics" | "topics-only";
+        inputManifest: {
+            digest: string;
+            artifacts: string[];
+        } | null;
+        missingSlots: import("./retrieval.js").MissingSlotDisclosure[];
+        conflicts: import("./retrieval.js").ConflictDisclosure[];
+        semanticMatched?: string[] | undefined;
+        roleFilter?: import("./applicability/role-narrowing.js").RoleFilterMeta | undefined;
+        profileBasis?: {
+            revision: number;
+            status: "draft" | "confirmed";
+            pendingRevision?: number;
+        } | undefined;
+        pendingEvidence?: {
+            knowledgeId: string;
+            revision: number;
+            fields: string[];
+        }[] | undefined;
+        applicabilityUnknown?: Pick<ApplicabilityUnknown, "knowledgeId" | "revision" | "reason">[] | undefined;
+        items: (KnowledgeRecord & {
+            currencyUnknown?: true;
+        } & {
+            applicabilityUnknown?: true;
+        } & {
+            sourceCount?: 0;
+            redacted?: true;
+        })[];
+        total: number;
+        offset: number;
+        nextOffset: number | null;
+        resultDigest: string;
+        searchMode: "PINNED_SNAPSHOT";
+        excludedReasons: Pick<ApplicabilityExclusion, "knowledgeId" | "revision" | "reason">[];
+        bind: {
+            bindId: string | null;
+            bindingEpoch: number;
+            bindDigest: string | null;
+            snapshotDigest: string;
+            total: number;
+        };
+    }>;
+    /** 固定快照内的语义近邻：在已存分块向量（同租户、同模型）里按余弦找 topK，只保留属于本快照 (id, revision)
+     *  且不低于下限的条目，键 `${knowledgeId}@${revision}` → 最高余弦。纵深防御：应用层再按租户等值复核一次。
+     *  向量面未装配 / 维度不符 → 空表（纯词法）。 */
+    private semanticPinnedHits;
     private applyHybridRerank;
     /** Phase 1 增量双写（D5）：对已导入文档的分块计算 embedding 写 knowledge_chunk_embeddings（幂等 upsert，
      *  content_sha256 同指纹跳过）。ingestDocument 是同步口，无法 await HTTP provider——双写由调用方/回填
@@ -979,24 +1213,12 @@ export declare class KnowledgeService {
     /** WP-A：只读快照经 PG 适配的同一实现（pg/snapshot-readonly：发布感知/撤回台账/可见性语义）取快照。
      *  公开给 HTTP /snapshot/resolve 复用（SQLite 文件口已退役）。 */
     readOnlySnapshot(context: KnowledgeContext): ReadOnlySnapshot | undefined;
+    /** V2.1 统一库发布快照（Run 知识绑定的唯一在线权威）：按租户/项目作用域取统一发布中 ACTIVE 条目
+     *  （有效期实时否决），摘要公式与 legacy 快照一致（context + records）。旧库无发布指针时绑定走此口，
+     *  不再回落旧库活库；统一表缺失/异常返回 undefined（失败关闭）。 */
+    private unifiedBindSnapshot;
     /** 绑定快照必须来自同一可信上下文，且摘要可由实际修订集合重新计算。 */
     private boundSnapshot;
-    /** EL-12 D3：受信激活上下文（撤回历史 + 有效模式）服务端查询。租户只取鉴权主体（orgId 必填）；
-     *  逐修订真实查询 REVOKED/SUPERSEDED/CONFLICT 历史（证据溯源只认真实审计事实，不借验证回执），
-     *  经验模式走存储真实列表；条目缺失/来源不可得/租户不可证实一律抛错（fail-closed），绝不伪造空数组。
-     *  G5/CR05：查询 runId 先经服务端 Run 绑定解析核实为请求主体真实授权的租户项目 Run
-     *  （未接线报 ACTIVATION_CONTEXT_UNAVAILABLE，未授权报 ACTIVATION_CONTEXT_RUN_UNAUTHORIZED），
-     *  不把查询串回显当授权；回执号按同修订事件/主体/run 核实后附（feedback/activation-context.ts）。
-     *  G8/G9：auditEventsFor 接真实审计事实（feedback/withdrawal-audit.ts 完整分页读 knowledge_events，
-     *  限定鉴权租户与真实事件，端口缺失/读不完整即 fail-closed）；不接 receiptsFor 验证回执。
-     *  G9（CR05）：每请求新建端口实例——本请求内按 (id,tenant) 一次一致读取、多个修订复用同一快照，
-     *  不跨请求共享缓存。 */
-    learningActivationContext(input: {
-        knowledgeId: string;
-        runId: string;
-        orgId: string;
-        region: string;
-    }): ActivationContextResult;
     /** L1/EL-09+EL-11：PC 纠错 outbox → 真实收件箱 + 纠错事实耐久落账（只有事实，effect 恒
      *  NOT_PROVEN，绝不伪造采纳/拒绝或决策回执）。事实持久层（PK PG 表，H6 域）未装配即
      *  CORRECTION_DELIVERY_UNWIRED 拒绝；服务端角色/项目/run 关联经权威 Run 登记核实。 */
@@ -1034,6 +1256,8 @@ export declare class KnowledgeService {
         } | null;
         missingSlots: import("./retrieval.js").MissingSlotDisclosure[];
         conflicts: import("./retrieval.js").ConflictDisclosure[];
+        semanticMatched?: string[] | undefined;
+        roleFilter?: import("./applicability/role-narrowing.js").RoleFilterMeta | undefined;
         profileBasis?: {
             revision: number;
             status: "draft" | "confirmed";
@@ -1101,6 +1325,8 @@ export declare class KnowledgeService {
         } | null;
         missingSlots: import("./retrieval.js").MissingSlotDisclosure[];
         conflicts: import("./retrieval.js").ConflictDisclosure[];
+        semanticMatched?: string[] | undefined;
+        roleFilter?: import("./applicability/role-narrowing.js").RoleFilterMeta | undefined;
         profileBasis?: {
             revision: number;
             status: "draft" | "confirmed";
@@ -1126,6 +1352,13 @@ export declare class KnowledgeService {
         resultDigest: string;
         searchMode: "PINNED_SNAPSHOT";
         excludedReasons: Pick<ApplicabilityExclusion, "knowledgeId" | "revision" | "reason">[];
+        bind: {
+            bindId: string | null;
+            bindingEpoch: number;
+            bindDigest: string | null;
+            snapshotDigest: string;
+            total: number;
+        };
     };
     private frameReadPinned;
     /** R-01 readPinned：按 runId 服务端解析绑定，绝不信客户端自带集合；缺失/过期/跨 scope/版本漂移按 D05 拒绝。 */
@@ -1144,6 +1377,8 @@ export declare class KnowledgeService {
         } | null;
         missingSlots: import("./retrieval.js").MissingSlotDisclosure[];
         conflicts: import("./retrieval.js").ConflictDisclosure[];
+        semanticMatched?: string[] | undefined;
+        roleFilter?: import("./applicability/role-narrowing.js").RoleFilterMeta | undefined;
         profileBasis?: {
             revision: number;
             status: "draft" | "confirmed";
@@ -1201,6 +1436,8 @@ export declare class KnowledgeService {
         } | null;
         missingSlots: import("./retrieval.js").MissingSlotDisclosure[];
         conflicts: import("./retrieval.js").ConflictDisclosure[];
+        semanticMatched?: string[] | undefined;
+        roleFilter?: import("./applicability/role-narrowing.js").RoleFilterMeta | undefined;
         profileBasis?: {
             revision: number;
             status: "draft" | "confirmed";
@@ -1319,89 +1556,12 @@ export declare class KnowledgeService {
         body?: string;
     }): PersonalDraftRecord;
     personalDraftDeleteMine(principal: KnowledgePrincipal, draftId: string): PersonalDraftRecord;
-    /** 打开个案：幂等键 (tenant, pluginId, eventId, hypothesisKey)；重复打开返回原个案（duplicate=true）。 */
-    learningCaseOpen(context: KnowledgeContext, input: {
-        sourceEvent: LearningCaseSourceEvent;
-        hypothesisKey: string;
-        category?: string;
-    }): {
-        case: LearningCaseRecord;
-        duplicate: boolean;
-    };
     /** 仅供可信宿主在认证、逐项目授权后调用。orgId 取固定主体，不接受工具或请求体声明。
      *  同一连接内完成租户设置和同步操作。嵌套调用禁止切换租户，事务结束由 PG 清除本地值。 */
     runInLearningTenant<T>(orgId: string, action: () => T): T;
-    /** 个案清单：按上下文插件与租户过滤；PENDING/NO_REUSABLE 都是有效结局，不隐瞒。
-     *  options.caseId 给出时按主键精确取单条（scope 精确匹配、status 叠加），不可见或不存在返回 []。 */
-    learningCases(context: KnowledgeContext, options?: {
-        status?: LearningCaseStatus;
-        limit?: number;
-        caseId?: string;
-    }): LearningCaseRecord[];
-    /** 按开案运行读回学习个案（event_id 前缀 learning-fresh:<runId>:），可按状态收窄。 */
-    learningCasesByRun(context: KnowledgeContext, runId: string, options?: {
-        status?: LearningCaseStatus;
-    }): LearningCaseRecord[];
-    /** 后端只读归纳。先授权整批项目，再查台账。保留未入选个案的血缘以隔离同族留出集。
-     *  只使用当前仍有效、未撤回且与独立复核证据一致的源修订。仅开放可信宿主及独立凭据服务路由，不向模型工具面开放。 */
-    clinicalPatterns(principal: KnowledgePrincipal, input: {
-        pluginId: string;
-        cases: readonly {
-            projectId: string;
-            caseId: string;
-        }[];
-    }, resolveGrant: ResolveClinicalGrant): {
-        groupKey: string;
-        basis: "MAPPED_CONCEPTS" | "ACTION_ONLY";
-        pluginId: string;
-        roleId: string;
-        scenario: string;
-        before: string;
-        caseCount: number;
-        familyCount: number;
-        state: "PENDING";
-        reason: string;
-        outcomes: {
-            after: string;
-            caseCount: number;
-            familyCount: number;
-        }[];
-    }[];
-    /** 个案处置：无需复用（NO_REUSABLE）与暂挂（PENDING）都是有效结局；已提案个案不可改判。 */
-    learningCaseDispose(context: KnowledgeContext, caseId: string, disposition: 'NO_REUSABLE' | 'PENDING' | 'CONFLICT', reason?: string, principal?: KnowledgePrincipal, expectedUpdatedAt?: string): LearningCaseRecord;
-    private learningCaseVisible;
-    /** 从个案提出公共候选：去项目化**新建**记录，不原地改可见性；拒绝直接 ACTIVE、拒绝携带项目身份。
-     *  幂等：同幂等键同内容返回原 candidateRef；同键不同内容返回冲突（不用最后写入覆盖）。
-     *  eventRef 用个案来源事件的真实 runId 与摘要（KA12），候选仍是 CANDIDATE，激活仍走 claims/coverage。 */
-    proposeFromCase(context: KnowledgeContext, principal: KnowledgePrincipal, input: {
-        caseId: string;
-        /** 私人贡献必须显式选择（§2 界面例子：先看到将提议的去项目化文本、范围和用途）。 */
-        contributionConfirmed: boolean;
-        idempotencyKey: string;
-        draft: Omit<KnowledgeDraft, 'eventRef' | 'scope' | 'pluginId' | 'projectId'> & {
-            scope?: string;
-            projectId?: string;
-        };
-    }): {
-        knowledgeId: string;
-        revision: number;
-        contentDigest: string;
-        duplicate: boolean;
-        caseId: string;
-    };
     /** KNW-16：shared/project 范围受控写入口——只委托 scope-promotion 模块（校验、去项目化、
      *  落候选、事件留据与幂等台账都在模块内；端口式，KnowledgeStore 结构兼容）。 */
     promoteScope(principal: KnowledgePrincipal, input: scopePromotionModule.ScopePromotionInput): scopePromotionModule.ScopePromotionResult;
-    /** 个案项目枚举（缺陷 b）：capture 报 LEARNING_CASE_NOT_FOUND 时给调用方可用的 projectId 值域。
-     *  与个案清单不同——本方法**不做 projectId 掩蔽**（传错 projectId 的调用方恰恰需要看到正确值域）；
-     *  只回项目标识与个案计数（标识级披露），不回个案正文/假设键。 */
-    learningCaseProjects(context: KnowledgeContext, options?: {
-        status?: LearningCaseStatus;
-    }): Array<{
-        projectId: string;
-        total: number;
-        pending: number;
-    }>;
     /** 部署级模板租户：模板是插件资产（计划 §6），仅在调用方未显式给租户时兜底；
      *  显式租户的隔离语义不变（跨租户读取仍互不可见）。 */
     private templateTenant?;
@@ -1507,16 +1667,6 @@ export declare class KnowledgeService {
     releasePointerInfo(principal: KnowledgePrincipal, pluginId: string): KnowledgeReleasePointer | undefined;
     /** 读取单个发布（租户掩蔽：跨租户与不存在对无权限方不可区分）。 */
     getRelease(principal: KnowledgePrincipal, releaseId: string): KnowledgeReleaseRecord | undefined;
-    private clinicalReviewAuthority?;
-    /** 仅由受信宿主装配，绝不由模型、请求体或客户端传入。 */
-    setClinicalReviewAuthority(authority?: ClinicalReviewAuthority): void;
-    /** H03-04 审核面：候选只读清单（CANDIDATE/ACTIVE，租户可见范围内）。 */
-    reviewCandidates(principal: KnowledgePrincipal, context: KnowledgeContext, options?: reviewModule.ReviewCandidateOptions, scope?: ClinicalReviewScope): reviewModule.ReviewCandidateView[];
-    /** H03-04 审核面：操作者验收命令（证据闸 + 单事务激活；模型无 Principal 可传，不能自批）。 */
-    acceptReviewCandidate(principal: KnowledgePrincipal, context: KnowledgeContext, candidateId: string, expectedRevision: number, scope?: ClinicalReviewScope): reviewModule.ReviewCandidateView;
-    /** H03-04 审核面：操作者候选状态处置（CANDIDATE→CONFLICT/REVOKED/SUPERSEDED；Phase 0 补口：
-     *  误激活 ACTIVE→同组终态，单事务 CAS + 审计事件带 previousState）。 */
-    setReviewCandidateState(principal: KnowledgePrincipal, context: KnowledgeContext, candidateId: string, expectedRevision: number, state: string, reason: string, code?: string, scope?: ClinicalReviewScope): reviewModule.ReviewCandidateStateView;
     /** Runs installed actual tests, binds their results to the exact candidate, and activates only when
      *  every claim the knowledge declares is covered by the installed suite. A suite without coverage is a
      *  tool-regression check: its receipt is recorded, but the knowledge stays CANDIDATE.
@@ -1536,15 +1686,6 @@ export declare class KnowledgeService {
     /** KNW-11：项目业务负责人映射端口（部署装配方注入；置 undefined = 未配置，一律待裁定）。 */
     private businessOwnerResolver?;
     setBusinessOwnerResolver(resolver: ((projectId: string) => readonly string[] | undefined) | undefined): void;
-    /** KNW-10：验证镜头查看者名册端口（部署装配方注入；置 undefined = 未配置，一律拒绝）。 */
-    private lensViewerResolver?;
-    setLensViewerResolver(resolver: lensReadServiceModule.LensViewerResolver | undefined): void;
-    /** 只供已核准项目及修订的审核口使用。普通验证镜头没有正文读取能力。 */
-    readReviewCandidate(principal: KnowledgePrincipal, input: lensReadServiceModule.LensReadInput & {
-        projectId: string;
-    }, scope?: ReviewProjectScope): ReviewLensResult;
-    /** KNW-10：验证镜头读取——获本案授权的验证角色经专门镜头读取候选修订并留据；生产检索不受影响。 */
-    readCandidate(principal: KnowledgePrincipal, input: lensReadServiceModule.LensReadInput): lensReadServiceModule.LensReadResult;
     /** KNW-11：登记具名业务负责人绑定（项目 × 用途）；只有 operator 可写，boundBy 取发起主体。 */
     bindBusinessOwner(principal: KnowledgePrincipal, input: Omit<businessOwnerModule.BusinessOwnerBindingInput, 'boundBy'>): businessOwnerModule.BusinessOwnerBinding;
     /** KNW-11：按项目/用途查询负责人绑定；operator/service 可读，agent 一律拒绝。 */
@@ -1703,8 +1844,6 @@ export declare class KnowledgeService {
     /** 反馈账本：RETRIEVED/USED 是调用方陈述（必须带 runId 审计引用）；VALIDATED 必须命中该修订
      *  已应用的独立验证回执（ACTIVATED），工具成功或模型自评无法产生；CORRECTED 仅 operator 可记。
      *  账本无自由文本通道，敏感失败样本不能借反馈回灌经验库。 */
-    /** KNW-05：成功轮个案预算闸；作用域 = 租户|区域|插件，容量取构造选项。 */
-    private learningBudgetGate;
     /** KNW-13：一条知识使用事实入账。给出时间与回执引用才算可观测，否则按未知落库。 */
     private recordUsageFact;
     /** KNW-23：一次检索调用的账（query/filters、绑定、命中与装入清单）。
@@ -1956,3 +2095,4 @@ export declare class KnowledgeService {
         legacy: boolean;
     }>;
 }
+export {};

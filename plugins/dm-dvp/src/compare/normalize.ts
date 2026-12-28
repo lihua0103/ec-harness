@@ -11,10 +11,15 @@ export const toHalfwidth = (s: unknown): string => String(s ?? '')
 /** 列名归一：去空白/大小写/括号等符号后对齐两侧表头。 */
 export const normCol = (h: unknown): string => norm(h).toLowerCase().replace(/[\s()（）:：.,，、\-_/\\·]/g, '');
 
-/** 编码列表头归一：取首行、全角转半角、去括号内容、去空白/下划线/连字符/斜杠、小写；
- *  已知同义前缀与词形归一（isrequired→required、islog→log、queryfuturedate→futuredate、mandatory→required）。 */
+/** 编码列表头归一：多行表头保留非中文 ASCII 行（见 workbook.headerCellText 同口径），全角转半角、
+ *  去括号内容、去空白/下划线/连字符/斜杠、小写；已知同义前缀与词形归一（isrequired→required、
+ *  islog→log、queryfuturedate→futuredate、mandatory→required）。 */
 export function normCodeHeader(h: unknown): string {
-  let s = toHalfwidth(String(h ?? '').split(/\r?\n/)[0])
+  const lines = String(h ?? '').split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  const text = lines.length <= 1
+    ? String(h ?? '')
+    : [lines[0]!, ...lines.slice(1).filter((line) => /[A-Za-z]/.test(line) && !/[一-鿿]/.test(line))].join(' ');
+  let s = toHalfwidth(text)
     .replace(/[（(][^）)]*[）)]/g, '').replace(/[\s_\-/\\]/g, '').toLowerCase();
   s = s.replace(/^is(?=required|mandatory|log)/, '').replace(/^query(?=futuredate)/, '');
   return s === 'mandatory' ? 'required' : s;
@@ -71,29 +76,53 @@ export function normFieldAttr(v: unknown): string {
   return FIELD_ATTR_BOOL[s] ?? s;
 }
 
-/** 访视别名：全角转半角、大写、去空白与 -_ 后归一常见访视写法；多值按逗号归一逐项处理。 */
+/** 访视别名：全角转半角、大写、去空白与 -_ 后归一常见访视写法；多值按分隔符归一为去重排序集合。
+ *  排期记号统一为 V{周期}:D{天}（C/V/VISIT/CYCLE 前缀等价，(3N) 与 3N 等价，N 表示第 N 周期）；
+ *  基线把多个排期访视连写（如 C1D8C2D8、C3D1C(3N)D1CND1(N≥3)）时拆成多个记号并丢弃括号注释。 */
 export function visitAlias(value: unknown): string {
   const raw = String(value ?? '');
   if (!raw.trim()) return '';
-  if (/[,，;；、/|]/.test(raw)) {
-    const parts = raw.split(/[,，;；、/|]+/).map((part) => visitAliasToken(part)).filter((part) => part !== '');
-    return parts.join(',');
-  }
-  return visitAliasToken(raw);
+  const parts = /[,，;；、/|]/.test(raw) ? raw.split(/[,，;；、/|]+/) : [raw];
+  const tokens: string[] = [];
+  for (const part of parts) tokens.push(...visitAliasTokens(part));
+  return [...new Set(tokens.filter((token) => token !== ''))].sort().join(',');
 }
 
-function visitAliasToken(value: unknown): string {
-  const s = toHalfwidth(value).toUpperCase().replace(/[\s\-_]+/g, '');
-  if (!s) return '';
-  if (/^(SCR|SCREEN|SCREENING)$/.test(s) || /^筛选/.test(s)) return 'SCR';
-  if (s === 'BASELINE' || /^基线/.test(s)) return 'BASELINE';
-  if (/^RANDOM/.test(s) || /^随机/.test(s)) return 'RANDOM';
-  if (/^UNSCHED/.test(s) || /^不计划/.test(s)) return 'UNSCHED';
-  let match = /^(?:V|C|VISIT)(\d+)D(\d+)$/.exec(s);
-  if (match) return `V${match[1]}:D${match[2]}`;
-  match = /^(?:V|C|VISIT)(\d+)$/.exec(s);
-  if (match) return `V${match[1]}`;
-  return s;
+const compactVisit = (value: unknown): string => toHalfwidth(value).toUpperCase().replace(/[\s\-_]+/g, '');
+
+/** 排期记号扫描：CYCLE/VISIT/C/V + 周期（数字/3N/N，可带括号）+ DAY/D + 天。返回 null 表示整段不是纯排期记号串。 */
+function scheduleTokens(compact: string): string[] | null {
+  const re = /(?:CYCLE|VISIT|C|V)\(?(\d+N?|N)\)?(?:DAY|D)(\d+)/g;
+  const tokens: string[] = [];
+  let last = 0;
+  for (const match of compact.matchAll(re)) {
+    const index = match.index ?? 0;
+    if (index > last) {
+      const gap = compact.slice(last, index);
+      if (!/^\((?:[^()]|\([^()]*\))*\)$/.test(gap)) return null;
+    }
+    tokens.push(`V${match[1]}:D${match[2]}`);
+    last = index + match[0].length;
+  }
+  if (tokens.length === 0) return null;
+  const tail = compact.slice(last);
+  if (tail && !/^\((?:[^()]|\([^()]*\))*\)$/.test(tail)) return null;
+  return tokens;
+}
+
+function visitAliasTokens(value: unknown): string[] {
+  const compact = compactVisit(value);
+  if (!compact) return [];
+  if (/^(SCR|SCREEN|SCREENING)$/.test(compact) || /^筛选/.test(compact)) return ['SCR'];
+  if (compact === 'BASELINE' || /^基线/.test(compact)) return ['BASELINE'];
+  if (/^RANDOM/.test(compact) || /^随机/.test(compact)) return ['RANDOM'];
+  if (/^UNSCHED/.test(compact) || /^不计划/.test(compact)) return ['UNSCHED'];
+  if (/^V(?:\d+N?|N):D\d+$/.test(compact)) return [compact];
+  const schedules = scheduleTokens(compact);
+  if (schedules) return schedules;
+  const visitOnly = /^(?:CYCLE|VISIT|C|V)\(?(\d+N?|N)\)?$/.exec(compact);
+  if (visitOnly) return [`V${visitOnly[1]}`];
+  return [compact];
 }
 
 // 基线 sheet 名实测量：SHC「Field Edit Checks」、2021「Edit Checks Rave」、BMD「items 」(尾空格)、

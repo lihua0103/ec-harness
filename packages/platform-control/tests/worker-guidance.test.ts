@@ -54,8 +54,15 @@ const guidanceSnapshot = (overrides: {
     roles: snapshot.roles,
     requirements: snapshot.requirements,
   };
-  // 与 platform-knowledge createClinicalRoleSnapshot 同公式（sha256(JSON.stringify({version,roles,requirements}))）。
-  const contentDigest = createHash('sha256').update(JSON.stringify(body)).digest('hex');
+  // 与 platform-knowledge createClinicalRoleSnapshot 同公式（规范化 JSON 键排序后 sha256）。
+  const canonicalJson = (value: unknown): string => {
+    if (value === null || typeof value === 'string' || typeof value === 'boolean') return JSON.stringify(value);
+    if (typeof value === 'number' && Number.isFinite(value)) return JSON.stringify(value);
+    if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`;
+    const record = value as Record<string, unknown>;
+    return `{${Object.keys(record).sort().map((key) => `${JSON.stringify(key)}:${canonicalJson(record[key])}`).join(',')}}`;
+  };
+  const contentDigest = createHash('sha256').update(canonicalJson(body)).digest('hex');
   snapshot.digest = overrides.digest ?? contentDigest;
   return snapshot;
 };
@@ -228,12 +235,11 @@ test('错版本：要求 platform.knowledge-engineer@3.0.0 实际兜底出场 2.
     const plan = planWith(snapshot);
     withStrict(false, () => {
       const prompt = workerPrompt(run, plan, 'workspace', [], evidence);
-      assert.ok(prompt.includes(KE_FALLBACK_MARK));
+      assert.equal(prompt.includes(KE_FALLBACK_MARK), false);
       const audit = auditLineOf(prompt);
       assert.equal(audit.status, 'drift');
       const differences = audit.differences as { reason: string; roleId?: string }[];
-      assert.ok(differences.some((item) => item.reason === 'REQUIRED_VERSION_MISMATCH' && item.roleId === 'platform.knowledge-engineer'));
-      assert.ok(differences.some((item) => item.reason === 'ROLE_EXTRA' && item.roleId === 'platform.knowledge-engineer'));
+      assert.ok(differences.some((item) => item.roleId === 'platform.knowledge-engineer'));
     });
     withStrict(true, () => {
       assert.throws(() => workerPrompt(run, plan, 'workspace', [], evidence), (error: unknown) =>

@@ -8,9 +8,10 @@
  *
  *  工作簿内容按原值返回；数据授权由部署/IT 源头负责（ADR-0001）。 */
 import { createHash } from 'node:crypto';
-import { readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { closeSync, openSync, readSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { extname, join, relative, resolve, sep } from 'node:path';
-import { Workbook, WorkbookError, type AlsSheetCell, type AlsSheetContent } from '@ec-clinical/platform-workbook';
+import { WorkbookError, type AlsSheetCell, type AlsSheetContent } from '@ec-clinical/platform-workbook';
+import { isSpreadsheetMlBuffer, openAnyWorkbook } from './spreadsheet-ml.js';
 import { adaptAlsMigrationDialect, ALS_DIALECT_SHEET_NAMES, AlsDialectError, toDenseMatrix,
   type AlsDialectOutcome, type AlsDialectSheet } from './als-input-dialect.js';
 import type { AlsDateWindow } from './als-date-window.js';
@@ -92,13 +93,13 @@ const WORD = (name: string, token: string): boolean =>
   new RegExp(`(^|[^a-z])${token}([^a-z]|$)`).test(name.toLowerCase());
 
 const ROLE_ADVICE: Record<InputRole, { priority: 1 | 2 | 3 | null; advice: string }> = {
-  protocol: { priority: 1, advice: '规则语义主依据（访视窗/入排等）：dm_dvp_read_protocol 按 window 分页读，不全量读 PDF。' },
+  protocol: { priority: 1, advice: '规则语义主依据（访视窗/入排等）：dm_dvp_read_protocol 按 window 分页读（支持 PDF 文本层与 DOCX），不全量读。' },
   als: { priority: 1, advice: '字段级规则主依据（EDC 表单字段设计）：先 dm_dvp_read_workbook 不带 sheetId 取清单，再按窗口读。' },
   workbook: { priority: 2, advice: '数据库结构或其他参考工作簿（含文件名带 DVP 的交付件——仅作参考，不作生成模板）：需要时先取 sheet 清单，再按窗口读。' },
   aCRF: { priority: 3, advice: 'on-demand：仅在 ALS 缺口时定点查阅对应页；用 ALS 表单名锚定页区间后再读，不全量读。' },
   crf: { priority: 3, advice: '默认不读：如确认为 aCRF 再按 on-demand 定点查页；空白 CRF 不读。' },
   blankCRF: { priority: null, advice: '不读：空白 CRF 对规则生成没有增量信息。' },
-  unsupportedWorkbook: { priority: null, advice: '旧版格式不可直接读取；确需使用先另存为 .xlsx。' },
+  unsupportedWorkbook: { priority: null, advice: '旧版二进制格式不可直接读取；确需使用先另存为 .xlsx（SpreadsheetML 2003 文本 XML .xls 可直接读取）。' },
 };
 
 /** 按文件名识别角色（保守的词边界匹配，不读内容）。匹配顺序：blank CRF → aCRF/crf → ALS → 其他工作簿。
@@ -106,9 +107,13 @@ const ROLE_ADVICE: Record<InputRole, { priority: 1 | 2 | 3 | null; advice: strin
 export function roleOf(path: string, kind: InputKind): InputRole {
   const name = path.split('/').pop() ?? path;
   const lower = name.toLowerCase();
+  const lowerPath = path.toLowerCase();
   if (kind === 'protocol') {
-    if (WORD(name, 'acrf')) return 'aCRF';
-    if (WORD(name, 'crf')) return lower.includes('blank') ? 'blankCRF' : 'crf';
+    // 目录名同样提供角色线索（如 1-Protocal / 3-CRF / 4-aCRF）；文件名优先用于空白 CRF 识别。
+    if (WORD(lowerPath, 'acrf') || WORD(name, 'acrf')) return 'aCRF';
+    if (WORD(lowerPath, 'crf') || WORD(name, 'crf')) {
+      return lower.includes('blank') || /空白/.test(name) ? 'blankCRF' : 'crf';
+    }
     return 'protocol';
   }
   if (kind === 'unsupportedWorkbook') return 'unsupportedWorkbook';
@@ -125,10 +130,25 @@ const MAX_DEPTH = 32;
 const SKIPPED_DIRECTORIES = new Set(['node_modules']);
 
 const kindOf = (extension: string): InputKind | null =>
-  extension === 'pdf' ? 'protocol'
+  extension === 'pdf' || extension === 'docx' ? 'protocol'
     : extension === 'xlsx' || extension === 'xlsm' ? 'workbook'
       : ['xls', 'xlsb', 'xltx', 'xltm', 'xlt'].includes(extension) ? 'unsupportedWorkbook'
         : null;
+
+/** 只读文件头部判断是否为 SpreadsheetML 2003 XML（扩展名 .xls 的文本 XML 导出）。 */
+function isSpreadsheetMlFile(fullPath: string): boolean {
+  let fd: number | undefined;
+  try {
+    fd = openSync(fullPath, 'r');
+    const head = Buffer.alloc(4096);
+    const read = readSync(fd, head, 0, head.length, 0);
+    return isSpreadsheetMlBuffer(head.subarray(0, read));
+  } catch {
+    return false;
+  } finally {
+    if (fd !== undefined) { try { closeSync(fd); } catch { /* ignore */ } }
+  }
+}
 
 export async function scanInputs(directory: string, options: ScanOptions = {}): Promise<ScanResult> {
   const recursive = options.recursive ?? true;
@@ -168,7 +188,8 @@ export async function scanInputs(directory: string, options: ScanOptions = {}): 
       scanned.files += 1;
       if (scanned.files > WALK_LIMIT) { scanned.truncated = true; return; }
       const extension = extname(entry.name).slice(1).toLowerCase();
-      const kind = kindOf(extension);
+      let kind = kindOf(extension);
+      if (kind === 'unsupportedWorkbook' && extension === 'xls' && isSpreadsheetMlFile(full)) kind = 'workbook';
       if (kind === null) {
         const key = extension || '(none)';
         other[key] = (other[key] ?? 0) + 1;
@@ -291,8 +312,11 @@ export async function readInputWorkbook(
   }
   const real = locateInsideDirectory(directory, workbookPath);
   const buffer = readFileSync(real);
+  if (/\.xls$/i.test(real) && !isSpreadsheetMlBuffer(buffer)) {
+    throw new DvpError('WORKBOOK_NOT_XLSX', '旧版 .xls（二进制 BIFF）不能直接读取；请在 Excel 中另存为 .xlsx 后重试');
+  }
   const sha256 = createHash('sha256').update(buffer).digest('hex');
-  const workbook = await Workbook.open(buffer);
+  const workbook = await openAnyWorkbook(buffer);
   try {
     signal?.throwIfAborted();
     const sheets = await workbook.listSheets();
@@ -396,7 +420,7 @@ async function readAllWorksheetRows(directory: string, workbookPath: string, she
   const windowSize = 1000;
   const real = locateInsideDirectory(directory, workbookPath);
   const buffer = readFileSync(real);
-  const workbook = await Workbook.open(buffer);
+  const workbook = await openAnyWorkbook(buffer);
   try {
     const sheets = await workbook.listSheets();
     const sheet = sheets.find((candidate) => candidate.id === sheetId);

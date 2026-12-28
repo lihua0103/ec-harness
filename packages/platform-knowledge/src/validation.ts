@@ -151,22 +151,14 @@ function exitProvesCompletion(receipt: { exit?: unknown }): boolean {
   );
 }
 
-/** KG5 r1 AC3 隔离读：精确租户 + 修订的 hold 行（held=true 即被隔离）。
- *  无 PG 连接（内存版没有 hold 机制，hold 行不存在）恒 false；查询失败原样抛错，不静默当未隔离。
- *  租户缺省按 '' 归一（与 supersedeActive/inventory 同口径：NULL 旧行用 '' 键隔离）。 */
+/** V2.1：旧候选隔离台账已随候选审核链删除，修订不再处于隔离态。 */
 export function revisionHeldOf(
-  store: KnowledgeStore,
-  id: string,
-  revision: number,
-  namespace?: { orgId?: string; region?: string },
+  _store: KnowledgeStore,
+  _id: string,
+  _revision: number,
+  _namespace?: { orgId?: string; region?: string },
 ): boolean {
-  const conn = store.getConnection?.();
-  if (conn === undefined) return false;
-  const rows = conn.query(
-    'SELECT held FROM knowledge_revision_holds WHERE org_id=? AND region=? AND knowledge_id=? AND revision=?',
-    [namespace?.orgId ?? '', namespace?.region ?? '', id, revision],
-  );
-  return rows.length > 0 && rows[0].held === true;
+  return false;
 }
 
 /** KG5-CONS r3：回执漂移错误。KNOWLEDGE_RECEIPT_REVISION_DRIFT 的消息码与 409 合同不变，

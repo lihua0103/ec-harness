@@ -19,7 +19,7 @@ import {
 } from '../src/formation-executor/formation-executor.js';
 import { formationForScenario } from '../src/scenarios/formations.js';
 import { formationScenarioInput, planFromScenario } from '../src/scenarios/plan-from-scenario.js';
-import { SCENARIOS_V1 } from '../src/scenarios/scenarios.v1.js';
+import { SCENARIOS_V1 } from '../src/scenarios/templates.v1.js';
 
 const AT = '2026-12-24T00:00:00.000Z';
 const FID = 'formation.a01.gates';

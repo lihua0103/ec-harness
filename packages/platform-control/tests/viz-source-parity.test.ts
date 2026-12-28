@@ -366,11 +366,18 @@ const parityCases: readonly ParityCase[] = [
     codes: ['VIZ_POINT_DUPLICATE:c1'],
   },
   {
-    name: '不支持维度拒绝',
+    name: '业务维度 subject 三方一致通过（开放词表）',
     input: { core: { ...core, dimension: 'subject' }, chart: { ...chart, dimension: 'subject' }, grid: { ...grid, dimension: 'subject' } },
     checkedPoints: 2,
+    ok: true,
+    codes: [],
+  },
+  {
+    name: '维度解释形状非法拒绝',
+    input: { core: { ...core, dimension: 'a'.repeat(65) }, chart: { ...chart, dimension: 'a'.repeat(65) }, grid: { ...grid, dimension: 'a'.repeat(65) } },
+    checkedPoints: 2,
     ok: false,
-    codes: ['VIZ_DIMENSION_UNSUPPORTED:subject'],
+    codes: ['VIZ_DIMENSION_INVALID'],
   },
   {
     name: 'encode 互换拒绝',

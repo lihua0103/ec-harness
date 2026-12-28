@@ -4,11 +4,12 @@
  *  - 扫描件（无文本层）→ NEEDS_OCR，本工具不做 OCR，不猜内容。
  *  - 加密 PDF 拒绝（ENCRYPTED_PDF_UNSUPPORTED），不尝试绕过。
  *  - 缺 ToUnicode 的字体：ASCII 兜底，其余 U+FFFD 占位并计数（ENCODING_FIDELITY）。 */
-import { readFileSync, realpathSync, statSync } from 'node:fs';
+import { readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { inflateRawSync, inflateSync } from 'node:zlib';
-import { DvpError } from './parse.js';
+import { DvpError } from './errors.js';
+import { readDocxProtocol } from './docx.js';
 import { decodeCodes, makeFont, parseCMap, type FontEncoding } from './pdf-fonts.js';
 
 const MAX_FILE_BYTES = 32 * 1024 * 1024;
@@ -45,6 +46,23 @@ const NOTICES = [
   'CANDIDATE：抽取文本仅供 DM 分析参考，不是已验证的方案结构化数据。',
 ];
 
+
+/** 文件名模糊定位（Windows 路径常见）：目标文件不存在时，在目标目录按 Unicode 空白归一 + NFC + 忽略大小写
+ *  匹配唯一文件（如 NBSP/全角空格与普通空格差异）；命中不唯一或目录不可读则原样返回，交由后续错误码拒绝。 */
+function normalizeFileNameText(value: unknown): string {
+  return String(value ?? '').normalize('NFC')
+    .replace(/[\u00A0\u1680\u2000-\u200B\u202F\u205F\u3000]/g, ' ')
+    .replace(/\s+/g, ' ').trim().toLowerCase();
+}
+function fuzzyExistingPath(target: string): string {
+  try { statSync(target); return target; } catch { /* fall through */ }
+  const dir = path.dirname(target);
+  const wanted = normalizeFileNameText(path.basename(target));
+  let entries;
+  try { entries = readdirSync(dir); } catch { return target; }
+  const hits = entries.filter((entry) => normalizeFileNameText(entry) === wanted);
+  return hits.length === 1 ? path.join(dir, hits[0]) : target;
+}
 function locate(directory: string, protocolPath: string): string {
   let base: string;
   try { base = realpathSync(directory); } catch { throw new DvpError('PROTOCOL_DIRECTORY_NOT_FOUND', directory); }
@@ -52,11 +70,12 @@ function locate(directory: string, protocolPath: string): string {
   if (target !== base && !target.startsWith(base + path.sep)) throw new DvpError('PROTOCOL_OUTSIDE_DIRECTORY', target);
   if (!/\.pdf$/i.test(target)) throw new DvpError('PROTOCOL_NOT_PDF', target);
   let stat;
-  try { stat = statSync(target); } catch { throw new DvpError('PROTOCOL_NOT_FOUND', target); }
+  const resolvedTarget = fuzzyExistingPath(target);
+  try { stat = statSync(resolvedTarget); } catch { throw new DvpError('PROTOCOL_NOT_FOUND', target); }
   if (stat.size > MAX_FILE_BYTES) throw new DvpError('PROTOCOL_TOO_LARGE', `${stat.size} > ${MAX_FILE_BYTES}`);
   // 真实路径复核：目标本身或中间目录是符号链接时，realpath 解析后再比前缀，越界一律拒绝。
   let real: string;
-  try { real = realpathSync(target); } catch { throw new DvpError('PROTOCOL_NOT_FOUND', target); }
+  try { real = realpathSync(resolvedTarget); } catch { throw new DvpError('PROTOCOL_NOT_FOUND', target); }
   if (real !== base && !real.startsWith(base + path.sep)) throw new DvpError('PROTOCOL_OUTSIDE_DIRECTORY', real);
   return real;
 }
@@ -291,8 +310,9 @@ function buildFonts(objects: Map<number, PdfObj>, stats: ExtractStats): Map<numb
         if (data) toUnicode = parseCMap(Buffer.from(data).toString('utf8'));
       }
     }
-    if (!toUnicode) stats.fontsWithoutToUnicode.push(`obj${num}`);
-    fonts.set(num, makeFont(encoding ?? 'Standard', toUnicode));
+    const built = makeFont(encoding ?? 'Standard', toUnicode);
+    if (!built.hasToUnicode && built.directUnicode !== true) stats.fontsWithoutToUnicode.push(`obj${num}`);
+    fonts.set(num, built);
   }
   return fonts;
 }
@@ -440,6 +460,7 @@ function extractPageText(content: string, pageFonts: Map<string, FontEncoding | 
 
 /** 工具入口：读取方案 PDF 文本层。window = 1-based 闭区间 [startPage, endPage]。 */
 export function readProtocol(directory: string, protocolPath: string, window?: { startPage?: number; endPage?: number }): ProtocolResult {
+  if (/\.docx$/i.test(protocolPath)) return readDocxProtocol(directory, protocolPath, window);
   const target = locate(directory, protocolPath);
   const buf = readFileSync(target);
   if (!buf.subarray(0, 1024).includes('%PDF-')) throw new DvpError('PROTOCOL_NOT_PDF', target);

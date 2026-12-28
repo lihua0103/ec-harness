@@ -52,6 +52,8 @@ test('生产实际选模强制审批与健康，显式关闭也无效，没有�
     modelApprovalPut: (value: ModelApprovalRecord) => { approval = value; },
     modelHealthGet: () => { guards++; return health; },
     modelHealthPut: (value: ModelHealthRecord) => { health = value; },
+    emergencyBanAuthorityReader: () => ({ banFactOf: () => undefined, banFacts: () => [] }),
+    emergencyBanBlockedAudit: () => true,
     transaction: (fn: () => unknown) => fn(), audit: () => undefined, close: () => undefined,
   } as unknown as PlatformStorePort;
   const service = new PlatformControlService(join(root, 'store'), null, undefined,
@@ -106,7 +108,7 @@ test('排队后撤销或过期必须在派发取凭据和执行前终止', async
     const service = Object.assign(Object.create(PlatformControlService.prototype), {
       requireReleaseApproval: true, productionHealthMaxAgeMs: 300_000,
       policy: { authorize: () => undefined }, runs: { get: () => run },
-      emergencyBans: { blocked: () => false }, registry: { get: () => app },
+      emergencyBans: { verdict: () => 'ALLOWED', blocked: () => false }, registry: { get: () => app },
       assertWorkBaselineDispatchable: () => undefined, recheckDispatchAuthorization: () => undefined,
       resolveExecutor: () => ({ executor: { kind: 'synthetic', dispatch: () => { launched++; } } }),
       pendingPackageOf: () => null,
@@ -114,6 +116,7 @@ test('排队后撤销或过期必须在派发取凭据和执行前终止', async
       store: {
         db: { prepare: () => ({ get: () => undefined, all: () => [] }) },
         recoveryFenceRead: () => undefined, globalStopGet: () => ({ active: false, epoch: 0 }),
+        emergencyBanBlockedAudit: () => true,
         approvalGet: () => {
           assert.equal(passedKnowledge, true);
           checked++;

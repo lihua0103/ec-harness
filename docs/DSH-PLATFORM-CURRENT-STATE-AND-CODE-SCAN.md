@@ -83,6 +83,8 @@ manifest 明示的普通 dependencies：workbook 使用 fast-xml-parser 5.11.1�
 
 `apply-employee-web-profile.cjs` 的静态禁用列表为 ui-sidebar、tool-plugin-manager、schedule、tool-schedule、goal、command-goal、tool-goal、hmr。它是 profile 写入工具，不证明目标 profile 已应用，更不证明原生 Web 会话领域工具受 Run 治理；列表本身也不能作为全部执行能力隔离证明。未启动或修改员工宿主。双执行域政策与有效 row 验收仍待 Q06。
 
+> 2026-12-27 修订：上段 8 行清单已作废。用户裁定本仓库不得写死禁用 Harness 原生能力：员工叠加层现只禁 `ui-sidebar`（恰 1 行），`setup-worker-profile.cjs` 不再写任何 disabled 行；goal / schedule / 插件管理 / HMR 的启停由上游 bundle 默认与部署自声明的 patch 决定（见 `docs/adr/ADR-0003-NATIVE-WEBUI-WORKBENCH.md` 2026-12-27 修订）。
+
 ## 7. 知识学习链路
 
 ### 7.1 权威与固定绑定

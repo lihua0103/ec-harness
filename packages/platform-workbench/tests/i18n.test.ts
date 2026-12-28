@@ -106,3 +106,42 @@ test('WorkbenchPage.tsx has no NEW hardcoded CJK outside t() calls', async () =>
   }
   void migrated;
 });
+
+test('workbench-primitives.tsx has no NEW hardcoded CJK outside t() calls', async () => {
+  const fs = await import('node:fs/promises');
+  const source = await fs.readFile('src/client/workbench-primitives.tsx', 'utf8');
+  const lines = source.split('\n');
+  const cjk = /[\u4e00-\u9fff]/;
+  // The extracted primitives keep the literals moved verbatim from WorkbenchPage; any NEW
+  // hardcoded CJK line must go through t() instead. Freeze the moved set so additions fail.
+  const moved: string[] = [];
+  for (const line of lines) {
+    if (cjk.test(line) && !line.includes('t(') && !line.trim().startsWith('//') && !line.trim().startsWith('*')) {
+      moved.push(line.trim());
+    }
+  }
+  const baseline = [
+    "case 'text': return '回复'",
+    "case 'reasoning': return '思考'",
+    "case 'tool-call': return '工具调用'",
+    "case 'tool-result': return '工具结果'",
+    "case 'status': return '状态'",
+    "PENDING: '待消费', CONSUMED: '已消费', UNKNOWN: '未知', NOT_SENT: '未发送', DEFERRED: '已推迟',",
+    '<nav className="ec-wb-pager" aria-label="分页">',
+    '<span>第 {range.first}–{range.last} 项，共 {range.total} 项（第 {range.page}/{range.pages} 页）</span>',
+    'return <p className="ec-wb-empty">平台尚未登记模型目录；创建运行前需要部署登记模型，工作台不会编造模型。</p>',
+    '<select className="ec-wb-select" aria-label="模型" value={value} disabled={disabled} onChange={(event) => onChange(event.target.value)}>',
+    '? <option value="">请选择可用模型</option>',
+    '{choice.label}{choice.available ? \'\' : `（不可用${choice.unavailableReason ? `：${choice.unavailableReason}` : \'\'}）`}',
+  ];
+  assert.deepEqual([...moved].sort(), [...baseline].sort());
+  // Localized labels in the primitives must go through the dictionary, not literals.
+  const anchors = ['pager.previous', 'pager.next'];
+  for (const anchor of anchors) {
+    assert.ok(source.includes(`t('${anchor}')`), `missing t() call for ${anchor}`);
+  }
+  for (const gone of ['上一页', '下一页']) {
+    assert.ok(!source.includes(gone), `hardcoded string still present: ${gone}`);
+  }
+  assert.ok(source.includes('runStateText('), 'missing runStateText() call for state labels');
+});

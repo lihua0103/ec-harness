@@ -9,6 +9,8 @@ import {
   pageRulesFromSections,
   checkCoverageAgainstInputExpectation,
   unknownAlsAnchorRefs,
+  resolveCoverageGuardrail,
+  DEFAULT_COVERAGE_GUARDRAIL,
 } from '../src/coverage.ts';
 import { coerceRuleInput } from '../src/rules.ts';
 import { parseWorkbookInputJson } from '../src/input.ts';
@@ -24,6 +26,31 @@ const manifestOf = (anchors: unknown[], over: Record<string, unknown> = {}) =>
 
 const anchor = (over: Record<string, unknown>) => ({
   anchorId: 'ANC-001', page: 'EditChecks', source: 'ALS', ref: 'ALS-001', title: '合成锚点', ...over,
+});
+
+test('覆盖护栏阈值由部署配置提供（2026-12-27）：缺省即内置口径，逐键可覆盖，非法值 fail-closed', () => {
+  assert.deepEqual(resolveCoverageGuardrail(undefined), DEFAULT_COVERAGE_GUARDRAIL);
+  assert.deepEqual(resolveCoverageGuardrail({ minRatio: 0.5 }), { ...DEFAULT_COVERAGE_GUARDRAIL, minRatio: 0.5 });
+  for (const bad of [{ minRatio: -0.1 }, { maxRatio: 0.5 }, { nope: 1 }, { minRatio: '0.9' }, { minRatio: 2 }, { minRatio: 1.2 }]) {
+    assert.throws(() => resolveCoverageGuardrail(bad), (error: unknown) => (error as { code?: string }).code === 'DVP_COVERAGE_GUARDRAIL_INVALID', JSON.stringify(bad));
+  }
+  // 同一份配置同时驱动写簿下限/上限与应写清单下限：1/4 在缺省 0.95 下 FAIL，部署调到 0.2 后 PASS。
+  const manifest = parseCoverageManifest(manifestOf([
+    anchor({ anchorId: 'A1', ref: 'R1' }), anchor({ anchorId: 'A2', ref: 'R2' }),
+    anchor({ anchorId: 'A3', ref: 'R3' }), anchor({ anchorId: 'A4', ref: 'R4' }),
+  ]));
+  const rules = { EditChecks: [{ id: 'R1' }] };
+  const settings = resolveCoverageGuardrail({ minRatio: 0.2 });
+  assert.equal(reconcileCoverage(manifest, rules, { guardrailRatio: DEFAULT_COVERAGE_GUARDRAIL.minRatio, maxRatio: DEFAULT_COVERAGE_GUARDRAIL.maxRatio }).guardrailFail, true);
+  assert.equal(reconcileCoverage(manifest, rules, { guardrailRatio: settings.minRatio, maxRatio: settings.maxRatio }).guardrailFail, false);
+  // 应写清单：三个规则页各有锚点、合计 4 个，相对输入预期 8 个 = 50%——缺省下限 0.95 FAIL，部署调到 0.5 后 PASS。
+  const spread = parseCoverageManifest(manifestOf([
+    anchor({ anchorId: 'A1', ref: 'R1' }), anchor({ anchorId: 'A2', ref: 'R2' }),
+    anchor({ anchorId: 'M1', ref: 'R3', page: 'ManualReview' }), anchor({ anchorId: 'D1', ref: 'R4', page: 'Dynamic' }),
+  ]));
+  const expectation = { activeFields: 0, activeChecks: 8, activeDerivations: 0, sources: [] } as unknown as Parameters<typeof checkCoverageAgainstInputExpectation>[1];
+  assert.equal(checkCoverageAgainstInputExpectation(spread, expectation, { minRatio: DEFAULT_COVERAGE_GUARDRAIL.inputMinRatio }).ok, false);
+  assert.equal(checkCoverageAgainstInputExpectation(spread, expectation, { minRatio: 0.5 }).ok, true);
 });
 
 test('清单封闭形状解析：未知键硬拒、anchorId 去重、page/source/pattern 枚举校验', () => {
@@ -251,13 +278,34 @@ test('T1 物化：pattern 锚点产出确定性规则 IR（带 anchorRef），�
   for (const r of rules) assert.ok(r.id.startsWith('U-'), '物化规则带 U- 前缀 id');
 });
 
-test('pageRulesFromSections：anchorRef 与 id 从写簿各区 IR 抽取（fieldLevel 用 fieldOid）', () => {
+test('pageRulesFromSections：anchorRef 与 id 从写簿各区 IR 抽取（fieldLevel 用 formOid.fieldOid）', () => {
   const rules = pageRulesFromSections({
     crossField: [coerceRuleInput({ id: 'EC-1', anchorRef: 'ANC-001', queryType: 'Missing', discrepancyText: 'x', logic: 'A is missing' })],
     fieldLevel: [{ fieldOid: 'F.OID', anchorRef: 'ANC-002' }],
   });
   assert.deepEqual(rules.EditChecks, [{ id: 'EC-1', anchorRef: 'ANC-001' }]);
   assert.deepEqual(rules.FieldEditChecks, [{ id: 'F.OID', anchorRef: 'ANC-002' }]);
+});
+
+test('pageRulesFromSections：跨表单同 fieldOid（如 VS/VS2 的 TEMP）按 formOid.fieldOid 区分身份，不误判 COVERAGE_ANCHOR_DUP', () => {
+  const manifest = parseCoverageManifest(manifestOf([
+    anchor({ anchorId: 'VS.TEMP', page: 'FieldEditChecks', source: 'ALS', ref: 'VS.TEMP' }),
+    anchor({ anchorId: 'VS2.TEMP', page: 'FieldEditChecks', source: 'ALS', ref: 'VS2.TEMP' }),
+    anchor({ anchorId: 'VS.VISDAT', page: 'FieldEditChecks', source: 'ALS', ref: 'VS.VISDAT' }),
+  ]));
+  const rules = pageRulesFromSections({
+    fieldLevel: [
+      { formOid: 'VS', fieldOid: 'TEMP' },
+      { formOid: 'VS2', fieldOid: 'TEMP' },
+      { formOid: 'VS', fieldOid: 'VISDAT', anchorRef: 'VS.VISDAT' },
+    ],
+  });
+  assert.deepEqual(rules.FieldEditChecks, [{ id: 'VS.TEMP' }, { id: 'VS2.TEMP' }, { id: 'VS.VISDAT', anchorRef: 'VS.VISDAT' }]);
+  const row = reconcileCoverage(manifest, rules).rows.find((r) => r.page === 'FieldEditChecks')!;
+  assert.equal(row.guardrail, 'PASS');
+  assert.deepEqual(row.reasons, []);
+  assert.deepEqual(row.uncovered, []);
+  assert.equal(row.matched, 3);
 });
 
 // ── 写簿门禁集成：coverage 内联/文件引用 + 护栏拒绝 + registry 回执 ──

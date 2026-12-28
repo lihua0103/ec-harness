@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Context } from '@deepseek-ai/cordis';
-import { apply, resolveLearningCaseRuntime } from '../src/index.ts';
+import { apply, resolveCaptureRuntime } from '../src/index.ts';
 import { COVERAGE_INPUT_EXPECTATION_UNAVAILABLE } from '../src/generation-contract.js';
 import { makeWorkbook } from './fixtures/make-xlsx.js';
 
@@ -95,10 +95,9 @@ test('有效 scoped.get：两通道经 scoped.get 解析，根 ctx 无服务，�
   const coverage = tools.get('dm_dvp_coverage_plan');
   assert.ok(coverage, 'dm_dvp_coverage_plan is registered');
   const receipt = (await coverage.execute({ directory: dir, anchorsJson: UNIVERSAL_MANIFEST }, exec)) as {
-    ok?: boolean; retrievalGate: { status: string }; inputExpectation: { status: string; code?: string };
+    ok?: boolean; inputExpectation: { status: string; code?: string };
   };
   assert.equal(receipt.ok, true);
-  assert.equal(receipt.retrievalGate.status, 'NOT_APPLICABLE');
   // 有意测试非 Run：无自报 runId 才是 NOT_APPLICABLE；本用例不传 runId。
 });
 
@@ -170,13 +169,13 @@ test('学习运行时绑定优先：worker 绑定 > 知识通道 > 缺席时不�
   const knowledge = { roleId: 'role.from.knowledge', runId: 'run-knowledge' };
   const worker = { roleId: 'role.from.worker', runId: 'run-worker', roleVersion: 'v2' };
   const ctxStub = { get: () => undefined } as unknown as Context;
-  const bound = resolveLearningCaseRuntime(knowledge, ctxStub, worker);
+  const bound = resolveCaptureRuntime(knowledge, ctxStub, worker);
   assert.equal(bound.roleId, 'role.from.worker', 'worker 绑定优先于知识通道');
   assert.equal(bound.runId, 'run-worker');
   assert.equal(bound.roleVersion, 'v2');
-  const fromKnowledge = resolveLearningCaseRuntime(knowledge, ctxStub, undefined);
+  const fromKnowledge = resolveCaptureRuntime(knowledge, ctxStub, undefined);
   assert.equal(fromKnowledge.roleId, 'role.from.knowledge');
-  const none = resolveLearningCaseRuntime(undefined, ctxStub, undefined);
+  const none = resolveCaptureRuntime(undefined, ctxStub, undefined);
   assert.deepEqual(none, {}, '两通道均缺席时不得虚构任何身份字段');
 });
 

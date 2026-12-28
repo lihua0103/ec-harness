@@ -1,5 +1,12 @@
 import { selectClinicalRoles, type ClinicalRoleSelection, type ClinicalRoleSnapshot } from './clinicalRoles.js';
+import { type ArtifactSpec } from './unified/artifact-spec.js';
+import type { DecisionPointDeclaration, RetrievalRequirement } from './unified/types.js';
+/** 当前写入/推荐的清单版本：第 3 版新增决策点声明、适用维度与统一主题映射；第 2 版继续有效。 */
 export declare const KNOWLEDGE_MANIFEST_SCHEMA_VERSION: 2;
+export declare const KNOWLEDGE_MANIFEST_SCHEMA_VERSIONS: readonly [2, 3];
+export type KnowledgeManifestSchemaVersion = 2 | 3;
+export declare const DECISION_RETRIEVAL_REQUIREMENTS: readonly RetrievalRequirement[];
+export declare const APPLICABILITY_DIMENSION_NAMES: readonly ["edcFamilies", "scenarioFamilies", "pageSets", "studyDesigns", "analysisApproaches", "dataStandardVersions", "businessRoles"];
 export type FeedbackEventKind = 'run.failed' | 'run.succeeded' | 'qc.completed' | 'program.revised' | 'business.clarified';
 export interface KnowledgeSeedDeclaration {
     knowledgeId: string;
@@ -52,13 +59,16 @@ export interface KnowledgeScopeDeclarationV2 {
     projects?: 'all' | string[];
 }
 export interface KnowledgeManifest {
-    schemaVersion: typeof KNOWLEDGE_MANIFEST_SCHEMA_VERSION;
+    schemaVersion: KnowledgeManifestSchemaVersion;
     pluginId: string;
     owner: string;
     source: string;
+    /** 主题数据面：topics 为声明主题全集；topicGroups（可选）为插件自定义的方法主题分组，
+     *  每个组内的主题必须在该插件 taxonomy.topics 中声明（D07：主题分组是数据，不在代码里另抄常量）。 */
     taxonomy: {
         topics: string[];
         scenarioAliases?: Record<string, string[]>;
+        topicGroups?: Record<string, string[]>;
     };
     seeds: KnowledgeSeedDeclaration[];
     validators: KnowledgeValidatorDeclaration[];
@@ -88,9 +98,22 @@ export interface KnowledgeManifest {
     clinicalRoles?: ClinicalRoleDeclaration[];
     clinicalRoleRequirements?: ManifestClinicalRoleRequirement[];
     pluginVersion?: string;
+    /** 第 3 版：决策点声明（阶段、主题路由、适用维度、检索要求与失败策略）。 */
+    decisionPoints?: DecisionPointDeclaration[];
+    /** 第 3 版：插件现有主题名 → 统一主题 ID 的显式映射（缺省按平台统一主题表别名解析）。 */
+    topicMap?: Record<string, string>;
+    /** 第 3 版：该插件声明/使用的适用维度清单。 */
+    applicabilityDimensions?: string[];
+    /** 第 3 版：应用交付规格 + 校验器引用（D07：用数据声明替代固定输出契约；缺关键项只可出草稿）。 */
+    artifactSpec?: ArtifactSpec;
 }
 /** 严格解析：未知字段、空定义、断链的验证器/黄金集都拒绝，不把“缺声明”当作无方法。 */
 export declare function parseKnowledgeManifest(value: unknown): KnowledgeManifest;
+/** 清单的决策点声明：第 3 版用显式声明；第 2 版/未声明的插件按既有工具—主题映射生成默认决策点
+ *  （设计 7.3：第 2 版清单继续有效，未声明决策点的插件按现有工具映射生成默认决策点）。 */
+export declare function decisionPointsOfManifest(manifest: KnowledgeManifest): DecisionPointDeclaration[];
+/** 按场景筛选清单决策点：精确场景 + 通配 `*` 默认点。 */
+export declare function decisionPointsForScenario(manifest: KnowledgeManifest, scenario: string): DecisionPointDeclaration[];
 export declare function manifestDigest(manifest: KnowledgeManifest): string;
 export declare function readKnowledgeManifest(path: string): KnowledgeManifest;
 export interface RegisteredKnowledgeAgent {

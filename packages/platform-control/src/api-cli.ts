@@ -2,10 +2,12 @@
 import { resolve } from 'node:path';
 import { PlatformControlService } from './service.js';
 import { AuthorizationError, LocalOperatorPolicy, type Principal } from './policy.js';
+import { createRoleCardAuthority } from './identity/role-card-authority.js';
+import { createPlannerFromDeploymentConfig } from './scenarios/planner-config.js';
+import { isProductionProcess } from './bootstrap.js';
 import { devPrincipal } from './dev-accounts.js';
 import { startWorkbenchServer, type Authenticator } from './http.js';
 import { resolveIdentityAuthenticator } from '@ec-clinical/platform-identity';
-import { takeKnowledgeReviewDelegation } from '@ec-clinical/platform-knowledge/access';
 import { enterpriseHttpPrincipal } from './identity/enterprise-http-principal.js';
 import { resolveEnterpriseIdentityConfig, type ResolvedEnterpriseIdentity } from './identity/enterprise-identity-config.js';
 import { runDoctor } from './doctor.js';
@@ -107,7 +109,7 @@ if (!Number.isSafeInteger(port) || port < 1 || port > 65535) {
 const appArg = arg('app');
 const appDir = appArg ? resolve(appArg) : undefined;
 const home = resolveControlHome();
-const production = process.env.NODE_ENV === 'production';
+const production = isProductionProcess();
 const entry = arg('entry') ?? (production ? 'hosted' : 'local');
 if (entry !== 'local' && entry !== 'hosted') {
   console.error(`未知入口类型：${entry}（只接受 local 或 hosted）。`);
@@ -282,13 +284,20 @@ const directoryPolicy = identityMode === 'enterprise' ? new EnterpriseClinicalPo
   intervalMs: Number.isSafeInteger(requestedSync) && requestedSync >= 1000 && requestedSync <= 600000 ? requestedSync : 5000,
 }) : undefined;
 const policy = directoryPolicy ?? new LocalOperatorPolicy({ allowedApps: deploymentConfig.allowedApps });
+// CR01-05 r2：实例闭包权威（默认部署包 loader，全 pending 生产恒拒，不代签）；授权侧经 configureRunAuthorizationWiring 同 loader 同解析器。
+const roleCardAuthority = createRoleCardAuthority();
+const autonomousPlanner = createPlannerFromDeploymentConfig(deploymentConfig.autonomousPlanning, process.env);
 const service = new PlatformControlService(storePath, null, policy, {
+  ...(autonomousPlanner === undefined ? {} : { autonomousPlanner }),
   requireArtifacts: deploymentConfig.requireArtifacts ?? true,
   requireReleaseApproval: deploymentConfig.requireReleaseApproval ?? false,
   requireModelHealth: deploymentConfig.requireModelHealth ?? false,
   requireModelApproval: deploymentConfig.requireModelApproval ?? false,
   // REL-01：应用登记必须声明 requiredRoles；部署入口默认开启，显式 off 才兼容旧描述符。
   requireAppRequiredRoles: process.env.EC_CLINICAL_REQUIRE_APP_REQUIRED_ROLES !== 'off',
+  // CR01-05 r2：生产入口注入派步逐次核卡实例读口（与 Run 授权同 loader 同解析器）；共用 bootstrap isProductionProcess。
+  // 演练（非 production）不伪装生产：不注入，评测路径行为不变（service:676 缺省不启用）。
+  ...(production ? { roleCardVerified: roleCardAuthority.verified } : {}),
   ...(controlStore.store !== undefined ? { store: controlStore.store } : {}),
   artifactRoot: controlStore.artifactRoot,
   // ENT-04：部署级资产准入（region/allowedProviders）；缺省不启用，既有部署行为不变。
@@ -312,9 +321,7 @@ const service = new PlatformControlService(storePath, null, policy, {
 // and the read-only Run knowledge snapshot source are wired identically for both entries.
 // QCP-03：候选修订来源在同一连接上挂接，Run 收口时按 runId 取已登记修订做绑定校验。
 service.setCandidateProvenanceStore(openCandidateProvenanceStore(service.database));
-configureControlService(service, deploymentConfig, {
-  reviewDelegation: entry === 'hosted' && identityMode === 'enterprise' ? takeKnowledgeReviewDelegation() : undefined,
-});
+configureControlService(service, deploymentConfig);
 // KT-0h：部署声明的受控文件清单接入；未声明时保持 null，每个 Run 如实记录 BOUNDARY_NOT_ENFORCED。
 service.setReadBoundary(deployment?.readBoundary ?? null);
 // 受信机构来自部署配置，目录内容不能切换租户。

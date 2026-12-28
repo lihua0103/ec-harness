@@ -7,7 +7,6 @@ import type { KnowledgeService } from '@ec-clinical/platform-knowledge/service';
 import { configureControlService, attachInProcessKnowledgeBinder } from '../src/bootstrap.js';
 import { PlatformControlService, type RunKnowledgeBindingRequest } from '../src/service.js';
 import type { BindAttempt } from '../src/run-command/bind-knowledge-handler.js';
-import { ClinicalReviewBridge } from '../src/learning/clinical-review-authority.js';
 import { LocalOperatorPolicy } from '../src/policy.js';
 import { bindIntentOf } from '../src/run-command/bind-intent.js';
 import { bindAttemptOf } from '../src/run-command/bind-attempt.js';
@@ -28,7 +27,7 @@ const authorityReply = (b: BindInput) => {
 };
 function fixture(): PlatformControlService {
   return Object.assign(Object.create(PlatformControlService.prototype), {
-    clinicalReviews: new ClinicalReviewBridge(), policy: new LocalOperatorPolicy(),
+    policy: new LocalOperatorPolicy(),
     registry: { get: () => ({ ...request }) },
     store: { db: { prepare: () => ({ run: () => ({ changes: 0 }) }) } },
   });

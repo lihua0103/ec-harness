@@ -24,7 +24,7 @@ import type { PgConnection } from '../src/pg/pg-connection.js';
 
 const T0 = '2026-01-01T00:00:00.000Z';
 const REQUIRED_SCENARIOS = [
-  'dvp.produce', 'dvp.revise', 'listing.produce', 'listing.rerun-batch', 'participants.produce', 'edc.build', 'dvp.distill', 'edc.distill',
+  'dvp.produce', 'dvp.revise', 'listing.produce', 'listing.rerun-batch', 'participants.produce', 'viz.produce', 'edc.build', 'dvp.distill', 'edc.distill',
 ];
 
 /** 建内存库并只建场景目录两张表（不注册阶梯），调用方负责 close。 */
@@ -64,7 +64,7 @@ test('five scenarios are registered and readable back by id (SCN-02)', (t) => {
       assert.equal(row.version, 1);
       assert.ok(row.matchCriteria.apps.length > 0, `${id} must declare apps`);
     }
-    assert.equal(scenarioCatalogGet(db, 'dvp.produce')!.defaultFormation, 'coauthor');
+    assert.equal(scenarioCatalogGet(db, 'dvp.produce')!.defaultFormation, 'autonomous');
     assert.equal(scenarioCatalogGet(db, 'missing.scenario'), undefined);
   } finally {
     closeFixtureDb(db);
@@ -106,9 +106,9 @@ test('default formation and match criteria are readable, coauthor structure deci
     assert.deepEqual(dvp.matchCriteria.apps, ['ec.dvp']);
     assert.deepEqual(dvp.matchCriteria.inputArtifacts, ['dvp_check_sheet', 'check_rule_sheet']);
     assert.equal(defaultFormationFor(dvp, dvpCoauthor), 'coauthor');
-    assert.equal(defaultFormationFor(dvp), 'coauthor');
-    assert.equal(defaultFormationFor(listing), 'single-direct');
-    assert.equal(defaultFormationFor(listing, { ...dvpCoauthor, contributions: [] }), 'single-direct');
+    assert.equal(defaultFormationFor(dvp), 'autonomous');
+    assert.equal(defaultFormationFor(listing), 'autonomous');
+    assert.equal(defaultFormationFor(listing, { ...dvpCoauthor, contributions: [] }), 'autonomous');
 
     formationDeclarationPut(db, {
       formationId: 'coauthor', scenarioId: 'dvp.produce', version: 1,
@@ -145,7 +145,7 @@ test('unmatched run falls back to the app default formation with an annotation (
   const fallback = matchScenarioInCatalog(entries, { appId: 'ec.participants', inputArtifactTypes: ['nope'], appDefaultScenarioId: 'participants.produce' });
   assert.equal(fallback.match, 'default');
   assert.equal(fallback.annotation, 'SCENARIO_FALLBACK_DEFAULT');
-  assert.equal(fallback.formation, 'production-qc');
+  assert.equal(fallback.formation, 'autonomous');
   const noDefault = matchScenarioInCatalog(entries, { appId: 'ec.unknown', inputArtifactTypes: [] });
   assert.equal(noDefault.scenario, null);
   assert.equal(noDefault.formation, 'single-direct');

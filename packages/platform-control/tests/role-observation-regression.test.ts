@@ -8,7 +8,7 @@ import { PlatformControlService } from '../src/service.js';
 import { executionRoleOf } from '../src/execution-role.js';
 import { TrackRecordLedger } from '../src/autonomy/track-record-ledger.js';
 import { formationStepRunId } from '../src/formation-executor/step-run-identity.js';
-import { SCENARIOS_V1 } from '../src/scenarios/scenarios.v1.js';
+import { SCENARIOS_V1 } from '../src/scenarios/templates.v1.js';
 import { planFromScenario } from '../src/scenarios/plan-from-scenario.js';
 import type { RunRecord } from '../src/store.js';
 
@@ -76,6 +76,7 @@ test('编排建议核对真实尝试、角色、已封存摘要及触发观察�
   const attempt = { formationId, stepId, attempt: 1, runId, claimedAt: '2025-01-01', settledAt: '2025-01-02', outcome: 'DONE' };
   const asset = { sealedAt: '2025-01-02', digest: 'f'.repeat(64), sealedPath: 'sealed' };
   const service: PlatformControlService = Object.assign(Object.create(PlatformControlService.prototype), {
+    policy: { authorize: () => undefined },
     getWork: () => ({ workId }), registeredScenario: () => scenario, usageReports: () => ({ workUsage: () => ({ totals: null }) }),
     store: {
       formationLatestByWork: () => snapshot, orchestrationPlanGet: () => ({ document: JSON.stringify(plan) }),

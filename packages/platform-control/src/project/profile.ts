@@ -13,6 +13,13 @@ import type { PgConnection } from '../pg/pg-connection.js';
 import { PlatformError } from '../registry.js';
 import { applyProjectProfileSchema } from './profile-schema.js';
 
+/** PostgreSQL 唯一冲突（SQLSTATE 23505）；桥接层错误带 code，兼容只带消息的旧形状。 */
+const isUniqueViolation = (error: unknown): boolean => {
+  const code = (error as { code?: unknown }).code;
+  const message = String((error as { message?: unknown }).message ?? '');
+  return code === '23505' || /UNIQUE constraint failed|duplicate key|unique constraint/i.test(message);
+};
+
 /** 档案固定十字段键，顺序与需求 PRJ-01 逐项对应。 */
 export const PROFILE_FIELD_KEYS = [
   'edcFamily',
@@ -47,7 +54,9 @@ export interface ProfileField {
 
 export type ProfileFields = Readonly<Record<ProfileFieldKey, ProfileField>>;
 
-/** 来源修订：方案与 ALS 各自带版本标识，任一变化都要重抽（PRJ-04）。 */
+/** 来源修订：方案与 ALS 各自带版本标识，任一变化都要重抽（PRJ-04）。
+ *  DMDBD-01：来源是独立登记的修订标识，与十字段里的 protocolVersion / alsVersion 字段值
+ *  严格区分——字段值是档案内容，不是来源，不得互相推断。 */
 export interface SourceRevision {
   readonly protocolVersion: string;
   readonly alsVersion: string;
@@ -66,13 +75,15 @@ export interface ProfileApplicability {
 /** PRJ-08：适用范围判定三态。 */
 export type ProfileApplicabilityVerdict = 'APPLICABLE' | 'NOT_APPLICABLE' | 'UNKNOWN';
 
-/** 一个档案版本。旧版本永不改写：重抽只追加 version + 1 的新对象。 */
+/** 一个档案版本。旧版本永不改写：重抽只追加 version + 1 的新对象。
+ *  DMDBD-01：sources 只认独立落库列；历史行无来源列为 undefined（来源不可用），
+ *  新登记版本必须严格非空。 */
 export interface ProjectProfileVersion {
   readonly projectId: string;
   readonly version: number;
   readonly status: ProfileStatus;
   readonly fields: ProfileFields;
-  readonly sources: SourceRevision;
+  readonly sources?: SourceRevision;
   readonly applicability?: ProfileApplicability;
   readonly createdAt: string;
 }
@@ -111,6 +122,38 @@ function checkSourceRevision(source: unknown): SourceRevision {
     throw invalid('sources.alsVersion');
   }
   return { protocolVersion: protocolVersion.trim(), alsVersion: alsVersion.trim() };
+}
+
+/** DMDBD-01/02：来源修订是否可靠可用。undefined、空串或纯空白＝不可用（缺证旧行/脏数据），
+ *  统一 trim 口径判定；不得据此比较来源变化，更不得参与新决策；只能作历史引用或触发安全重抽。 */
+export function hasReliableSources(version: Pick<ProjectProfileVersion, 'sources'>): boolean {
+  return version.sources !== undefined
+    && version.sources.protocolVersion.trim() !== ''
+    && version.sources.alsVersion.trim() !== '';
+}
+
+/** DMDBD-01 资格门（I-26 产品口径）：确认档十字段必须全部 value 非 null（未知不合资格）、
+ *  confidence ≥ DEFAULT_CONFIDENCE_THRESHOLD(0.8)（低信不合资格）且未标待确认；任一不满足
+ *  整档不合入档资格。新登记版本在 append 入口显式拒收（必须先落草稿，不静默降级、不代改
+ *  状态）；历史误标行不改写，在新基线与中心绑定时按同一判据过滤。 */
+export function profileFieldsEligible(fields: ProfileFields): boolean {
+  return PROFILE_FIELD_KEYS.every((key) => {
+    const field = fields[key];
+    return field.value !== null
+      && field.confidence >= DEFAULT_CONFIDENCE_THRESHOLD
+      && field.needsConfirmation !== true;
+  });
+}
+
+/** 同一资格判据的整档口径：status='confirmed' + 来源可靠（hasReliableSources 双重门保留）
+ *  + 十字段全部合格。latestConfirmed 与 bindCenter 只放行合资格版本；草稿、缺证旧行与
+ *  低信/未知/待确认的历史误标行一律过滤（只过滤使用，不改写旧行）。 */
+export function confirmedProfileEligible(
+  version: Pick<ProjectProfileVersion, 'status' | 'fields' | 'sources'>,
+): boolean {
+  return version.status === 'confirmed'
+    && hasReliableSources(version)
+    && profileFieldsEligible(version.fields);
 }
 
 /** 校验证据：定位与摘要非空；字段有值时必须能回溯到方案页码或 ALS 单元格（PRJ-01）。 */
@@ -220,7 +263,9 @@ export function profileAppliesToCenter(version: ProjectProfileVersion, centerId:
 export type FieldExtractor = (source: SourceRevision) => ProfileFields;
 
 /** PRJ-04：新版本到来时重抽，产生 version + 1 的新档案；旧档案对象不被改写（保留旧修订）。
- *  新档案未经确认，一律先落草稿；低置信/未知字段按阈值标待确认（PRJ-03）。 */
+ *  新档案未经确认，一律先落草稿；低置信/未知字段按阈值标待确认（PRJ-03）。
+ *  DMDBD-01：缺证旧行（sources undefined）不参与来源比较，上游按 hasReliableSources=false
+ *  直接安全重抽——新来源真实落库，不回填、不伪造旧行来源。 */
 export function reExtract(
   previous: ProjectProfileVersion,
   newSource: SourceRevision,
@@ -254,7 +299,7 @@ export function assertArchiveUsage(purpose: string): ArchiveUsagePurpose {
   return purpose as ArchiveUsagePurpose;
 }
 
-interface ProjectProfileRow {
+type ProjectProfileRow = {
   project_id: string;
   version: number;
   profile: string;
@@ -262,7 +307,9 @@ interface ProjectProfileRow {
   status: ProfileStatus;
   created_at: string;
   applicability: string | null;
-}
+  source_protocol_version: string | null;
+  source_als_version: string | null;
+};
 
 /** 档案版本的持久化入口：只追加新版本，旧版本保持只读；不触碰控制面 store.ts。 */
 export class ProjectProfileStore {
@@ -270,17 +317,48 @@ export class ProjectProfileStore {
     if (!db.migratedControlSchema) applyProjectProfileSchema(db);
   }
 
-  /** 取某项目的最新版本；没有档案返回 undefined。 */
+  private static readonly ROW_COLUMNS =
+    'project_id, version, profile, confidence, status, created_at, applicability, source_protocol_version, source_als_version';
+
+  /** 取某项目的最新版本；没有档案返回 undefined。历史保留口径：草稿也照常返回。 */
   latest(projectId: string): ProjectProfileVersion | undefined {
     const row = this.db
-      .prepare('SELECT project_id, version, profile, confidence, status, created_at, applicability FROM project_profile WHERE project_id = ? ORDER BY version DESC LIMIT 1')
+      .prepare(`SELECT ${ProjectProfileStore.ROW_COLUMNS} FROM project_profile WHERE project_id = ? ORDER BY version DESC LIMIT 1`)
       .get(projectId) as ProjectProfileRow | undefined;
     return row === undefined ? undefined : this.decode(row);
   }
 
+  /** DMDBD-02/I-26：新基线只取「已确认且资格合格」的最新版本；草稿、缺证行、含纯空白来源的行
+   *  （制表/换行/全角空格/BOM 等：SQL btrim 只去 ASCII 空格，与 JS trim 口径不一致，
+   *  曾把这类脏行误放行而挡住更早有效版）与低信/未知/待确认的历史误标行都不参与。
+   *  判定统一在读回后走 confirmedProfileEligible（同一资格判据：hasReliableSources 的 JS trim
+   *  口径 + 十字段资格门），不在 SQL 里近似：confirmed 行按 version 降序
+   *  keyset 游标（version < ?）分批取回、逐行复验、跨批回落；游标严格递减保证终止，
+   *  全项目无合格版本返回 undefined（由调用方省略，不代用）。 */
+  latestConfirmed(projectId: string): ProjectProfileVersion | undefined {
+    const batchSize = 50;
+    let cursor = Number.MAX_SAFE_INTEGER;
+    for (;;) {
+      const rows = this.db
+        .prepare(`SELECT ${ProjectProfileStore.ROW_COLUMNS} FROM project_profile WHERE project_id = ?
+          AND status = 'confirmed' AND version < ? ORDER BY version DESC LIMIT ?`)
+        .all(projectId, cursor, batchSize) as ProjectProfileRow[];
+      let examined = 0;
+      let lastVersion: number | undefined;
+      for (const row of rows) {
+        examined += 1;
+        const candidate = this.decode(row);
+        if (confirmedProfileEligible(candidate)) return candidate;
+        lastVersion = candidate.version;
+      }
+      if (examined < batchSize || lastVersion === undefined) return undefined;
+      cursor = lastVersion;
+    }
+  }
+
   get(projectId: string, version: number): ProjectProfileVersion | undefined {
     const row = this.db
-      .prepare('SELECT project_id, version, profile, confidence, status, created_at, applicability FROM project_profile WHERE project_id = ? AND version = ?')
+      .prepare(`SELECT ${ProjectProfileStore.ROW_COLUMNS} FROM project_profile WHERE project_id = ? AND version = ?`)
       .get(projectId, version) as ProjectProfileRow | undefined;
     return row === undefined ? undefined : this.decode(row);
   }
@@ -294,12 +372,18 @@ export class ProjectProfileStore {
   }
 
   /** PRJ-08：把某中心钉到某档案版本（版本必须已登记）；同中心重复绑定覆盖旧绑定。
-   *  不同中心可以各钉不同版本。 */
+   *  不同中心可以各钉不同版本。
+   *  DMDBD-02/I-26：仅「已确认且资格合格」（同一 confirmedProfileEligible 判据：来源可靠 +
+   *  十字段非未知/不低信/无待确认）版本可参与中心绑定；草稿、缺证旧行与历史低信误标行一律拒绝。 */
   bindCenter(projectId: string, centerId: string, version: number, boundBy: string, boundAt: string): void {
     if (typeof centerId !== 'string' || !centerId.trim()) throw invalid('centerId');
     if (typeof boundBy !== 'string' || !boundBy.trim()) throw invalid('boundBy');
-    if (this.get(projectId, version) === undefined) {
+    const target = this.get(projectId, version);
+    if (target === undefined) {
       throw new PlatformError('PROJECT_PROFILE_VERSION_NOT_FOUND', `${projectId}@${version}`);
+    }
+    if (!confirmedProfileEligible(target)) {
+      throw new PlatformError('PROJECT_PROFILE_NOT_BINDABLE', `${projectId}@${version}`);
     }
     this.db.prepare(
       `INSERT INTO project_profile_center_bindings(project_id,center_id,version,bound_by,bound_at)
@@ -323,30 +407,50 @@ export class ProjectProfileStore {
     return version === undefined ? undefined : this.get(projectId, version);
   }
 
-  /** 追加一个档案版本；同项目同版本号重复登记拒绝（版本只增不改）。 */
-  append(profile: ProjectProfileVersion): void {    if (!Number.isInteger(profile.version) || profile.version < 1) throw invalid('version');
+  /** 追加一个档案版本；同项目同版本号重复登记拒绝（版本只增不改）。
+   *  DMDBD-01：新登记版本必须携带真实独立来源（严格非空结构），来源与字段值互不推断；
+   *  来源单独落列，历史行不受影响。I-26 资格门：confirmed 必须十字段全部合格
+   *  （非未知、置信度 ≥ 0.8、无待确认标记），否则整档只能以草稿入档——入口显式拒收，
+   *  不静默降级、不代为改写状态。 */
+  append(profile: ProjectProfileVersion): void {
+    if (!Number.isInteger(profile.version) || profile.version < 1) throw invalid('version');
     const fields = validateProfileFields(profile.fields);
+    const source = profile.sources === undefined ? undefined : checkSourceRevision(profile.sources);
+    if (source === undefined) throw invalid('sources');
+    if (profile.status === 'confirmed' && !profileFieldsEligible(fields)) {
+      throw invalid('status.confirmed-fields');
+    }
     const confidence: Record<string, number> = {};
     for (const key of PROFILE_FIELD_KEYS) confidence[key] = fields[key].confidence;
+    // 插入包在嵌套事务（保存点）里：PostgreSQL 事务内任一语句失败即整体进入 aborted 状态，
+    // 「同版本重复」是会被调用方按业务码接住的预期冲突，不能毒化调用方的外层事务
+    // （SQLite 时代无此问题，迁移到 PG 后才暴露）；保存点回滚后外层事务可继续使用。
     try {
-      this.db
-        .prepare('INSERT INTO project_profile(project_id, version, profile, confidence, status, created_at, applicability) VALUES (?, ?, ?, ?, ?, ?, ?)')
-        .run(
-          profile.projectId,
-          profile.version,
-          JSON.stringify(fields),
-          JSON.stringify(confidence),
-          profile.status,
-          profile.createdAt,
-          profile.applicability === undefined ? null : JSON.stringify(profile.applicability),
-        );
+      this.db.transaction(() => {
+        this.db
+          .prepare('INSERT INTO project_profile(project_id, version, profile, confidence, status, created_at, applicability, source_protocol_version, source_als_version) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+          .run(
+            profile.projectId,
+            profile.version,
+            JSON.stringify(fields),
+            JSON.stringify(confidence),
+            profile.status,
+            profile.createdAt,
+            profile.applicability === undefined ? null : JSON.stringify(profile.applicability),
+            source.protocolVersion,
+            source.alsVersion,
+          );
+      });
     } catch (error) {
+      // 只有唯一冲突才是「同版本已存在」；其余错误（连接、约束以外的 SQLSTATE）原样上抛，不伪装成版本冲突。
+      if (!isUniqueViolation(error)) throw error;
       throw new PlatformError('PROJECT_PROFILE_VERSION_EXISTS', `${profile.projectId}@${profile.version}`);
     }
   }
 
-  /** 来源修订由十字段里的 protocolVersion / alsVersion 还原（与抽取字段同源）。
-   *  PRJ-08：适用范围随版本一起读回；历史行没有该列值时为 undefined（按 UNKNOWN 判定）。 */
+  /** 来源修订只认独立落库列（DMDBD-01）；历史行缺来源列＝不可用（undefined），
+   *  绝不从十字段值还原、不回填。PRJ-08：适用范围随版本一起读回；历史行没有该列值时
+   *  为 undefined（按 UNKNOWN 判定）。 */
   private decode(row: ProjectProfileRow): ProjectProfileVersion {
     const fields = validateProfileFields(JSON.parse(row.profile));
     return {
@@ -354,10 +458,14 @@ export class ProjectProfileStore {
       version: row.version,
       status: row.status,
       fields,
-      sources: {
-        protocolVersion: fields.protocolVersion.value ?? '',
-        alsVersion: fields.alsVersion.value ?? '',
-      },
+      ...(row.source_protocol_version === null || row.source_als_version === null
+        ? {}
+        : {
+            sources: {
+              protocolVersion: row.source_protocol_version,
+              alsVersion: row.source_als_version,
+            },
+          }),
       ...(row.applicability === null || row.applicability === undefined
         ? {}
         : { applicability: JSON.parse(row.applicability) as ProfileApplicability }),

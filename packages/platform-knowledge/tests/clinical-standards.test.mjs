@@ -13,7 +13,7 @@ import {
 
 const SCENARIO_ROLES = [
   'clinical.dbd', 'clinical.edc-builder', 'clinical.dm-programmer', 'clinical.dm-lead',
-  'clinical.dm', 'clinical.medical', 'clinical.stats', 'clinical.qc', 'clinical.pm',
+  'clinical.dm', 'clinical.medical', 'clinical.stats', 'clinical.qc', 'clinical.pm', 'clinical.stat-programmer',
 ];
 const ROLE_CARD_IDS_WITH_STANDARDS = new Set(SCENARIO_ROLES);
 const dictionary = loadRoleDictionary();

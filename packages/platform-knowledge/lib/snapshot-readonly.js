@@ -34,12 +34,21 @@ function tableExists(conn, name) {
     [name]
   ).length > 0;
 }
-function visibleRow(row, context) {
-  if (String(row.org_id ?? "") !== String(context.orgId ?? "")) return false;
-  if (String(row.region ?? "") !== String(context.region ?? "")) return false;
+function seedKeySet(conn) {
+  if (!tableExists(conn, "knowledge_seed_states")) return /* @__PURE__ */ new Set();
+  return new Set(
+    conn.query("SELECT plugin_id, knowledge_id FROM knowledge_seed_states").map((row) => `${String(row.plugin_id ?? "")}\0${String(row.knowledge_id ?? "")}`)
+  );
+}
+function isControlledSeed(row, seeds) {
+  return row.scope === "plugin" && row.plugin_id !== null && row.org_id === null && row.region === null && seeds.has(`${String(row.plugin_id)}\0${String(row.id)}`);
+}
+function visibleRow(row, context, seeds) {
+  const tenantMatches = String(row.org_id ?? "") === String(context.orgId ?? "") && String(row.region ?? "") === String(context.region ?? "");
+  if (!tenantMatches && !isControlledSeed(row, seeds)) return false;
   return row.scope === "shared" || row.plugin_id === context.pluginId && (row.scope === "plugin" || row.project_id === (context.projectId ?? null));
 }
-function snapshotFromRelease(conn, context, tenantKey) {
+function snapshotFromRelease(conn, context, tenantKey, seeds) {
   if (!tableExists(conn, "knowledge_release_pointers") || !tableExists(conn, "knowledge_releases")) return void 0;
   const pointer = conn.query(
     "SELECT release_id FROM knowledge_release_pointers WHERE plugin_id=? AND org_id=? AND region=?",
@@ -77,14 +86,21 @@ function snapshotFromRelease(conn, context, tenantKey) {
       continue;
     }
     allWithdrawn = false;
-    const row = conn.query(
+    let row = conn.query(
       `SELECT id,revision,digest,state,scope,plugin_id,project_id,org_id,region FROM knowledge_revisions
        WHERE id=? AND revision=? AND COALESCE(org_id,'')=? AND COALESCE(region,'')=?`,
       [entry.knowledgeId, entry.revision, tenantKey.orgId, tenantKey.region]
     )[0];
+    if (!row && seeds.size > 0) {
+      row = conn.query(
+        `SELECT id,revision,digest,state,scope,plugin_id,project_id,org_id,region FROM knowledge_revisions
+         WHERE id=? AND revision=? AND org_id IS NULL AND region IS NULL AND scope='plugin'`,
+        [entry.knowledgeId, entry.revision]
+      )[0];
+    }
     if (!row) continue;
     if (row.state !== "ACTIVE" || row.digest !== entry.contentDigest) continue;
-    if (!visibleRow(row, context)) continue;
+    if (!visibleRow(row, context, seeds)) continue;
     if (revalidationTable && conn.query(
       "SELECT 1 AS present FROM knowledge_revalidation_requests WHERE knowledge_id=? AND revision=? AND org_id=? AND region=? AND state='OPEN'",
       [entry.knowledgeId, entry.revision, tenantKey.orgId, tenantKey.region]
@@ -135,67 +151,14 @@ function readSnapshot(conn, context) {
   try {
     if (!tableExists(conn, "knowledge_revisions")) return void 0;
     const tenantKey = { orgId: context.orgId ?? "", region: context.region ?? "" };
-    const releaseRefs = snapshotFromRelease(conn, context, tenantKey);
+    const seeds = seedKeySet(conn);
+    const releaseRefs = snapshotFromRelease(conn, context, tenantKey, seeds);
     if (releaseRefs === null) return void 0;
     const cleanContext = Object.fromEntries(Object.entries(context).filter(([, v]) => v !== void 0));
     if (releaseRefs) {
       return { snapshotDigest: digest({ context: cleanContext, records: releaseRefs }), total: releaseRefs.length, context, records: releaseRefs };
     }
-    const columns = new Set(
-      conn.query("SELECT column_name FROM information_schema.columns WHERE table_schema=current_schema() AND table_name=?", [
-        "knowledge_revisions"
-      ]).map((row) => String(row.column_name))
-    );
-    const tenants = [];
-    const args = [context.pluginId, context.pluginId, context.projectId ?? ""];
-    if (columns.has("org_id") && context.orgId !== void 0) {
-      tenants.push("COALESCE(r.org_id,'')=?");
-      args.push(context.orgId);
-    }
-    if (columns.has("region") && context.region !== void 0) {
-      tenants.push("COALESCE(r.region,'')=?");
-      args.push(context.region);
-    }
-    const tenantClause = tenants.length ? `AND ${tenants.join(" AND ")}` : "";
-    const innerTenants = [];
-    const innerArgs = [];
-    if (columns.has("org_id") && context.orgId !== void 0) {
-      innerTenants.push("COALESCE(newer.org_id,'')=?");
-      innerArgs.push(context.orgId);
-    }
-    if (columns.has("region") && context.region !== void 0) {
-      innerTenants.push("COALESCE(newer.region,'')=?");
-      innerArgs.push(context.region);
-    }
-    const innerTenantClause = innerTenants.length ? `AND ${innerTenants.join(" AND ")}` : "";
-    const revalExclude = tableExists(conn, "knowledge_revalidation_requests") ? `AND NOT EXISTS (SELECT 1 FROM knowledge_revalidation_requests rr
-           WHERE rr.knowledge_id=r.id AND rr.revision=r.revision AND rr.state='OPEN')` : "";
-    const rows = conn.query(
-      `SELECT id, revision, digest FROM knowledge_revisions r WHERE r.state='ACTIVE' AND (
-        r.scope='shared' OR (r.plugin_id=? AND r.scope='plugin')
-        OR (r.plugin_id=? AND r.project_id=? AND r.scope='project'))
-      ${tenantClause}
-      ${revalExclude}
-      AND NOT EXISTS (
-        SELECT 1 FROM knowledge_revisions newer WHERE newer.id = r.id AND newer.revision > r.revision
-        AND newer.state='ACTIVE' AND (newer.scope='shared' OR (newer.plugin_id=? AND newer.scope='plugin')
-        OR (newer.plugin_id=? AND newer.project_id=? AND newer.scope='project'))
-        ${innerTenantClause})
-      ORDER BY CASE r.scope WHEN 'project' THEN 0 WHEN 'plugin' THEN 1 ELSE 2 END, r.id`,
-      [
-        ...args,
-        context.pluginId,
-        context.pluginId,
-        context.projectId ?? "",
-        ...innerArgs
-      ]
-    );
-    const records = rows.map((row) => ({
-      knowledgeId: String(row.id),
-      revision: Number(row.revision),
-      contentDigest: String(row.digest)
-    }));
-    return { snapshotDigest: digest({ context: cleanContext, records }), total: rows.length, context, records };
+    return void 0;
   } catch {
     return void 0;
   }

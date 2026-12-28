@@ -22,7 +22,7 @@ function setupPlugin(): Map<string, Tool> {
     registerValidator: noop,
     importSeeds: () => ({ accepted: 0 }),
     templateBySha: () => null,
-    captureSafeAbstract: noop,
+    unifiedCaptureSafeAbstract: noop,
   };
   const ctx = {
     tools: { register: (tool: Tool) => tools.set(tool.name, tool) },

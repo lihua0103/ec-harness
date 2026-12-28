@@ -1,12 +1,20 @@
 {
-  "schemaVersion": 2,
+  "schemaVersion": 3,
   "pluginId": "ec-clinical-dm-participants",
   "clinicalRoleRequirements": [
-    {"id": "clinical.pm", "version": "2.0.0"},
-    {"id": "clinical.dm", "version": "2.0.0"},
-    {"id": "clinical.stats", "version": "2.0.0"}
+    {
+      "id": "clinical.pm",
+      "version": "2.0.0"
+    },
+    {
+      "id": "clinical.dm",
+      "version": "2.0.0"
+    },
+    {
+      "id": "clinical.stats",
+      "version": "2.0.0"
+    }
   ],
-
   "owner": "dm-participants 维护者",
   "source": "src/knowledge-seeds.ts",
   "taxonomy": {
@@ -258,5 +266,52 @@
   },
   "scope": {
     "projects": "all"
-  }
+  },
+  "topicMap": {
+    "channel": "source-data-pipeline",
+    "page": "chart-pairing-selection",
+    "pairing": "chart-pairing-selection",
+    "rbqm-ops": "source-data-pipeline"
+  },
+  "decisionPoints": [
+    {
+      "id": "participants.produce.data-channel",
+      "scenario": "participants.produce",
+      "stage": "数据通道理解",
+      "retrievalRequirement": "CONDITIONAL",
+      "topics": [
+        "channel",
+        "rbqm-ops"
+      ],
+      "failurePolicy": "CONTINUE_WITH_ANNOTATION"
+    },
+    {
+      "id": "participants.produce.page-build",
+      "scenario": "participants.produce",
+      "stage": "页面构建",
+      "retrievalRequirement": "CONDITIONAL",
+      "topics": [
+        "page"
+      ],
+      "failurePolicy": "CONTINUE_WITH_ANNOTATION"
+    },
+    {
+      "id": "participants.produce.pairing-design",
+      "scenario": "participants.produce",
+      "stage": "配对设计",
+      "retrievalRequirement": "CONDITIONAL",
+      "topics": [
+        "pairing"
+      ],
+      "failurePolicy": "KEEP_RAW_PAIRING_ANNOTATE_PENDING"
+    }
+  ],
+  "applicabilityDimensions": [
+    "edcFamilies",
+    "scenarioFamilies",
+    "pageSets",
+    "studyDesigns",
+    "analysisApproaches",
+    "dataStandardVersions"
+  ]
 }

@@ -230,8 +230,8 @@ test('发布条目校验：插件不符、租户不符、重复条目拒绝；�
         pluginId: 'demo', audience: 'org:other',
         entries: [{ knowledgeId: 'demo.k1', revision: 1 }], expectedVersion: 0,
       }),
-      /RELEASE_ENTRY_TENANT_MISMATCH/,
-      '不能发布其他租户的记录',
+      /RELEASE_ENTRY_NOT_ACTIVE/,
+      '不能发布其他租户的记录（发布条目读取按主体租户命名空间限定，跨租户行不可见按未激活拒绝）',
     );
     assert.deepEqual(service.releasesList(manager({ orgId: 'other' }), { pluginId: 'demo' }), [], '清单按租户掩蔽');
     assert.equal(service.releasePointerInfo(manager({ orgId: 'other' }), 'demo'), undefined);

@@ -2,14 +2,9 @@
 import { createHash } from "node:crypto";
 
 // src/safety.ts
-var CARD_SCENARIO_FAMILIES = [
-  "visit-applicability",
-  "date-window",
-  "visit-design",
-  "form-design",
-  "field-design",
-  "rule-design"
-];
+function isCardScenarioFamily(value) {
+  return typeof value === "string" && /^[a-z][a-z0-9._:-]{0,63}$/.test(value);
+}
 var CARD_PAGES = ["EC", "FEC", "MR", "Dynamic", "FORMAT"];
 var CARD_CONFLICT_RELATIONS = ["conflicts", "refines", "variant-of"];
 var CARD_SLOT_MISSING_BEHAVIORS = ["leave_blank_and_flag", "exclude_rule_from_this_card_scope"];
@@ -24,9 +19,9 @@ function cardTokens(value, max) {
   if (!Array.isArray(value) || !value.length || value.length > max) return void 0;
   const out = [];
   for (const item of value) {
-    const token = cardToken(item);
-    if (!token || out.includes(token)) return void 0;
-    out.push(token);
+    const token2 = cardToken(item);
+    if (!token2 || out.includes(token2)) return void 0;
+    out.push(token2);
   }
   return out;
 }
@@ -47,7 +42,7 @@ function parseCardMeta(value) {
   };
   if (!exact(value, CARD_META_KEYS)) return invalid();
   const meta = value;
-  if (!CARD_SCENARIO_FAMILIES.includes(meta.scenarioFamily)) invalid();
+  if (!isCardScenarioFamily(meta.scenarioFamily)) invalid();
   const appliesTo = meta.appliesTo;
   if (!exact(appliesTo, ["pageSet", "edcFamilies"])) invalid();
   const applies = appliesTo;
@@ -273,6 +268,270 @@ function parseEvidenceAttributes(value) {
   return { attributes, tags: buildEvidenceTags(attributes) };
 }
 
+// src/feedback/decision-evidence-v1.ts
+var DECISION_REASON_CODES = [
+  "APPLICABLE",
+  "CONDITION_MISMATCH",
+  "PROJECT_SPECIFIC",
+  "OUT_OF_SCOPE",
+  "WRONG_VERSION",
+  "CONFLICT",
+  "INSUFFICIENT_EVIDENCE",
+  "OTHER"
+];
+
+// src/experience/pattern-v1.ts
+var EXPERIENCE_PATTERN_SCHEMA_VERSION = "experience-pattern/v1";
+var PATTERN_SCHEMA_UNSUPPORTED = "PATTERN_SCHEMA_UNSUPPORTED";
+var PATTERN_SCHEMA_INVALID = "PATTERN_SCHEMA_INVALID";
+var PATTERN_TEXT_MAX = 2e3;
+var PATTERN_ITEM_TEXT_MAX = 1e3;
+var PATTERN_LIST_MAX = 16;
+var PATTERN_EVIDENCE_MAX = 32;
+var PATTERN_RISK_LEVELS = ["LOW", "MEDIUM", "HIGH"];
+var PATTERN_STATUSES = ["CANDIDATE", "ACTIVE", "REVOKED", "SUPERSEDED", "CONFLICT"];
+var PATTERN_CONDITION_KEYS = ["edc", "version", "visit", "form", "field", "rule"];
+var TOKEN = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,159}$/;
+var SHA256 = /^[a-f0-9]{64}$/i;
+var ISO_TIME = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,6}))?(?:Z|([+-])(\d{2}):(\d{2}))$/;
+var MONTH_DAYS = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+var ABSOLUTE_PATH = /(?:^|[\s"'`(])(?:[A-Za-z]:\\|\/(?:home|users|var|tmp|etc|opt|mnt|root)\/)/i;
+var CONTROL_CHARS = /[\u0000-\u0008\u000b\u000c\u000e-\u001f]/;
+function schemaInvalid() {
+  throw new Error(PATTERN_SCHEMA_INVALID);
+}
+function isPlain(value) {
+  return !!value && typeof value === "object" && !Array.isArray(value) && Object.getPrototypeOf(value) === Object.prototype;
+}
+function exactKeys(value, required, optional = []) {
+  const own = Reflect.ownKeys(value);
+  const allowed = /* @__PURE__ */ new Set([...required, ...optional]);
+  const descriptors = Object.getOwnPropertyDescriptors(value);
+  for (const key of own) {
+    if (typeof key !== "string" || !allowed.has(key)) return false;
+    const descriptor = descriptors[key];
+    if (!descriptor || !("value" in descriptor) || descriptor.value === void 0) return false;
+  }
+  return required.every((key) => descriptors[key] !== void 0);
+}
+function token(value) {
+  return typeof value === "string" && TOKEN.test(value);
+}
+function positiveInteger(value) {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 1;
+}
+function timestamp(value) {
+  if (typeof value !== "string" || value.length > 40) return false;
+  const match = ISO_TIME.exec(value);
+  if (match === null) return false;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const hour = Number(match[4]);
+  const minute = Number(match[5]);
+  const second = Number(match[6]);
+  if (month < 1 || month > 12 || day < 1) return false;
+  const leap = year % 4 === 0 && year % 100 !== 0 || year % 400 === 0;
+  const maxDay = month === 2 && leap ? 29 : MONTH_DAYS[month - 1] ?? 0;
+  if (day > maxDay || hour > 23 || minute > 59 || second > 59) return false;
+  if (match[8] !== void 0 && (Number(match[9]) > 23 || Number(match[10]) > 59)) return false;
+  return true;
+}
+function boundedText(value, max = PATTERN_ITEM_TEXT_MAX) {
+  if (typeof value !== "string") schemaInvalid();
+  const trimmed = value.trim();
+  if (!trimmed || trimmed.length > max) schemaInvalid();
+  if (CONTROL_CHARS.test(trimmed) || /\d{12,}/.test(trimmed) || ABSOLUTE_PATH.test(trimmed)) schemaInvalid();
+  return trimmed;
+}
+function stringList(value, max, required) {
+  if (!Array.isArray(value) || value.length > max || required && value.length === 0) schemaInvalid();
+  return Object.freeze(value.map((item) => boundedText(item)));
+}
+function parseScope(value) {
+  if (!isPlain(value) || !exactKeys(value, ["orgId", "regionId", "projectId", "shared", "sceneId", "roleScope"]))
+    schemaInvalid();
+  if (!token(value.orgId) || !token(value.regionId) || !token(value.projectId) || !token(value.sceneId)) schemaInvalid();
+  if (typeof value.shared !== "boolean") schemaInvalid();
+  const roles = stringList(value.roleScope, PATTERN_LIST_MAX, true);
+  if (roles.some((role) => !token(role))) schemaInvalid();
+  return Object.freeze({
+    orgId: value.orgId,
+    regionId: value.regionId,
+    projectId: value.projectId,
+    shared: value.shared,
+    sceneId: value.sceneId,
+    roleScope: Object.freeze([...new Set(roles)])
+  });
+}
+function parseCondition(value) {
+  if (!isPlain(value)) schemaInvalid();
+  const keys = Object.keys(value);
+  if (keys.length === 0 || keys.length > PATTERN_CONDITION_KEYS.length) schemaInvalid();
+  const out = {};
+  for (const key of keys) {
+    if (!PATTERN_CONDITION_KEYS.includes(key)) schemaInvalid();
+    if (!token(value[key])) schemaInvalid();
+    out[key] = value[key];
+  }
+  return Object.freeze(out);
+}
+function parseEvidenceRefs(value) {
+  if (!Array.isArray(value) || value.length === 0 || value.length > PATTERN_EVIDENCE_MAX) schemaInvalid();
+  const out = [];
+  const seen = /* @__PURE__ */ new Set();
+  for (const raw of value) {
+    if (!isPlain(raw) || !exactKeys(raw, ["evidenceId", "digest"])) schemaInvalid();
+    if (!token(raw.evidenceId) || typeof raw.digest !== "string" || !SHA256.test(raw.digest)) schemaInvalid();
+    if (seen.has(raw.evidenceId)) schemaInvalid();
+    seen.add(raw.evidenceId);
+    out.push(Object.freeze({ evidenceId: raw.evidenceId, digest: raw.digest.toLowerCase() }));
+  }
+  return Object.freeze(out);
+}
+function parseConflictsWith(value) {
+  if (!Array.isArray(value) || value.length > PATTERN_LIST_MAX) schemaInvalid();
+  const out = [];
+  for (const raw of value) {
+    if (!isPlain(raw) || !exactKeys(raw, ["patternId", "revision"])) schemaInvalid();
+    if (!token(raw.patternId) || !positiveInteger(raw.revision)) schemaInvalid();
+    if (out.some((held) => held.patternId === raw.patternId && held.revision === raw.revision)) schemaInvalid();
+    out.push(Object.freeze({ patternId: raw.patternId, revision: raw.revision }));
+  }
+  return Object.freeze(out);
+}
+function parseCorrectionMapping(value, evidenceIds) {
+  if (!isPlain(value) || !exactKeys(value, ["field", "from", "to", "reasonCode", "evidenceRef"])) schemaInvalid();
+  if (!token(value.field)) schemaInvalid();
+  const from = boundedText(value.from);
+  const to = boundedText(value.to);
+  if (!DECISION_REASON_CODES.includes(value.reasonCode)) schemaInvalid();
+  if (!token(value.evidenceRef) || !evidenceIds.has(value.evidenceRef)) schemaInvalid();
+  return Object.freeze({
+    field: value.field,
+    from,
+    to,
+    reasonCode: value.reasonCode,
+    evidenceRef: value.evidenceRef
+  });
+}
+function parseSyntheticCases(value) {
+  if (!Array.isArray(value) || value.length === 0 || value.length > PATTERN_LIST_MAX) schemaInvalid();
+  const out = [];
+  for (const raw of value) {
+    if (!isPlain(raw) || !exactKeys(raw, ["input", "expected"])) schemaInvalid();
+    const input = boundedText(raw.input, 1024);
+    const expected = boundedText(raw.expected, 1024);
+    out.push(Object.freeze({ input, expected }));
+  }
+  return Object.freeze(out);
+}
+var REQUIRED_KEYS = [
+  "schemaVersion",
+  "patternId",
+  "revision",
+  "sourceCaseIds",
+  "scope",
+  "riskLevel",
+  "condition",
+  "why",
+  "how",
+  "counterexamples",
+  "invalidWhen",
+  "validFrom",
+  "expiresAt",
+  "evidenceRefs",
+  "conflictsWith",
+  "correctionMapping",
+  "validationStrategy",
+  "limitations",
+  "syntheticCases",
+  "status"
+];
+function parseExperiencePatternV1(value) {
+  if (!isPlain(value)) schemaInvalid();
+  if (value.schemaVersion === void 0) schemaInvalid();
+  if (value.schemaVersion !== EXPERIENCE_PATTERN_SCHEMA_VERSION) throw new Error(PATTERN_SCHEMA_UNSUPPORTED);
+  if (!exactKeys(value, REQUIRED_KEYS)) schemaInvalid();
+  if (!token(value.patternId) || !positiveInteger(value.revision)) schemaInvalid();
+  const sourceCaseIds = stringList(value.sourceCaseIds, PATTERN_LIST_MAX, true);
+  if (sourceCaseIds.some((id) => !token(id))) schemaInvalid();
+  const scope = parseScope(value.scope);
+  if (!PATTERN_RISK_LEVELS.includes(value.riskLevel)) schemaInvalid();
+  const condition = parseCondition(value.condition);
+  const why = boundedText(value.why, PATTERN_TEXT_MAX);
+  const how = boundedText(value.how, PATTERN_TEXT_MAX);
+  const counterexamples = stringList(value.counterexamples, PATTERN_LIST_MAX, true);
+  const invalidWhen = stringList(value.invalidWhen, PATTERN_LIST_MAX, true);
+  if (!timestamp(value.validFrom) || !timestamp(value.expiresAt)) schemaInvalid();
+  if (Date.parse(value.expiresAt) <= Date.parse(value.validFrom)) schemaInvalid();
+  const evidenceRefs = parseEvidenceRefs(value.evidenceRefs);
+  const conflictsWith = parseConflictsWith(value.conflictsWith);
+  const correctionMapping = parseCorrectionMapping(
+    value.correctionMapping,
+    new Set(evidenceRefs.map((ref) => ref.evidenceId))
+  );
+  const validationStrategy = boundedText(value.validationStrategy);
+  const limitations = stringList(value.limitations, PATTERN_LIST_MAX, true);
+  const syntheticCases = parseSyntheticCases(value.syntheticCases);
+  if (!PATTERN_STATUSES.includes(value.status)) schemaInvalid();
+  return freeze({
+    schemaVersion: EXPERIENCE_PATTERN_SCHEMA_VERSION,
+    patternId: value.patternId,
+    revision: value.revision,
+    sourceCaseIds: Object.freeze([...new Set(sourceCaseIds)]),
+    scope,
+    riskLevel: value.riskLevel,
+    condition,
+    why,
+    how,
+    counterexamples,
+    invalidWhen,
+    validFrom: value.validFrom,
+    expiresAt: value.expiresAt,
+    evidenceRefs,
+    conflictsWith,
+    correctionMapping,
+    validationStrategy,
+    limitations,
+    syntheticCases,
+    status: value.status
+  });
+}
+function freeze(value) {
+  if (value && typeof value === "object") {
+    Object.values(value).forEach(freeze);
+    Object.freeze(value);
+  }
+  return value;
+}
+function isEligibleForValidation(pattern, now) {
+  const reasons = [];
+  if (!isPlain(pattern)) return Object.freeze({ eligible: false, reasons: Object.freeze(["INVALID_RECORD"]) });
+  const condition = pattern.condition;
+  if (!isPlain(condition) || Object.keys(condition).length === 0) reasons.push("CONDITION_MISSING");
+  const evidenceRefs = pattern.evidenceRefs;
+  if (!Array.isArray(evidenceRefs) || evidenceRefs.length === 0 || !evidenceRefs.every((ref) => isPlain(ref) && token(ref.evidenceId) && typeof ref.digest === "string" && SHA256.test(ref.digest)))
+    reasons.push("EVIDENCE_MISSING");
+  if (!Array.isArray(pattern.invalidWhen) || pattern.invalidWhen.length === 0) reasons.push("INVALID_WHEN_MISSING");
+  if (!Array.isArray(pattern.counterexamples) || pattern.counterexamples.length === 0) reasons.push("COUNTEREXAMPLES_MISSING");
+  if (pattern.status !== "CANDIDATE") reasons.push("STATUS_NOT_CANDIDATE");
+  const expiresAt = pattern.expiresAt;
+  if (!timestamp(expiresAt)) reasons.push("EXPIRES_INVALID");
+  const parsedNow = now === void 0 ? Date.now() : now instanceof Date ? now.getTime() : timestamp(now) ? Date.parse(now) : Number.NaN;
+  if (!Number.isFinite(parsedNow)) reasons.push("CLOCK_INVALID");
+  else if (timestamp(expiresAt) && Date.parse(expiresAt) <= parsedNow) reasons.push("EXPIRED");
+  return Object.freeze({ eligible: reasons.length === 0, reasons: Object.freeze(reasons) });
+}
+
+// src/experience/candidate-pattern.ts
+function parseCandidatePattern(value) {
+  const parsed = parseExperiencePatternV1(value);
+  const eligibility = isEligibleForValidation(parsed);
+  if (!eligibility.eligible) throw new Error(PATTERN_SCHEMA_INVALID);
+  return parsed;
+}
+
 // src/schema.ts
 var digest = (value) => createHash("sha256").update(canonical(value)).digest("hex");
 function canonical(value) {
@@ -426,6 +685,9 @@ function normalizeDraft(value) {
       result.evidenceAttributes = parsed.attributes;
       result.evidenceTags = parsed.tags;
     }
+  }
+  if (value.pattern !== void 0) {
+    result.pattern = parseCandidatePattern(value.pattern);
   }
   if (canonical(result).length > 2e5) throw new Error("KNOWLEDGE_DRAFT_TOO_LARGE");
   return result;

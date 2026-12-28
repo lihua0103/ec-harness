@@ -216,20 +216,6 @@ begin
 
   CREATE TABLE IF NOT EXISTS knowledge_snapshots(id TEXT PRIMARY KEY,body TEXT NOT NULL);
 
-  CREATE TABLE IF NOT EXISTS knowledge_projections(
-          projection_key TEXT PRIMARY KEY,
-          plugin_id TEXT NOT NULL,
-          event_id TEXT NOT NULL,
-          contributor TEXT NOT NULL,
-          projection_version TEXT NOT NULL,
-          outcome TEXT NOT NULL,
-          knowledge_id TEXT,
-          detail TEXT NOT NULL,
-          created_at TEXT NOT NULL
-        );
-
-  CREATE UNIQUE INDEX IF NOT EXISTS kp_event ON knowledge_projections(plugin_id,event_id,contributor,projection_version);
-
   CREATE TABLE IF NOT EXISTS knowledge_receipts(
           receipt_digest TEXT PRIMARY KEY,
           request_id TEXT NOT NULL,
@@ -357,10 +343,6 @@ begin
 
   CREATE INDEX IF NOT EXISTS kr_tenant ON knowledge_revisions(org_id,region,plugin_id,scope);
 
-  ALTER TABLE knowledge_projections ADD COLUMN IF NOT EXISTS claimed_at TEXT;
-
-  ALTER TABLE knowledge_projections ADD COLUMN IF NOT EXISTS claimant TEXT;
-
   CREATE UNIQUE INDEX IF NOT EXISTS knowledge_events_prev_hash ON knowledge_events(prev_hash);
 
   CREATE TABLE IF NOT EXISTS personal_settings(
@@ -397,49 +379,6 @@ begin
         );
 
   CREATE INDEX IF NOT EXISTS pd_owner ON personal_drafts(org_id,region,owner,state);
-
-  -- 学习个案：同 (tenant, pluginId, eventId, hypothesisKey) 唯一；来源事件与投影台账同标识。
-        CREATE TABLE IF NOT EXISTS learning_cases(
-          case_id TEXT PRIMARY KEY,
-          org_id TEXT NOT NULL DEFAULT '',
-          region TEXT NOT NULL DEFAULT '',
-          plugin_id TEXT NOT NULL,
-          project_id TEXT,
-          event_id TEXT NOT NULL,
-          source_event TEXT NOT NULL,
-          hypothesis_key TEXT NOT NULL,
-          category TEXT,
-          role_id TEXT,
-          scenario TEXT,
-          role_version TEXT,
-          status TEXT NOT NULL,
-          proposal TEXT,
-          created_at TEXT NOT NULL,
-          updated_at TEXT NOT NULL,
-          CHECK(status IN ('PENDING','NO_REUSABLE','PROPOSED','CONFLICT'))
-        );
-
-  CREATE UNIQUE INDEX IF NOT EXISTS lc_event ON learning_cases(org_id,region,plugin_id,event_id,hypothesis_key);
-  CREATE INDEX IF NOT EXISTS lc_role ON learning_cases(org_id,region,role_id);
-
-  -- 学习提案幂等台账（§5：同幂等键同内容→原回执；不同内容→冲突，不用最后写入覆盖）。
-        CREATE TABLE IF NOT EXISTS learning_proposals(
-          org_id TEXT NOT NULL DEFAULT '',
-          region TEXT NOT NULL DEFAULT '',
-          idempotency_key TEXT NOT NULL,
-          case_id TEXT NOT NULL,
-          knowledge_id TEXT NOT NULL,
-          revision BIGINT NOT NULL,
-          content_digest TEXT NOT NULL,
-          draft_digest TEXT NOT NULL,
-          role_id TEXT,
-          scenario TEXT,
-          role_version TEXT,
-          created_at TEXT NOT NULL,
-          PRIMARY KEY(org_id,region,idempotency_key)
-        );
-
-  CREATE INDEX IF NOT EXISTS lp_role ON learning_proposals(org_id,region,role_id);
 
   -- 不可变发布清单：行内容一经写入不可改（manifest 内容寻址）。
         CREATE TABLE IF NOT EXISTS knowledge_releases(
@@ -604,16 +543,6 @@ begin
           scenario_id TEXT NOT NULL DEFAULT '',
           edc_family TEXT NOT NULL DEFAULT '',
           purpose TEXT NOT NULL DEFAULT ''
-        );
-
-  -- KNW-05：学习预算表（手工补入，与 SQLite learning-budget-schema.ts 列/约束对齐）。
-        -- scope_id 为预算作用域；成功轮占比上限 cap_pct 默认 20，只能调低。
-        CREATE TABLE IF NOT EXISTS learning_budget(
-          scope_id TEXT PRIMARY KEY,
-          total_cases BIGINT NOT NULL CHECK(total_cases >= 0),
-          succeeded_cases BIGINT NOT NULL CHECK(succeeded_cases >= 0),
-          cap_pct INTEGER NOT NULL CHECK(cap_pct > 0 AND cap_pct <= 100),
-          updated_at TEXT NOT NULL
         );
 
   -- v14/REG-12：通用不可变资产引用（不再把模板字节作为 BLOB 存进公共库）。
@@ -962,21 +891,6 @@ begin
   end if;
 end $$;
 
-CREATE TABLE IF NOT EXISTS knowledge_triage_decisions(
-    case_id TEXT PRIMARY KEY,
-    category TEXT NOT NULL,
-    decided_by_subject TEXT NOT NULL,
-    decided_by_independent BIGINT NOT NULL,
-    plan_id TEXT NOT NULL,
-    reasons_json TEXT NOT NULL,
-    deprojected BIGINT NOT NULL DEFAULT 0,
-    deduplicated BIGINT NOT NULL DEFAULT 0,
-    independently_verified BIGINT NOT NULL DEFAULT 0,
-    audience_published BIGINT NOT NULL DEFAULT 0,
-    decided_at TEXT NOT NULL,
-    created_at TEXT NOT NULL
-  );
-
 -- v21（STG-08 知识侧）：修订主键加租户命名空间——同 id 同修订跨租户各自成行、互不撞键。
 --   PG 主键列不可空，而 org_id/region 按 v21 口径保留 NULL=未声明命名空间（SQLite 口 PRIMARY KEY
 --   允许 NULL 且 NULL 互不相撞），故以 kr_namespace 唯一索引承载命名空间唯一性，并移除旧主键
@@ -1065,39 +979,6 @@ CREATE TABLE IF NOT EXISTS knowledge_retrieval_calls(
 
 CREATE INDEX IF NOT EXISTS krc_run ON knowledge_retrieval_calls(run_id);
 
--- 处置正文仅留在项目内受限账，普通个案清单和候选提案均不返回。另有 RLS 和只追加授权。
-CREATE TABLE IF NOT EXISTS learning_case_decisions(
-  decision_id TEXT PRIMARY KEY,
-  org_id TEXT NOT NULL,
-  region TEXT NOT NULL,
-  plugin_id TEXT NOT NULL,
-  project_id TEXT,
-  case_id TEXT NOT NULL REFERENCES learning_cases(case_id),
-  previous_status TEXT NOT NULL,
-  next_status TEXT NOT NULL,
-  expected_updated_at TEXT NOT NULL,
-  decided_at TEXT NOT NULL,
-  actor_id TEXT NOT NULL,
-  actor_kind TEXT NOT NULL,
-  source_digest TEXT NOT NULL,
-  reason_code TEXT NOT NULL,
-  decision_reason TEXT,
-  UNIQUE(case_id,expected_updated_at)
-);
-
--- v22（岗位维度）：学习个案/提案补 role_id/scenario/role_version 可空列与 role_id 索引。knowledge_events
---   不加列：角色可查面在 learning_cases/learning_proposals（带索引），ACCEPT 事件详情 JSON 已随
---   clinicalReview 留痕 roleId/scenario/roleVersion。放 v22 级外保证已记 v18..v21 的库重放也补齐；
---   ADD COLUMN / CREATE INDEX 均幂等。旧行 NULL = 未声明岗位维度（升级前个案兼容）。
-ALTER TABLE learning_cases ADD COLUMN IF NOT EXISTS role_id TEXT;
-ALTER TABLE learning_cases ADD COLUMN IF NOT EXISTS scenario TEXT;
-ALTER TABLE learning_cases ADD COLUMN IF NOT EXISTS role_version TEXT;
-ALTER TABLE learning_proposals ADD COLUMN IF NOT EXISTS role_id TEXT;
-ALTER TABLE learning_proposals ADD COLUMN IF NOT EXISTS scenario TEXT;
-ALTER TABLE learning_proposals ADD COLUMN IF NOT EXISTS role_version TEXT;
-CREATE INDEX IF NOT EXISTS lc_role ON learning_cases(org_id,region,role_id);
-CREATE INDEX IF NOT EXISTS lp_role ON learning_proposals(org_id,region,role_id);
-
 do $$
 begin
   if not exists (select 1 from schema_migrations where version = 22) then
@@ -1150,25 +1031,6 @@ begin
     alter table public.knowledge_tags add primary key(org_id, region, id, revision, facet, value);
   end if;
 end $$;
-
--- K-10：cap_pct 设计上限 20%（SQLite 口 LEARNING_BUDGET_MAX_CAP_PCT=20，只能调低）——
---   先按约束定义（含 100）判定并删旧 CHECK，超限存量行钳到 20（否则收紧 CHECK 无法通过），再加新 CHECK。
-do $$
-declare ck_name text;
-begin
-  select c.conname into ck_name from pg_constraint c
-    where c.conrelid = 'public.learning_budget'::regclass and c.contype = 'c'
-      and pg_get_constraintdef(c.oid) like '%cap_pct%' and pg_get_constraintdef(c.oid) like '%100%';
-  if ck_name is not null then
-    execute format('alter table public.learning_budget drop constraint %I', ck_name);
-  end if;
-end $$;
-
-UPDATE learning_budget SET cap_pct = 20 WHERE cap_pct > 20;
-
-ALTER TABLE learning_budget DROP CONSTRAINT IF EXISTS learning_budget_cap_pct_check;
-
-ALTER TABLE learning_budget ADD CONSTRAINT learning_budget_cap_pct_check CHECK(cap_pct > 0 AND cap_pct <= 20);
 
 -- K-04 收口配套：验证结局 sequence 已改 identity 默认分配；历史显式 MAX+1 写入会把序列落在
 --   已用值之前，统一 setval 对齐到现有最大值（幂等，重放结果一致）。

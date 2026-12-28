@@ -62,7 +62,8 @@ declare
   tenant_tables text[] := array[
     -- 已有 org_id 列
     'knowledge_revisions', 'knowledge_validation_requests', 'knowledge_validation_tasks',
-    'personal_settings', 'personal_drafts', 'learning_cases', 'learning_case_decisions', 'learning_proposals',
+    'personal_settings', 'personal_drafts',
+    
     'knowledge_releases', 'knowledge_release_pointers', 'knowledge_feedback',
     'knowledge_revalidation_requests', 'knowledge_asset_versions',
     -- v19/STG-08：派生对象表补租户键后并入
@@ -72,12 +73,10 @@ declare
     -- KNOWLEDGE-UPGRADE-PLAN-20261221 Phase 1 v24：chunk 级 embedding 主存，自带 org_id/region
     --   租户列（租户前置主键），与 knowledge_chunks 同属租户业务数据
     'knowledge_chunk_embeddings',
-    'knowledge_projections', 'knowledge_receipt_permissions', 'knowledge_receipts',
-    'knowledge_validations', 'project_profiles', 'revision_lifecycles',
+
+    'knowledge_validations', 'knowledge_receipt_permissions', 'knowledge_receipts', 'project_profiles', 'revision_lifecycles',
     -- KNW-03 / PLT-01 Work 基线与角色上下文登记：按 work 归属租户，当前无 org_id 列（本文件补列）
-    'work_baselines', 'work_baseline_bindings',
-    -- KG5 r1 AC3：修订挂起（hold）登记，自带 org_id/region 租户键，随 knowledge_revisions 同命名空间归属租户
-    'knowledge_revision_holds'
+    'work_baselines', 'work_baseline_bindings'
   ];
 begin
   foreach t in array tenant_tables loop
@@ -105,13 +104,6 @@ begin
     execute format('grant select, insert, update, delete on public.%I to ec_knowledge_writer', t);
     execute format('grant select, insert, update, delete on public.%I to ec_ops', t);
     execute format('revoke all on public.%I from ec_control_writer', t);
-    if t = 'learning_case_decisions' then
-      revoke all on public.learning_case_decisions from ec_app, public;
-      -- 普通通道只可核对本机构的处置计数，不可读取正文或修改决策。
-      grant select(org_id) on public.learning_case_decisions to ec_app;
-      revoke update, delete, truncate on public.learning_case_decisions from ec_knowledge_writer, ec_ops;
-      revoke insert on public.learning_case_decisions from ec_ops;
-    end if;
     execute format('insert into app.rls_ledger(store_kind, table_name, rls_enabled, reason) values (''knowledge'', %L, true, ''租户业务数据：org_id 行级安全'') on conflict (store_kind, table_name) do update set rls_enabled = excluded.rls_enabled, reason = excluded.reason', t);
   end loop;
 end $$;
@@ -121,8 +113,6 @@ declare
   t text;
   global_tables text[] := array[
     'knowledge_runtime_flags', 'knowledge_source_links', 'knowledge_source_record_links', 'knowledge_sources',
-    -- KNW-30 分诊决定：无 org_id 列，个案标识全局唯一，按个案全局登记
-    'knowledge_triage_decisions',
     'taxonomy_bindings', 'taxonomy_terms'
   ];
   audit_tables text[] := array[
@@ -139,7 +129,8 @@ declare
   ];
   coord_tables text[] := array[
     'knowledge_seed_imports', 'knowledge_seed_states', 'knowledge_validation_outcomes',
-    'knowledge_validation_task_requests', 'learning_budget',
+    'knowledge_validation_task_requests',
+
     -- WP-A 服务面补齐：FAL-10 区域撤回水位（(org_id,region) upsert）与 KNW-23 检索调用账本（只追加），
     --   只由知识服务主体读写，不面向租户查询（scripts/storage-contract/rls/registry.mjs 同步登记）
     'knowledge_region_watermarks', 'knowledge_retrieval_calls'

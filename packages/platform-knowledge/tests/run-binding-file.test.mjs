@@ -143,7 +143,7 @@ test('runBindingFile：坏 JSON / 形状不符 / runId 不符 → 失败关闭',
   }
 });
 
-test('runBindingFile：文件上下文与调用方不一致 → KNOWLEDGE_SNAPSHOT_CONTEXT_MISMATCH（不跨 scope）', (t) => {
+test('runBindingFile：文件上下文与调用方不一致 → KNOWLEDGE_BIND_RUN_SCOPE_MISMATCH（不跨 scope）', (t) => {
   const scope = withTempRoot(t);
   const bindingPath = join(scope.root, 'binding.json');
   writeFileSync(bindingPath, JSON.stringify(bindingFile('run-worker-1')));
@@ -151,22 +151,27 @@ test('runBindingFile：文件上下文与调用方不一致 → KNOWLEDGE_SNAPSH
   // 文件属 acme/eu/P-SYN；调用方声称另一项目 → 绑定上下文校验先拒绝。
   assert.throws(
     () => service.searchPinnedForRun({ ...context, projectId: 'SYN-999' }, 'run-worker-1', {}),
-    /KNOWLEDGE_SNAPSHOT_CONTEXT_MISMATCH/,
+    /KNOWLEDGE_BIND_RUN_SCOPE_MISMATCH/,
   );
 });
 
-test('runBindingFile：调用方省略租户时以绑定租户为准；显式跨租户仍拒绝', (t) => {
+test('runBindingFile：调用方须与绑定上下文逐字一致；单边缺租户或显式跨租户均拒绝', (t) => {
   const scope = withTempRoot(t);
   const bindingPath = join(scope.root, 'binding.json');
   writeFileSync(bindingPath, JSON.stringify(bindingFile('run-worker-1')));
   const { service } = install(scope, { runBindingFile: bindingPath });
-  // 工具体只给 pluginId/projectId；租户由服务端按 runId 还原的绑定提供（集合不扩大）。
-  const page = service.searchPinnedForRun({ pluginId: context.pluginId, projectId: context.projectId }, 'run-worker-1', {});
+  // 同上下文命中投递文件固定集合。
+  const page = service.searchPinnedForRun(context, 'run-worker-1', {});
   assert.equal(page.evidence.snapshot.total, records.length);
+  // PIN4/FR3-CR01：legacy 内嵌快照与中央绑定同口径，不再从绑定继承缺省域——单边缺域拒绝（不跨 scope）。
+  assert.throws(
+    () => service.searchPinnedForRun({ pluginId: context.pluginId, projectId: context.projectId }, 'run-worker-1', {}),
+    /KNOWLEDGE_BIND_RUN_SCOPE_MISMATCH/,
+  );
   // 显式声称另一租户 → 仍失败关闭（不跨租户）。
   assert.throws(
     () => service.searchPinnedForRun({ ...context, orgId: 'other' }, 'run-worker-1', {}),
-    /KNOWLEDGE_SNAPSHOT_CONTEXT_MISMATCH/,
+    /KNOWLEDGE_BIND_RUN_SCOPE_MISMATCH/,
   );
 });
 

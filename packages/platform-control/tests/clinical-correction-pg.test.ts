@@ -60,7 +60,8 @@ function portOf(conn: PgConnection): ClinicalCorrectionPgStorePort & CorrectionD
     clinicalCorrectionAttemptsOf: (correctionId) => store.clinicalCorrectionAttemptsOf(conn, correctionId),
     clinicalCorrectionIntakeAuditList: () => store.clinicalCorrectionIntakeAuditList(conn),
     clinicalCorrectionSlaAlertInsertAtomic: (input) => store.clinicalCorrectionSlaAlertInsertAtomic(conn, input),
-    clinicalCorrectionDecisionOutboxClaim: (nowIso, limit, ttl) => store.clinicalCorrectionDecisionOutboxClaim(conn, nowIso, limit, ttl),
+    clinicalCorrectionDecisionOutboxClaim: (nowIso, limit, ttl, ownerRef) =>
+      store.clinicalCorrectionDecisionOutboxClaim(conn, nowIso, limit, ttl, ownerRef),
     clinicalCorrectionDecisionOutboxComplete: (messageId, claimedBy, claimToken) => store.clinicalCorrectionDecisionOutboxComplete(conn, messageId, claimedBy, claimToken),
     clinicalCorrectionDecisionOutboxRetry: (messageId, claimedBy, claimToken, error, nextAttemptAt) => store.clinicalCorrectionDecisionOutboxRetry(conn, messageId, claimedBy, claimToken, error, nextAttemptAt),
     clinicalCorrectionDecisionOutboxCounts: () => store.clinicalCorrectionDecisionOutboxCounts(conn),
@@ -209,12 +210,13 @@ const url = fx.url;
   assert.equal(idle.delivered, 0);
 
   // 第一次认领（token1）→ 租约过期回池 → 同 owner 第二次认领（新 token2）：
-  // 旧 token1 的 complete/retry 一律迟到拒绝，不覆盖新租约。
-  const claim1 = port.clinicalCorrectionDecisionOutboxClaim(NOW, 10, 60_000);
+  // 旧 token1 的 complete/retry 一律迟到拒绝，不覆盖新租约。持有者由认领时落行（ownerRef）。
+  const claim1 = port.clinicalCorrectionDecisionOutboxClaim(NOW, 10, 60_000, 'op-pg-1');
   assert.equal(claim1.length, 1);
+  assert.equal(claim1[0]!.claimedBy, 'op-pg-1');
   const token1 = claim1[0]!.claimToken!;
   const later = '2026-12-22T10:05:00.000Z';
-  const claim2 = port.clinicalCorrectionDecisionOutboxClaim(later, 10, 60_000);
+  const claim2 = port.clinicalCorrectionDecisionOutboxClaim(later, 10, 60_000, 'op-pg-1');
   assert.equal(claim2.length, 1);
   const token2 = claim2[0]!.claimToken!;
   assert.notEqual(token1, token2);
@@ -231,7 +233,8 @@ const url = fx.url;
   for (let i = 0; i < 5; i += 1) {
     const step = await drainClinicalCorrectionDecisionOutbox(port, {
       deliver: () => { throw new Error('pk unreachable'); },
-      now: new Date(Date.parse(NOW) + i * 120_000),
+      // 步长 10 分钟大于当轮退避（60s×2^n），保证每轮都到期可认领、逐次真实失败（与内存台账 CR03 同口径）。
+      now: new Date(Date.parse(NOW) + i * 600_000),
       operatorRef: 'op-pg-1',
     });
     assert.equal(step.deliverConfigured, true);
@@ -241,7 +244,8 @@ const url = fx.url;
   assert.deepEqual(counts, { pending: 0, delivered: 1, dead: 1 });
   const deadRow = conn.prepare("SELECT attempts, last_error FROM correction_decision_outbox WHERE state='DEAD'").get() as Record<string, unknown>;
   assert.equal(Number(deadRow.attempts), 5);
-  assert.ok(String(deadRow.last_error).includes('pk unreachable'));
+  // EL11O1：原始错误文本不外泄（含任意 message/令牌）——非受控投递错误一律收敛为固定受控码。
+  assert.equal(String(deadRow.last_error), 'DELIVERY_FAILED');
   conn.close();
 });
 

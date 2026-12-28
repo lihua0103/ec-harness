@@ -10,9 +10,13 @@ import { composePatches, mergedPatchYaml, parsePatchEntries, type PatchConfig, t
 import { DshProfileExecutor, type WorkerConfig, type WorkerHarnessFactory } from '../src/worker.js';
 import { PlatformControlService, type RunOutcome } from '../src/service.js';
 import { KNOWLEDGE_BUNDLE_ID } from '../src/knowledge-binding.js';
-import { KNOWLEDGE_REVIEW_PATCH_YAML } from '../src/scenarios/knowledge-review.js';
 import type { RunRecord } from '../src/store.js';
 import { draft } from './helpers.js';
+
+const REVIEW_PATCH_YAML = `- id: ${KNOWLEDGE_BUNDLE_ID}
+  config:
+    reviewTools: true
+`;
 
 const operator = { actorId: 'session:patch-compose-test', kind: 'operator' as const };
 
@@ -38,7 +42,7 @@ test('parsePatchEntries：部署 patch 条目形状（4 个 disabled 条目）',
 });
 
 test('parsePatchEntries：两个 patch 常量（单键 config，含 JSON 转义路径）', () => {
-  const review = parsePatchEntries(KNOWLEDGE_REVIEW_PATCH_YAML);
+  const review = parsePatchEntries(REVIEW_PATCH_YAML);
   assert.equal(review.length, 1);
   assert.deepEqual(review[0], { id: KNOWLEDGE_BUNDLE_ID, config: { reviewTools: true } });
   // knowledge-binding.ts 生成形状：runBindingFile 为 JSON.stringify 的 Windows 路径（反斜杠转义）。
@@ -191,7 +195,7 @@ test('composePatches：部署 patch + review patch 同 id → config 键级合�
   const deployPath = join(root, 'deploy.patch.yml');
   const reviewPath = join(root, 'knowledge-review.patch.yml');
   await writeFile(deployPath, deploymentPatch);
-  await writeFile(reviewPath, KNOWLEDGE_REVIEW_PATCH_YAML);
+  await writeFile(reviewPath, REVIEW_PATCH_YAML);
   const composed = await composePatches([deployPath, reviewPath]);
   assert.ok(composed, '同 id 必须产出合并 YAML');
   assert.equal(composed.length, 1);

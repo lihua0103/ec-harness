@@ -7,7 +7,8 @@ import { digest } from '@ec-clinical/platform-knowledge/schema';
 import type { PgKnowledgeConn, PgRow } from '@ec-clinical/platform-knowledge/pg';
 import type { AppRecord } from '../src/store.js';
 
-/** 只认表存在性/列清单/主查询三类 SQL；其余（发布指针、偏好）按未配置表返回空。 */
+/** 只认表存在性/列清单/主查询/发布清单/偏好查询；其余按未配置表返回空。
+ *  D04：无发布指针不再回退旧库活库 ACTIVE——快照来自发布清单。 */
 class StubConn implements PgKnowledgeConn {
   readonly auditRetryLimit = 5;
   /** 锚点面状态（只读绑定不触碰）；全字段可选，空对象即满足契约。 */
@@ -29,7 +30,14 @@ class StubConn implements PgKnowledgeConn {
       );
     }
     if (sql.includes('FROM personal_settings')) return this.preferences;
-    if (sql.includes('FROM knowledge_revisions r')) return this.rows;
+    if (sql.includes('JOIN knowledge_releases')) {
+      return [{ release_id: 'rel-1', version: '1', manifest_digest: 'm-1' }];
+    }
+    if (sql.includes('FROM knowledge_release_pointers')) return [{ release_id: 'rel-1' }];
+    if (sql.includes('FROM knowledge_releases')) {
+      return [{ entries: JSON.stringify([{ knowledgeId: 'kn.method', revision: 3, contentDigest: contentDigest }]) }];
+    }
+    if (sql.includes('FROM knowledge_revisions')) return this.rows;
     return [];
   }
   execute(): number {
@@ -59,8 +67,18 @@ const scope = { orgId: 'acme', region: 'eu' };
 const context = { pluginId: 'kn-p', projectId, ...scope };
 const contentDigest = 'd'.repeat(64);
 
-test('PG 快照源产出与文件口同形状的 Run.knowledge（无发布指针 → 活库 ACTIVE）', () => {
-  const conn = new StubConn([{ id: 'kn.method', revision: '3', digest: contentDigest }]);
+const releaseRow = (): PgRow => ({
+  id: 'kn.method', revision: '3', digest: contentDigest, state: 'ACTIVE', scope: 'shared',
+  plugin_id: 'kn-p', project_id: null, org_id: 'acme', region: 'eu',
+});
+
+test('D04 无发布指针不再回退活库 ACTIVE：仅有旧行时返回 undefined', () => {
+  const conn = new StubConn([releaseRow()]);
+  assert.equal(bindKnowledgeSnapshotPg(conn, appRecord('kn-p'), projectId, scope), undefined, '无发布清单不得回退旧库活库');
+});
+
+test('PG 快照源产出与文件口同形状的 Run.knowledge（发布清单条目）', () => {
+  const conn = new StubConn([releaseRow()], ['knowledge_revisions', 'knowledge_release_pointers', 'knowledge_releases']);
   const knowledge = bindKnowledgeSnapshotPg(conn, appRecord('kn-p'), projectId, scope);
   assert.ok(knowledge, '快照存在时必须绑定');
   assert.equal(knowledge.pluginId, 'kn-p');
@@ -76,7 +94,7 @@ test('PG 快照源产出与文件口同形状的 Run.knowledge（无发布指针
   );
   assert.equal(Number.isNaN(Date.parse(knowledge.boundAt)), false);
   assert.deepEqual(Object.keys(knowledge).sort(), [
-    'boundAt', 'orgId', 'pluginId', 'projectId', 'records', 'region', 'snapshotDigest', 'total',
+    'boundAt', 'orgId', 'pluginId', 'projectId', 'records', 'region', 'release', 'snapshotDigest', 'total',
   ]);
 });
 
@@ -89,11 +107,11 @@ test('PG 快照源：无知识库表时如实未绑定；无 pluginId 时直接 
 
 test('PG 快照源：actorId 时按 (conn, tenant, owner, pluginId) 取本人 ACTIVE 偏好引用', () => {
   const conn = new StubConn(
-    [{ id: 'kn.method', revision: '3', digest: contentDigest }],
-    ['knowledge_revisions', 'personal_settings'],
+    [releaseRow()],
+    ['knowledge_revisions', 'knowledge_release_pointers', 'knowledge_releases', 'personal_settings'],
     [{ key: 'tone', plugin_key: '', revision: '2' }],
   );
   const knowledge = bindKnowledgeSnapshotPg(conn, appRecord('kn-p'), projectId, scope, { actorId: 'user-1' });
   assert.deepEqual(knowledge?.preferences, [{ key: 'tone', pluginKey: '', revision: 2 }]);
-  assert.equal(knowledge?.release, undefined);
+  assert.equal(knowledge?.release?.releaseId, 'rel-1', '发布清单身份随绑定透出');
 });

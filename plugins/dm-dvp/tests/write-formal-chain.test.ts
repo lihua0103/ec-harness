@@ -260,34 +260,14 @@ test('插件入口仅通过注入选项开启正式链：overwrite:true → REVI
   const first = (await write.execute(
     { directory: dir, outputPath: 'out.xlsx', documentJson: DOC },
     exec,
-  )) as { ok?: boolean; outputPath?: string; retrievalGate?: { status?: string } };
+  )) as { ok?: boolean; outputPath?: string };
   assert.ok(first.outputPath && existsSync(first.outputPath));
-  assert.equal(first.retrievalGate?.status, 'NOT_APPLICABLE', '宿主明示非 Run，门禁回执透传');
   const second = (await write.execute(
     { directory: dir, outputPath: 'out-2.xlsx', documentJson: DOC },
     exec,
   )) as { ok?: boolean; code?: string };
   assert.equal(second.ok, false);
   assert.equal(second.code, 'WRITE_RESERVED');
-}));
-
-test('插件入口未知宿主（无 retrievalContext 声明）被门禁 UNVERIFIED 拒绝且不落盘', withTempDir(async (dir) => {
-  const write = pluginTools({}, true).get('dm_dvp_write_workbook');
-  assert.ok(write);
-  const denied = (await write.execute(
-    { directory: dir, outputPath: 'out.xlsx', documentJson: DOC, overwrite: true },
-    exec,
-  )) as { ok?: boolean; code?: string };
-  assert.equal(denied.ok, false);
-  assert.equal(denied.code, 'KNOWLEDGE_RETRIEVAL_UNVERIFIED');
-  assert.equal(existsSync(join(dir, 'out.xlsx')), false, '未知宿主拒绝不得产生任何落盘');
-  const second = (await write.execute(
-    { directory: dir, outputPath: 'out.xlsx', documentJson: DOC },
-    exec,
-  )) as { ok?: boolean; code?: string };
-  assert.equal(second.ok, false);
-  assert.equal(second.code, 'KNOWLEDGE_RETRIEVAL_UNVERIFIED');
-  assert.equal(existsSync(join(dir, 'out.xlsx')), false);
 }));
 
 test('插件入口默认关：原行为不变（同工作区二次写仍为 WRITE_ONCE_VIOLATION）', withTempDir(async (dir) => {

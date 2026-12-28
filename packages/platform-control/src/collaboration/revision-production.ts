@@ -1,7 +1,7 @@
 /** EL-04 生产持久化接线：PG revision 仓库 + EL-03 权威回执分配器 → 协作修订服务。
  *
  *  权威来源：
- *  - review_attempts（attempt/冻结围栏/接管留痕，review-job 与 FinalReceipt 来源链读取）；
+ *  - review_attempts（attempt/冻结围栏/接管留痕，FinalReceipt 来源链读取）；
  *  - collaboration_revisions（每步回执/revision/确切 sha/阶段/payload 快照，evidence 读取）；
  *  - delivery_final_receipts / delivery_revision_allocations（EL-03 回执与单调修订，不在此重复实现）；
  *  - write_reservations（见 write-reservation.ts 的 PgWriteReservationStore）。

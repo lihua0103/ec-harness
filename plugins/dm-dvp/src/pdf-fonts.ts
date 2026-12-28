@@ -2,7 +2,7 @@
  *  能力声明（诚实降级）：支持 bfchar/bfrange（3 元素与数组形式）；Identity-H/UCS2 按 2 字节码；
  *  无 ToUnicode 的字体：ASCII 直映射兜底，其余字节替换 U+FFFD 并计数——不猜 CJK 映射。 */
 
-export interface FontEncoding { codeBytes: 1 | 2; toUnicode: Map<number, string>; hasToUnicode: boolean; }
+export interface FontEncoding { codeBytes: 1 | 2; toUnicode: Map<number, string>; hasToUnicode: boolean; directUnicode?: boolean; }
 export interface GlyphDecode { text: string; unmapped: number; }
 
 function fromHexUtf16(hex: string): string {
@@ -41,7 +41,9 @@ export function codeBytesFor(encoding: string): 1 | 2 {
 }
 
 export function makeFont(encoding: string, toUnicode: Map<number, string> | null): FontEncoding {
-  return { codeBytes: codeBytesFor(encoding), toUnicode: toUnicode ?? new Map(), hasToUnicode: !!toUnicode };
+  // /UniGB-UCS2-H、/UniGB-UTF16-H 等预定义 Unicode CMap 直接承载 Unicode 码元，无需 ToUnicode。
+  const directUnicode = !toUnicode && /^Uni[A-Za-z]+-(?:UCS2|UTF16)-[HV]$|^(?:UCS2|UTF16)-[HV]$/i.test(encoding);
+  return { codeBytes: codeBytesFor(encoding), toUnicode: toUnicode ?? new Map(), hasToUnicode: !!toUnicode, ...(directUnicode ? { directUnicode: true } : {}) };
 }
 
 const CONTROL_AS_SPACE = new Set([0x09, 0x0a, 0x0d]);
@@ -59,6 +61,24 @@ export function decodeCodes(font: FontEncoding | null, codes: Uint8Array): Glyph
     return { text, unmapped };
   }
   if (font.codeBytes === 2) {
+    if (font.directUnicode) {
+      for (let k = 0; k + 1 < codes.length; k += 2) {
+        const unit = (codes[k] << 8) | codes[k + 1];
+        if (unit === 0xfeff) continue; // BOM
+        if (unit >= 0xd800 && unit <= 0xdbff && k + 3 < codes.length) {
+          const low = (codes[k + 2] << 8) | codes[k + 3];
+          if (low >= 0xdc00 && low <= 0xdfff) {
+            text += String.fromCodePoint(((unit - 0xd800) << 10) + (low - 0xdc00) + 0x10000);
+            k += 2;
+            continue;
+          }
+        }
+        if (unit === 0) { unmapped++; continue; }
+        text += String.fromCharCode(unit);
+      }
+      if (codes.length % 2 === 1) unmapped++;
+      return { text, unmapped };
+    }
     for (let i = 0; i + 1 < codes.length; i += 2) {
       const mapped = font.toUnicode.get((codes[i] << 8) | codes[i + 1]);
       if (mapped !== undefined) text += mapped;

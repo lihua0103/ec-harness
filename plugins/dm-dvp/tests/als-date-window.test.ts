@@ -197,7 +197,7 @@ test('actions 模式：order 窗产 temporal+动作地址；动作目标须属�
 });
 
 test('actions 模式：空事件带记录号 → UNSPECIFIED.Form.Item.RN；目标不属端点/缺动作/多动作全拒', () => {
-  const derive = (actions: string[]): AlsDateWindow[] => deriveAlsDateWindows(
+  const derive = (actions: string[][]): AlsDateWindow[] => deriveAlsDateWindows(
     [CHECKS_HEADER, row(CHECKS_HEADER, { OID: 'VS2_02', EnableStatus: 'Enable', PreCondition: orderPre('Var1', 'Var2') })],
     [VARIABLES_HEADER_R2, ...R2_VARS],
     [ACTIONS_HEADER, ...actions],

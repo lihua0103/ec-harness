@@ -11,9 +11,12 @@ import {
   ProjectProfileStore,
   assertArchiveUsage,
   centerApplicabilityOf,
+  confirmedProfileEligible,
   detectSourceRevisionChange,
+  hasReliableSources,
   markLowConfidenceDraft,
   profileAppliesToCenter,
+  profileFieldsEligible,
   reExtract,
   validateProfileFields,
   type ProfileFields,
@@ -116,11 +119,13 @@ test('PRJ-04 方案/ALS 新版本触发重抽，版本号 +1 且旧版本保留'
   }));
   assert.equal(next.version, previous.version + 1);
   assert.equal(next.projectId, 'prj-1');
+  assert.ok(next.sources);
   assert.equal(next.sources.protocolVersion, 'proto-2');
   assert.equal(next.status, 'draft');
   // 旧档案对象一字未改（保留旧修订）。
   assert.equal(JSON.stringify(previous), previousSnapshot);
   // 来源未变时不重抽：新档案版本号不应被无谓推进。
+  assert.ok(previous.sources);
   assert.equal(detectSourceRevisionChange(previous.sources, previous.sources).reExtractRequired, false);
   // 重抽出的新档案里低置信字段自动待确认（PRJ-03 与 PRJ-04 联动）。
   const drafted = reExtract(previous, sources('proto-3', 'als-1'), () => fieldsWith({
@@ -155,8 +160,9 @@ test('PRJ-08 中心级版本：未声明不自动采用，两中心各钉不同�
 
   const db = openFixtureDb(t);
   const store = new ProjectProfileStore(db);
-  const v1 = profileV1({ applicability: { centerIds: ['center-a'] } });
-  const v2 = profileV1({ version: 2, applicability: { centerIds: ['center-b'] } });
+  // DMDBD-02：绑定只认已确认——旧正例改构造合法 confirmed（原断言不变），draft 拒例见 DMDBD 用例。
+  const v1 = profileV1({ status: 'confirmed', applicability: { centerIds: ['center-a'] } });
+  const v2 = profileV1({ version: 2, status: 'confirmed', applicability: { centerIds: ['center-b'] } });
   store.append(v1);
   store.append(v2);
   store.bindCenter('prj-1', 'center-a', 1, 'session:prj08', '2026-01-02T00:00:00.000Z');
@@ -173,6 +179,140 @@ test('PRJ-08 中心级版本：未声明不自动采用，两中心各钉不同�
     () => store.bindCenter('prj-1', 'center-c', 9, 'session:prj08', '2026-01-02T00:00:00.000Z'),
     isPlatformError('PROJECT_PROFILE_VERSION_NOT_FOUND'),
   );
+  closeFixtureDb(db);
+});
+
+test('DMDBD-01/02 来源独立落库、草稿隔离与无合格省略', (t) => {
+  const db = openFixtureDb(t);
+  const store = new ProjectProfileStore(db);
+  // 来源与字段值互不等：来源列登记真实来源修订，字段值只是档案抽取内容。
+  store.append(profileV1({ status: 'confirmed', sources: sources('proto-9', 'als-9') }));
+  const readBack = store.get('prj-1', 1);
+  assert.deepEqual(readBack?.sources, { protocolVersion: 'proto-9', alsVersion: 'als-9' });
+  assert.equal(readBack?.fields.protocolVersion.value, 'protocolVersion-v1');
+  assert.equal(hasReliableSources(readBack!), true);
+  // 新登记版本必须带严格非空的独立来源：缺来源拒收。
+  const noSource = profileV1({ version: 3 });
+  assert.throws(
+    () => store.append({ ...noSource, sources: undefined }),
+    isPlatformError('PROJECT_PROFILE_INVALID'),
+  );
+  // 草稿与已确认并存：latest 保留历史（含草稿），latestConfirmed 跳过草稿。
+  store.append(profileV1({ version: 2 }));
+  assert.equal(store.latest('prj-1')?.version, 2);
+  assert.equal(store.latestConfirmed('prj-1')?.version, 1);
+  // 草稿不可绑中心（DMDBD-02）。
+  assert.throws(
+    () => store.bindCenter('prj-1', 'center-d', 2, 'session:dmdbd', '2026-01-02T00:00:00.000Z'),
+    isPlatformError('PROJECT_PROFILE_NOT_BINDABLE'),
+  );
+  // 无合格 confirmed：latestConfirmed 省略（undefined），不代用草稿或历史。
+  assert.equal(store.latestConfirmed('prj-none'), undefined);
+  closeFixtureDb(db);
+});
+
+test('DMDBD-02 latestConfirmed 防空白来源：keyset 游标回落 + hasReliableSources 统一 trim', (t) => {
+  const db = openFixtureDb(t);
+  const store = new ProjectProfileStore(db);
+  // v1 合格 confirmed；v2 confirmed 但来源列非 NULL 夹空白（绕过 IS NOT NULL 过滤的形态）。
+  store.append(profileV1({ status: 'confirmed' }));
+  db.prepare("INSERT INTO project_profile(project_id, version, profile, confidence, status, created_at, applicability, source_protocol_version, source_als_version) VALUES (?,?,?,?,?,?,NULL,'   ','x')")
+    .run('prj-1', 2, JSON.stringify(fieldsWith()), '{}', 'confirmed', '2026-01-02T00:00:00.000Z');
+  // latestConfirmed 跳过空白行回落 v1：非 NULL 不再等于合格。
+  assert.equal(store.latestConfirmed('prj-1')?.version, 1);
+  // get/latest 读回空白来源行＝不可用（trim 口径）。
+  const blank = store.get('prj-1', 2);
+  assert.equal(blank?.status, 'confirmed');
+  assert.equal(hasReliableSources(blank!), false);
+  // 纯判定函数的 trim 口径：任意一侧纯空白即不可靠。
+  assert.equal(hasReliableSources({ sources: { protocolVersion: '  ', alsVersion: 'x' } }), false);
+  assert.equal(hasReliableSources({ sources: { protocolVersion: 'p', alsVersion: ' ' } }), false);
+  // 全空白来源的 confirmed-only 项目：无合格，省略。
+  db.prepare("INSERT INTO project_profile(project_id, version, profile, confidence, status, created_at, applicability, source_protocol_version, source_als_version) VALUES (?,?,?,?,?,?,NULL,'','')")
+    .run('prj-blank', 1, JSON.stringify(fieldsWith()), '{}', 'confirmed', '2026-01-02T00:00:00.000Z');
+  assert.equal(store.latestConfirmed('prj-blank'), undefined);
+  closeFixtureDb(db);
+});
+
+test('DMDBD-01 资格门纯判定（无库定点）：非未知、≥0.8、无待确认、来源可靠缺一不可', (t) => {
+  assert.equal(profileFieldsEligible(fieldsWith()), true);
+  assert.equal(profileFieldsEligible(fieldsWith({ phase: field('phase-x', 0.8) })), true, '阈值边界 0.8 合格');
+  assert.equal(profileFieldsEligible(fieldsWith({ phase: field('phase-x', 0.79) })), false, '低信不合格');
+  assert.equal(profileFieldsEligible(fieldsWith({ design: field(null, 0.95) })), false, '未知不合格');
+  assert.equal(
+    profileFieldsEligible(fieldsWith({ therapeuticArea: { ...field('ta-x', 0.95), needsConfirmation: true } })),
+    false,
+    '待确认不合格',
+  );
+  assert.equal(confirmedProfileEligible({ status: 'confirmed', fields: fieldsWith(), sources: sources('p', 'a') }), true);
+  assert.equal(confirmedProfileEligible({ status: 'draft', fields: fieldsWith(), sources: sources('p', 'a') }), false);
+  assert.equal(confirmedProfileEligible({ status: 'confirmed', fields: fieldsWith(), sources: undefined }), false);
+  assert.equal(
+    confirmedProfileEligible({ status: 'confirmed', fields: fieldsWith(), sources: sources(' ', 'a') }),
+    false,
+    '纯空白来源不合格（双重门保留）',
+  );
+});
+
+test('DMDBD-01 资格门落库（隔离夹具）：低信/未知/待确认 confirmed 拒收、草稿放行、历史误标行基线回落与绑定拒绝', (t) => {
+  const db = openFixtureDb(t);
+  const store = new ProjectProfileStore(db);
+  // 纯判定函数口径：合格/不合格最小对照。
+  assert.equal(confirmedProfileEligible({ status: 'confirmed', fields: fieldsWith(), sources: sources('p', 'a') }), true);
+  assert.equal(confirmedProfileEligible({ status: 'draft', fields: fieldsWith(), sources: sources('p', 'a') }), false);
+  assert.equal(confirmedProfileEligible({ status: 'confirmed', fields: fieldsWith(), sources: undefined }), false);
+  assert.equal(profileFieldsEligible(fieldsWith({ phase: field('phase-x', 0.8) })), true, '阈值边界 0.8 合格（≥ 0.8）');
+  // 合格 confirmed 正例照常入档、入基线。
+  store.append(profileV1({ status: 'confirmed' }));
+  assert.equal(store.latestConfirmed('prj-1')?.version, 1);
+  // 低信（< 0.8）/未知（null）/待确认的 confirmed：入口显式拒收（不静默降级、不落库）。
+  assert.throws(
+    () => store.append(profileV1({
+      version: 2, status: 'confirmed', fields: fieldsWith({ phase: field('phase-x', 0.79) }),
+    })),
+    isPlatformError('PROJECT_PROFILE_INVALID'),
+  );
+  assert.throws(
+    () => store.append(profileV1({
+      version: 2, status: 'confirmed', fields: fieldsWith({ design: field(null, 0.95) }),
+    })),
+    isPlatformError('PROJECT_PROFILE_INVALID'),
+  );
+  assert.throws(
+    () => store.append(profileV1({
+      version: 2,
+      status: 'confirmed',
+      fields: fieldsWith({ therapeuticArea: { ...field('ta-x', 0.95), needsConfirmation: true } }),
+    })),
+    isPlatformError('PROJECT_PROFILE_INVALID'),
+  );
+  assert.deepEqual(store.versions('prj-1'), [1], '拒收不落库');
+  // 同形状以草稿入档放行（低信/未知/待确认整档 draft 口径）。
+  store.append(profileV1({ version: 2, fields: fieldsWith({ phase: field('phase-x', 0.5) }) }));
+  assert.equal(store.latest('prj-1')?.version, 2);
+  assert.equal(store.latestConfirmed('prj-1')?.version, 1, '低信草稿不入新基线');
+  // 历史误标行（低信 confirmed 已落库，旧误标不改写）：只在新基线与绑定时过滤。
+  db.prepare(
+    'INSERT INTO project_profile(project_id, version, profile, confidence, status, created_at, applicability, source_protocol_version, source_als_version) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+  ).run(
+    'prj-1', 3, JSON.stringify(fieldsWith({ phase: field('phase-legacy', 0.5) })), '{}',
+    'confirmed', '2025-01-01T00:00:00.000Z', null, 'proto-0', 'als-0',
+  );
+  assert.deepEqual(store.versions('prj-1'), [1, 2, 3], '旧行保留不改写');
+  assert.equal(store.get('prj-1', 3)?.fields.phase.value, 'phase-legacy', 'get 历史读取不受资格门影响');
+  assert.equal(store.latestConfirmed('prj-1')?.version, 1, '低信误标行不入新基线，回落更早合格版');
+  assert.throws(
+    () => store.bindCenter('prj-1', 'center-x', 3, 'session:gate', '2026-01-02T00:00:00.000Z'),
+    isPlatformError('PROJECT_PROFILE_NOT_BINDABLE'),
+  );
+  // 同项目全部误标：无合格省略，不代用。
+  db.prepare(
+    'INSERT INTO project_profile(project_id, version, profile, confidence, status, created_at, applicability, source_protocol_version, source_als_version) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+  ).run(
+    'prj-mis', 1, JSON.stringify(fieldsWith({ phase: field('phase-mis', 0.3) })), '{}',
+    'confirmed', '2025-01-01T00:00:00.000Z', null, 'proto-0', 'als-0',
+  );
+  assert.equal(store.latestConfirmed('prj-mis'), undefined, '全误标项目无合格版本，省略不代用');
   closeFixtureDb(db);
 });
 

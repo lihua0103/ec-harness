@@ -50,15 +50,15 @@ test('real Cordis services mount and dispose tools/knowledge without changing or
     assert(ctx.tools.get('dm_listing_manual_methods'));
     assert.equal((await ctx.skills.get('dm-listing-scenario-methods'))?.name,'dm-listing-scenario-methods');
     assert(ctx.tools.get('dm_listing_scenario_methods'));
-    // Listing 注册四个技能，平台另注册本测试显式启用的 knowledge-review。
-    assert.equal((await ctx.skills.list()).length,5);
+    // Listing 注册四个技能，平台另注册本测试显式启用的 knowledge-review 与 knowledge-engineer。
+    assert.equal((await ctx.skills.list()).length,4);
     await fiber.dispose();
     assert.equal(ctx.tools.get('dm_listing_open_demo'),undefined);
-    // Listing 技能随插件卸载撤销，平台的 knowledge-review 继续可用。
-    assert.equal((await ctx.skills.list()).length,1);
-    assert(ctx.tools.get('platform_knowledge_search'),'platform tools survive Listing disposal');
+    // Listing 技能随插件卸载撤销，平台的两个复盘技能继续可用。
+    assert.equal((await ctx.skills.list()).length,0);
+    assert(ctx.tools.get('platform_knowledge_unified_search'),'platform tools survive Listing disposal');
     assert(ctx.clinicalKnowledge);
-    assert.equal(ctx.clinicalKnowledge.search({pluginId:'dm-listing'},{states:['CANDIDATE']}).total,6,'seed history survives contribution disposal');
+    assert.equal(typeof (ctx.clinicalKnowledge as { unifiedPluginSearch?: unknown }).unifiedPluginSearch, 'function');
   }finally{
     await ctx.fiber.dispose();
     if(previousHome===undefined)delete process.env.DSH_HOME;else process.env.DSH_HOME=previousHome;

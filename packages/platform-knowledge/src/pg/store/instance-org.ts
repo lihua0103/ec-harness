@@ -35,7 +35,6 @@ export function resolveInstanceOrg(conn: PgKnowledgeConn, configured: string | u
   try { identifier(configured); } catch { throw invalid(); }
   const [evidence] = conn.query(`SELECT count(*) AS total,
       bool_or(l.table_name='knowledge_events' AND c.oid=to_regclass('knowledge_events')) AS events,
-      bool_or(l.table_name='learning_case_decisions' AND c.oid=to_regclass('learning_case_decisions')) AS decisions,
       count(*) FILTER (WHERE c.relrowsecurity AND c.relforcerowsecurity AND k.convalidated
         AND pg_catalog.pg_get_expr(k.conbin, k.conrelid) =
           pg_catalog.format('((org_id IS NOT NULL) AND (org_id = %L::text))', ?::text)) AS checked
@@ -43,7 +42,7 @@ export function resolveInstanceOrg(conn: PgKnowledgeConn, configured: string | u
     LEFT JOIN pg_catalog.pg_class c ON c.oid=to_regclass(pg_catalog.format('public.%I',l.table_name))
     LEFT JOIN pg_catalog.pg_constraint k ON k.conrelid=c.oid AND k.conname='knowledge_instance_org_check' AND k.contype='c'
     WHERE l.store_kind='knowledge' AND l.rls_enabled`, [configured]);
-  if (Number(evidence?.total) !== 29 || Number(evidence.checked) !== 29 || evidence.events !== true || evidence.decisions !== true) throw invalid();
+  if (Number(evidence?.total) !== 25 || Number(evidence.checked) !== 25 || evidence.events !== true) throw invalid();
   const [identity] = conn.query(`SELECT
       (SELECT value FROM knowledge_audit_meta WHERE key='authority_schema_version') AS version,
       (SELECT value FROM knowledge_audit_meta WHERE key='authority_id') AS id`);

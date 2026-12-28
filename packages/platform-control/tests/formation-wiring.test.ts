@@ -19,6 +19,7 @@ import {
   type ScenarioRegistry,
 } from '../src/scenarios/scenario-registry.js';
 import { planFromScenario } from '../src/scenarios/plan-from-scenario.js';
+import { templateScenario } from '../src/scenarios/templates.v1.js';
 import { planDigestOf } from '../src/orchestration-plan-digest.js';
 import { draft, withDescriptor } from './helpers.js';
 
@@ -35,7 +36,9 @@ const roleExists = (roleId: string) => KNOWN_ROLES.includes(roleId);
 
 const scenarioRegistry = (): ScenarioRegistry => {
   const registry = createScenarioRegistry({ roleExists });
-  loadBuiltinScenarios(registry);
+  const target = templateScenario('dvp.produce');
+  if (target === undefined) throw new Error('templateScenario(dvp.produce) missing');
+  registry.register(target, { purpose: 'evaluation' });
   return registry;
 };
 
@@ -140,7 +143,9 @@ test('开关打开：不传计划按应用默认场景生成计划并落库，�
   const ctx = await setup({ enabled: true });
   try {
     const view = ctx.service.startWorkFormation(ctx.workId, {}, operator);
-    const template = planFromScenario({ scenario: scenarioRegistry().get('dvp.produce'), planId: 'template', version: 1 });
+    const templateScenarioAsset = templateScenario('dvp.produce');
+    assert.ok(templateScenarioAsset);
+    const template = planFromScenario({ scenario: templateScenarioAsset, planId: 'template', version: 1 });
     assert.equal(view.steps.length, template.steps.length);
     assert.equal(view.steps.find((step) => step.stepId === 'lead')?.state, 'PENDING');
     assert.equal(view.maxConcurrency, template.budget.maxConcurrency);

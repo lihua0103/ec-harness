@@ -5,14 +5,6 @@ import assert from 'node:assert/strict';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { isKnowledgeCurationRun } from '../src/scenarios/knowledge-curation.js';
-import {
-  createKnowledgeCurationJob,
-  isValidCurationCaseId,
-  type CurationCaseRef,
-  type KnowledgeCurationDispatchPort,
-} from '../src/learning/knowledge-curation-job.js';
-import { isValidReviewCaseId } from '../src/learning/review-job.js';
 import { assertWebhookUrl, deliverAlerts } from '../src/ops/alert-delivery.js';
 import { findIdempotent, idempotencyScope, recordIdempotent } from '../src/api-data/idempotency-store.js';
 import type { PgConnection } from '../src/pg/pg-connection.js';
@@ -27,114 +19,6 @@ const code = (expected: string) => (error: unknown): boolean => {
   return true;
 };
 
-const deferred = <T,>() => {
-  let resolve!: (value: T) => void;
-  const promise = new Promise<T>((res) => { resolve = res; });
-  return { promise, resolve };
-};
-
-const caseRef = (caseId: string, orgId = 'org-a'): CurationCaseRef => ({
-  caseId,
-  pluginId: 'dm-dvp',
-  orgId,
-});
-
-// ── C-07：caseId 白名单（两个编排任务同口径） ──
-
-test('C-07：isValidCurationCaseId/isValidReviewCaseId 拒绝路径穿越与分隔符，接受安全字符', () => {
-  assert.equal(isValidCurationCaseId('case-1_2.3'), true);
-  assert.equal(isValidCurationCaseId('../evil'), false);
-  assert.equal(isValidCurationCaseId('a/b'), false);
-  assert.equal(isValidCurationCaseId('a\\b'), false);
-  assert.equal(isValidCurationCaseId('a..b'), false);
-  assert.equal(isValidCurationCaseId('..'), false);
-  assert.equal(isValidReviewCaseId('case-1'), true);
-  assert.equal(isValidReviewCaseId('kcurate:case:1'), false);
-});
-
-test('C-07：非法 caseId 个案死信，不落盘不派发；合法个案才写上下文文件', async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'kcurate-c07-'));
-  try {
-    const dispatches: unknown[] = [];
-    const job = createKnowledgeCurationJob({
-      access: { pendingCases: async () => [] },
-      dispatchRun: (async (request) => {
-        dispatches.push(request);
-        return {};
-      }) as KnowledgeCurationDispatchPort,
-      config: { enabled: true, contextDirectory: dir },
-    });
-    await job.handleCaseOpened(caseRef('kcurate-case/../evil'));
-    await job.handleCaseOpened(caseRef('..'));
-    const evilFile = join(dir, 'kcurate-case-..%2F..%2Fevil.json');
-    await assert.rejects(readFile(evilFile));
-    await assert.rejects(readFile(join(dir, '..', 'evil.json')));
-    assert.equal(dispatches.length, 0);
-    assert.ok((job.stats().case_id_rejected ?? 0) >= 2, '非法 id 必须计数可见');
-    const ok = await job.handleCaseOpened(caseRef('case-ok'));
-    assert.equal(ok.dispatched, 1);
-    const written = JSON.parse(await readFile(join(dir, 'kcurate-case-case-ok.json'), 'utf8')) as { caseId: string };
-    assert.equal(written.caseId, 'case-ok');
-  } finally {
-    await rm(dir, { recursive: true, force: true });
-  }
-});
-
-// ── C-08：curation Run 识别改严格形状 ──
-
-test('C-08：isKnowledgeCurationRun 只认 kcurate:<caseId>:<attempt> 严格形状，前缀伪造不再放行', () => {
-  assert.equal(isKnowledgeCurationRun({ input: { kind: 'knowledge-curation', launchId: 'kcurate:case-1:1' } }), true);
-  assert.equal(isKnowledgeCurationRun({ input: { kind: 'knowledge-curation', launchId: 'kcurate:x' } }), false);
-  assert.equal(isKnowledgeCurationRun({ input: { kind: 'knowledge-curation', launchId: 'kcurate:case-1:1:2' } }), false);
-  assert.equal(isKnowledgeCurationRun({ input: { kind: 'knowledge-curation', launchId: 'xkcurate:case-1:1' } }), false);
-  assert.equal(isKnowledgeCurationRun({ input: { kind: 'knowledge-curation', launchId: 'kcurate:' } }), false);
-});
-
-// ── C-09：同步占用预算/状态 + poll 串行互斥 ──
-
-test('C-09：派发在飞时同 org 预算占满不超额；并发 poll 复用同一拍；派发失败回滚预算', async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'kcurate-c09-'));
-  try {
-    const outcomes = [deferred<{ ok: boolean }>(), deferred<{ ok: boolean }>()];
-    let calls = 0;
-    const failures: number[] = [];
-    const job = createKnowledgeCurationJob({
-      access: { pendingCases: async () => (calls === 0 ? [caseRef('case-a'), caseRef('case-b')] : []) },
-      dispatchRun: (async (request) => {
-        calls += 1;
-        const index = request.case.caseId === 'case-a' ? 0 : 1;
-        if (request.case.caseId === 'case-b' && failures.length === 0) {
-          failures.push(1);
-          throw new PlatformError('WORKER_UNAVAILABLE', 'synthetic dispatch refusal');
-        }
-        return { runId: `run-${request.case.caseId}`, outcome: outcomes[index].promise };
-      }) as KnowledgeCurationDispatchPort,
-      config: { enabled: true, contextDirectory: dir, maxConcurrentPerOrg: 1 },
-    });
-    // 第一拍：case-a 派发在飞（预算 o1=1），case-b 应被预算挡下（budget_deferred，不超额）。
-    const first = await job.poll();
-    assert.equal(first.dispatched, 1);
-    assert.equal(job.stats().budget_deferred, 1, 'case-b 同 org 预算占满被暂存');
-    // 并发第二拍不重入：两拍同值且不重复扫描/派发。
-    const p1 = job.poll();
-    const p2 = job.poll();
-    assert.deepEqual(await p1, await p2);
-    assert.equal(job.stats().dispatched, 1, '互斥期间不重复派发');
-    // case-a 结算失败：预算回滚后 case-b 下一拍可派发（先失败一次进退避，再由失败回滚证明预算可用）。
-    outcomes[0].resolve({ ok: false });
-    await new Promise((resolveWait) => setTimeout(resolveWait, 0));
-    assert.equal(job.stats().run_failed, 1);
-    const next = await job.poll();
-    assert.equal(next.dispatched, 0, 'case-b 派发合成失败，本拍计退避不计数');
-    assert.equal(job.stats().retry_scheduled, 1, 'case-b 派发失败进退避');
-    // 预算回滚证明：派发失败后，同 org 新个案可立即派发（占用已回滚，不再被失败占用卡死）。
-    const after = await job.handleCaseOpened(caseRef('case-c'));
-    assert.equal(after.dispatched, 1, '派发失败必须回滚预算占用');
-    assert.equal(job.stats().dispatched, 2, '总派发数：case-a 与 case-c 各一次');
-  } finally {
-    await rm(dir, { recursive: true, force: true });
-  }
-});
 
 // ── C-10：webhook 投递先本地校验地址，再限时投递 ──
 

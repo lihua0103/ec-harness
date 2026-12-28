@@ -74,9 +74,22 @@ test('viz 反向：encode x/y 互换被拒（VIZ_ENCODE_TAMPERED）', () => {
   assert.ok(result.reasonCodes.includes('VIZ_ENCODE_TAMPERED'), result.reasonCodes.join(','));
 });
 
-test('viz 反向：不支持维度与格点数值不符被拒', () => {
-  const unsupported = okResult({ dimension: 'mood', points: core.points });
-  assert.ok(unsupported.reasonCodes.includes('VIZ_DIMENSION_UNSUPPORTED:mood'));
+test('viz：维度解释是开放词表（业务维度三方一致即通过，形状非法或不一致才拒）；格点数值不符被拒', () => {
+  // 2026-12-27 用户裁定：不再用写死的 6 值清单限制 Harness 可视化的业务维度。
+  const moodCore = { ...core, dimension: 'mood' };
+  const moodGrid = { ...grid, dimension: 'mood' };
+  const openDimension = validateVizSourceGuard({
+    sourceCase, core: moodCore, chart: { dimension: 'mood', encode: core.encode, points: core.points }, grid: moodGrid,
+  });
+  assert.equal(openDimension.ok, true, openDimension.reasonCodes.join(','));
+  const malformed = validateVizSourceGuard({
+    sourceCase, core: { ...core, dimension: '' }, chart: { dimension: '', encode: core.encode, points: core.points }, grid: { ...grid, dimension: '' },
+  });
+  assert.equal(malformed.ok, false);
+  assert.ok(malformed.reasonCodes.includes('VIZ_DIMENSION_INVALID'), malformed.reasonCodes.join(','));
+  const inconsistent = okResult({ dimension: 'mood', points: core.points });
+  assert.equal(inconsistent.ok, false);
+  assert.ok(inconsistent.reasonCodes.includes('VIZ_DIMENSION_MISMATCH'), inconsistent.reasonCodes.join(','));
   const wrongGrid: VizGuardGrid = { ...grid, cells: [{ x: '中心一', y: 'value', value: 99 }, { x: '中心二', y: 'value', value: 7 }] };
   const mismatch = validateVizSourceGuard({ sourceCase, core, chart: { dimension: 'center', encode: core.encode, points: core.points }, grid: wrongGrid });
   assert.ok(mismatch.reasonCodes.includes('VIZ_GRID_VALUE_MISMATCH:C1'), mismatch.reasonCodes.join(','));
@@ -695,11 +708,18 @@ const parityCases: readonly {
     codes: ['VIZ_POINT_DUPLICATE:c1'],
   },
   {
-    name: '不支持维度拒绝',
+    name: '业务维度 subject 三方一致通过（开放词表）',
     input: { core: { ...parityCore, dimension: 'subject' }, chart: { ...parityChart, dimension: 'subject' }, grid: { ...parityGrid, dimension: 'subject' } },
     checkedPoints: 2,
+    ok: true,
+    codes: [],
+  },
+  {
+    name: '维度解释形状非法拒绝',
+    input: { core: { ...parityCore, dimension: 'a'.repeat(65) }, chart: { ...parityChart, dimension: 'a'.repeat(65) }, grid: { ...parityGrid, dimension: 'a'.repeat(65) } },
+    checkedPoints: 2,
     ok: false,
-    codes: ['VIZ_DIMENSION_UNSUPPORTED:subject'],
+    codes: ['VIZ_DIMENSION_INVALID'],
   },
   {
     name: 'encode 互换拒绝',

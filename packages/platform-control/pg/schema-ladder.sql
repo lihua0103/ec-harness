@@ -1078,7 +1078,7 @@ CREATE INDEX IF NOT EXISTS fault_catalog_code ON fault_catalog(fault_code);
       scenario_id TEXT NOT NULL,
       name TEXT NOT NULL,
       version BIGINT NOT NULL,
-      default_formation TEXT NOT NULL CHECK(default_formation IN ('coauthor','single-direct','production-qc','review-board','relay','consult','sparring')),
+      default_formation TEXT NOT NULL CHECK(default_formation IN ('coauthor','single-direct','production-qc','review-board','relay','consult','sparring','autonomous')),
       match_criteria TEXT NOT NULL,
       status TEXT NOT NULL CHECK(status IN ('active','retired')),
       created_at TEXT NOT NULL,
@@ -1089,7 +1089,7 @@ CREATE INDEX IF NOT EXISTS scenario_catalog_status ON scenario_catalog(status, s
 
 -- 队形声明：declaration 是七种队形之一的 JSON 声明；coauthor_structure 仅在合著型场景上出现。
     CREATE TABLE IF NOT EXISTS formation_declaration(
-      formation_id TEXT NOT NULL CHECK(formation_id IN ('coauthor','single-direct','production-qc','review-board','relay','consult','sparring')),
+      formation_id TEXT NOT NULL CHECK(formation_id IN ('coauthor','single-direct','production-qc','review-board','relay','consult','sparring','autonomous')),
       scenario_id TEXT NOT NULL,
       version BIGINT NOT NULL,
       declaration TEXT NOT NULL,
@@ -1152,10 +1152,17 @@ CREATE TABLE IF NOT EXISTS project_profile(
       status TEXT NOT NULL CHECK (status IN ('draft','confirmed')),
       created_at TEXT NOT NULL,
       applicability TEXT,
+      source_protocol_version TEXT,
+      source_als_version TEXT,
       PRIMARY KEY(project_id, version)
     );
 
 CREATE INDEX IF NOT EXISTS project_profile_latest ON project_profile(project_id, version DESC);
+
+-- PRJ-08/DMDBD-01/02：旧形库重放本文件时幂等补列（与 control-schema.sql 同源；历史行保持 NULL）。
+ALTER TABLE project_profile ADD COLUMN IF NOT EXISTS applicability TEXT;
+ALTER TABLE project_profile ADD COLUMN IF NOT EXISTS source_protocol_version TEXT;
+ALTER TABLE project_profile ADD COLUMN IF NOT EXISTS source_als_version TEXT;
 
 -- 应用登记的带版本就绪条件：一个应用的一个版本至多一行，登记后不可改。
     CREATE TABLE IF NOT EXISTS ready_conditions(
@@ -1660,7 +1667,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS defect_patterns_candidate_natural_key
 CREATE TABLE IF NOT EXISTS project_profile_center_bindings(
   project_id TEXT NOT NULL,
   center_id TEXT NOT NULL,
-  version INTEGER NOT NULL CHECK (version >= 1),
+  version BIGINT NOT NULL CHECK (version >= 1),
   bound_by TEXT NOT NULL,
   bound_at TEXT NOT NULL,
   PRIMARY KEY(project_id, center_id)

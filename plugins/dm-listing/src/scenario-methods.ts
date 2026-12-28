@@ -1,11 +1,37 @@
+import { readFileSync } from 'node:fs';
 import {manualMethods,MANUAL_METHODS_VERSION} from './manual-methods.js';
 import {pkCommonMethods,pkBeMethods,pkSadMadMethods,PK_METHODS_VERSION} from './pk-methods.js';
 import {intakeMethods} from './intake-methods.js';
-export const METHOD_TOPICS=['intake','manual','medical','pk','pk-be','pk-sad-mad'] as const;
-export type MethodTopic=typeof METHOD_TOPICS[number];
+
+/** 方法主题组 = manifest taxonomy.topicGroups（数据驱动；组内主题须在 taxonomy.topics 声明）。 */
+function loadMethodTopics(): string[] {
+  const manifest = JSON.parse(readFileSync(new URL('../knowledge/manifest.json', import.meta.url), 'utf8')) as {
+    taxonomy?: { topics?: unknown; topicGroups?: unknown };
+  };
+  const topics = manifest.taxonomy?.topics;
+  const groups = manifest.taxonomy?.topicGroups;
+  if (!Array.isArray(topics) || !groups || typeof groups !== 'object' || Array.isArray(groups)) {
+    throw new Error('LISTING_MANIFEST_TAXONOMY_INVALID');
+  }
+  const declared = new Set(topics.filter((item): item is string => typeof item === 'string'));
+  const names: string[] = [];
+  for (const [name, value] of Object.entries(groups as Record<string, unknown>)) {
+    if (!name.trim() || !Array.isArray(value) || value.length === 0) throw new Error('LISTING_MANIFEST_TAXONOMY_INVALID');
+    for (const item of value) {
+      if (typeof item !== 'string' || !item.trim() || !declared.has(item.trim())) {
+        throw new Error('LISTING_MANIFEST_TAXONOMY_INVALID');
+      }
+    }
+    names.push(name.trim());
+  }
+  if (names.length === 0) throw new Error('LISTING_MANIFEST_TAXONOMY_INVALID');
+  return names;
+}
+export const METHOD_TOPICS: readonly string[] = Object.freeze(loadMethodTopics());
+export type MethodTopic = string;
 /** No project constant/schema decisions: retrieve methods and preserve their applicability limits. */
 export function scenarioMethods(topic:MethodTopic){
-  const texts:Record<MethodTopic,string>={intake:intakeMethods,manual:manualMethods,medical:manualMethods,
+  const texts:Record<string,string>={intake:intakeMethods,manual:manualMethods,medical:manualMethods,
     pk:pkCommonMethods,'pk-be':pkCommonMethods+'\n\n'+pkBeMethods,'pk-sad-mad':pkCommonMethods+'\n\n'+pkSadMadMethods};
   if(!Object.hasOwn(texts,topic))throw new Error('METHOD_TOPIC_UNKNOWN');
   return {topic,version:topic==='manual'||topic==='medical'?MANUAL_METHODS_VERSION:PK_METHODS_VERSION,

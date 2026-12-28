@@ -23,8 +23,10 @@ function readAuditChainHead(conn: PgKnowledgeConn): { headSequence: number; head
   return { headSequence: row ? Number(row.sequence) : 0, headHash, total };
 }
 
-function isPrevHashConflict(error: unknown): boolean {
+function isRetryableAuditConflict(error: unknown): boolean {
   const candidate = error as { code?: string; constraint?: string } | undefined;
+  // 40P01 死锁 / 40001 序列化失败：并发追加审计链时 PG 会中止其中一个事务，重试即可。
+  if (candidate?.code === '40P01' || candidate?.code === '40001') return true;
   if (candidate?.code !== '23505') return false;
   // v19：sequence 不再由 IDENTITY 分配（与 SQLite 同一显式分配口径）；并发下同序号会撞
   // knowledge_events_sequence / 主键，与 prev_hash 分叉一样重试即可。
@@ -83,7 +85,7 @@ export function event(conn: PgKnowledgeConn, anchorState: AnchorState, id: strin
       });
       return;
     } catch (error) {
-      if (attempt < conn.auditRetryLimit && isPrevHashConflict(error)) continue;
+      if (attempt < conn.auditRetryLimit && isRetryableAuditConflict(error)) continue;
       throw error;
     }
   }

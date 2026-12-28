@@ -216,34 +216,14 @@ test('a succeeded run can request and record one review decision, but no further
   }
 });
 
-test('a terminal run without a bound knowledge plugin opens no learning case (ADR-0005 D2)', async () => {
+test('a terminal run without a bound knowledge plugin queues no unified learning signal', async () => {
   const failed: RunOutcome = { status: 'failed', error: 'WORKER_FAILED', exitProven: true, cleanedUp: true };
   const { root, service } = await setup(failed);
   try {
-    let deliveries = 0;
-    service.setKnowledgeCaptureSink(() => { deliveries++; return { outcome: 'PENDING_ANALYSIS' }; });
     const run = service.createRun('listing', '1.0.0', { goal: 'synthetic' }, operator);
     await service.dispatchRun(run.runId, run.snapshot.revision, supervisor);
     assert.equal(await waitFor(service, run.runId), 'FAILED');
     assert.deepEqual(await service.drainKnowledgeCaptureOutbox(), { claimed: 0, done: 0, retried: 0, dead: 0 });
-    assert.equal(deliveries, 0);
-    assert.deepEqual(service.knowledgeCaptureOutboxStatus(operator), {});
-  } finally {
-    service.close();
-    await rm(root, { recursive: true, force: true });
-  }
-});
-
-test('a sink refusal never changes the run outcome', async () => {
-  const failed: RunOutcome = { status: 'failed', error: 'WORKER_FAILED', exitProven: true, cleanedUp: true };
-  const { root, service } = await setup(failed);
-  try {
-    service.setKnowledgeCaptureSink(() => { throw new Error('sink-down'); });
-    const run = service.createRun('listing', '1.0.0', {}, operator);
-    await service.dispatchRun(run.runId, run.snapshot.revision, supervisor);
-    assert.equal(await waitFor(service, run.runId), 'FAILED');
-    assert.deepEqual(await service.drainKnowledgeCaptureOutbox(), { claimed: 0, done: 0, retried: 0, dead: 0 });
-    assert.equal(service.getRun(run.runId, operator).snapshot.state, 'FAILED');
     assert.deepEqual(service.knowledgeCaptureOutboxStatus(operator), {});
   } finally {
     service.close();
@@ -337,11 +317,9 @@ test('a release registered without provenance keeps a stable digest across resta
   }
 });
 
-test('a review decision remains auditable and opens no case without a bound knowledge plugin', async () => {
+test('a review decision remains auditable and queues no signal without a bound knowledge plugin', async () => {
   const { root, service } = await setup(succeeded, true);
   try {
-    let deliveries = 0;
-    service.setKnowledgeCaptureSink(() => { deliveries++; return { outcome: 'PENDING_ANALYSIS' }; });
     const run = service.createRun('listing', '1.0.0', { goal: 'review-knowledge' }, operator);
     await service.dispatchRun(run.runId, run.snapshot.revision, supervisor);
     assert.equal(await waitFor(service, run.runId), 'SUCCEEDED');
@@ -355,7 +333,6 @@ test('a review decision remains auditable and opens no case without a bound know
       isPlatformError('RUN_REVIEW_NOT_OPEN'),
     );
     assert.deepEqual(service.knowledgeCaptureOutboxStatus(operator), {});
-    assert.equal(deliveries, 0);
     assert.equal(service.reviewsForRun(run.runId, operator)[0]?.state, 'APPROVED');
   } finally {
     service.close();

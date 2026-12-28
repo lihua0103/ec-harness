@@ -108,38 +108,6 @@ test('assertExclusiveManifestInput reuses the existing COVERAGE_MANIFEST_INVALID
   assert.doesNotThrow(() => assertExclusiveManifestInput({ anchorsJson: '{}' }));
 });
 
-// r10-I1（产品/QA/主控确认）：门禁顺序不动——未知宿主（无声明）与异常声明都先于业务结构校验被
-// KNOWLEDGE_RETRIEVAL_UNVERIFIED 拒绝；这里用互斥非法组合验证拦截顺序，不放宽门禁。
-// 门禁先行意味着拒绝发生在任何文件系统访问之前：directory 用静态不存在路径，不建临时资源。
-test('coverage_plan on a bare host (no retrievalContext declaration) is refused UNVERIFIED before the mutex check', async () => {
-  const { tools } = pluginTools({ bareHost: true });
-  const coverage = tools.get('dm_dvp_coverage_plan');
-  assert.ok(coverage, 'dm_dvp_coverage_plan is registered');
-  const exec = { signal: new AbortController().signal };
-  const receipt = (await coverage.execute(
-    {
-      directory: join('D:/', 'dm-dvp-r10i1-nonexistent', 'bare'),
-      manifestPath: 'plan.json',
-      anchorsJson: '{"schemaVersion":1,"kind":"dvp-coverage-manifest","anchors":[]}',
-    },
-    exec,
-  )) as { ok: boolean; code: string };
-  assert.equal(receipt.ok, false);
-  assert.equal(receipt.code, 'KNOWLEDGE_RETRIEVAL_UNVERIFIED');
-});
-
-test('coverage_plan with a throwing retrievalContext declaration is refused UNVERIFIED, not treated as non-Run', async () => {
-  const { tools } = pluginTools({ badContext: true });
-  const coverage = tools.get('dm_dvp_coverage_plan');
-  assert.ok(coverage, 'dm_dvp_coverage_plan is registered');
-  const exec = { signal: new AbortController().signal };
-  const receipt = (await coverage.execute(
-    { directory: join('D:/', 'dm-dvp-r10i1-nonexistent', 'bad') }, exec,
-  )) as { ok: boolean; code: string };
-  assert.equal(receipt.ok, false);
-  assert.equal(receipt.code, 'KNOWLEDGE_RETRIEVAL_UNVERIFIED');
-});
-
 test('validate_rules: summary.validationStatus is machine-judged BLOCKED / NO_BLOCKING_ISSUES', async () => {
   const { tools } = pluginTools();
   const validate = tools.get('dm_dvp_validate_rules');
@@ -168,7 +136,6 @@ test('skill guide makes the generation contract visible to the model', () => {
   assert.match(skillContent, /非 Run 环境不得编造 runId/);
   assert.match(skillContent, /platform_knowledge_search 获取/);
   assert.match(skillContent, /不代表知识已被采用/);
-  assert.match(skillContent, /NOT_APPLICABLE/);
   // 清单唯一路径与闭形；DATE_WINDOW 真实全键 + DateDiffDays(end, start) 双守卫。
   assert.match(skillContent, /唯一清单输入路径/);
   assert.match(skillContent, /DateDiffDays\(end, start\)/);
@@ -201,5 +168,5 @@ test('skill guide stays descriptive: no prescribed reasoning order, fixed topics
   assert.equal(skillContent.includes('写簿拒绝（应写清单可放行）'), false, '不存在未核窗整簿拒绝文案');
   assert.match(skillContent, /按适用性评估/, '参考知识按适用性评估');
   assert.match(skillContent, /程序未能验证不等于临床错误/, '未核不等于临床错误如实写明');
-  assert.match(skillContent, /没有记录会拒绝/, '检索门现状如实说明（暂不改 retrieval-gate）');
+  assert.equal(skillContent.includes('没有记录会拒绝'), false, '旧检索次数门禁说明必须删除');
 });

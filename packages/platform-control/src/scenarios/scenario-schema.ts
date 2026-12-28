@@ -62,7 +62,8 @@ export interface ScenarioIndependenceConstraints {
  *  镜头只在此策略内组织既有适用性字段；候选一律不进生产检索，故 candidatesExcluded 缺省 true
  *  且声明 false 按 SCENARIO_INVALID 拒绝（配置不能放宽知识诚实）。 */
 export interface ScenarioKnowledgePolicy {
-  allowedTopics: string[];
+  /** 主题限制；缺省或空数组表示不限制，检索按角色知识镜头与任务需要自选。 */
+  allowedTopics?: string[];
   candidatesExcluded: boolean;
   citationsRequired: boolean;
 }
@@ -80,10 +81,13 @@ export interface Scenario {
   deliverables: string[];
   /** 合著结构：供稿岗位数大于零即合著队形。 */
   coauthorStructure?: CoauthorStructure;
-  /** 默认队形（无合著结构时生效）。 */
-  defaultFormation: FormationId;
-  /** 必备角色（下限）。 */
-  requiredRoles: string[];
+  /** 模板场景的默认队形；自主规划场景可省略（队形由计划图推导）。 */
+  defaultFormation?: FormationId;
+  /** 规划模式：autonomous=Harness 规划器从岗位目录自主选角出步骤；template=按场景模板生成步骤。
+   *  缺省 template（兼容仅声明模板结构的历史场景）。 */
+  planningMode?: 'autonomous' | 'template';
+  /** 必备角色（下限）；自主场景不声明。 */
+  requiredRoles?: string[];
   /** 允许角色（上限）；缺省或空数组表示未设上限。 */
   allowedRoles?: string[];
   /** 供材角色（冻结声明，仅 edc.build 可声明）：只用于冻结计划的供材/执行分列，
@@ -114,7 +118,7 @@ export interface ScenarioBudget {
 }
 
 const SCENARIO_KEYS = [
-  'id', 'apps', 'inputArtifacts', 'deliverables', 'coauthorStructure', 'defaultFormation',
+  'id', 'apps', 'inputArtifacts', 'deliverables', 'coauthorStructure', 'defaultFormation', 'planningMode',
   'requiredRoles', 'allowedRoles', 'supplyRoles', 'riskLevel', 'defaultAutonomy', 'budget',
   'independenceConstraints', 'knowledgePolicy', 'notes', 'verification',
 ] as const;
@@ -244,18 +248,20 @@ const parseVerification = (value: unknown): ScenarioVerification => {
 export function parseScenario(value: unknown): Scenario {
   if (!isPlainObject(value)) fail('scenario');
   closedKeys(value, SCENARIO_KEYS, 'scenario');
-  for (const key of ['id', 'apps', 'inputArtifacts', 'deliverables', 'defaultFormation', 'requiredRoles', 'riskLevel', 'verification'] as const) {
+  for (const key of ['id', 'apps', 'inputArtifacts', 'deliverables', 'riskLevel', 'verification'] as const) {
     if (value[key] === undefined) fail(`missing:${key}`);
   }
   if (typeof value.id !== 'string' || !SCENARIO_ID.test(value.id)) fail('id');
-  if (!isFormationId(value.defaultFormation)) fail('defaultFormation');
+  if (value.defaultFormation !== undefined && !isFormationId(value.defaultFormation)) fail('defaultFormation');
+  if (value.planningMode !== undefined && value.planningMode !== 'autonomous' && value.planningMode !== 'template') fail('planningMode');
   const scenario: Scenario = {
     id: value.id,
     apps: labelList(value.apps, 'apps', 1),
     inputArtifacts: labelList(value.inputArtifacts, 'inputArtifacts', 0),
     deliverables: textList(value.deliverables, 'deliverables'),
-    defaultFormation: value.defaultFormation,
-    requiredRoles: labelList(value.requiredRoles, 'requiredRoles', 1),
+    ...(value.defaultFormation === undefined ? {} : { defaultFormation: value.defaultFormation as FormationId }),
+    ...(value.planningMode === undefined ? {} : { planningMode: value.planningMode as 'autonomous' | 'template' }),
+    ...(value.requiredRoles === undefined ? {} : { requiredRoles: labelList(value.requiredRoles, 'requiredRoles', 0) }),
     riskLevel: label(value.riskLevel, 'riskLevel'),
     verification: parseVerification(value.verification),
   };
@@ -306,7 +312,9 @@ const parseIndependenceConstraints = (value: unknown): ScenarioIndependenceConst
 const parseKnowledgePolicy = (value: unknown): ScenarioKnowledgePolicy => {
   if (!isPlainObject(value)) fail('knowledgePolicy');
   closedKeys(value, KNOWLEDGE_POLICY_KEYS, 'knowledgePolicy');
-  const allowedTopics = labelList(value.allowedTopics, 'knowledgePolicy.allowedTopics', 0);
+  const allowedTopics = value.allowedTopics === undefined
+    ? undefined
+    : labelList(value.allowedTopics, 'knowledgePolicy.allowedTopics', 0);
   for (const key of ['candidatesExcluded', 'citationsRequired'] as const) {
     if (typeof value[key] !== 'boolean') fail(`knowledgePolicy.${key}`);
   }
@@ -314,7 +322,7 @@ const parseKnowledgePolicy = (value: unknown): ScenarioKnowledgePolicy => {
     fail('knowledgePolicy.candidatesExcluded');
   }
   return {
-    allowedTopics,
+    ...(allowedTopics === undefined ? {} : { allowedTopics }),
     candidatesExcluded: CANDIDATES_EXCLUDED,
     citationsRequired: value.citationsRequired as boolean,
   };

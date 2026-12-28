@@ -124,6 +124,13 @@ export class KnowledgeScopeBoundary {
   search(request: ScopeRequest, options?: SearchOptions) {
     return this.service.search(this.context(request), options);
   }
+  /** 语义检索入口（2026-12-27）：调用方已向量化的查询直接带入词法+向量融合；否则由服务向量化。
+   *  未装配 embedding 时与 search() 逐字段一致。 */
+  async searchAdaptive(request: ScopeRequest, options?: SearchOptions, queryEmbedding?: number[]) {
+    const context = this.context(request);
+    if (queryEmbedding !== undefined) return this.service.search(context, { ...(options ?? {}), queryEmbedding });
+    return this.service.searchAdaptive(context, options);
+  }
   searchPinned(request: ScopeRequest, snapshot: KnowledgeSnapshot, options?: SearchOptions) {
     assertSnapshotInScope(this.declaration, snapshot);
     return this.service.searchPinned(this.context(request), snapshot, options);
@@ -138,22 +145,26 @@ export class KnowledgeScopeBoundary {
   events(request: ScopeRequest, knowledgeId: string, offset = 0, limit = 50) {
     return this.service.events(this.context(request), knowledgeId, offset, limit);
   }
-  capture(request: ScopeRequest, draft: KnowledgeDraft, expectedRevision = 0) {
-    // `shared` is visible to every plugin, so it is never a tool/model-facing write target: one plugin's
-    // run must not be able to publish to all of them. Shared records only come from trusted platform code
-    // calling the service directly; through this boundary the draft's own scope field cannot escalate.
-    if (draft && draft.scope === 'shared') deny('KNOWLEDGE_SCOPE_ESCALATION');
-    return this.service.capture(this.context(request), draft, expectedRevision);
-  }
-  captureSafeAbstract(request: ScopeRequest, input: Parameters<KnowledgeService['captureSafeAbstract']>[1]) {
-    if (Object.keys(request).some(key => !['pluginId', 'orgId', 'region', 'projectId'].includes(key)))
+  /** V2.1 统一学习捕获（插件知识沉淀工具后端）：边界只做插件/作用域上下文派生与形状校验，
+   *  写入统一知识库由服务层完成。 */
+  unifiedCaptureSafeAbstract(
+    request: ScopeRequest,
+    input: Parameters<KnowledgeService['unifiedCaptureSafeAbstract']>[1],
+    proposedBy?: string,
+    expectedSourceRunId?: string,
+  ) {
+    if (Object.keys(request).some(key => !['pluginId', 'orgId', 'region', 'projectId', 'roleId', 'scenario', 'roleVersion'].includes(key)))
       deny('KNOWLEDGE_SAFE_SHAPE_INVALID');
     const context = this.context(request);
-    return this.service.captureSafeAbstract({ pluginId: context.pluginId,
+    return this.service.unifiedCaptureSafeAbstract({
+      pluginId: context.pluginId,
       ...(context.orgId !== undefined ? { orgId: context.orgId } : {}),
       ...(context.region !== undefined ? { region: context.region } : {}),
       ...(context.projectId !== undefined ? { projectId: context.projectId } : {}),
-    }, input);
+      ...(context.roleId !== undefined ? { roleId: context.roleId } : {}),
+      ...(context.scenario !== undefined ? { scenario: context.scenario } : {}),
+      ...(context.roleVersion !== undefined ? { roleVersion: context.roleVersion } : {}),
+    }, input, proposedBy, expectedSourceRunId);
   }
   /** D29 legacy 收口：门面不提供"无主体即激活"的通道。激活必须由带 Principal 的调用方发起，
    *  服务层再按 kind 收口（仅 validator 可激活）；工具面固定以 agent 主体调用并因此被拒。 */

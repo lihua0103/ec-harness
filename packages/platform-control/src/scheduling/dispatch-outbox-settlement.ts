@@ -33,10 +33,11 @@ export type DispatchRedeliveryVerdict =
   | { outcome: 'terminal'; reason: string }
   | { outcome: 'active'; reason: string };
 
-/** 区分取消、已推进终态与仍可派发状态：QUEUED/IN_PROGRESS 优先判 active（仍 QUEUED 不得 DONE）；
- *  CANCELLED/已请求取消给 RUN_CANCELLED（不冒充重复）；其余终态给 RUN_TERMINAL_<state>。 */
+/** 区分取消、已推进终态与仍可派发状态：QUEUED/STARTING/RUNNING（RunState 正式在途态）及既有
+ *  IN_PROGRESS 优先判 active（在途不得 DONE/重复抑制，退避挂起等待推进）；
+ *  CANCELLED/已请求取消给 RUN_CANCELLED（不冒充重复）；其余终态（含 UNKNOWN）给 RUN_TERMINAL_<state>。 */
 export function classifyDispatchRedelivery(run: { state: string; cancelRequested?: boolean }): DispatchRedeliveryVerdict {
-  if (run.state === 'QUEUED' || run.state === 'IN_PROGRESS') {
+  if (run.state === 'QUEUED' || run.state === 'STARTING' || run.state === 'RUNNING' || run.state === 'IN_PROGRESS') {
     return { outcome: 'active', reason: `RUN_ACTIVE_${run.state}` };
   }
   if (run.cancelRequested === true || run.state === 'CANCELLED') return { outcome: 'cancelled', reason: 'RUN_CANCELLED' };

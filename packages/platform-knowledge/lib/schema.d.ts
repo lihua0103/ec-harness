@@ -1,6 +1,7 @@
 import { type CardMeta } from './safety.js';
 import { type KnowledgeAuthority } from './authority/authority-meta.js';
 import { type EvidenceAttributes } from './applicability/evidence-tags.js';
+import type { ExperiencePatternV1 } from './experience/pattern-v1.js';
 export type Scope = 'shared' | 'plugin' | 'project';
 export type State = 'CANDIDATE' | 'ACTIVE' | 'CONFLICT' | 'SUPERSEDED' | 'REVOKED';
 export type KnowledgeKind = 'technical_method' | 'edc_method' | 'scenario_method' | 'project_decision';
@@ -77,6 +78,9 @@ export interface KnowledgeDraft {
     evidenceAttributes?: EvidenceAttributes;
     /** 由 evidenceAttributes 派生的 edc-family/phase/study-type 标签；写入时重算，调用方提供值被忽略。 */
     evidenceTags?: readonly string[];
+    /** EL-10：显式完整 ExperiencePattern v1（封闭 schema 单点校验；随候选同事务落库；
+     *  缺省兼容历史无模式候选，不补默认字段）。 */
+    pattern?: ExperiencePatternV1;
 }
 export interface KnowledgeRecord extends KnowledgeDraft {
     revision: number;

@@ -159,7 +159,10 @@ declare
     -- 修订校验记录（original/revised digest 对照），写入只经服务内部路径
     'deadlock_arbitrations', 'restore_drills', 'revision_verifications',
     -- 2026-12-16 补登记：缺陷台账只追加审计证据，无 org_id 列（registry.mjs REASON_AUDIT 同口径）
-    'defect_ledger'
+    'defect_ledger',
+    -- EL-16 角色评测预登记：只增不改不删的封存留档（content/digest 证据），虽带 tenant_id/project_id
+    -- 归属列但暂未启用行级安全，按只追加证据登记（registry.mjs 同口径 rls=false）
+    'role_evaluation_preregistrations'
   ];
   -- 内部协调队列与租约（只由服务主体读写，不面向租户查询）
   coord_tables text[] := array[

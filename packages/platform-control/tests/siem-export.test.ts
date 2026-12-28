@@ -82,6 +82,7 @@ test('文件出口送 3 行：文件恰有 3 行，信封只带白名单字段�
       skipped: 0,
       throttled: false,
       lastSequence: 3,
+      headDigest: 'e'.repeat(64),
     });
     const text = await readFile(join(root, 'audit.ndjson'), 'utf8');
     const rows = text.split('\n').filter((row) => row !== '');
@@ -182,6 +183,7 @@ test('限流器上限 2 送 3 行：delivered 2、throttled true、lastSequence 
       skipped: 0,
       throttled: true,
       lastSequence: 2,
+      headDigest: 'e'.repeat(64),
     });
   } finally {
     await rm(root, { recursive: true, force: true });

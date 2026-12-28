@@ -1,5 +1,6 @@
-// R3 / P0-5：员工 Web 治理基线——叠加层必须禁用 agent 侧治理工具与 HMR，不只隐藏侧栏。
-// 用临时 profile 跑 apply-employee-web-profile.cjs，断言幂等合并/回滚覆盖全部治理行。
+// R3 / P0-5 → 2026-12-27 能力面修订：员工 Web 叠加层只禁用被企业导航替换的默认侧栏，
+// 不再写死禁用任何 Harness 原生能力行（goal / schedule / 插件管理 / HMR 由上游 bundle 决定）。
+// 用临时 profile 跑 apply-employee-web-profile.cjs，断言幂等合并/回滚覆盖全部 disabled 行。
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
@@ -9,16 +10,7 @@ import { delimiter } from 'node:path';
 import { spawnSync } from 'node:child_process';
 
 const SCRIPT = join(import.meta.dirname, 'apply-employee-web-profile.cjs');
-const GOVERNANCE_IDS = [
-  'ui-sidebar',
-  'tool-plugin-manager',
-  'schedule',
-  'tool-schedule',
-  'goal',
-  'command-goal',
-  'tool-goal',
-  'hmr',
-];
+const GOVERNANCE_IDS = ['ui-sidebar'];
 
 function run(args) {
   const pathDir = process.env.PATH ?? '';

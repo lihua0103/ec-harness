@@ -137,6 +137,9 @@ export const RLS_REGISTRY = {
     rlsEntry('projects', CONTROL_RLS_NEGATIVE_TEST),
     rlsEntry('role_evaluation_runs', CONTROL_RLS_NEGATIVE_TEST),
     rlsEntry('role_evaluation_sets', CONTROL_RLS_NEGATIVE_TEST),
+    // 角色评测预登记台账（el-16）：表已带 tenant_id/project_id 归属列，但 pg/rls-policies.sql
+    // tenant_tables 尚未启用 RLS；写入/读取仅经受控服务路径。待启用 RLS 后改登记 rls=true + 负测。
+    entry('role_evaluation_preregistrations', '角色评测预登记台账（只增不改）：带 tenant_id/project_id 归属列但 PG DDL 尚未启用行级安全，访问仅经受控服务路径'),
     rlsEntry('run_artifacts', CONTROL_RLS_NEGATIVE_TEST),
     rlsEntry('run_clinical_judgments', CONTROL_RLS_NEGATIVE_TEST),
     rlsEntry('run_findings', CONTROL_RLS_NEGATIVE_TEST),

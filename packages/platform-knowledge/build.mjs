@@ -26,7 +26,6 @@ try {
     ['src/service.ts', 'lib/service.js'],
     ['src/release.ts', 'lib/release.js'],
     ['src/personal.ts', 'lib/personal.js'],
-    ['src/learning-cases.ts', 'lib/learning-cases.js'],
     ['src/feedback-ledger.ts', 'lib/feedback-ledger.js'],
     ['src/validation.ts', 'lib/validation.js'],
     ['src/store.ts', 'lib/store.js'],
@@ -51,6 +50,7 @@ try {
     ['src/sources/index.ts', 'lib/sources/index.js'],
     ['src/pg/index.ts', 'lib/pg/index.js'],
     ['src/residency/index.ts', 'lib/residency/index.js'],
+    ['src/unified/index.ts', 'lib/unified/index.js'],
   ]) {
     await build({
       entryPoints: [fromHere(entry)], outfile: path.join(stagingDir, outfile.replace(/^lib\//, '')), bundle: true, platform: 'node', format: 'esm',

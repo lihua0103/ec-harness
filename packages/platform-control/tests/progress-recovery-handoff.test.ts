@@ -128,24 +128,6 @@ test('CR11/CR12：STARTING 只 PARK；真实待决（PENDING/ESCALATED）只 PAR
   );
 });
 
-test('CR13：个案 ref scope 必须等于持久可信绑定，缺绑定或自报不符拒绝', async () => {
-  const { assertTrustedCaseReplay, resolveTrustedCaseBinding } = await import('../src/learning/trusted-case-binding.js');
-  const refShape = { caseId: 'c1', pluginId: 'dm-dvp', orgId: 't1', projectId: 'p1', region: 'test',
-    sourceEvent: { eventId: 'e1', kind: 'run.failed', runId: 'r0' } };
-  const binding = await resolveTrustedCaseBinding(refShape, async () => refShape, 'kreview:c:1');
-  assert.doesNotThrow(() => assertTrustedCaseReplay({ internalTrustedCaseBinding: binding }, binding, 'kreview:c:1'));
-  const wrongOrg = await resolveTrustedCaseBinding(
-    { ...refShape, orgId: 't2' }, async () => ({ ...refShape, orgId: 't2' }), 'kreview:c:1');
-  const wrongProject = await resolveTrustedCaseBinding(
-    { ...refShape, projectId: 'p2' }, async () => ({ ...refShape, projectId: 'p2' }), 'kreview:c:1');
-  for (const record of [{}, { internalTrustedCaseBinding: wrongOrg }, { internalTrustedCaseBinding: wrongProject }]) {
-    assert.throws(
-      () => assertTrustedCaseReplay(record, binding, 'kreview:c:1'),
-      (error: unknown) => (error as { code?: string }).code === 'TRUSTED_CASE_REPLAY_MISMATCH',
-    );
-  }
-});
-
 test('CR14：纯心跳/status 通知不算进展；真实活动才推进', () => {
   const calls: string[] = [];
   const session: JobProgressSession = {

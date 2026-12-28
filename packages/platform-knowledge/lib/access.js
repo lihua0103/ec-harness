@@ -1,112 +1,3 @@
-// src/review-delegation.ts
-import { createHash } from "node:crypto";
-
-// src/safety.ts
-var CARD_SCENARIO_FAMILIES = [
-  "visit-applicability",
-  "date-window",
-  "visit-design",
-  "form-design",
-  "field-design",
-  "rule-design"
-];
-
-// src/schema.ts
-function canonical(value) {
-  if (value === null || typeof value === "string" || typeof value === "boolean") return JSON.stringify(value);
-  if (typeof value === "number" && Number.isFinite(value)) return JSON.stringify(value);
-  if (Array.isArray(value)) return "[" + value.map(canonical).join(",") + "]";
-  if (value && typeof value === "object" && Object.getPrototypeOf(value) === Object.prototype) {
-    return "{" + Object.keys(value).sort().map((k) => JSON.stringify(k) + ":" + canonical(value[k])).join(",") + "}";
-  }
-  throw new Error("KNOWLEDGE_NON_JSON_VALUE");
-}
-function identifier(value) {
-  if (typeof value !== "string" || !value || value.length > 160 || !/^[a-zA-Z0-9][a-zA-Z0-9._:/-]*$/.test(value))
-    throw new Error("KNOWLEDGE_ID_INVALID");
-}
-
-// src/review-delegation.ts
-var REVIEW_PURPOSES = Object.freeze({
-  "/review/candidates": "knowledge.review.read",
-  "/review/candidates/accept": "knowledge.review.accept",
-  "/review/candidates/detail": "knowledge.review.detail",
-  "/review/candidates/state": "knowledge.review.state"
-});
-var isReviewPath = (path2) => Object.hasOwn(REVIEW_PURPOSES, path2);
-var pending;
-var consumed = false;
-function installKnowledgeReviewDelegation(installed) {
-  if (consumed || pending || typeof installed?.sign !== "function")
-    throw new Error("KNOWLEDGE_CONFIG_INVALID:reviewDelegation");
-  pending = installed;
-}
-function takeKnowledgeReviewDelegation() {
-  const installed = pending;
-  pending = void 0;
-  consumed = true;
-  return installed;
-}
-var denied = () => new Error("KNOWLEDGE_SERVICE_PRESENTATION_DENIED");
-var headerToken = (value) => typeof value === "string" && /^[!-~]+$/.test(value);
-async function reviewHeaders(url, path2, principal, body, credentials) {
-  try {
-    const issuer = credentials.reviewDelegation;
-    if (!issuer || principal?.kind !== "operator" || issuer.origin !== url.origin || url.username || url.password || !(url.protocol === "https:" || url.protocol === "http:" && ["127.0.0.1", "[::1]"].includes(url.hostname))) throw denied();
-    const { actorId, kind, orgId, region } = principal;
-    const raw = JSON.parse(body);
-    const { projectId, pluginId } = raw.context;
-    identifier(actorId);
-    identifier(orgId);
-    identifier(region);
-    identifier(projectId);
-    identifier(pluginId);
-    if (raw.context.orgId !== orgId || raw.context.region !== region || path2 === "/review/candidates" && raw.projectId !== projectId) throw denied();
-    const { subjectService, audience, keyId } = issuer;
-    if (![subjectService, audience, keyId].every(headerToken)) throw denied();
-    const purpose = REVIEW_PURPOSES[path2];
-    const detail = path2 === "/review/candidates/detail";
-    if (detail) {
-      identifier(raw.candidateId);
-      if (typeof raw.expectedRevision !== "number" || !Number.isSafeInteger(raw.expectedRevision) || raw.expectedRevision < 1) throw denied();
-    }
-    const now = Date.now();
-    const presentation = JSON.stringify({
-      subjectService,
-      audience,
-      keyId,
-      purposes: [purpose],
-      notBefore: new Date(now).toISOString(),
-      notAfter: new Date(now + 6e4).toISOString(),
-      delegation: { subject: actorId, kind, projectId }
-    });
-    const { token, signature } = await issuer.sign(Object.freeze({
-      presentation,
-      purpose,
-      method: "POST",
-      path: path2,
-      bodySha256: createHash("sha256").update(body).digest("hex"),
-      actorId,
-      kind
-    }), Object.freeze({
-      orgId,
-      region,
-      projectId,
-      pluginId,
-      ...detail ? { knowledgeId: raw.candidateId, revision: raw.expectedRevision } : {}
-    }));
-    if (!headerToken(token) || !headerToken(signature) || [credentials.token, credentials.serviceToken, credentials.validatorToken].includes(token)) throw denied();
-    return {
-      authorization: "Bearer " + token,
-      "x-dsh-service-presentation": presentation,
-      "x-dsh-purpose": purpose,
-      "x-dsh-service-signature": signature
-    };
-  } catch {
-    throw denied();
-  }
-}
-
 // src/hygiene.ts
 var NOT_IN_PATH = `\\s"'<>|\uFF0C\u3002\uFF1B`;
 var PATTERNS = {
@@ -145,35 +36,44 @@ var FATAL_ANY_SCOPE = /* @__PURE__ */ new Set([
   ...REAL_DATA_CATEGORIES
 ]);
 
-// src/pg/ensure-learning-role-columns.ts
-var ROLE_COLUMNS = [
-  {
-    table: "learning_cases",
-    columns: [
-      { name: "role_id", ddl: "ALTER TABLE learning_cases ADD COLUMN IF NOT EXISTS role_id TEXT;" },
-      { name: "scenario", ddl: "ALTER TABLE learning_cases ADD COLUMN IF NOT EXISTS scenario TEXT;" },
-      { name: "role_version", ddl: "ALTER TABLE learning_cases ADD COLUMN IF NOT EXISTS role_version TEXT;" }
-    ]
-  },
-  {
-    table: "learning_proposals",
-    columns: [
-      { name: "role_id", ddl: "ALTER TABLE learning_proposals ADD COLUMN IF NOT EXISTS role_id TEXT;" },
-      { name: "scenario", ddl: "ALTER TABLE learning_proposals ADD COLUMN IF NOT EXISTS scenario TEXT;" },
-      { name: "role_version", ddl: "ALTER TABLE learning_proposals ADD COLUMN IF NOT EXISTS role_version TEXT;" }
-    ]
-  }
-];
-var ROLE_INDEXES = [
-  { table: "learning_cases", index: "lc_role", ddl: "CREATE INDEX IF NOT EXISTS lc_role ON learning_cases(org_id,region,role_id);" },
-  { table: "learning_proposals", index: "lp_role", ddl: "CREATE INDEX IF NOT EXISTS lp_role ON learning_proposals(org_id,region,role_id);" }
-];
-var LEARNING_ROLE_COLUMN_STATEMENTS = ROLE_COLUMNS.flatMap(({ columns }) => columns.map((c) => c.ddl));
-var LEARNING_ROLE_INDEX_STATEMENTS = ROLE_INDEXES.map((item) => item.ddl);
-
 // src/pg/audit-hash.ts
-import { createHash as createHash2 } from "node:crypto";
-var AUDIT_GENESIS = createHash2("sha256").update("knowledge-audit-genesis-v12").digest("hex");
+import { createHash } from "node:crypto";
+var AUDIT_GENESIS = createHash("sha256").update("knowledge-audit-genesis-v12").digest("hex");
+
+// src/pg/store/decision-evidence.ts
+var TRUSTED_RECEIPT_PROJECTION_SQL = `
+SELECT e.*,
+  r.receipt_id AS receipt_receipt_id,
+  r.outcome AS receipt_outcome,
+  r.observed_at AS receipt_observed_at,
+  r.planned_round_id AS receipt_planned_round_id,
+  r.criterion_id AS receipt_criterion_id,
+  (SELECT COUNT(*) FROM knowledge_decision_receipt AS r2
+    WHERE r2.evidence_id = e.evidence_id
+      AND r2.planned_round_id = e.next_round_planned_round_id
+      AND r2.criterion_id = e.next_round_criterion_id
+      AND r2.org_id = e.org_id AND r2.region_id = e.region_id) AS receipt_count,
+  (SELECT COUNT(*) FROM knowledge_revisions AS k
+    WHERE k.id = e.knowledge_entry_id AND k.revision = e.knowledge_revision
+      AND COALESCE(k.org_id, '') = e.org_id AND COALESCE(k.region, '') = e.region_id
+      AND lower(k.digest) = lower(e.knowledge_content_digest) AND k.scope = e.knowledge_scope
+      AND (k.scope <> 'project' OR k.project_id = e.project_id)) AS knowledge_count,
+  (SELECT COUNT(*) FROM knowledge_decision_evidence AS x
+    WHERE x.retracts_evidence_id = e.evidence_id
+      AND x.org_id = e.org_id AND x.region_id = e.region_id) AS retract_count
+FROM knowledge_decision_evidence AS e
+LEFT JOIN knowledge_decision_receipt AS r
+  ON r.evidence_id = e.evidence_id
+  AND r.planned_round_id = e.next_round_planned_round_id
+  AND r.criterion_id = e.next_round_criterion_id
+  AND r.org_id = e.org_id AND r.region_id = e.region_id
+WHERE e.evidence_id = ?
+  AND e.org_id = ? AND e.region_id = ?
+  AND e.project_id = ?
+  AND e.state = 'ACTIVE'
+  AND e.decision = 'ADOPTED'
+  AND e.retracts_evidence_id IS NULL
+`.trim();
 
 // src/pg/pg-knowledge-store.ts
 var DEAD_FLAG = -1;
@@ -240,30 +140,6 @@ port.on('message', (message) => {
 port.start();
 `;
 var DEFAULT_BRIDGE_TIMEOUT_MS = Number(process.env.PG_BRIDGE_TIMEOUT_MS) || 6e4;
-
-// src/feedback/withdrawal-audit.ts
-var WITHDRAWAL_STATES = Object.freeze(["REVOKED", "SUPERSEDED", "CONFLICT"]);
-var REVOCATION_BLOCKERS = Object.freeze({
-  inputInvalid: "REEVALUATION_INPUT_INVALID",
-  knowledgeMismatch: "ACCEPTANCE_KNOWLEDGE_MISMATCH",
-  recordRevoked: "ACCEPTANCE_RECORD_REVOKED",
-  recordInvalid: "ACCEPTANCE_REVOCATION_RECORD_INVALID",
-  withdrawalFactMissing: "REEVALUATION_WITHDRAWAL_FACT_MISSING",
-  formalInputMissing: "REEVALUATION_FORMAL_INPUT_MISSING",
-  receiptSourceMissing: "REEVALUATION_RECEIPT_SOURCE_MISSING",
-  receiptMismatch: "REEVALUATION_RECEIPT_MISMATCH",
-  receiptNotActive: "REEVALUATION_RECEIPT_NOT_ACTIVE",
-  sameVersion: "REEVALUATION_SAME_VERSION",
-  versionMismatch: "REEVALUATION_VERSION_MISMATCH",
-  scopeMissing: "REEVALUATION_SCOPE_MISSING",
-  scopeMismatch: "REEVALUATION_SCOPE_MISMATCH",
-  digestMissing: "REEVALUATION_DIGEST_MISSING",
-  digestMismatch: "REEVALUATION_DIGEST_MISMATCH",
-  orderInvalid: "REEVALUATION_ORDER_INVALID"
-});
-
-// src/feedback/activation-context.ts
-var REVOKED_STATES = Object.freeze(["REVOKED", "SUPERSEDED", "CONFLICT"]);
 
 // src/clinical-standards.ts
 var ROLE_STANDARD_IDS = Object.freeze({
@@ -341,6 +217,13 @@ var ROLE_STANDARD_IDS = Object.freeze({
   "clinical.pm": [
     "practice.delivery-acceptance",
     "company.dvp-template-schema"
+  ],
+  "clinical.stat-programmer": [
+    "cdisc.sdtmig-v3-3-variable-naming",
+    "cdisc.iso-8601-datetime",
+    "cdisc.sdtm-controlled-terminology",
+    "cdisc.adam-bds",
+    "cdisc.sas-transport-naming"
   ]
 });
 var appliesToOf = (standardId) => Object.freeze(Object.entries(ROLE_STANDARD_IDS).filter(([, ids]) => ids.includes(standardId)).map(([roleId]) => roleId));
@@ -530,7 +413,7 @@ var STANDARD_LIST = [
       {
         id: "dvp-oid-sdtm",
         text: "OID\u547D\u540D\u9075\u5FAASDTM\u53D8\u91CF\u540D\u3002",
-        status: "draft",
+        status: "verified",
         source: "docs/DVP-TEMPLATE-SCHEMA.md"
       }
     ]
@@ -595,6 +478,253 @@ var STANDARD_TAGS = Object.freeze({
 // src/role-cards/card-v2.ts
 var CLINICAL_STANDARD_IDS = new Set(CLINICAL_STANDARDS.map((standard) => standard.id));
 
+// src/unified/topics.ts
+var UNIFIED_TOPICS = Object.freeze([
+  {
+    id: "protocol-rule-extraction",
+    businessName: "\u65B9\u6848\u89C4\u5219\u62BD\u53D6",
+    domain: "\u65B9\u6848\u4E0E\u6807\u51C6",
+    definition: "\u4ECE\u65B9\u6848\u4E0E\u539F\u59CB\u8D44\u6599\u4E2D\u62BD\u53D6\u68C0\u67E5\u89C4\u5219\u53CA\u65B9\u6848\u7684\u4E1A\u52A1\u8BED\u4E49\u3002",
+    status: "ACTIVE",
+    aliases: [
+      { pluginId: "dm-dvp", topic: "protocol" },
+      { pluginId: "dm-dvp", topic: "extraction" }
+    ]
+  },
+  {
+    id: "data-standards",
+    businessName: "\u6570\u636E\u6807\u51C6",
+    domain: "\u65B9\u6848\u4E0E\u6807\u51C6",
+    definition: "CDISC/SDTM/CDASH\u3001\u547D\u540D\u4E0E\u6570\u636E\u6807\u51C6\u76F8\u5173\u7684\u65B9\u6CD5\u77E5\u8BC6\u3002",
+    status: "ACTIVE",
+    aliases: [
+      { pluginId: "dm-dvp", topic: "standards" },
+      { pluginId: "edc-build", topic: "standards" }
+    ]
+  },
+  {
+    id: "check-trigger-conditions",
+    businessName: "\u68C0\u67E5\u89E6\u53D1\u6761\u4EF6",
+    domain: "\u68C0\u67E5\u903B\u8F91\u8BBE\u8BA1",
+    definition: "\u68C0\u67E5\u903B\u8F91\u7684\u89E6\u53D1\u6761\u4EF6\u3001\u8868\u8FBE\u5F0F\u4E0E\u8BBE\u8BA1\u6A21\u5F0F\u3002",
+    status: "ACTIVE",
+    aliases: [
+      { pluginId: "dm-dvp", topic: "firewhen" },
+      { pluginId: "dm-dvp", topic: "design" }
+    ]
+  },
+  {
+    id: "check-cases-and-boundaries",
+    businessName: "\u68C0\u67E5\u7528\u4F8B\u4E0E\u8FB9\u754C",
+    domain: "\u68C0\u67E5\u903B\u8F91\u8BBE\u8BA1",
+    definition: "\u68C0\u67E5\u7528\u4F8B\u3001\u8FB9\u754C\u6761\u4EF6\u4E0E\u4EBA\u5DE5\u590D\u6838\u5224\u5B9A\u3002",
+    status: "ACTIVE",
+    aliases: [
+      { pluginId: "dm-dvp", topic: "cases" },
+      { pluginId: "dm-dvp", topic: "boundary" }
+    ]
+  },
+  {
+    id: "check-sheet-authoring",
+    businessName: "\u68C0\u67E5\u5355\u7F16\u5199\u4E0E\u5448\u73B0",
+    domain: "\u68C0\u67E5\u5355\u7F16\u5199",
+    definition: "\u68C0\u67E5\u5355\uFF08DVP\uFF09\u7F16\u5199\u3001\u6E32\u67D3\u3001\u6A21\u677F\u4E0E\u53D8\u66F4\u6807\u8BB0\u7684\u5448\u73B0\u65B9\u6CD5\u3002",
+    status: "ACTIVE",
+    aliases: [
+      { pluginId: "dm-dvp", topic: "writer" },
+      { pluginId: "dm-dvp", topic: "render" },
+      { pluginId: "dm-dvp", topic: "template" },
+      { pluginId: "dm-dvp", topic: "change-mark" }
+    ]
+  },
+  {
+    id: "user-acceptance",
+    businessName: "\u7528\u6237\u9A8C\u6536",
+    domain: "\u68C0\u67E5\u5355\u9A8C\u6536",
+    definition: "\u7528\u6237\u9A8C\u6536\u4E0E\u4EBA\u5DE5\u786E\u8BA4\u7684\u8FB9\u754C\u4E0E\u505A\u6CD5\u3002",
+    status: "ACTIVE",
+    aliases: [{ pluginId: "dm-dvp", topic: "uat" }]
+  },
+  {
+    id: "manual-listing-methods",
+    businessName: "\u624B\u5DE5\u6E05\u5355\u65B9\u6CD5",
+    domain: "\u6E05\u5355\u65B9\u6CD5",
+    definition: "\u624B\u5DE5/\u533B\u5B66\u7C7B Listing \u7684\u7F16\u5236\u3001\u884C\u903B\u8F91\u4E0E\u5448\u73B0\u65B9\u6CD5\u3002",
+    status: "ACTIVE",
+    aliases: [
+      { pluginId: "dm-listing", topic: "manual" },
+      { pluginId: "dm-listing", topic: "medical" },
+      { pluginId: "dm-listing", topic: "row-logic" }
+    ]
+  },
+  {
+    id: "pk-listing-methods",
+    businessName: "\u836F\u4EE3\u6E05\u5355\u65B9\u6CD5",
+    domain: "\u6E05\u5355\u65B9\u6CD5",
+    definition: "\u836F\u4EE3\uFF08PK/PK-BE/PK-SAD-MAD\uFF09\u7C7B\u6E05\u5355\u7684\u65B9\u6CD5\u4E0E\u9002\u7528\u8FB9\u754C\u3002",
+    status: "ACTIVE",
+    aliases: [
+      { pluginId: "dm-listing", topic: "pk" },
+      { pluginId: "dm-listing", topic: "pk-be" },
+      { pluginId: "dm-listing", topic: "pk-sad-mad" }
+    ]
+  },
+  {
+    id: "pre-delivery-check",
+    businessName: "\u4EA4\u4ED8\u524D\u68C0\u67E5",
+    domain: "\u6E05\u5355\u65B9\u6CD5",
+    definition: "\u6E05\u5355\u4EA4\u4ED8\u524D\u7684\u68C0\u67E5\u3001\u6279\u6BD4\u5BF9\u4E0E\u8D28\u91CF\u628A\u5173\u3002",
+    status: "ACTIVE",
+    aliases: [{ pluginId: "dm-listing", topic: "output-qc" }]
+  },
+  {
+    id: "source-data-pipeline",
+    businessName: "\u6E90\u6570\u636E\u5B9A\u4F4D\u4E0E\u5904\u7406\u7BA1\u7EBF",
+    domain: "\u6570\u636E\u5B9A\u4F4D\u4E0E\u8FD0\u884C",
+    definition: "\u6E90\u6570\u636E\u3001ALS \u6587\u4EF6\u5B9A\u4F4D\u3001\u5904\u7406\u7BA1\u7EBF\u3001\u6570\u636E\u901A\u9053\u4E0E\u5BFC\u5165\u961F\u5217\u3002",
+    status: "ACTIVE",
+    aliases: [
+      { pluginId: "dm-listing", topic: "intake" },
+      { pluginId: "dm-listing", topic: "als" },
+      { pluginId: "ec-clinical-dm-participants", topic: "channel" },
+      { pluginId: "ec-clinical-dm-participants", topic: "rbqm-ops" },
+      { pluginId: "ec-clinical-dm-viz", topic: "pipeline" }
+    ]
+  },
+  {
+    id: "program-execution",
+    businessName: "\u7A0B\u5E8F\u8FD0\u884C",
+    domain: "\u6570\u636E\u5B9A\u4F4D\u4E0E\u8FD0\u884C",
+    definition: "SAS \u7B49\u7A0B\u5E8F\u751F\u6210\u3001\u8FD0\u884C\u73AF\u5883\u4E0E\u8FD0\u884C\u4EA7\u7269\u5904\u7406\u3002",
+    status: "ACTIVE",
+    aliases: [
+      { pluginId: "dm-listing", topic: "sas" },
+      { pluginId: "dm-listing", topic: "runtime" }
+    ]
+  },
+  {
+    id: "chart-pairing-selection",
+    businessName: "\u56FE\u8868\u914D\u5BF9\u4E0E\u9009\u62E9",
+    domain: "\u56FE\u8868\u4E0E\u9875\u9762",
+    definition: "\u9875\u9762\u6784\u5EFA\u3001\u53C2\u4E0E\u8005\u914D\u5BF9\u3001\u56FE\u8868\u9009\u62E9\u4E0E\u6837\u5F0F\u3002",
+    status: "ACTIVE",
+    aliases: [
+      { pluginId: "ec-clinical-dm-participants", topic: "page" },
+      { pluginId: "ec-clinical-dm-participants", topic: "pairing" },
+      { pluginId: "ec-clinical-dm-viz", topic: "selection" },
+      { pluginId: "ec-clinical-dm-viz", topic: "style" }
+    ]
+  },
+  {
+    id: "chart-acceptance",
+    businessName: "\u56FE\u8868\u9A8C\u6536",
+    domain: "\u56FE\u8868\u4E0E\u9875\u9762",
+    definition: "\u56FE\u8868\u9875\u9A8C\u6536\u8BC1\u636E\u4E0E\u9A8C\u6536\u65B9\u6CD5\u3002",
+    status: "ACTIVE",
+    aliases: [{ pluginId: "ec-clinical-dm-viz", topic: "acceptance" }]
+  },
+  {
+    id: "edc-build-spec",
+    businessName: "\u5EFA\u5E93\u89C4\u683C\u4E0E\u6570\u636E\u5E93\u8BBE\u8BA1",
+    domain: "EDC \u5EFA\u5E93",
+    definition: "EDC \u5EFA\u5E93\u89C4\u683C\u3001\u6570\u636E\u5E93\u8BBE\u8BA1\u4E0E ALS \u5BF9\u9F50\u5DEE\u5F02\u3002",
+    status: "ACTIVE",
+    aliases: [
+      { pluginId: "edc-build", topic: "edc-build" },
+      { pluginId: "edc-build", topic: "database-design" },
+      { pluginId: "edc-build", topic: "als" }
+    ]
+  },
+  {
+    id: "edc-convention-check",
+    businessName: "\u5EFA\u5E93\u7EA6\u5B9A\u6838\u5BF9",
+    domain: "EDC \u5EFA\u5E93",
+    definition: "\u5EFA\u5E93\u7EA6\u5B9A\u6838\u5BF9\u3001\u89E3\u6790\u4E0E\u8BC1\u636E\u3002",
+    status: "ACTIVE",
+    aliases: [
+      { pluginId: "edc-build", topic: "convention" },
+      { pluginId: "edc-build", topic: "parsing" }
+    ]
+  }
+]);
+var BY_ID = new Map(UNIFIED_TOPICS.map((topic) => [topic.id, topic]));
+var BY_PLUGIN_ALIAS = /* @__PURE__ */ new Map();
+var BY_GLOBAL_ALIAS = /* @__PURE__ */ new Map();
+for (const topic of UNIFIED_TOPICS) {
+  for (const alias of topic.aliases) {
+    BY_PLUGIN_ALIAS.set(`${alias.pluginId}|${alias.topic}`, topic.id);
+    const set = BY_GLOBAL_ALIAS.get(alias.topic) ?? /* @__PURE__ */ new Set();
+    set.add(topic.id);
+    BY_GLOBAL_ALIAS.set(alias.topic, set);
+  }
+}
+
+// src/manifest.ts
+var KNOWLEDGE_MANIFEST_SCHEMA_VERSIONS = Object.freeze([2, 3]);
+var DECISION_RETRIEVAL_REQUIREMENTS = Object.freeze([
+  "REQUIRED",
+  "CONDITIONAL",
+  "NEVER"
+]);
+var APPLICABILITY_DIMENSION_NAMES = Object.freeze([
+  "edcFamilies",
+  "scenarioFamilies",
+  "pageSets",
+  "studyDesigns",
+  "analysisApproaches",
+  "dataStandardVersions",
+  "businessRoles"
+]);
+var TOP_LEVEL_V2 = /* @__PURE__ */ new Set([
+  "schemaVersion",
+  "pluginId",
+  "owner",
+  "source",
+  "taxonomy",
+  "seeds",
+  "validators",
+  "capabilities",
+  "noMethodKnowledge",
+  "agent",
+  "feedback",
+  "goldenSet",
+  "corpus",
+  "scope",
+  "clinicalRoles",
+  "clinicalRoleRequirements",
+  "pluginVersion"
+]);
+var TOP_LEVEL_V3 = /* @__PURE__ */ new Set([...TOP_LEVEL_V2, "decisionPoints", "topicMap", "applicabilityDimensions", "artifactSpec"]);
+
+// src/unified/types.ts
+var APPLICABILITY_DIMENSIONS = [
+  "edcFamilies",
+  "scenarioFamilies",
+  "pageSets",
+  "studyDesigns",
+  "analysisApproaches",
+  "dataStandardVersions",
+  "businessRoles"
+];
+var DEFAULT_TENANT = Object.freeze({ orgId: "default", region: "default" });
+
+// src/unified/decision.ts
+var SKIP_REASON_CATEGORIES = Object.freeze([
+  "NO_BUSINESS_JUDGMENT",
+  "ALREADY_LOADED",
+  "KNOWLEDGE_UNAVAILABLE"
+]);
+
+// src/unified/retrieval.ts
+var HARD_DIMENSIONS = APPLICABILITY_DIMENSIONS.filter((dimension) => dimension !== "businessRoles");
+
+// src/unified/template-authorization.ts
+var MAX_ZIP_ENTRY_BYTES = 64 * 1024 * 1024;
+var MAX_ZIP_TOTAL_BYTES = 256 * 1024 * 1024;
+
+// src/applicability/fusion-page.ts
+var VECTOR_ONLY_RANK = Number.MAX_SAFE_INTEGER;
+
 // src/embedding/config.ts
 var EMBEDDING_KEYS = ["endpoint", "model", "dim", "version", "apiKeyEnv", "timeoutMs", "maxRetries", "allowExternal", "privacyApprovalRef"];
 var RERANK_KEYS = EMBEDDING_KEYS.filter((k) => k !== "dim");
@@ -624,15 +754,6 @@ var FORM_RANK = Object.freeze({
   skill: 2
 });
 var KNOWLEDGE_FORMS = Object.freeze(["card", "decision-card", "checklist", "skill"]);
-
-// src/learning/learning-signal-dispatch.ts
-var LEARNING_SIGNAL_HYPOTHESIS = Object.freeze({
-  "run.failed": "FAILED",
-  "run.unknown": "UNKNOWN",
-  "qc.completed": "QC",
-  "business.clarified": "CORRECTION",
-  "run.succeeded": "SUCCEEDED"
-});
 
 // src/role-cards/role-dictionary.v1.ts
 var ROLE_DICTIONARY_V1 = {
@@ -781,877 +902,14 @@ var ROLE_DICTIONARY_V1 = {
 // src/retrieval/retrieval-call-ledger.ts
 var RETRIEVAL_DICTIONARY_VERSION = ROLE_DICTIONARY_V1.schema;
 
-// src/service.ts
-var PROJECTION_LEARNING_SIGNAL = Object.freeze({
-  "run.failed": "run.failed",
-  "run.succeeded": "run.succeeded",
-  "qc.completed": "qc.completed",
-  "business.clarified": "business.clarified"
-});
-
-// src/operator-acceptance.ts
-import { createHash as createHash3 } from "node:crypto";
-
-// src/acceptance.ts
-var ACCEPTANCE_OPS = ["eq", "ne", "gt", "gte", "lt", "lte", "contains", "exists", "type"];
-var AcceptanceError = class extends Error {
-  code;
-  constructor(code, detail) {
-    super(detail ? `${code}:${detail}` : code);
-    this.name = "AcceptanceError";
-    this.code = code;
-  }
-};
-var IDENTITY = /^[a-zA-Z0-9][a-zA-Z0-9._:/-]*$/;
-function jsonPointer(document, pointer) {
-  if (pointer === "") return document;
-  if (typeof pointer !== "string" || !pointer.startsWith("/")) throw new AcceptanceError("ACCEPTANCE_POINTER_INVALID");
-  let node = document;
-  for (const raw of pointer.slice(1).split("/")) {
-    const token = raw.replaceAll("~1", "/").replaceAll("~0", "~");
-    if (node === null || typeof node !== "object") return void 0;
-    if (Array.isArray(node)) {
-      if (!/^(0|[1-9]\d*)$/.test(token)) return void 0;
-      node = node[Number(token)];
-    } else {
-      node = node[token];
-    }
-  }
-  return node;
-}
-var sameJson = (left, right) => {
-  try {
-    return canonical(left) === canonical(right);
-  } catch {
-    return false;
-  }
-};
-function evaluateAcceptance(actual, op, value) {
-  switch (op) {
-    case "eq":
-      return sameJson(actual, value);
-    case "ne":
-      return !sameJson(actual, value);
-    case "exists":
-      return actual !== void 0;
-    case "type": {
-      const kind = actual === null ? "null" : Array.isArray(actual) ? "array" : typeof actual;
-      return kind === value;
-    }
-    case "contains":
-      return Array.isArray(actual) ? actual.some((item) => sameJson(item, value)) : typeof actual === "string" && typeof value === "string" && actual.includes(value);
-    default: {
-      if (typeof actual !== "number" || typeof value !== "number" || !Number.isFinite(actual) || !Number.isFinite(value)) return false;
-      if (op === "gt") return actual > value;
-      if (op === "gte") return actual >= value;
-      if (op === "lt") return actual < value;
-      return actual <= value;
-    }
-  }
-}
-function buildAcceptanceSuite(input) {
-  const { record, spec, evidence } = input;
-  const claims = [...record.claims ?? []];
-  if (!claims.length) throw new AcceptanceError("ACCEPTANCE_NO_CLAIMS", record.knowledgeId);
-  if (!spec || typeof spec !== "object" || Array.isArray(spec)) throw new AcceptanceError("ACCEPTANCE_SPEC_INVALID");
-  if (typeof spec.suiteId !== "string" || !IDENTITY.test(spec.suiteId) || spec.suiteId.length > 160)
-    throw new AcceptanceError("ACCEPTANCE_SUITE_ID_INVALID");
-  const suiteVersion = spec.suiteVersion ?? "1.0.0";
-  if (typeof suiteVersion !== "string" || !suiteVersion.trim() || suiteVersion.length > 64)
-    throw new AcceptanceError("ACCEPTANCE_SUITE_VERSION_INVALID");
-  if (!Array.isArray(spec.checks) || !spec.checks.length) throw new AcceptanceError("ACCEPTANCE_CHECKS_REQUIRED");
-  const guards = Array.isArray(spec.guards) ? spec.guards : [];
-  const bound = /* @__PURE__ */ new Set();
-  for (const check of spec.checks) {
-    if (!claims.includes(check.claim)) throw new AcceptanceError("ACCEPTANCE_CHECK_NOT_A_CLAIM");
-    if (bound.has(check.claim)) throw new AcceptanceError("ACCEPTANCE_CLAIM_WITH_MULTIPLE_CHECKS", String(check.claim).slice(0, 80));
-    bound.add(check.claim);
-  }
-  const unbound = claims.filter((claim) => !bound.has(claim)).length;
-  if (unbound) throw new AcceptanceError("ACCEPTANCE_CLAIM_WITHOUT_CHECK", `${unbound} claim(s)`);
-  const groups = /* @__PURE__ */ new Set();
-  const guardIds = /* @__PURE__ */ new Set();
-  for (const guard of guards) {
-    if (typeof guard.id !== "string" || !IDENTITY.test(guard.id) || guard.id.length > 160) throw new AcceptanceError("ACCEPTANCE_GUARD_ID_INVALID");
-    if (guardIds.has(guard.id)) throw new AcceptanceError("ACCEPTANCE_GUARD_DUPLICATE", guard.id);
-    if (guard.group !== "negative" && guard.group !== "boundary") throw new AcceptanceError("ACCEPTANCE_GUARD_GROUP_INVALID", guard.id);
-    guardIds.add(guard.id);
-    groups.add(guard.group);
-  }
-  if (!groups.has("negative") || !groups.has("boundary")) throw new AcceptanceError("ACCEPTANCE_GUARDS_INCOMPLETE");
-  const toBound = (check, label) => {
-    if (typeof check.evidence !== "string" || !(check.evidence in evidence.documents)) throw new AcceptanceError("ACCEPTANCE_EVIDENCE_MISSING", label);
-    const digest2 = evidence.sha256[check.evidence];
-    if (typeof digest2 !== "string" || !/^[a-f0-9]{64}$/.test(digest2)) throw new AcceptanceError("ACCEPTANCE_EVIDENCE_DIGEST_MISSING", check.evidence);
-    if (!ACCEPTANCE_OPS.includes(check.op)) throw new AcceptanceError("ACCEPTANCE_OP_INVALID", `${label}:${String(check.op)}`);
-    if (check.op !== "exists" && check.value === void 0) throw new AcceptanceError("ACCEPTANCE_VALUE_REQUIRED", label);
-    jsonPointer(evidence.documents[check.evidence], check.pointer);
-    return { evidence: check.evidence, evidenceSha256: digest2, pointer: check.pointer, op: check.op, ...check.value !== void 0 ? { value: check.value } : {} };
-  };
-  const claimCases = spec.checks.map((check, index) => ({
-    id: `claim-${index + 1}`,
-    group: "positive",
-    input: toBound(check, `claim-${index + 1}`),
-    expected: true
-  }));
-  const guardCases = guards.map((guard) => ({ id: guard.id, group: guard.group, input: toBound(guard, guard.id), expected: true }));
-  return {
-    id: spec.suiteId,
-    version: suiteVersion,
-    knowledgeIds: [record.knowledgeId],
-    cases: [...claimCases, ...guardCases],
-    coverage: [
-      {
-        knowledgeId: record.knowledgeId,
-        candidateDigest: record.contentDigest,
-        claims,
-        evidence: [{ suiteId: spec.suiteId, suiteVersion, caseIds: claimCases.map((testCase) => testCase.id) }]
-      }
-    ],
-    async execute(candidate, testCase) {
-      if (candidate.contentDigest !== record.contentDigest) return false;
-      const boundCheck = testCase.input;
-      return evaluateAcceptance(jsonPointer(evidence.documents[boundCheck.evidence], boundCheck.pointer), boundCheck.op, boundCheck.value);
-    }
-  };
-}
-
-// src/operator-acceptance.ts
-function operatorAcceptance(service, principal, body) {
-  for (const key of ["orgId", "region", "actorId", "kind"]) {
-    if (body[key] !== void 0) throw new Error("KNOWLEDGE_SCOPE_ESCALATION");
-  }
-  if ((principal.kind ?? "") !== "operator") throw new Error("KNOWLEDGE_VALIDATION_FORBIDDEN");
-  const pluginId = String(body.pluginId ?? "");
-  const knowledgeId = String(body.knowledgeId ?? "");
-  const rawEvidence = body.evidence;
-  if (!pluginId.trim() || !knowledgeId.trim() || !rawEvidence || typeof rawEvidence !== "object" || Array.isArray(rawEvidence) || !rawEvidence.documents || typeof rawEvidence.documents !== "object" || Array.isArray(rawEvidence.documents)) {
-    throw new Error("KNOWLEDGE_OPERATOR_ACCEPTANCE_INPUT_INVALID");
-  }
-  const documents = rawEvidence.documents;
-  const sha256 = {};
-  for (const key of Object.keys(documents)) {
-    sha256[key] = createHash3("sha256").update(canonical(documents[key])).digest("hex");
-  }
-  const evidence = { documents, sha256 };
-  const context = {
-    pluginId,
-    ...principal.orgId !== void 0 ? { orgId: principal.orgId } : {},
-    ...principal.region !== void 0 ? { region: principal.region } : {}
-  };
-  return (async () => {
-    const revision = body.revision !== void 0 ? Number(body.revision) : service.get(context, knowledgeId).revision;
-    const record = service.get(context, knowledgeId, revision);
-    const suite = buildAcceptanceSuite({ record, spec: body.spec, evidence });
-    const unregister = service.registerValidator(pluginId, suite);
-    try {
-      const operatorValidator = { actorId: `operator:${principal.actorId}`, kind: "validator" };
-      const out = await service.validate(context, knowledgeId, revision, suite.id, operatorValidator);
-      return {
-        outcome: out.state === "ACTIVE" ? "ACTIVATED" : "NOT_ACTIVATED",
-        knowledgeId,
-        revision,
-        suiteId: suite.id,
-        candidateDigest: record.contentDigest
-      };
-    } finally {
-      unregister();
-    }
-  })();
-}
-
 // src/http.ts
-function learningRequestRunIdOf(body) {
-  const input = body && typeof body === "object" && body.input && typeof body.input === "object" ? body.input : void 0;
-  for (const value of [body?.runId, body?.sourceRunId, input?.sourceRunId]) {
-    if (typeof value === "string" && value.trim() !== "") return value;
-  }
-  return void 0;
-}
-function contextFrom(principal, body, options) {
-  const raw = body.context ?? {};
-  const trustedRole = options?.resolveTrustedLearningRole !== void 0 ? options.resolveTrustedLearningRole(Object.freeze({
-    actorId: String(principal.actorId ?? ""),
-    kind: principal.kind ?? "agent",
-    orgId: String(principal.orgId ?? ""),
-    region: String(principal.region ?? ""),
-    ...typeof raw.projectId === "string" && raw.projectId.trim() !== "" ? { projectId: raw.projectId } : {},
-    runId: learningRequestRunIdOf(body)
-  })) : void 0;
-  const verified = trustedRole !== null && trustedRole !== void 0 && typeof trustedRole.roleId === "string" && trustedRole.roleId.trim() !== "" ? trustedRole : void 0;
-  if (raw.roleId !== void 0 || raw.roleVersion !== void 0) {
-    if (verified === void 0 || raw.roleId !== void 0 && raw.roleId !== verified.roleId || raw.roleVersion !== void 0 && raw.roleVersion !== verified.roleVersion)
-      throw new Error("KNOWLEDGE_SCOPE_ESCALATION");
-  }
-  const context = {
-    pluginId: String(raw.pluginId ?? ""),
-    ...typeof raw.projectId === "string" ? { projectId: raw.projectId } : {},
-    ...typeof raw.scenario === "string" ? { scenario: raw.scenario } : {},
-    ...verified !== void 0 ? { roleId: verified.roleId } : {},
-    ...verified !== void 0 && verified.roleVersion !== void 0 ? { roleVersion: verified.roleVersion } : {},
-    ...typeof raw.edc === "string" ? { edc: raw.edc } : {},
-    ...typeof raw.locale === "string" ? { locale: raw.locale } : {},
-    ...principal.orgId !== void 0 ? { orgId: principal.orgId } : {},
-    ...principal.region !== void 0 ? { region: principal.region } : {}
-  };
-  if (raw.orgId !== void 0 && raw.orgId !== principal.orgId) throw new Error("KNOWLEDGE_SCOPE_ESCALATION");
-  if (raw.region !== void 0 && raw.region !== principal.region) throw new Error("KNOWLEDGE_SCOPE_ESCALATION");
-  return context;
-}
-var CLINICAL_OPEN_ROUTE = "/learning/cases/open-clinical";
-var CLINICAL_PATTERNS_ROUTE = "/learning/clinical-patterns";
-function patternRequest(body) {
-  if (!body || typeof body !== "object" || Array.isArray(body) || Object.keys(body).some((k) => k !== "pluginId" && k !== "cases") || !Array.isArray(body.cases) || !body.cases.length || body.cases.length > 200)
-    throw new Error("CLINICAL_PATTERN_INPUT_INVALID");
-  identifier(body.pluginId);
-  const cases = body.cases.map((ref) => {
-    if (!ref || typeof ref !== "object" || Array.isArray(ref) || Object.keys(ref).some((k) => k !== "projectId" && k !== "caseId"))
-      throw new Error("CLINICAL_PATTERN_INPUT_INVALID");
-    identifier(ref.projectId);
-    identifier(ref.caseId);
-    return { projectId: ref.projectId, caseId: ref.caseId };
-  });
-  return { pluginId: body.pluginId, cases };
-}
-function requireClinicalDelivery(principal, context, input) {
-  if (principal.kind !== "service" || !principal.actorId?.trim() || !principal.orgId?.trim() || !principal.region?.trim() || context?.orgId !== principal.orgId || context.region !== principal.region || typeof context.projectId !== "string" || !context.projectId.trim() || typeof context.pluginId !== "string" || !Array.isArray(principal.pluginIds) || !principal.pluginIds.includes(context.pluginId) || !input.sourceEvent?.semantics?.clinical || input.hypothesisKey !== "PENDING_ANALYSIS" || input.category !== void 0) throw new Error("CLINICAL_DELIVERY_FORBIDDEN");
-}
-function projectLearningCase(record) {
-  if (!record.sourceEvent?.semantics?.clinical) return record;
-  const { semantics, payloadVersion, ...sourceEvent } = record.sourceEvent;
-  return { ...record, sourceEvent };
-}
-function readPinnedConsumer(value) {
-  const raw = value;
-  if (!raw || typeof raw !== "object" || Array.isArray(raw) || typeof raw.subject !== "string" || !raw.subject.trim() || typeof raw.role !== "string" || !raw.role.trim() || typeof raw.purpose !== "string" || !raw.purpose.trim())
-    throw new Error("KNOWLEDGE_CONSUMER_INVALID");
-  return { subject: raw.subject, role: raw.role, purpose: raw.purpose };
-}
-function usageScopeFrom(value) {
-  if (value === void 0 || value === null || typeof value !== "object" || Array.isArray(value)) return void 0;
-  const raw = value;
-  const text = (key) => typeof raw[key] === "string" && raw[key].trim() !== "" ? raw[key] : void 0;
-  const scenarioId = text("scenarioId");
-  const edcFamily = text("edcFamily");
-  const purpose = text("purpose");
-  if (scenarioId === void 0 && edcFamily === void 0 && purpose === void 0) return void 0;
-  return {
-    ...scenarioId !== void 0 ? { scenarioId } : {},
-    ...edcFamily !== void 0 ? { edcFamily } : {},
-    ...purpose !== void 0 ? { purpose } : {}
-  };
-}
-var ROUTES = {
-  [CLINICAL_PATTERNS_ROUTE]: (service, principal, body, options) => {
-    const input = patternRequest(body);
-    return service.clinicalPatterns(principal, input, (request) => {
-      try {
-        const grant = options.resolveClinicalGrant?.(request);
-        if (grant instanceof Promise) void grant.catch(() => void 0);
-        else if (grant?.authorized === true) return grant;
-      } catch {
-      }
-      throw new Error("CLINICAL_PATTERN_FORBIDDEN");
-    });
-  },
-  "/learning/capture-safe": (service, principal, body, options) => {
-    if (!["operator", "service"].includes(principal.kind ?? "")) throw new Error("KNOWLEDGE_SAFE_CAPTURE_NOT_ALLOWED");
-    const raw = body.context;
-    if (Object.keys(body).some((key) => !["context", "input", "sourceRunId"].includes(key)) || "sourceRunId" in body && (typeof body.sourceRunId !== "string" || !body.sourceRunId.trim() || raw?.pluginId !== "dm-dvp") || !raw || typeof raw !== "object" || Array.isArray(raw) || Object.keys(raw).some((key) => !["pluginId", "orgId", "region", "projectId", "roleId", "scenario", "roleVersion"].includes(key)))
-      return { status: "NO_OUTPUT", code: "KNOWLEDGE_SAFE_SHAPE_INVALID" };
-    return service.captureSafeAbstract(
-      contextFrom(principal, body, options),
-      body.input,
-      principal.actorId,
-      body.sourceRunId
-    );
-  },
-  "/preferences/get": (service, principal, body) => service.preferencesGetMine(principal, typeof body.pluginId === "string" ? { pluginId: body.pluginId } : {}),
-  "/preferences/set": (service, principal, body) => service.preferencesSetMine(principal, {
-    key: String(body.key ?? ""),
-    value: body.value,
-    ...typeof body.pluginId === "string" ? { pluginId: body.pluginId } : {},
-    expectedRevision: Number(body.expectedRevision ?? 0)
-  }),
-  "/preferences/pause": (service, principal, body) => service.preferencesPauseMine(principal, String(body.key ?? ""), typeof body.pluginId === "string" ? body.pluginId : void 0),
-  "/preferences/delete": (service, principal, body) => service.preferencesDeleteMine(principal, String(body.key ?? ""), typeof body.pluginId === "string" ? body.pluginId : void 0),
-  "/preferences/for-run": (service, principal, body) => service.preferencesForRunBinding(principal, String(body.pluginId ?? "")),
-  "/drafts/create": (service, principal, body) => service.personalDraftCreate(principal, {
-    ...typeof body.pluginId === "string" ? { pluginId: body.pluginId } : {},
-    title: String(body.title ?? ""),
-    body: String(body.body ?? "")
-  }),
-  "/drafts/list": (service, principal) => service.personalDraftsListMine(principal),
-  "/drafts/update": (service, principal, body) => service.personalDraftUpdateMine(principal, String(body.draftId ?? ""), Number(body.expectedRevision ?? 0), {
-    ...typeof body.title === "string" ? { title: body.title } : {},
-    ...typeof body.body === "string" ? { body: body.body } : {}
-  }),
-  "/drafts/delete": (service, principal, body) => service.personalDraftDeleteMine(principal, String(body.draftId ?? "")),
-  "/learning/cases/open": (service, principal, body, options) => {
-    const sourceEvent = body.sourceEvent;
-    if (sourceEvent?.semantics?.clinical !== void 0) throw new Error("CLINICAL_DELIVERY_FORBIDDEN");
-    return service.learningCaseOpen(contextFrom(principal, body, options), {
-      sourceEvent,
-      hypothesisKey: String(body.hypothesisKey ?? ""),
-      ...typeof body.category === "string" ? { category: body.category } : {}
-    });
-  },
-  [CLINICAL_OPEN_ROUTE]: (service, principal, body, options) => {
-    const input = { sourceEvent: body.sourceEvent, hypothesisKey: body.hypothesisKey };
-    if (Object.keys(body).some((k) => !["context", "sourceEvent", "hypothesisKey"].includes(k)))
-      throw new Error("CLINICAL_DELIVERY_FORBIDDEN");
-    requireClinicalDelivery(principal, body.context, input);
-    return service.learningCaseOpen(contextFrom(principal, body, options), input);
-  },
-  "/learning/cases/list": (service, principal, body, options) => service.learningCases(contextFrom(principal, body, options), {
-    ...typeof body.status === "string" ? { status: body.status } : {},
-    ...typeof body.limit === "number" ? { limit: body.limit } : {},
-    // caseId 透传单条核验；非字符串（含 null）由 learningCases 按既有 KNOWLEDGE_ID_INVALID 拒绝。
-    ...body.caseId !== void 0 ? { caseId: body.caseId } : {}
-  }).map(projectLearningCase),
-  "/learning/cases/dispose": (service, principal, body, options) => projectLearningCase(service.learningCaseDispose(
-    contextFrom(principal, body, options),
-    String(body.caseId ?? ""),
-    body.disposition,
-    typeof body.reason === "string" ? body.reason : void 0,
-    principal,
-    body.expectedUpdatedAt
-  )),
-  "/learning/cases/propose": (service, principal, body, options) => service.proposeFromCase(contextFrom(principal, body, options), principal, {
-    caseId: String(body.caseId ?? ""),
-    contributionConfirmed: body.contributionConfirmed === true,
-    idempotencyKey: String(body.idempotencyKey ?? ""),
-    draft: body.draft ?? {}
-  }),
-  "/usage/run": (service, principal, body) => {
-    const scope = usageScopeFrom(body.scope);
-    return service.recordRunKnowledgeUsage(principal, {
-      runId: String(body.runId ?? ""),
-      usages: Array.isArray(body.usages) ? body.usages : [],
-      ...scope !== void 0 ? { scope } : {}
-    });
-  },
-  // v11 DVP 母本模板注册表（缺陷 c）。register/pin=操作者/控制面动作（员工通道，走普通 authenticator）；
-  // latest/list=生成端只读取值。租户一律来自连接身份，请求体不参与。
-  "/templates/register": (service, principal, body) => service.templateRegister(principal, {
-    pluginId: String(body.pluginId ?? ""),
-    assetBase64: String(body.assetBase64 ?? ""),
-    ...typeof body.sha256 === "string" ? { sha256: body.sha256 } : {},
-    ...typeof body.sourceProject === "string" ? { sourceProject: body.sourceProject } : {},
-    ...typeof body.note === "string" ? { note: body.note } : {}
-  }),
-  "/templates/latest": (service, principal, body) => service.templateLatest({ pluginId: String(body.pluginId ?? ""), orgId: principal.orgId, region: principal.region }),
-  "/templates/by-sha": (service, principal, body) => {
-    if (!["operator", "service"].includes(principal.kind ?? "")) throw new Error("TEMPLATE_FORBIDDEN");
-    return {
-      template: service.templateBySha(principal, {
-        pluginId: String(body.pluginId ?? ""),
-        sha256: String(body.sha256 ?? ""),
-        ...body.includeAsset === true ? { includeAsset: true } : {}
-      })
-    };
-  },
-  // 只读候选内容投影（operator/service）：学习轮驱动按修订读回 title/topics/abstraction 六字段/
-  // state/claims，供构造逐条 claim 的验收 spec；不接受请求体自报租户，租户取连接身份。
-  "/knowledge/read": (service, principal, body) => {
-    if (!["operator", "service"].includes(principal.kind ?? "")) throw new Error("KNOWLEDGE_READ_FORBIDDEN");
-    const revision = body?.revision;
-    if (!body || typeof body !== "object" || Array.isArray(body) || typeof body.pluginId !== "string" || !body.pluginId.trim() || typeof body.knowledgeId !== "string" || !body.knowledgeId.trim() || revision !== void 0 && (typeof revision !== "number" || !Number.isSafeInteger(revision) || revision < 1)) {
-      throw new Error("KNOWLEDGE_READ_INPUT_INVALID");
-    }
-    return service.readKnowledgeRevision(principal, {
-      pluginId: body.pluginId,
-      knowledgeId: body.knowledgeId,
-      ...revision !== void 0 ? { revision } : {}
-    });
-  },
-  "/templates/list": (service, principal, body) => service.templateList({ pluginId: String(body.pluginId ?? ""), orgId: principal.orgId, region: principal.region }),
-  "/templates/pin": (service, principal, body) => service.templatePin(principal, {
-    pluginId: String(body.pluginId ?? ""),
-    version: body.version === null ? null : Number(body.version)
-  }),
-  "/learning/cases/projects": (service, principal, body, options) => service.learningCaseProjects(contextFrom(principal, body, options), {
-    ...typeof body.status === "string" ? { status: body.status } : {}
-  }),
-  // KT-3：规则级采用账（对账四元组）。只传标识与摘要，服务端另做引用校验。
-  "/usage/rules": (service, principal, body) => service.recordRunRuleUsage(principal, {
-    runId: String(body.runId ?? ""),
-    matrixDigest: String(body.matrixDigest ?? ""),
-    rules: Array.isArray(body.rules) ? body.rules : []
-  }),
-  // L01 反馈账生产写入面（Phase 0「反馈账」行）：RETRIEVED/USED/VALIDATED/CORRECTED 经服务凭据通道落账。
-  // 主体与租户来自连接身份，请求体不得自报 orgId/region（contextFrom 越权抛 KNOWLEDGE_SCOPE_ESCALATION）；
-  // 形状/种类/runId/CORRECTED 主体等合同全部复用 recordFeedback 既有校验，此处只做封闭键白名单与类型拒绝。
-  "/knowledge/feedback": (service, principal, body, options) => {
-    if (!body || typeof body !== "object" || Array.isArray(body) || Object.keys(body).some((key) => !["context", "knowledgeId", "revision", "kind", "runId", "correctionCode"].includes(key)) || body.runId !== void 0 && typeof body.runId !== "string" || body.correctionCode !== void 0 && typeof body.correctionCode !== "string" || body.revision !== void 0 && (!Number.isSafeInteger(body.revision) || body.revision < 1))
-      throw new Error("KNOWLEDGE_FEEDBACK_SHAPE_INVALID");
-    const written = service.recordFeedback(contextFrom(principal, body, options), principal, {
-      knowledgeId: String(body.knowledgeId ?? ""),
-      revision: Number(body.revision ?? 0),
-      kind: body.kind,
-      ...typeof body.runId === "string" ? { runId: body.runId } : {},
-      ...typeof body.correctionCode === "string" ? { correctionCode: body.correctionCode } : {}
-    });
-    return {
-      feedbackId: written.feedback.feedbackId,
-      knowledgeId: written.feedback.knowledgeId,
-      revision: written.feedback.revision,
-      kind: written.feedback.kind,
-      duplicate: written.duplicate
-    };
-  },
-  // L1/EL-09+EL-11：PC 纠错 outbox 经受信服务身份投递真实收件箱——事实耐久落账、
-  // effect 恒 NOT_PROVEN（不伪造采纳/拒绝或决策回执）；事实持久层/run 登记未装配即拒。
-  "/knowledge/feedback/inbox": (service, principal, body) => {
-    if (!body || typeof body !== "object" || Array.isArray(body))
-      throw new Error("FEEDBACK_INBOX_INVALID");
-    return service.correctionFeedbackInboxDelivery(principal, body);
-  },
-  // L1/EL-09：显式决策证据提交——本路由列入 SERVICE_ROUTES，只走服务凭据通道（serviceAuthenticator；
-  // 未配置 serviceAuthenticator 的本地开发态回落到同一 authenticator，生产强制服务凭据表现验签），
-  // 不是员工/模型可直连路由；handler 不按 principal.kind 另作 operator 放行。trustedRole 只取服务端
-  // 受信岗位来源（按请求 runId 解析，无受信来源即拒）；roleId 等自报字段由 v1 封闭校验拒绝；
-  // 未装配/错租户/错项目/错 run 由 service.decisionEvidenceSubmitV1 关联核实拒绝。
-  "/knowledge/decision-evidence": (service, principal, body, options) => {
-    if (!body || typeof body !== "object" || Array.isArray(body) || typeof body.runId !== "string" || !body.runId.trim())
-      throw new Error("DECISION_EVIDENCE_INVALID");
-    const requested = options.resolveTrustedLearningRole !== void 0 ? options.resolveTrustedLearningRole(Object.freeze({
-      actorId: String(principal.actorId ?? ""),
-      kind: principal.kind ?? "agent",
-      orgId: String(principal.orgId ?? ""),
-      region: String(principal.region ?? ""),
-      runId: body.runId
-    })) : void 0;
-    const roleId = requested !== null && requested !== void 0 && typeof requested.roleId === "string" ? requested.roleId : void 0;
-    return service.decisionEvidenceSubmitV1(principal, body, { trustedRole: roleId });
-  },
-  // KT-3：规则级采用账只读回查（operator/service）；形状与 service.runRuleUsage 一致。
-  "/usage/rules/report": (service, principal, body) => {
-    if (!["operator", "service"].includes(principal.kind ?? "")) throw new Error("KNOWLEDGE_VALIDATION_FORBIDDEN");
-    if (!body || Array.isArray(body) || typeof body.runId !== "string" || !body.runId.trim())
-      throw new Error("KNOWLEDGE_REQUEST_INVALID");
-    return service.runRuleUsage(principal, { runId: body.runId });
-  },
-  // 学习沉淀回执只读回查（operator/service）：按开案运行返回 PROPOSED 个案清单。
-  "/learning/captures/by-run": (service, principal, body, options) => {
-    if (!["operator", "service"].includes(principal.kind ?? "")) throw new Error("KNOWLEDGE_VALIDATION_FORBIDDEN");
-    if (!body || Array.isArray(body) || Object.keys(body).some((key) => !["context", "runId"].includes(key)) || typeof body.runId !== "string" || !body.runId.trim() || body.runId.length > 160)
-      throw new Error("KNOWLEDGE_REQUEST_INVALID");
-    const raw = body.context;
-    if (!raw || typeof raw !== "object" || Array.isArray(raw) || Object.keys(raw).some((key) => !["pluginId", "projectId", "orgId", "region"].includes(key)))
-      throw new Error("KNOWLEDGE_REQUEST_INVALID");
-    return service.learningCasesByRun(contextFrom(principal, body, options), body.runId, { status: "PROPOSED" });
-  },
-  // KNW-23：检索调用账只读回查（operator/service）；只暴露调用摘要，不返回 filters/摘要等账细节。
-  // K-07：按主体租户命名空间过滤；不回显查询原文（§5，账面只留标识与命中/装入修订）。
-  "/retrieval/calls": (service, principal, body) => {
-    if (!["operator", "service"].includes(principal.kind ?? "")) throw new Error("KNOWLEDGE_VALIDATION_FORBIDDEN");
-    if (!body || Array.isArray(body) || typeof body.runId !== "string" || !body.runId.trim())
-      throw new Error("KNOWLEDGE_REQUEST_INVALID");
-    return {
-      items: service.retrievalCalls(body.runId, { orgId: principal.orgId, region: principal.region }).map((call) => ({
-        callId: call.callId,
-        runId: call.runId,
-        roleId: call.roleId,
-        hits: call.hits,
-        loaded: call.loaded,
-        createdAt: call.at
-      }))
-    };
-  },
-  "/revalidation/request": (service, principal, body, options) => service.requestRevalidation(contextFrom(principal, body, options), principal, {
-    knowledgeId: String(body.knowledgeId ?? ""),
-    ...typeof body.revision === "number" ? { revision: body.revision } : {},
-    reasonCode: body.reasonCode,
-    ...typeof body.note === "string" ? { note: body.note } : {}
-  }),
-  "/revalidation/list": (service, principal, body, options) => service.revalidationRequests(contextFrom(principal, body, options), {
-    ...typeof body.knowledgeId === "string" ? { knowledgeId: body.knowledgeId } : {},
-    ...typeof body.state === "string" ? { state: body.state } : {}
-  }),
-  "/revalidation/resolve": (service, principal, body, options) => {
-    service.resolveRevalidation(contextFrom(principal, body, options), String(body.requestId ?? ""), principal);
-    return { ok: true };
-  },
-  "/releases/list": (service, principal, body) => {
-    if (body.releaseId !== void 0) {
-      if (typeof body.releaseId !== "string" || body.pluginId !== void 0 || body.state !== void 0 || body.limit !== void 0 || body.after !== void 0)
-        throw new Error("RELEASE_LOOKUP_INPUT_MIXED");
-      return service.getRelease(principal, body.releaseId) ?? null;
-    }
-    if (body.after !== void 0 && (typeof body.after !== "object" || body.after === null || !("createdAt" in body.after) || typeof body.after.createdAt !== "string" || !("releaseId" in body.after) || typeof body.after.releaseId !== "string")) {
-      throw new Error("RELEASE_CURSOR_INVALID");
-    }
-    return service.releasesList(principal, {
-      ...body.after ? { after: { createdAt: body.after.createdAt, releaseId: body.after.releaseId } } : {},
-      pluginId: String(body.pluginId ?? ""),
-      ...typeof body.state === "string" ? { state: body.state } : {},
-      ...typeof body.limit === "number" ? { limit: body.limit } : {}
-    });
-  },
-  "/releases/publish": (service, principal, body) => service.publishRelease(principal, {
-    pluginId: String(body.pluginId ?? ""),
-    audience: String(body.audience ?? ""),
-    entries: (Array.isArray(body.entries) ? body.entries : []).map((entry) => {
-      const raw = entry;
-      return {
-        knowledgeId: String(raw?.knowledgeId ?? ""),
-        revision: Number(raw?.revision ?? 0),
-        ...typeof raw?.form === "string" ? { form: raw.form } : {}
-      };
-    }),
-    ...typeof body.evalReportRef === "string" ? { evalReportRef: body.evalReportRef } : {},
-    ...typeof body.changeRef === "string" ? { changeRef: body.changeRef } : {},
-    expectedVersion: Number(body.expectedVersion ?? 0)
-  }),
-  "/releases/withdraw": (service, principal, body) => service.withdrawRelease(principal, String(body.releaseId ?? ""), String(body.reason ?? "")),
-  "/releases/rollback": (service, principal, body) => service.rollbackRelease(principal, {
-    pluginId: String(body.pluginId ?? ""),
-    expectedVersion: Number(body.expectedVersion ?? 0),
-    ...typeof body.toReleaseId === "string" ? { toReleaseId: body.toReleaseId } : {},
-    reason: String(body.reason ?? "")
-  }),
-  "/releases/pointer": (service, principal, body) => service.releasePointerInfo(principal, String(body.pluginId ?? "")),
-  // H03-04 审核面：候选清单与操作者验收（服务凭据通道；员工 token 不可达）。
-  "/review/candidates": (service, principal, body, _options, scope) => service.reviewCandidates(principal, contextFrom(principal, body, _options), {
-    ...typeof body.pluginId === "string" ? { pluginId: body.pluginId } : {},
-    ...typeof body.projectId === "string" ? { projectId: body.projectId } : {},
-    ...typeof body.candidateId === "string" ? { candidateId: body.candidateId } : {},
-    ...typeof body.limit === "number" ? { limit: body.limit } : {}
-  }, scope),
-  "/review/candidates/detail": (service, principal, body, _options, scope) => service.readReviewCandidate(principal, {
-    knowledgeId: body.candidateId,
-    revision: body.expectedRevision,
-    projectId: contextFrom(principal, body, _options).projectId
-  }, scope),
-  "/review/candidates/accept": (service, principal, body, _options, scope) => service.acceptReviewCandidate(
-    principal,
-    contextFrom(principal, body, _options),
-    String(body.candidateId ?? ""),
-    Number(body.expectedRevision ?? 0),
-    scope
-  ),
-  "/review/candidates/state": (service, principal, body, _options, scope) => service.setReviewCandidateState(
-    principal,
-    contextFrom(principal, body, _options),
-    String(body.candidateId ?? ""),
-    Number(body.expectedRevision ?? 0),
-    String(body.state ?? ""),
-    String(body.reason ?? ""),
-    body.code === void 0 ? void 0 : String(body.code),
-    scope
-  ),
-  // 操作者证据验收：按调用方提交的规格与证据临时构建验证套件、执行、落回执；仅 operator 主体，
-  // 请求体不得自报身份字段；套件随请求注册、验收后即注销，不绕过 requireApprovedValidators。
-  "/acceptance/operator": (service, principal, body) => operatorAcceptance(service, principal, body),
-  "/snapshot/resolve": (service, principal, body) => {
-    const raw = body;
-    const context = {
-      pluginId: String(raw.pluginId ?? ""),
-      ...typeof raw.projectId === "string" ? { projectId: raw.projectId } : {},
-      ...principal.orgId !== void 0 ? { orgId: principal.orgId } : {},
-      ...principal.region !== void 0 ? { region: principal.region } : {}
-    };
-    if (raw.orgId !== void 0 && raw.orgId !== principal.orgId) throw new Error("KNOWLEDGE_SCOPE_ESCALATION");
-    if (raw.region !== void 0 && raw.region !== principal.region) throw new Error("KNOWLEDGE_SCOPE_ESCALATION");
-    return service.readOnlySnapshot(context);
-  },
-  // D11 中心知识固定绑定（服务间路由，走服务凭据；不挂员工入口）。
-  "/binding/bind": (service, principal, body) => {
-    for (const key of ["orgId", "region", "actorId"]) {
-      if (body[key] !== void 0) throw new Error("KNOWLEDGE_SCOPE_ESCALATION");
-    }
-    return service.bindKnowledge(principal, {
-      pluginId: String(body.pluginId ?? ""),
-      projectId: String(body.projectId ?? ""),
-      ...typeof body.scenario === "string" ? { scenario: body.scenario } : {},
-      ...typeof body.edc === "string" ? { edc: body.edc } : {},
-      ...typeof body.locale === "string" ? { locale: body.locale } : {},
-      appId: String(body.appId ?? ""),
-      appVersion: String(body.appVersion ?? ""),
-      releaseDigest: String(body.releaseDigest ?? ""),
-      ...typeof body.idempotencyKey === "string" ? { idempotencyKey: body.idempotencyKey } : {},
-      ...typeof body.requestedTtlSeconds === "number" ? { requestedTtlSeconds: body.requestedTtlSeconds } : {},
-      ...typeof body.expectedReleaseVersion === "number" ? { expectedReleaseVersion: body.expectedReleaseVersion } : {},
-      ...body.declaration === "consumes" || body.declaration === "declared-none" ? { declaration: body.declaration } : {}
-    });
-  },
-  "/binding/get": (service, principal, body) => service.getBinding(principal, {
-    bindId: String(body.bindId ?? ""),
-    ...typeof body.bindDigest === "string" ? { bindDigest: body.bindDigest } : {}
-  }),
-  "/binding/revalidate": (service, principal, body) => service.revalidateBinding(principal, {
-    bindId: String(body.bindId ?? ""),
-    bindDigest: String(body.bindDigest ?? ""),
-    ...body.need === "records" || body.need === "digest-only" ? { need: body.need } : {}
-  }),
-  "/binding/read": (service, principal, body) => {
-    const raw = body;
-    if (raw.orgId !== void 0 && raw.orgId !== principal.orgId) throw new Error("KNOWLEDGE_SCOPE_ESCALATION");
-    if (raw.region !== void 0 && raw.region !== principal.region) throw new Error("KNOWLEDGE_SCOPE_ESCALATION");
-    const context = {
-      pluginId: String(raw.pluginId ?? ""),
-      ...typeof raw.projectId === "string" ? { projectId: raw.projectId } : {},
-      ...typeof raw.scenario === "string" ? { scenario: raw.scenario } : {},
-      ...typeof raw.edc === "string" ? { edc: raw.edc } : {},
-      ...typeof raw.locale === "string" ? { locale: raw.locale } : {},
-      ...principal.orgId !== void 0 ? { orgId: principal.orgId } : {},
-      ...principal.region !== void 0 ? { region: principal.region } : {}
-    };
-    if (principal.pluginIds && !principal.pluginIds.includes(context.pluginId)) throw new Error("KNOWLEDGE_SCOPE_ESCALATION");
-    const families = raw.scenarioFamilies;
-    if (families !== void 0 && (!Array.isArray(families) || !families.length || !families.every((value) => CARD_SCENARIO_FAMILIES.includes(value)))) throw new Error("KNOWLEDGE_REQUEST_INVALID");
-    return service.readPinned(context, {
-      runId: String(raw.runId ?? ""),
-      pluginId: String(raw.pluginId ?? ""),
-      ...typeof raw.projectId === "string" ? { projectId: raw.projectId } : {},
-      ...typeof raw.scenario === "string" ? { scenario: raw.scenario } : {},
-      ...typeof raw.query === "string" ? { query: raw.query } : {},
-      ...raw.consumer !== void 0 ? { consumer: readPinnedConsumer(raw.consumer) } : {},
-      ...Array.isArray(raw.topics) ? { topics: raw.topics } : {},
-      ...typeof raw.offset === "number" ? { offset: raw.offset } : {},
-      ...typeof raw.limit === "number" ? { limit: raw.limit } : {}
-    }, {
-      ...families !== void 0 ? { scenarioFamilies: families } : {},
-      ...typeof raw.query === "string" ? { query: raw.query } : {},
-      ...Array.isArray(raw.topics) ? { topics: raw.topics } : {},
-      ...typeof raw.offset === "number" ? { offset: raw.offset } : {},
-      ...typeof raw.limit === "number" ? { limit: raw.limit } : {}
-    });
-  },
-  // 派发预取专用（服务凭据通道）：控制面按派发时已核验的绑定引用直读固定快照，
-  // 早于 worker 侧 Run↔知识关联登记（runId 解析在该时点必然未命中）。鉴权与
-  // scope 升越检查镜像 /binding/read；绑定过期/漂移/跨 scope 由服务端同一守卫链拒绝。
-  "/binding/read-by-bind": (service, principal, body) => {
-    const raw = body;
-    if (raw.orgId !== void 0 && raw.orgId !== principal.orgId) throw new Error("KNOWLEDGE_SCOPE_ESCALATION");
-    if (raw.region !== void 0 && raw.region !== principal.region) throw new Error("KNOWLEDGE_SCOPE_ESCALATION");
-    const context = {
-      pluginId: String(raw.pluginId ?? ""),
-      ...typeof raw.projectId === "string" ? { projectId: raw.projectId } : {},
-      ...typeof raw.scenario === "string" ? { scenario: raw.scenario } : {},
-      ...typeof raw.edc === "string" ? { edc: raw.edc } : {},
-      ...typeof raw.locale === "string" ? { locale: raw.locale } : {},
-      ...principal.orgId !== void 0 ? { orgId: principal.orgId } : {},
-      ...principal.region !== void 0 ? { region: principal.region } : {}
-    };
-    if (principal.pluginIds && !principal.pluginIds.includes(context.pluginId)) throw new Error("KNOWLEDGE_SCOPE_ESCALATION");
-    const families = raw.scenarioFamilies;
-    if (families !== void 0 && (!Array.isArray(families) || !families.length || !families.every((value) => CARD_SCENARIO_FAMILIES.includes(value)))) throw new Error("KNOWLEDGE_REQUEST_INVALID");
-    if (typeof raw.bindId !== "string" || !raw.bindId) throw new Error("KNOWLEDGE_BIND_NOT_FOUND");
-    return service.readPinnedByBind(context, {
-      runId: String(raw.runId ?? ""),
-      pluginId: String(raw.pluginId ?? ""),
-      bindId: raw.bindId,
-      ...typeof raw.bindDigest === "string" ? { bindDigest: raw.bindDigest } : {},
-      ...typeof raw.bindingEpoch === "number" ? { bindingEpoch: raw.bindingEpoch } : {},
-      ...typeof raw.snapshotDigest === "string" ? { snapshotDigest: raw.snapshotDigest } : {},
-      ...typeof raw.projectId === "string" ? { projectId: raw.projectId } : {},
-      ...typeof raw.scenario === "string" ? { scenario: raw.scenario } : {},
-      ...typeof raw.query === "string" ? { query: raw.query } : {},
-      ...raw.consumer !== void 0 ? { consumer: readPinnedConsumer(raw.consumer) } : {},
-      ...Array.isArray(raw.topics) ? { topics: raw.topics } : {},
-      ...typeof raw.offset === "number" ? { offset: raw.offset } : {},
-      ...typeof raw.limit === "number" ? { limit: raw.limit } : {}
-    }, {
-      ...families !== void 0 ? { scenarioFamilies: families } : {},
-      ...typeof raw.query === "string" ? { query: raw.query } : {},
-      ...Array.isArray(raw.topics) ? { topics: raw.topics } : {},
-      ...typeof raw.offset === "number" ? { offset: raw.offset } : {},
-      ...typeof raw.limit === "number" ? { limit: raw.limit } : {}
-    });
-  },
-  // D23 独立验证（V 族，服务间通道）：主体种类与身份来自身份连接，请求体不得自报 kind/org/region。
-  "/receipt/issue": (service, principal, body) => {
-    for (const key of ["orgId", "region", "actorId", "kind"]) {
-      if (body[key] !== void 0) throw new Error("KNOWLEDGE_SCOPE_ESCALATION");
-    }
-    return service.issueValidationRequest(principal, {
-      pluginId: String(body.pluginId ?? ""),
-      ...typeof body.projectId === "string" ? { projectId: body.projectId } : {},
-      knowledgeId: String(body.knowledgeId ?? ""),
-      revision: Number(body.revision ?? 0),
-      validatorId: String(body.validatorId ?? ""),
-      executionEpoch: Number(body.executionEpoch ?? 0),
-      executorId: String(body.executorId ?? "")
-    });
-  },
-  "/receipt/apply": (service, principal, body) => {
-    for (const key of ["orgId", "region", "actorId", "kind"]) {
-      if (body[key] !== void 0) throw new Error("KNOWLEDGE_SCOPE_ESCALATION");
-    }
-    return service.applyValidationReceipt(principal, {
-      requestId: String(body.requestId ?? ""),
-      executionEpoch: Number(body.executionEpoch ?? 0),
-      permissionId: String(body.permissionId ?? ""),
-      receipt: body.receipt
-    });
-  },
-  "/receipt/outcome": (service, principal, body) => service.queryValidationOutcome(principal, {
-    pluginId: String(body.pluginId ?? ""),
-    knowledgeId: String(body.knowledgeId ?? ""),
-    ...typeof body.revision === "number" ? { revision: body.revision } : {}
-  }),
-  // 候选自动验证：台账查询与有界泵（仅 operator/service，员工面不可达）。
-  "/validation/tasks": (service, principal, body) => service.validationTasks(principal, {
-    ...typeof body.limit === "number" ? { limit: body.limit } : {}
-  }),
-  "/validation/tasks/drain": (service, principal, body) => {
-    if (!["operator", "service"].includes(principal.kind ?? "")) throw new Error("KNOWLEDGE_VALIDATION_FORBIDDEN");
-    return service.drainValidationTasks({
-      ...typeof body.limit === "number" ? { limit: body.limit } : {},
-      ...typeof body.executorId === "string" ? { executorId: body.executorId } : {},
-      ...typeof body.leaseTtlMs === "number" ? { leaseTtlMs: body.leaseTtlMs } : {},
-      ...typeof body.maxAttempts === "number" ? { maxAttempts: body.maxAttempts } : {}
-    });
-  },
-  // KNW-11：业务裁定通道——只有 operator 可发起；具名负责人本人由服务内负责人名单再核。
-  "/business-decision": (service, principal, body) => {
-    if ((principal.kind ?? "") !== "operator") throw new Error("KNOWLEDGE_VALIDATION_FORBIDDEN");
-    if (!body || typeof body !== "object" || Array.isArray(body)) throw new Error("KNOWLEDGE_BUSINESS_DECISION_INVALID");
-    return service.decideBusinessActivation(principal, body);
-  },
-  // KNW-10：验证镜头读取——只有 operator 可发起；查看者角色与本案授权由注入的名册端口再核。
-  "/lens/read": (service, principal, body) => {
-    if ((principal.kind ?? "") !== "operator") throw new Error("KNOWLEDGE_VALIDATION_FORBIDDEN");
-    if (!body || typeof body !== "object" || Array.isArray(body) || typeof body.knowledgeId !== "string" || !body.knowledgeId.trim())
-      throw new Error("KNOWLEDGE_LENS_REQUEST_INVALID");
-    return service.readCandidate(principal, {
-      knowledgeId: body.knowledgeId,
-      ...typeof body.revision === "number" ? { revision: body.revision } : {}
-    });
-  },
-  // KNW-16：shared/project 范围受控写入口——operator 治理动作；主体与租户来自连接身份，
-  // 请求体不得自报；另建新 ID 落候选，原记录一字不改。
-  "/scope/promote": (service, principal, body) => {
-    if ((principal.kind ?? "") !== "operator") throw new Error("KNOWLEDGE_VALIDATION_FORBIDDEN");
-    if (!body || typeof body !== "object" || Array.isArray(body) || typeof body.knowledgeId !== "string" || !body.knowledgeId.trim() || !Number.isSafeInteger(body.revision) || body.revision < 1 || !body.target || typeof body.target !== "object" || Array.isArray(body.target) || typeof body.idempotencyKey !== "string" || !body.idempotencyKey.trim() || !body.authorization || typeof body.authorization !== "object" || Array.isArray(body.authorization))
-      throw new Error("KNOWLEDGE_PROMOTION_REQUEST_INVALID");
-    return service.promoteScope(principal, body);
-  },
-  // KNW-26：文控源登记入口——operator/service 治理动作（员工通道）；actor 取连接身份，
-  // 请求体不得自报。显式给 sourceId+revision 且来源已有历史修订时，registry 触发 SOURCE_CHANGED 影响。
-  "/sources/register": (service, principal, body) => {
-    if (!["operator", "service"].includes(principal.kind ?? "")) throw new Error("KNOWLEDGE_SOURCE_NOT_ALLOWED");
-    if (!body || typeof body !== "object" || Array.isArray(body) || typeof body.sourceId !== "string" || !body.sourceId.trim() || !Number.isSafeInteger(body.revision) || body.revision < 1 || typeof body.category !== "string" || !body.category.trim() || typeof body.authority !== "string" || !body.authority.trim() || typeof body.owner !== "string" || !body.owner.trim() || !body.locator || typeof body.locator !== "object" || Array.isArray(body.locator) || !body.rights || typeof body.rights !== "object" || Array.isArray(body.rights) || body.bodyClass !== "generic" && body.bodyClass !== "project" || typeof body.shared !== "boolean")
-      throw new Error("KNOWLEDGE_SOURCE_INPUT_INVALID");
-    return service.registerKnowledgeSource({
-      source: body,
-      actor: principal.actorId
-    });
-  },
-  // KNW-30：分诊决定登记——operator/service 治理动作；决定形状与授权/计划清单在服务端校验，
-  // 闸门拒绝按 KNOWLEDGE_TRIAGE_REJECTED:<门码> 稳定返回，不落库。
-  "/triage/decisions": (service, principal, body) => {
-    if (!["operator", "service"].includes(principal.kind ?? "")) throw new Error("KNOWLEDGE_TRIAGE_NOT_ALLOWED");
-    const decision = body.decision;
-    const decidedBy = decision?.decidedBy;
-    const isStringList = (value) => Array.isArray(value) && value.every((item) => typeof item === "string");
-    if (!decision || typeof decision !== "object" || Array.isArray(decision) || typeof decision.caseId !== "string" || !decision.caseId.trim() || typeof decision.category !== "string" || !decision.category.trim() || typeof decision.planId !== "string" || !decision.planId.trim() || typeof decision.at !== "string" || !decision.at.trim() || !isStringList(decision.reasons) || !decidedBy || typeof decidedBy !== "object" || Array.isArray(decidedBy) || typeof decidedBy.subject !== "string" || !decidedBy.subject.trim() || typeof decidedBy.independent !== "boolean" || !isStringList(body.authorizedSubjects) || !isStringList(body.approvedPlanIds) || body.adoption !== void 0 && (typeof body.adoption !== "object" || Array.isArray(body.adoption)))
-      throw new Error("KNOWLEDGE_TRIAGE_INPUT_INVALID");
-    return service.recordTriageDecision({
-      decision,
-      authorizedSubjects: body.authorizedSubjects,
-      approvedPlanIds: body.approvedPlanIds,
-      ...body.adoption !== void 0 ? { adoption: body.adoption } : {}
-    });
-  },
-  // REG-07：审计链校验/锚点/重设基线/导出——治理面，此前四个服务方法没有任何生产调用入口。
-  //  校验、落锚点、导出：operator 或 service；重设基线：仅 operator（人工治理动作，服务身份不得自我批准
-  //  把「库被回滚」的截断事实追认为无问题）。
-  "/audit/verify": (service, principal) => {
-    if (!["operator", "service"].includes(principal.kind ?? "")) throw new Error("KNOWLEDGE_AUDIT_FORBIDDEN");
-    return service.verifyAuditChain();
-  },
-  "/audit/anchor": (service, principal, body) => {
-    if (!["operator", "service"].includes(principal.kind ?? "")) throw new Error("KNOWLEDGE_AUDIT_FORBIDDEN");
-    return service.recordAuditAnchor(String(body.reason ?? ""));
-  },
-  "/audit/anchor/rebaseline": (service, principal, body) => {
-    if (principal.kind !== "operator") throw new Error("KNOWLEDGE_AUDIT_FORBIDDEN");
-    return service.auditAnchorRebaseline(String(body.reason ?? ""), String(body.ticket ?? ""));
-  },
-  "/audit/export": (service, principal, body) => {
-    if (!["operator", "service"].includes(principal.kind ?? "")) throw new Error("KNOWLEDGE_AUDIT_FORBIDDEN");
-    return service.auditExport({
-      ...typeof body.afterSequence === "number" ? { afterSequence: body.afterSequence } : {},
-      ...typeof body.limit === "number" ? { limit: body.limit } : {}
-    });
-  },
-  // 控制面只读供数：运行知识引用 / 覆盖矩阵 / 项目档案。只读路由，不挂服务间凭据——
-  // 覆盖矩阵按转发头主体做租户收窄；体不合法一律 400，档案缺失按不存在掩蔽（404）。
-  "/citations": (service, principal, body) => {
-    if (!body || typeof body !== "object" || Array.isArray(body) || typeof body.runId !== "string" || !body.runId.trim())
-      throw new Error("KNOWLEDGE_CITATIONS_REQUEST_INVALID");
-    return { items: service.runCitationFacts(body.runId, principal) };
-  },
-  "/coverage-facts": (service, principal, body) => {
-    if (!body || typeof body !== "object" || Array.isArray(body)) throw new Error("KNOWLEDGE_COVERAGE_FACTS_REQUEST_INVALID");
-    if (body.pluginIds !== void 0 && (!Array.isArray(body.pluginIds) || body.pluginIds.some((id) => typeof id !== "string")))
-      throw new Error("KNOWLEDGE_COVERAGE_FACTS_REQUEST_INVALID");
-    const filter = Array.isArray(body.pluginIds) ? { pluginIds: body.pluginIds } : {};
-    return service.coverageFacts(principal, filter);
-  },
-  "/project-profile": (service, principal, body) => {
-    if (!["operator", "service"].includes(principal.kind ?? "")) throw new Error("KNOWLEDGE_VALIDATION_FORBIDDEN");
-    if (!body || typeof body !== "object" || Array.isArray(body) || typeof body.projectId !== "string" || !body.projectId.trim())
-      throw new Error("KNOWLEDGE_PROJECT_PROFILE_REQUEST_INVALID");
-    const profile = service.projectProfile(principal, body.projectId);
-    if (profile === void 0) throw new Error("KNOWLEDGE_PROJECT_PROFILE_NOT_FOUND");
-    return profile;
-  },
-  // KNW-19：taxonomy 术语登记——operator/service 治理动作；术语形状与别名归一冲突由 terms.ts 校验。
-  "/taxonomy/terms": (service, principal, body) => {
-    if (!["operator", "service"].includes(principal.kind ?? "")) throw new Error("KNOWLEDGE_TAXONOMY_NOT_ALLOWED");
-    if (!body || typeof body !== "object" || Array.isArray(body)) throw new Error("KNOWLEDGE_TAXONOMY_TERM_INVALID");
-    return service.registerTaxonomyTerm(principal, body);
-  },
-  // PRJ-05：项目档案人工更正——operator 治理动作；actor 取连接身份，请求体不得自报。
-  "/project-profile/corrections": (service, principal, body) => {
-    if (principal.kind !== "operator") throw new Error("KNOWLEDGE_PROFILE_CORRECTION_NOT_ALLOWED");
-    if (!body || typeof body !== "object" || Array.isArray(body) || typeof body.projectId !== "string" || !body.projectId.trim() || !Number.isSafeInteger(body.baseRevision) || body.baseRevision < 1 || typeof body.field !== "string" || !body.field.trim() || typeof body.value !== "string" || !body.value.trim() || typeof body.reason !== "string" || !body.reason.trim() || !Array.isArray(body.evidence) || body.evidence.length === 0 || body.evidence.some((item) => !item || typeof item !== "object" || Array.isArray(item)) || body.actor !== void 0)
-      throw new Error("KNOWLEDGE_PROFILE_CORRECTION_INVALID");
-    return service.correctProjectProfile(principal, {
-      projectId: body.projectId,
-      baseRevision: body.baseRevision,
-      field: body.field,
-      value: body.value,
-      evidence: body.evidence,
-      reason: body.reason
-    });
-  },
-  // FAL-10：区域可信撤回水位登记——operator/service 治理动作；主体来自连接身份，不入请求体。
-  "/revocation/watermark": (service, principal, body) => service.recordRevocationWatermark(principal, {
-    orgId: String(body.orgId ?? ""),
-    region: String(body.region ?? ""),
-    watermark: Number(body.watermark)
-  }),
-  // PRJ-02/04：项目档案抽取登记——operator/service 治理动作；actor 取连接身份，请求体不得自报。
-  "/project-profile/registrations": (service, principal, body) => {
-    if (!["operator", "service"].includes(principal.kind ?? "")) throw new Error("KNOWLEDGE_PROFILE_REGISTER_NOT_ALLOWED");
-    if (!body || typeof body !== "object" || Array.isArray(body) || typeof body.projectId !== "string" || !body.projectId.trim() || typeof body.inputDigest !== "string" || !/^[a-f0-9]{64}$/.test(body.inputDigest) || typeof body.protocolVersion !== "string" || !body.protocolVersion.trim() || typeof body.alsVersion !== "string" || !body.alsVersion.trim() || body.document === null || typeof body.document !== "object" || Array.isArray(body.document) || body.actor !== void 0)
-      throw new Error("KNOWLEDGE_PROFILE_REGISTER_INVALID");
-    return service.registerProfileExtraction(principal, {
-      projectId: body.projectId,
-      inputDigest: body.inputDigest,
-      protocolVersion: body.protocolVersion,
-      alsVersion: body.alsVersion,
-      document: body.document
-    });
-  }
-};
 var CONTROL_READ_ROUTES = /* @__PURE__ */ new Set([
   "/templates/by-sha",
   "/templates/register",
   "/retrieval/calls",
-  "/usage/rules/report",
-  "/knowledge/read",
-  "/learning/captures/by-run"
+  "/usage/rules/report"
 ]);
 var SERVICE_ROUTES = /* @__PURE__ */ new Set([
-  CLINICAL_OPEN_ROUTE,
-  CLINICAL_PATTERNS_ROUTE,
-  "/learning/capture-safe",
   "/usage/run",
   "/usage/rules",
   // L01 反馈账写入：工具/Harness 的自我陈述（RETRIEVED/USED 必带 runId），与 /usage/run 同一服务凭据通道。
@@ -1669,8 +927,6 @@ var SERVICE_ROUTES = /* @__PURE__ */ new Set([
   "/releases/publish",
   "/releases/withdraw",
   "/releases/rollback",
-  // H03-04 审核面：验收是操作者命令，走服务凭据（控制面代操作者调用）。
-  ...Object.keys(REVIEW_PURPOSES),
   "/receipt/issue",
   "/receipt/apply",
   "/receipt/outcome",
@@ -1680,19 +936,42 @@ var SERVICE_ROUTES = /* @__PURE__ */ new Set([
   "/audit/anchor/rebaseline",
   "/audit/export",
   // H01-02：模板固定=操作者/控制面动作，走服务凭据通道（员工 token 不得访问）。
-  "/templates/pin"
+  "/templates/pin",
+  "/unified/topics",
+  "/unified/ingest",
+  "/unified/bind",
+  "/unified/decision/start",
+  "/unified/retrieve",
+  "/unified/adopt",
+  "/unified/skip",
+  "/unified/close",
+  "/unified/check",
+  "/unified/revoke",
+  "/unified/cite",
+  "/unified/artifact/register",
+  "/unified/validate",
+  "/unified/expert-confirm",
+  "/unified/publish",
+  "/unified/template/authorize",
+  "/unified/template/bind",
+  "/unified/template/revoke",
+  "/unified/recover",
+  "/unified/closure",
+  "/unified/conflicts",
+  "/unified/conflicts/resolve",
+  "/unified/skips/audit",
+  "/unified/skips/challenge",
+  "/unified/correction",
+  "/unified/gap",
+  "/unified/plugin-search",
+  "/unified/migrate",
+  "/unified/practice-brief",
+  "/unified/maintenance",
+  "/unified/read",
+  "/unified/captures/by-run"
 ]);
 
 // src/access.ts
-function safeContext(principal, context) {
-  if (!["operator", "service"].includes(principal.kind ?? "")) throw new Error("KNOWLEDGE_SAFE_CAPTURE_NOT_ALLOWED");
-  if (context.orgId !== void 0 && context.orgId !== principal.orgId || context.region !== void 0 && context.region !== principal.region) throw new Error("KNOWLEDGE_SCOPE_ESCALATION");
-  return {
-    ...context,
-    ...principal.orgId !== void 0 ? { orgId: principal.orgId } : {},
-    ...principal.region !== void 0 ? { region: principal.region } : {}
-  };
-}
 var withServiceCode = (error) => {
   if (error instanceof Error && !("code" in error) && /^[A-Z][A-Z0-9_]*$/.test(error.message)) {
     return Object.assign(error, { code: error.message });
@@ -1707,12 +986,6 @@ var InProcessKnowledgeAccess = class {
   /** EL-11 L6：默认不提供投递能力（保持 undefined）；仅当组合根确认已配置受信 HTTP 访问面具备
    *  feedbackInboxDeliver 时按接口委派，不新建主体、不读凭据映射。 */
   feedbackInboxDeliver;
-  setClinicalReviewAuthority(authority) {
-    this.service.setClinicalReviewAuthority(authority);
-  }
-  async captureSafeAbstract(principal, context, input) {
-    return this.service.captureSafeAbstract(safeContext(principal, context), input, principal.actorId);
-  }
   preferencesGetMine(principal, options) {
     return Promise.resolve(this.service.preferencesGetMine(principal, options));
   }
@@ -1737,24 +1010,6 @@ var InProcessKnowledgeAccess = class {
   personalDraftDeleteMine(principal, draftId) {
     return Promise.resolve(this.service.personalDraftDeleteMine(principal, draftId));
   }
-  learningCaseOpen(principal, context, input) {
-    if (input.sourceEvent?.semantics?.clinical !== void 0) requireClinicalDelivery(principal, context, input);
-    return Promise.resolve(this.service.learningCaseOpen(context, input));
-  }
-  learningCases(principal, context, options) {
-    return Promise.resolve(this.service.learningCases(context, options).map(projectLearningCase));
-  }
-  learningCasesByRun(_principal, context, runId, options) {
-    return Promise.resolve(this.service.learningCasesByRun(context, runId, options));
-  }
-  learningCaseDispose(principal, context, caseId, disposition, reason, expectedUpdatedAt) {
-    return Promise.resolve(projectLearningCase(this.service.learningCaseDispose(context, caseId, disposition, reason, principal, expectedUpdatedAt)));
-  }
-  proposeFromCase(context, principal, input) {
-    return Promise.resolve(
-      this.service.proposeFromCase(context, principal, input)
-    );
-  }
   releasesList(principal, input) {
     return Promise.resolve(this.service.releasesList(principal, input));
   }
@@ -1775,29 +1030,6 @@ var InProcessKnowledgeAccess = class {
   }
   releasePointerInfo(principal, pluginId) {
     return Promise.resolve(this.service.releasePointerInfo(principal, pluginId));
-  }
-  /** 与生产 HTTP 入口同样在同步租户事务内完成查询和验收，机构只取认证主体。 */
-  reviewInTenant(principal, operation) {
-    if (process.env.NODE_ENV !== "production") return operation();
-    if (principal.kind !== "operator" || !principal.orgId) throw new Error("KNOWLEDGE_REVIEW_NOT_ALLOWED");
-    return this.service.runInLearningTenant(principal.orgId, operation);
-  }
-  reviewCandidates(principal, context, options = {}) {
-    return Promise.resolve(this.reviewInTenant(principal, () => this.service.reviewCandidates(principal, context, options)));
-  }
-  acceptReviewCandidate(principal, context, input) {
-    return Promise.resolve(this.reviewInTenant(principal, () => this.service.acceptReviewCandidate(principal, context, input.candidateId, input.expectedRevision)));
-  }
-  setReviewCandidateState(principal, context, input) {
-    return Promise.resolve(this.reviewInTenant(principal, () => this.service.setReviewCandidateState(
-      principal,
-      context,
-      input.candidateId,
-      input.expectedRevision,
-      input.state,
-      input.reason,
-      input.code
-    )));
   }
   bindKnowledge(principal, input) {
     return Promise.resolve(this.service.bindKnowledge(principal, input));
@@ -1900,11 +1132,6 @@ var InProcessKnowledgeAccess = class {
   projectProfile(projectId) {
     return Promise.resolve(this.service.projectProfile({ actorId: "service:platform-control", kind: "service" }, projectId));
   }
-  /** 验证镜头读取转发：同进程直接转发 service（KNW-10；查看者名册由服务端装配裁决）。 */
-  readCandidate(principal, input) {
-    const { projectId, knowledgeId, revision } = input;
-    return Promise.resolve(this.reviewInTenant(principal, () => projectId !== void 0 ? this.service.readReviewCandidate(principal, { knowledgeId, revision, projectId }) : this.service.readCandidate(principal, { knowledgeId, revision })));
-  }
   templateRegister(principal, input) {
     return Promise.resolve(this.service.templateRegister(principal, input));
   }
@@ -1919,11 +1146,89 @@ var InProcessKnowledgeAccess = class {
   templatePin(principal, input) {
     return Promise.resolve(this.service.templatePin(principal, input));
   }
+  /** 同进程统一运行时解析：租户取调用方传入的运行绑定范围，缺省 default（与服务端凭据口径一致）。 */
+  unifiedOf(scope) {
+    const orgId = typeof scope?.orgId === "string" && scope.orgId.trim() !== "" ? scope.orgId : "default";
+    const region = typeof scope?.region === "string" && scope.region.trim() !== "" ? scope.region : "default";
+    return this.service.sharedUnifiedRuntime({ orgId, region });
+  }
+  unifiedClosure(runId, scope) {
+    return Promise.resolve(this.unifiedOf(scope).evaluateRunClosure(runId));
+  }
+  unifiedReportGap(input, scope) {
+    return Promise.resolve(this.unifiedOf(scope).reportGap(input));
+  }
+  unifiedIngest(input, scope) {
+    return Promise.resolve(this.unifiedOf(scope).ingestExperience(input));
+  }
+  unifiedCorrection(input, scope) {
+    return Promise.resolve(this.unifiedOf(scope).recordUserCorrection(input));
+  }
+  unifiedPracticeBrief(input, scope) {
+    const orgId = typeof scope?.orgId === "string" && scope.orgId.trim() !== "" ? scope.orgId : "default";
+    const region = typeof scope?.region === "string" && scope.region.trim() !== "" ? scope.region : "default";
+    try {
+      return Promise.resolve(this.service.unifiedPracticeBrief({
+        tenant: { orgId, region },
+        roleId: input.roleId,
+        ...input.applicability !== void 0 ? { applicability: input.applicability } : {},
+        ...input.limit !== void 0 ? { limit: input.limit } : {}
+      }));
+    } catch (error) {
+      return Promise.reject(withServiceCode(error));
+    }
+  }
+  unifiedMaintenance(input, scope) {
+    const orgId = typeof scope?.orgId === "string" && scope.orgId.trim() !== "" ? scope.orgId : "default";
+    const region = typeof scope?.region === "string" && scope.region.trim() !== "" ? scope.region : "default";
+    try {
+      return Promise.resolve(this.service.unifiedMaintenance({
+        tenant: { orgId, region },
+        ...input.executeDeprojectize === true ? { executeDeprojectize: true } : {},
+        ...input.limit !== void 0 ? { limit: input.limit } : {}
+      }));
+    } catch (error) {
+      return Promise.reject(withServiceCode(error));
+    }
+  }
+  unifiedConflicts(scope) {
+    try {
+      return Promise.resolve(this.unifiedOf(scope).listConflicts());
+    } catch (error) {
+      return Promise.reject(withServiceCode(error));
+    }
+  }
+  unifiedResolveConflict(input, scope) {
+    try {
+      return Promise.resolve(this.unifiedOf(scope).resolveConflict(input));
+    } catch (error) {
+      return Promise.reject(withServiceCode(error));
+    }
+  }
+  unifiedCapturesByRun(input, scope) {
+    try {
+      const items = this.unifiedOf(scope).capturesByRun(input.runId);
+      return Promise.resolve(input.pluginId === void 0 ? items : items.filter((item) => item.originPluginId === input.pluginId));
+    } catch (error) {
+      return Promise.reject(withServiceCode(error));
+    }
+  }
+  unifiedPluginSearch(principal, input, _scope) {
+    const context = {
+      pluginId: input.pluginId,
+      ...input.projectId !== void 0 ? { projectId: input.projectId } : {},
+      ...input.scenario !== void 0 ? { scenario: input.scenario } : {},
+      ...principal.orgId !== void 0 ? { orgId: principal.orgId } : {},
+      ...principal.region !== void 0 ? { region: principal.region } : {}
+    };
+    try {
+      return Promise.resolve(this.service.unifiedPluginSearch(context, input.runId, input.options ?? {}));
+    } catch (error) {
+      return Promise.reject(withServiceCode(error));
+    }
+  }
 };
 var HttpKnowledgeAccess = class {
-  captureSafeAbstract(principal, context, input) {
-    return this.call("/learning/capture-safe", { principal, body: { context, input } });
-  }
   recordRunUsage(input) {
     return this.call("/usage/run", { body: input });
   }
@@ -1959,31 +1264,6 @@ var HttpKnowledgeAccess = class {
       body: { projectId }
     });
   }
-  /** 具名复核只用绑定项目和修订的签名路由。旧验证镜头仅返回公开投影。 */
-  readCandidate(principal, input) {
-    const { projectId, knowledgeId, revision } = input;
-    if (projectId !== void 0) {
-      return this.call("/review/candidates/detail", {
-        principal,
-        body: {
-          context: { pluginId: "review", projectId, orgId: principal.orgId, region: principal.region },
-          candidateId: knowledgeId,
-          expectedRevision: revision
-        }
-      });
-    }
-    if (process.env.NODE_ENV === "production" || this.credentials.reviewDelegation)
-      return Promise.reject(new Error("KNOWLEDGE_VALIDATION_FORBIDDEN"));
-    return this.call("/lens/read", {
-      principal,
-      body: { knowledgeId: input.knowledgeId, ...input.revision !== void 0 ? { revision: input.revision } : {} }
-    });
-  }
-  /** 操作者证据验收转发：POST /acceptance/operator——operator 主体走转发头，规格与证据随请求体上行，
-   *  sha256 由服务端按规范化 JSON 计算；套件随请求临时注册、验收后注销，非 2xx 错误码原样带出。 */
-  operatorAcceptance(principal, input) {
-    return this.call("/acceptance/operator", { principal, body: input });
-  }
   baseUrl;
   credentials;
   constructor(baseUrl, credentials = {}) {
@@ -1996,11 +1276,7 @@ var HttpKnowledgeAccess = class {
     const url = new URL(path2, this.baseUrl);
     const body = JSON.stringify(init.body ?? {});
     const headers = { "content-type": "application/json" };
-    const review = isReviewPath(path2);
-    if (review) {
-      Object.assign(headers, await reviewHeaders(url, path2, principal, body, this.credentials));
-      principal = void 0;
-    } else if (SERVICE_ROUTES.has(path2) || CONTROL_READ_ROUTES.has(path2)) {
+    if (SERVICE_ROUTES.has(path2) || CONTROL_READ_ROUTES.has(path2)) {
       const credential = path2 === "/receipt/apply" ? this.credentials.validatorToken ?? this.credentials.serviceToken : this.credentials.serviceToken ?? this.credentials.validatorToken;
       if (credential !== void 0) {
         authorization = `Bearer ${credential}`;
@@ -2023,8 +1299,7 @@ var HttpKnowledgeAccess = class {
     const response = await fetch(url, {
       method: "POST",
       headers,
-      body,
-      ...review ? { redirect: "error" } : {}
+      body
     });
     const payload = await response.json().catch(() => ({}));
     if (!response.ok || !payload.ok) {
@@ -2063,32 +1338,6 @@ var HttpKnowledgeAccess = class {
   personalDraftDeleteMine(principal, draftId) {
     return this.call("/drafts/delete", { principal, body: { draftId } });
   }
-  learningCaseOpen(principal, context, input) {
-    const clinical = input.sourceEvent?.semantics?.clinical !== void 0;
-    if (clinical) {
-      requireClinicalDelivery(principal, context, input);
-      if (!this.credentials.serviceToken?.trim()) throw new Error("CLINICAL_DELIVERY_FORBIDDEN");
-    }
-    return this.call(clinical ? CLINICAL_OPEN_ROUTE : "/learning/cases/open", {
-      principal,
-      body: { context, ...input }
-    });
-  }
-  learningCases(principal, context, options) {
-    return this.call("/learning/cases/list", { principal, body: { context, ...options } });
-  }
-  learningCaseDispose(principal, context, caseId, disposition, reason, expectedUpdatedAt) {
-    return this.call("/learning/cases/dispose", {
-      principal,
-      body: { context, caseId, disposition, expectedUpdatedAt, ...reason !== void 0 ? { reason } : {} }
-    });
-  }
-  proposeFromCase(context, principal, input) {
-    return this.call(
-      "/learning/cases/propose",
-      { principal, body: { context, ...input } }
-    );
-  }
   releasesList(principal, input) {
     return this.call("/releases/list", { principal, body: input });
   }
@@ -2118,42 +1367,6 @@ var HttpKnowledgeAccess = class {
   releasePointerInfo(principal, pluginId) {
     return this.call("/releases/pointer", { principal, body: { pluginId } });
   }
-  reviewCandidates(principal, context, options = {}) {
-    const { pluginId, projectId, orgId, region } = context;
-    return this.call("/review/candidates", {
-      principal,
-      body: {
-        context: { pluginId, projectId, orgId, region },
-        pluginId: options.pluginId,
-        projectId: options.projectId ?? projectId,
-        candidateId: options.candidateId,
-        limit: options.limit
-      }
-    });
-  }
-  acceptReviewCandidate(principal, context, input) {
-    const { pluginId, projectId, orgId, region } = context;
-    return this.call("/review/candidates/accept", {
-      principal,
-      body: { context: { pluginId, projectId, orgId, region }, candidateId: input.candidateId, expectedRevision: input.expectedRevision }
-    });
-  }
-  /** 审核面状态处置：转发权威服务 /review/candidates/state（body 形状经服务端 requestReviewScope
-   *  白名单核对：context/candidateId/expectedRevision/state/reason/code；purpose=knowledge.review.state）。 */
-  setReviewCandidateState(principal, context, input) {
-    const { pluginId, projectId, orgId, region } = context;
-    return this.call("/review/candidates/state", {
-      principal,
-      body: {
-        context: { pluginId, projectId, orgId, region },
-        candidateId: input.candidateId,
-        expectedRevision: input.expectedRevision,
-        state: input.state,
-        reason: input.reason,
-        ...input.code !== void 0 ? { code: input.code } : {}
-      }
-    });
-  }
   templateRegister(principal, input) {
     return this.call(
       "/templates/register",
@@ -2180,23 +1393,38 @@ var HttpKnowledgeAccess = class {
   retrievalCalls(runId) {
     return this.call("/retrieval/calls", { body: { runId } }).then((page) => page.items);
   }
+  unifiedClosure(runId, _scope) {
+    return this.call("/unified/closure", { body: { runId } });
+  }
+  unifiedReportGap(input, _scope) {
+    return this.call("/unified/gap", { body: input });
+  }
+  unifiedIngest(input, _scope) {
+    return this.call("/unified/ingest", { body: input });
+  }
+  unifiedCorrection(input, _scope) {
+    return this.call("/unified/correction", { body: input });
+  }
+  unifiedPracticeBrief(input, _scope) {
+    return this.call("/unified/practice-brief", { body: input });
+  }
+  unifiedMaintenance(input, _scope) {
+    return this.call("/unified/maintenance", { body: input });
+  }
+  unifiedConflicts(_scope) {
+    return this.call("/unified/conflicts", { body: {} });
+  }
+  unifiedResolveConflict(input, _scope) {
+    return this.call("/unified/conflicts/resolve", { body: input });
+  }
+  unifiedCapturesByRun(input, _scope) {
+    return this.call("/unified/captures/by-run", { body: input });
+  }
+  unifiedPluginSearch(principal, input) {
+    return this.call("/unified/plugin-search", { principal, body: input });
+  }
   runRuleUsageReport(runId) {
     return this.call("/usage/rules/report", { body: { runId } });
-  }
-  learningCasesByRun(principal, context, runId, _options) {
-    const { pluginId, projectId, orgId, region } = context;
-    return this.call("/learning/captures/by-run", {
-      principal,
-      body: {
-        context: {
-          pluginId,
-          ...projectId !== void 0 ? { projectId } : {},
-          ...orgId !== void 0 ? { orgId } : {},
-          ...region !== void 0 ? { region } : {}
-        },
-        runId
-      }
-    });
   }
   bindKnowledge(principal, input) {
     return this.call("/binding/bind", { principal, body: input });
@@ -2231,8 +1459,6 @@ var HttpKnowledgeAccess = class {
 };
 export {
   HttpKnowledgeAccess,
-  InProcessKnowledgeAccess,
-  installKnowledgeReviewDelegation,
-  takeKnowledgeReviewDelegation
+  InProcessKnowledgeAccess
 };
 //# sourceMappingURL=access.js.map

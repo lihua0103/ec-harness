@@ -106,17 +106,14 @@ test('ADR-0005 D2 learning cases carry identifiers only; unshaped payloads never
     // run may reach a diagnostic terminal state; the audit assertion below stays about learning content.
     return { launchId: i.launchId!, fencingToken: i.fencingToken!, outcome: Promise.resolve({ status: 'failed' as const, error: 'SYNTHETIC_SENSITIVE_MARKER', exitProven: true, cleanedUp: true }) };
   }, async cancel() { return false; } });
-  let deliveries = 0;
-  // The capture channel is open again (ADR-0005 L-A): the sink accepts events and reports an outcome.
-  service.setKnowledgeCaptureSink(() => { deliveries++; return { outcome: 'PENDING_ANALYSIS' }; });
+  // The capture channel is open again (ADR-0005 L-A); unified delivery requires a bound knowledge plugin.
   const run = service.createRun('listing', '1.0.0', {}, operator);
   await service.dispatchRun(run.runId, run.snapshot.revision, supervisor);
   await new Promise(resolve => setTimeout(resolve, 20));
   assert.equal(service.getRun(run.runId, operator).snapshot.state, 'FAILED');
-  // A run without a bound knowledge plugin opens no case: nothing is delivered or queued.
+  // A run without a bound knowledge plugin queues nothing: nothing is delivered or queued.
   const drained = await service.drainKnowledgeCaptureOutbox();
   assert.deepEqual(drained, { claimed: 0, done: 0, retried: 0, dead: 0 });
-  assert.equal(deliveries, 0);
   // The error message of the failed run (SYNTHETIC_SENSITIVE_MARKER) never reaches the experience side.
   // C-34: outbox status reads are a metrics.read observation; read them with an authorized principal.
   assert.deepEqual(service.knowledgeCaptureOutboxStatus(operator), {});

@@ -28,6 +28,7 @@ import type {
   CorrectionPreviewStoredRow,
   CorrectionSlaAlertDedupeInput,
 } from '../../learning/correction-pg.js';
+import { DEFAULT_CORRECTION_OUTBOX_HOLDER } from '../../learning/correction-outbox.js';
 
 const CORRECTION_EFFECT_LABEL = '操作已确认、未证明改善' as const;
 
@@ -149,7 +150,7 @@ export function clinicalCorrectionPreviewInsert(conn: PgConnection, row: Correct
     `INSERT INTO correction_previews(preview_id,run_id,project_id,plan_version,edc_version,visit_id,form_id,field_name,
        condition_text,before_type,after_type,reason_code,artifact_id,artifact_sha256,target_revision,evidence_digest,
        operator_ref,state,created_at)
-     VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'PREVIEW',?)`,
+     VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'PREVIEW',?)`,
   ).run(
     row.previewId, row.runId, row.projectId, row.planVersion, row.edcVersion, row.visitId, row.formId,
     row.fieldName, row.condition, row.beforeType, row.afterType, row.reasonCode, row.artifactId,
@@ -437,9 +438,11 @@ const outboxRowOf = (row: PgRow): CorrectionDecisionOutboxMessage => ({
 
 /** 原子认领：过期租约回池（清持有者与租约 token，旧 token 作废）后 FOR UPDATE SKIP LOCKED
  *  选出到期 PENDING 行原地转 CLAIMED；每次认领铸新 claim_token——同 owner 续租也换 token，
- *  旧租约的 ack/retry 一律迟到拒绝。认领不计数：attempts 只在实际失败（retry）时递增。 */
+ *  旧租约的 ack/retry 一律迟到拒绝。认领不计数：attempts 只在实际失败（retry）时递增。
+ *  持有者 ownerRef 即 complete/retry 必须原样携带的 claimedBy（缺省服务主体，与排水泵缺省同一值）。 */
 export function clinicalCorrectionDecisionOutboxClaim(
   conn: PgConnection, nowIso: string, limit: number, claimTtlMs: number,
+  ownerRef: string = DEFAULT_CORRECTION_OUTBOX_HOLDER,
 ): readonly CorrectionDecisionOutboxMessage[] {
   conn.prepare(
     `UPDATE correction_decision_outbox
@@ -458,7 +461,7 @@ export function clinicalCorrectionDecisionOutboxClaim(
          FOR UPDATE SKIP LOCKED
       )
       RETURNING *`,
-  ).all(nowIso, `corr-claim-${randomUUID()}`, expires, nowIso, nowIso, limit) as PgRow[];
+  ).all(ownerRef, `corr-claim-${randomUUID()}`, expires, nowIso, nowIso, limit) as PgRow[];
   return rows.map(outboxRowOf);
 }
 
@@ -511,7 +514,7 @@ export function clinicalCorrectionDecisionOutboxCounts(conn: PgConnection): { pe
 export function clinicalCorrectionClaimEnsure(conn: PgConnection, correctionId: string, projectId: string, createdAt: string): void {
   conn.prepare(
     `INSERT INTO correction_claims(claim_id,correction_id,attempt_no,claim_state,created_at)
-     SELECT ?,?,?, 'UNCLAIMED', ?
+     SELECT ?,?,1, 'UNCLAIMED', ?
       WHERE NOT EXISTS (SELECT 1 FROM correction_claims WHERE correction_id=? AND attempt_no=1)`,
   ).run(`corr-claim-row-${randomUUID()}`, correctionId, createdAt, correctionId);
 }
@@ -535,7 +538,9 @@ export function clinicalCorrectionUnclaimedView(conn: PgConnection): Array<{
     correctionId: String(row.correction_id),
     projectId: String(row.project_id),
     createdAt: String(row.confirmed_at),
-    claimedBy: textOrNull(row.claimed_by),
+    // claimed_by 在 REOPENED 行上存的是「带理由重开的操作者」，不是认领人：重开后的尝试仍是未认领，
+    // 必须继续进 SLA 评估；只有 CLAIMED 行才把它当认领人上报（否则重开后提醒被静默吞掉）。
+    claimedBy: String(row.claim_state) === 'CLAIMED' ? textOrNull(row.claimed_by) : null,
     claimState: textOrNull(row.claim_state),
     reasonCode: textOrNull(row.reason_code),
     state: String(row.state),

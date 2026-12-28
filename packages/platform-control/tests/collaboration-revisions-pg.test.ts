@@ -175,7 +175,9 @@ test('PG：write_reservations 幂等/同目标占位/围栏/对账隔离与补�
   store.beginWrite(r2.reservationId, r2.fenceToken);
   const reconciled = store.reconcile(r2.reservationId, { sha256: SHA('d'), sizeBytes: 30 });
   assert.equal(reconciled.status, 'RECONCILED_AFTER_CRASH');
-  assert.equal(reconciled.fact?.status, 'WRITE_FACT');
+  // 写账事实合同（WriteFactRecord）：kind=WRITE_FACT，status 固定 RECONCILED_AFTER_CRASH（只补记不补签）。
+  assert.equal(reconciled.fact?.kind, 'WRITE_FACT');
+  assert.equal(reconciled.fact?.status, 'RECONCILED_AFTER_CRASH');
   assert.equal(reconciled.fact?.receiptIssued, false);
   assert.equal(reconciled.targetOverwritten, false);
   // 摘要不一致隔离：同路径再次预留一律 WRITE_RECONCILE_UNCERTAIN

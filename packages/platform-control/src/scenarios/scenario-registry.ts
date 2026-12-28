@@ -1,8 +1,6 @@
 /** 场景注册表：登记边界做封闭校验、岗位字典核对与用途门槛。
  *  岗位是否存在由注入的 roleExists 决定，本模块不依赖岗位字典的实现。 */
 import { PlatformError } from '../registry.js';
-import { KNOWLEDGE_CURATION_SCENARIO } from './knowledge-curation.js';
-import { KNOWLEDGE_REVIEW_SCENARIO } from './knowledge-review.js';
 import { SCENARIOS_FORMATION_V1, SCENARIOS_V1 } from './scenarios.v1.js';
 import { parseScenario, type Scenario } from './scenario-schema.js';
 
@@ -23,7 +21,7 @@ export interface ScenarioRegistry {
 
 /** 收集一个场景声明里出现的全部岗位 ID（合著结构、必备/允许角色），供字典核对。 */
 const rolesOf = (scenario: Scenario): string[] => {
-  const roles: string[] = [...scenario.requiredRoles, ...(scenario.allowedRoles ?? [])];
+  const roles: string[] = [...(scenario.requiredRoles ?? []), ...(scenario.allowedRoles ?? [])];
   if (scenario.coauthorStructure) {
     roles.push(scenario.coauthorStructure.leadAuthor.roleId);
     for (const row of scenario.coauthorStructure.contributions) {
@@ -77,12 +75,9 @@ export const loadBuiltinScenarios = (registry: ScenarioRegistry): void => {
 
 /** 内置场景注册表：登记首批五场景与三种队形场景（evaluation 用途）。内置声明是平台自有事实，
  *  登记时不查部署岗位字典——字典只用于部署侧应用声明的必备角色核对，避免内置声明与字典口径互相绑架。
- *  WP-C：复盘场景（knowledge-review）与系统知识沉淀场景（knowledge.curate）随默认注册表在此合入——
- *  loadBuiltinScenarios 的首批清单有独立的登记数回归钉，这两个场景的登记只走本函数，不并入首批清单。 */
+ *  M2/D03：旧复盘/沉淀调度场景已随旧生产调度一并退场（统一库待学习队列取代）。 */
 export const createBuiltinScenarioRegistry = (): ScenarioRegistry => {
   const registry = createScenarioRegistry({ roleExists: () => true });
   loadBuiltinScenarios(registry);
-  registry.register(KNOWLEDGE_REVIEW_SCENARIO, { purpose: 'evaluation' });
-  registry.register(KNOWLEDGE_CURATION_SCENARIO, { purpose: 'evaluation' });
   return registry;
 };

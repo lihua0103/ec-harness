@@ -8,7 +8,7 @@ import {
 } from '@ec-clinical/platform-runtime';
 import { PlatformError } from '../src/registry.js';
 import type { Scenario } from '../src/scenarios/scenario-schema.js';
-import { SCENARIOS_V1 } from '../src/scenarios/scenarios.v1.js';
+import { SCENARIOS_V1 } from '../src/scenarios/templates.v1.js';
 import {
   SCENARIO_PLAN_EXPERT_MISSING,
   SCENARIO_PLAN_REVIEWER_MISSING,

@@ -149,6 +149,26 @@ export function resolveConsumerRunId(ctx, project) {
   return null;
 }
 
+/** R1-QC AC4 §9：构造正式 QC 封存终稿判定输入（结构化对象，非裸布尔开关）。
+ *  仅在控制面消费、登记一致与磁盘实算全部通过后构造；字段：当轮 lead 非空、producerRunId 精确一致、
+ *  roundId 回显（若有）一致、显式 consumerRunId、控制面 verdict.authorized、登记无冲突、
+ *  磁盘实算=verifiedArtifact 封存摘要、父回执号齐备；缺父/错父/错 sha 已由
+ *  receipt-client/auditedBindingOf/resolveAuthoritativeArtifact 先行硬校验拒绝，不在本对象内重放。 */
+function qcSealAuthorityInput({ leadRunId, roundId, receipt, verdict, consumerRunId, registrationError, authoritative, binding }) {
+  if (!authoritative || !binding) return null;
+  return {
+    leadRunId: typeof leadRunId === 'string' ? leadRunId.trim() : '',
+    producerMatch: typeof receipt?.producerRunId === 'string' && receipt.producerRunId === leadRunId,
+    roundEchoMatch: receipt?.roundId === undefined || receipt?.roundId === null || receipt?.roundId === roundId,
+    consumerRunId: typeof consumerRunId === 'string' ? consumerRunId.trim() : '',
+    verdictAuthorized: verdict?.authorized === true,
+    registeredMatch: registrationError === null,
+    diskDigestMatch: typeof authoritative?.sha256 === 'string' && typeof binding?.sha256 === 'string'
+      && authoritative.sha256.toLowerCase() === binding.sha256.toLowerCase(),
+    parentReceiptId: typeof receipt?.parentReceiptId === 'string' ? receipt.parentReceiptId : '',
+  };
+}
+
 function isRealFile(path) {
   try {
     return statSync(path).isFile();
@@ -232,6 +252,7 @@ async function runRealProject({ ctx, project, title, log }) {
   let formationView = null;
   let timedOut = false;
   let formationFailed = false;
+  let formationQueryFailed = false;
   let formationFailedSteps = [];
   let formationLastError = null;
   let generatedProduced = false;
@@ -310,6 +331,7 @@ async function runRealProject({ ctx, project, title, log }) {
     });
     timedOut = formationResult.timedOut;
     formationFailed = formationResult.failed === true;
+    formationQueryFailed = formationResult.queryFailed === true;
     formationFailedSteps = formationResult.failedSteps ?? [];
     formationView = formationResult.view;
     formationLastError = formationResult.lastError;
@@ -318,6 +340,11 @@ async function runRealProject({ ctx, project, title, log }) {
       failureReason = formationLastError
         ? `队形未在 ${ctx.timeoutMin} 分钟内到达终态：${formationLastError}`
         : `队形未在 ${ctx.timeoutMin} 分钟内到达终态`;
+    } else if (formationQueryFailed) {
+      // AC3：查询连续失败受控失败，早于交付校验/消费/评分短路，不回显底层错误。
+      failureCodes.push('FORMATION_QUERY_FAILED');
+      failureReason = '队形查询连续失败，受控失败（FORMATION_QUERY_FAILED）';
+      log(`[${project.dir}] 队形查询连续失败，受控失败（FORMATION_QUERY_FAILED），不进入交付校验/评分`);
     } else if (formationFailed) {
       failureCodes.push('FORMATION_FAILED');
       failureReason = summarizeFormationFailure(formationFailedSteps);
@@ -327,7 +354,7 @@ async function runRealProject({ ctx, project, title, log }) {
     if (!generatedProduced) {
       failureCodes.push('GENERATED_NOT_FOUND');
       if (!failureReason) failureReason = `生成件不存在：${locations.generatedPath}`;
-    } else if (!formationFailed) {
+    } else if (!formationFailed && !formationQueryFailed) {
       // 交付前强校验：磁盘交付件 sha256 必须等于 lead 写簿回执；不一致说明被后续步骤覆盖，拒绝进入打分。
       shaVerdict = await verifyLeadGeneratedSha({
         workspaceDir: locations.workspaceDir,
@@ -388,9 +415,12 @@ async function runRealProject({ ctx, project, title, log }) {
         let authoritative = null;
         let authoritativeError = null;
         let verifiedArtifact = null;
+        let qcSealAuthority = null;
         // REV-DSH r5-A：正式链消费必须显式提供受权 consumerRunId（入口 --consumer-runs 按项目传递），
         // 缺失即 fail-closed 记 CONSUMER_RUN_MISSING，不得从 producer/lead 步补；控制面按该标识做授权判定。
         const consumerRunId = resolveConsumerRunId(ctx, project);
+        // AC4：当轮 formation lead run 非空、且与 receipt.producerRunId 精确一致，才构成受权 QC 终稿判定。
+        const qcLeadRunId = findLeadRunId(formationView);
         // AP9C：首次无登记以受信服务端 verifiedArtifact 审定版为准并登记；
         // 已有登记显式传审定 R 双核（缺审定/旧格式/冲突/错父/错 sha 一律拒绝，不造 ctx）。
         let registeredIdentity = null;
@@ -413,19 +443,31 @@ async function runRealProject({ ctx, project, title, log }) {
         } else if (registrationError) {
           authoritativeError = registrationError;
           log(`[${project.dir}] 已有生成登记不可用（${registrationError}），不发起正式消费、不造 ctx`);
-        } else if (!timedOut && shaVerdict?.status) {
+        } else if (!timedOut && !formationQueryFailed && shaVerdict?.status) {
           try {
+            // AC4：正式链受权 QC 终稿判定前置硬校验——当轮 lead 缺失即拒，先于任何控制面请求（空 runId 不发消费）。
+            if (!qcLeadRunId) {
+              throw codedError('FINAL_RECEIPT_INVALID', '当轮 formation lead run 缺失，不得以受权回执取代主笔判定');
+            }
             const consumed = await fetchAuthoritativeReceipt({
               controlBase,
               projectId: project.projectId,
               purpose: 'scoring',
-              runId: findLeadRunId(formationView),
+              runId: qcLeadRunId,
               roundId,
               ...(registeredIdentity ? { revision: registeredIdentity.revision } : {}),
               consumerRunId,
               token: ctx.token ?? null,
               ...(ctx.fetchImpl ? { fetchImpl: ctx.fetchImpl } : {}),
             });
+            // AC4：正式链受权 QC 终稿判定前置硬校验——producerRunId 精确一致、
+            // roundId 回显（若有）必一致；任一不满足即 fail-closed 拒绝，不构造 QC 判定输入。
+            if (consumed.receipt?.producerRunId !== qcLeadRunId) {
+              throw codedError('FINAL_RECEIPT_INVALID', `receipt.producerRunId=${String(consumed.receipt?.producerRunId ?? '')} 与当轮 lead run=${qcLeadRunId} 不一致（跨轮/错 producer 拒绝）`);
+            }
+            if (consumed.receipt?.roundId !== undefined && consumed.receipt?.roundId !== null && consumed.receipt?.roundId !== roundId) {
+              throw codedError('FINAL_RECEIPT_INVALID', `receipt.roundId=${String(consumed.receipt.roundId)} 与当轮 roundId=${roundId} 不一致`);
+            }
             verifiedArtifact = consumed.verifiedArtifact;
             // AP9C：审定 R 取 verifiedArtifact.revision，存储流水取 receipt.identity.revision，
             // 父ID=receipt.parentReceiptId，sha=QC 封存；原回执不重写。
@@ -441,6 +483,16 @@ async function runRealProject({ ctx, project, title, log }) {
               consumer: ctx.consumer ?? null,
             });
             auditedBinding = binding;
+            qcSealAuthority = qcSealAuthorityInput({
+              leadRunId: qcLeadRunId,
+              roundId,
+              receipt: consumed.receipt,
+              verdict: consumed.verdict,
+              consumerRunId,
+              registrationError,
+              authoritative,
+              binding,
+            });
             if (shaVerdict?.status === 'mismatch') {
               log(`[${project.dir}] 主笔稿与整合终稿不同（lead=${shaVerdict.leadSha ?? '-'} final=${authoritative.sha256}），以 QC 封存终稿为准（审定 R=${binding.auditedRevision} 流水=${binding.serialRevision}），不阻断合法新修订`);
             }
@@ -452,10 +504,12 @@ async function runRealProject({ ctx, project, title, log }) {
         const classified = classifyTerminalState({
           timedOut,
           formationFailed,
+          formationQueryFailed,
           generatedProduced,
           steps: formationView?.steps ?? [],
           shaVerdict,
           receipt: authoritative?.receipt ?? null,
+          qcSealAuthoritative: qcSealAuthority,
         });
         terminalState = classified.state;
         if (!classified.formalScorable) {

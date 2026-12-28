@@ -7,22 +7,73 @@
  *  插件不自造 checker、不自报批准；无 checker 时导入失败关闭并如实降级 seedState。
  */
 import type { SafeAbstraction, SafeSeed, CardMeta } from '@ec-clinical/platform-knowledge/safety';
+import { readFileSync } from 'node:fs';
 
 export const DVP_PLUGIN_ID = 'dm-dvp';
 export const DVP_SEED_VERSION = '2026.12.22.1';
 
-export const METHOD_TOPICS = ['template', 'firewhen', 'protocol', 'uat', 'cases'] as const;
-export type MethodTopic = typeof METHOD_TOPICS[number];
-export const METHOD_TOPIC_MAP: Record<MethodTopic, string[]> = {
-  template: ['template', 'writer'],
-  firewhen: ['firewhen', 'render'],
-  protocol: ['protocol', 'extraction'],
-  uat: ['uat', 'boundary'],
-  cases: ['cases', 'design'],
-};
+/** 插件知识清单（knowledge/manifest.json）：主题全集、决策点等合同以这份声明为准，代码里不另抄一份。 */
+export interface DvpKnowledgeManifest {
+  taxonomy?: { topics?: unknown; topicGroups?: unknown };
+  decisionPoints?: unknown;
+}
+export function loadDvpManifest(): DvpKnowledgeManifest {
+  return JSON.parse(readFileSync(new URL('../knowledge/manifest.json', import.meta.url), 'utf8')) as DvpKnowledgeManifest;
+}
+const declaredStrings = (value: unknown): string[] | undefined =>
+  Array.isArray(value) && value.length > 0 && value.every((item) => typeof item === 'string' && item.trim() !== '')
+    ? [...value]
+    : undefined;
 
-/** 全部方法主题对应的知识主题（去重）。 */
-export const ALL_METHOD_TOPICS: string[] = [...new Set(Object.values(METHOD_TOPIC_MAP).flat())];
+/** 知识主题全集 = manifest taxonomy.topics（2026-12-27 用户裁定：不在代码里写死主题清单）。此前代码里
+ *  写死的 5 组并集只有 10 个主题，漏掉清单里声明过的 standards 与 change-mark——"检索全部主题"时
+ *  临床业务标准类种子（SDTM 命名、ISO8601 CT、编码与访视）检索不到，是真实检索缺口。 */
+export const DVP_KNOWLEDGE_TOPICS: readonly string[] = (() => {
+  const topics = declaredStrings(loadDvpManifest().taxonomy?.topics);
+  if (!topics) throw new Error('DVP_MANIFEST_TAXONOMY_INVALID');
+  return [...new Set(topics)];
+})();
+
+/** 必查决策点（retrievalRequirement=REQUIRED）声明的主题：从清单读取，供门禁提示与自检使用。 */
+export const DVP_REQUIRED_RETRIEVAL_TOPICS: readonly string[] = (() => {
+  const points = loadDvpManifest().decisionPoints;
+  if (!Array.isArray(points)) return [];
+  return [...new Set(points.flatMap((point) => {
+    const entry = point as { retrievalRequirement?: unknown; topics?: unknown } | null;
+    return entry?.retrievalRequirement === 'REQUIRED' ? (declaredStrings(entry.topics) ?? []) : [];
+  }))];
+})();
+
+/** 方法主题组 = manifest taxonomy.topicGroups（数据驱动；代码里不另抄常量）。
+ *  每组的值必须是 taxonomy.topics 已声明的知识主题；缺失或形状非法即失败关闭。 */
+function loadMethodTopicGroups(): { names: string[]; map: Record<string, string[]> } {
+  const groups = loadDvpManifest().taxonomy?.topicGroups;
+  if (!groups || typeof groups !== 'object' || Array.isArray(groups)) throw new Error('DVP_MANIFEST_TAXONOMY_INVALID');
+  const declared = new Set(DVP_KNOWLEDGE_TOPICS);
+  const names: string[] = [];
+  const map: Record<string, string[]> = {};
+  for (const [name, value] of Object.entries(groups as Record<string, unknown>)) {
+    if (!name.trim() || !Array.isArray(value) || value.length === 0) throw new Error('DVP_MANIFEST_TAXONOMY_INVALID');
+    const topics: string[] = [];
+    for (const item of value) {
+      if (typeof item !== 'string' || !item.trim() || !declared.has(item.trim())) {
+        throw new Error('DVP_MANIFEST_TAXONOMY_INVALID');
+      }
+      topics.push(item.trim());
+    }
+    names.push(name.trim());
+    map[name.trim()] = [...new Set(topics)];
+  }
+  if (names.length === 0) throw new Error('DVP_MANIFEST_TAXONOMY_INVALID');
+  return { names, map };
+}
+const METHOD_TOPIC_GROUPS = loadMethodTopicGroups();
+export const METHOD_TOPICS: readonly string[] = Object.freeze([...METHOD_TOPIC_GROUPS.names]);
+export type MethodTopic = string;
+export const METHOD_TOPIC_MAP: Readonly<Record<string, readonly string[]>> = Object.freeze(METHOD_TOPIC_GROUPS.map);
+
+/** 全部知识主题（manifest 声明的全集）。 */
+export const ALL_METHOD_TOPICS: string[] = [...DVP_KNOWLEDGE_TOPICS];
 
 /** knowledgeId → 主题（manifest seeds 的索引口径；主题词面同时写入正文，便于关键词检索）。
  *  这里的 topics 是插件侧独立编写并随包发布的目录元数据，不是请求/模型产物：
@@ -59,7 +110,7 @@ export const DVP_SEED_TOPICS: Readonly<Record<string, readonly string[]>> = {
 };
 
 /** 主题名的常见别名（小写、可包含匹配）：模型常用自然语言或连字符写法。 */
-const METHOD_TOPIC_ALIASES: ReadonlyArray<readonly [string, MethodTopic]> = [
+const METHOD_TOPIC_ALIASES: ReadonlyArray<readonly [string, string]> = [
   ['fire-when', 'firewhen'], ['fire when', 'firewhen'], ['fire_when', 'firewhen'], ['firewhen', 'firewhen'],
   ['模板', 'template'], ['列语义', 'template'], ['工作簿结构', 'template'], ['sheet', 'template'], ['template', 'template'],
   ['方案', 'protocol'], ['pdf', 'protocol'], ['抽取', 'protocol'], ['提取', 'protocol'], ['protocol', 'protocol'],
@@ -70,21 +121,25 @@ const METHOD_TOPIC_ALIASES: ReadonlyArray<readonly [string, MethodTopic]> = [
 
 export type MethodTopicMatch = 'exact' | 'alias' | 'all';
 
-/** 把模型给的 topic（枚举值、别名或自然语言）归入方法主题。
- *  规则：精确值 → 主题名或别名作为子串出现 → 归不进去或没给 = null（检索全部主题）。
+/** 把模型给的 topic（枚举值、清单声明的知识主题、别名或自然语言）归入检索主题。
+ *  规则：方法主题组精确值 → manifest 声明的知识主题精确值（如 standards、change-mark、design）→
+ *  主题名作为子串出现 → 别名 → 归不进去或没给 = null（检索清单声明的全部主题）。
  *  这是归类不是校验：不抛错，结果里如实报告 matched，让模型下一轮自己收窄。 */
-export function resolveMethodTopic(raw: unknown): { topic: MethodTopic | null; matched: MethodTopicMatch; topics: string[] } {
+export function resolveMethodTopic(raw: unknown): { topic: string | null; matched: MethodTopicMatch; topics: string[] } {
   const text = String(raw ?? '').trim().toLowerCase();
   if (!text) return { topic: null, matched: 'all', topics: ALL_METHOD_TOPICS };
   const exact = METHOD_TOPICS.find((topic) => topic === text);
-  if (exact) return { topic: exact, matched: 'exact', topics: METHOD_TOPIC_MAP[exact] };
+  if (exact && METHOD_TOPIC_MAP[exact]) return { topic: exact, matched: 'exact', topics: [...METHOD_TOPIC_MAP[exact]] };
+  // 清单里声明、但不属于方法主题组的知识主题：声明了多少就认多少（2026-12-27）。
+  const declared = DVP_KNOWLEDGE_TOPICS.find((topic) => topic === text);
+  if (declared) return { topic: declared, matched: 'exact', topics: [declared] };
   const nested = METHOD_TOPICS.find((topic) => text.includes(topic));
-  if (nested) return { topic: nested, matched: 'alias', topics: METHOD_TOPIC_MAP[nested] };
+  if (nested && METHOD_TOPIC_MAP[nested]) return { topic: nested, matched: 'alias', topics: [...METHOD_TOPIC_MAP[nested]] };
   // 多个别名同时出现时取最长的（"用例设计" → cases，不被较短的"用例" → uat 抢先）
   const alias = METHOD_TOPIC_ALIASES
     .filter(([key]) => text.includes(key))
     .sort((a, b) => b[0].length - a[0].length)[0];
-  if (alias) return { topic: alias[1], matched: 'alias', topics: METHOD_TOPIC_MAP[alias[1]] };
+  if (alias && METHOD_TOPIC_MAP[alias[1]]) return { topic: alias[1], matched: 'alias', topics: [...METHOD_TOPIC_MAP[alias[1]]] };
   return { topic: null, matched: 'all', topics: ALL_METHOD_TOPICS };
 }
 

@@ -1,6 +1,6 @@
 /** EL-15 dm-viz 来源 case 入口守卫（生产接线）。
  *
- *  中心名称、坐标、数值与独立格点逐一对应；标签互换、encode 交换、不支持维度解释与格点不符一律拒绝；
+ *  中心名称、坐标、数值与独立格点逐一对应；标签互换、encode 交换、维度解释形状非法/三方不一致与格点不符一律拒绝；
  *  来源 case 必须可追溯（来源事件、个案编号、来源版本、项目范围 + 服务端摘要），错版与篡改拒绝。
  *
  *  REV-DSH r3-C：格点复合键用无歧义序列化，重复格点显式拒绝（不得静默覆盖）；
@@ -221,8 +221,16 @@ export interface VizGuardResult {
   checkedPoints: number;
 }
 
-/** 支持的维度解释（封闭清单）；其余解释一律拒绝。 */
-export const VIZ_SUPPORTED_DIMENSIONS = ['center', 'centerName', 'visit', 'form', 'period', 'value'] as const;
+/** 维度解释与 encode 字段的形状规则（开放词表，2026-12-27 用户裁定：不以写死清单限制 Harness 可视化的
+ *  业务维度）。维度解释是 Harness 对图表维度的命名——中心、访视、表单、期段、数值之外可以是任何业务维度；
+ *  守卫只要求它是有界、无控制字符的非空字符串，并在用例/图表/网格三方一致。完整性不靠词表：
+ *  来源可追溯、服务端摘要绑定与格点逐一比对才是凭据。 */
+export const VIZ_DIMENSION_MAX_LENGTH = 64;
+export const vizDimensionWellFormed = (value: unknown): value is string =>
+  typeof value === 'string'
+  && value.trim() !== ''
+  && value.length <= VIZ_DIMENSION_MAX_LENGTH
+  && !/[\u0000-\u001f\u007f]/.test(value);
 
 const traceFieldsPresent = (value: unknown): value is VizSourceTrace => {
   if (!value || typeof value !== 'object') return false;
@@ -250,9 +258,9 @@ export function vizSourceCaseIntakeViolation(
 
 const axisSupported = (encode: VizEncode): boolean =>
   !!encode
-  && (VIZ_SUPPORTED_DIMENSIONS as readonly string[]).includes(encode.x)
-  && (VIZ_SUPPORTED_DIMENSIONS as readonly string[]).includes(encode.y)
-  && (encode.series === undefined || (VIZ_SUPPORTED_DIMENSIONS as readonly string[]).includes(encode.series));
+  && vizDimensionWellFormed(encode.x)
+  && vizDimensionWellFormed(encode.y)
+  && (encode.series === undefined || vizDimensionWellFormed(encode.series));
 
 const sameEncode = (left: VizEncode | null | undefined, right: VizEncode | null | undefined): boolean =>
   left !== null && left !== undefined && right !== null && right !== undefined
@@ -287,7 +295,7 @@ const describeEncode = (value: unknown, depth = 0): string => {
   return typeof value;
 };
 
-/** 来源入口校验 + 图表/网格独立复核：标签互换、encode 交换、不支持维度与格点不符一律拒绝。 */
+/** 来源入口校验 + 图表/网格独立复核：标签互换、encode 交换、维度解释形状非法/不一致与格点不符一律拒绝。 */
 export function validateVizSourceGuard(input: {
   sourceCase: VizSourceCase;
   core: VizGuardCore;
@@ -368,9 +376,9 @@ export function validateVizSourceGuard(input: {
     (dimension): dimension is string => dimension !== undefined && dimension !== null,
   );
   for (const dimension of dimensions) {
-    if (!(VIZ_SUPPORTED_DIMENSIONS as readonly string[]).includes(dimension)) {
-      reasonCodes.push(`VIZ_DIMENSION_UNSUPPORTED:${dimension}`);
-      differences.push(`不支持的维度解释：${dimension}`);
+    if (!vizDimensionWellFormed(dimension)) {
+      reasonCodes.push('VIZ_DIMENSION_INVALID');
+      differences.push(`维度解释形状非法（须为 1–${VIZ_DIMENSION_MAX_LENGTH} 字符、无控制字符的非空字符串）：${dimension}`);
     }
   }
   // 正式校验强制要求图表维度解释：省略或 null 单独判缺失，不判不一致；显式不同值保留 VIZ_DIMENSION_MISMATCH。

@@ -279,13 +279,25 @@ export function noteRowOffset(grid: SheetGrid): number {
   return NOTE_ROW_RE.test(first) || NOTE_ROW_CN_RE.test(first.trim()) ? 1 : 0;
 }
 
-/** 双语表头取首行规范名；ItemOID/ItemName 归一成 FieldOID/PreText（同义列名）。 */
+/** 双语表头取首行规范名；ItemOID/ItemName 归一成 FieldOID/PreText（同义列名）。
+ *  多行英文表头（如「Is / Required / (True/False)」「Query / Future / Date / (True/False)」）
+ *  必须保留后续 ASCII 行，否则不同列会被截断成同一列名；纯中文翻译行（如「表单名」）仍丢弃。 */
 const HEADER_SYNONYMS: Record<string, string> = { itemoid: 'FieldOID', itemname: 'PreText' };
+
+export function headerCellText(raw: unknown): string {
+  const lines = String(raw ?? '').split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  if (lines.length === 0) return '';
+  const keep = [lines[0]!];
+  for (const line of lines.slice(1)) {
+    if (/[A-Za-z]/.test(line) && !/[一-鿿]/.test(line)) keep.push(line);
+  }
+  return keep.join(' ');
+}
 
 export function firstLineHeader(grid: SheetGrid): SheetGrid {
   if (!grid.length) return grid;
   const header = (grid[0] ?? []).map((v) => {
-    const s = String(v ?? '').split(/\r?\n/)[0]?.trim() ?? '';
+    const s = headerCellText(v);
     return HEADER_SYNONYMS[s.toLowerCase()] ?? s;
   });
   return [header, ...grid.slice(1)];

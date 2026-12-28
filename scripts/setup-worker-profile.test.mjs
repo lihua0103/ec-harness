@@ -136,7 +136,7 @@ test('DP04: a missing provider or a byte mismatch writes no profile', (t) => {
   assert.equal(existsSync(join(mismatchHome, 'profiles', 'worker')), false);
 });
 
-test('DP04: the baseline generator still writes the locked governance rows', (t) => {
+test('DP04: the baseline generator overrides no Harness native capability row', (t) => {
   const f = fixture(t);
   const home = f.home('home-baseline');
   const result = runWithStore(join(f.rootDir, 'deployment', 'knowledge', 'knowledge.sqlite'), ['--home', home]);
@@ -145,9 +145,12 @@ test('DP04: the baseline generator still writes the locked governance rows', (t)
   assert.deepEqual(manifest.dsh.profile.bundles.slice(0, 3), [
     '@deepseek-ai/dsh-base', '@deepseek-ai/dsh-sdk-app', '@ec-clinical/platform-knowledge',
   ]);
+  // 2026-12-27：goal / schedule / tool-plugin-manager / hmr 的启停由上游 bundle 决定（sdk-app 自己
+  // 开启 tool-plugin-manager、关闭 hmr）；生成器不再写任何 disabled 行。
   const patch = readFileSync(join(home, 'profiles', 'worker', 'cordis.patch.yml'), 'utf8');
-  for (const id of ['tool-plugin-manager', 'schedule', 'tool-schedule', 'goal', 'command-goal', 'tool-goal', 'hmr']) {
-    assert.match(patch, new RegExp(`- id: ${id}\\n  disabled: true`));
+  assert.doesNotMatch(patch, /disabled:\s*true/);
+  for (const id of ['tool-plugin-manager', 'hmr', 'goal', 'schedule', 'tool-schedule']) {
+    assert.doesNotMatch(patch, new RegExp(`- id: ${id}\\b`), `generator must not override native row ${id}`);
   }
   assert.equal(existsSync(join(home, 'worker-assembly.json')), false);
 });

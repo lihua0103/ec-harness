@@ -70,7 +70,6 @@ const BASELINE_SHA = 'a'.repeat(64);
 const GENERATED_BYTES = Buffer.from('synthetic generated workbook bytes for review hardening');
 const GENERATED_SHA = createHash('sha256').update(GENERATED_BYTES).digest('hex');
 const VALID_CAPTURE = {
-  sourceCaseId: 'case-review-1',
   projectId: 'project-review-1',
   schemaVersion: 1,
   idempotencyKey: '22222222-2222-4222-8222-222222222222',
@@ -81,7 +80,7 @@ const VALID_CAPTURE = {
   syntheticCases: [{ input: 'a > b', expected: 'fire when a > b' }],
   version: '1.0.0',
   title: '字段级必填与未来日期列位映射',
-  topics: ['field-level-column-mapping'],
+  topics: ['firewhen'],
 };
 
 function templateFor(sha256: string, body = 'synthetic delivered template bytes'): Record<string, unknown> {
@@ -108,9 +107,9 @@ function makePlugin(knowledgeOver: Record<string, unknown> = {}): {
     registerValidator: () => () => {},
     registerAgentManifest: () => {},
     importSeeds: () => ({}),
-    captureSafeAbstract: (context: unknown, input: unknown) => {
+    unifiedCaptureSafeAbstract: (context: unknown, input: unknown) => {
       captured.push({ context, input });
-      return { status: 'CANDIDATE', knowledgeId: 'k-1', revision: 1 };
+      return { status: 'DELIVERED', knowledgeId: 'uk-1', revision: 1, duplicate: false };
     },
     templateBySha: (input: Record<string, unknown>) => {
       templateByShaCalls.push(input);
@@ -184,7 +183,7 @@ test('capture 基线核验拒绝 {} / 无模板 / 无正文 / sha 不匹配，�
       const capture = tools.get('dm_dvp_knowledge_capture');
       assert.ok(capture);
       const result = await capture.execute({ ...VALID_CAPTURE, directory: ws.dir, diffManifestPath: ws.relPath }, exec);
-      assert.equal(result.status, 'CANDIDATE');
+      assert.equal(result.status, 'DELIVERED');
       assert.equal(captured.length, 1);
       assert.deepEqual(templateByShaCalls, [{ pluginId: 'dm-dvp', sha256: BASELINE_SHA, includeAsset: true }]);
     } finally {
@@ -199,7 +198,7 @@ test('capture 基线核验拒绝 {} / 无模板 / 无正文 / sha 不匹配，�
       const capture = tools.get('dm_dvp_knowledge_capture');
       assert.ok(capture);
       const result = await capture.execute({ ...VALID_CAPTURE, directory: twoParamWs.dir, diffManifestPath: twoParamWs.relPath }, exec);
-      assert.equal(result.status, 'CANDIDATE', '不按函数形参个数跳过 templateBySha');
+      assert.equal(result.status, 'DELIVERED', '不按函数形参个数跳过 templateBySha');
       assert.equal(captured.length, 1);
     } finally {
       twoParamWs.cleanup();
@@ -310,7 +309,7 @@ test('capture 接受对照工具产出的绝对 generated.path，并仍拒绝进
     const capturedResult = await capture.execute({
       ...VALID_CAPTURE, directory: workspace, diffManifestPath: 'out/round-RC1-diff.json',
     }, exec);
-    assert.equal(capturedResult.status, 'CANDIDATE', JSON.stringify(capturedResult));
+    assert.equal(capturedResult.status, 'DELIVERED', JSON.stringify(capturedResult));
     assert.equal(captured.length, 1);
   } finally {
     rmSync(workspace, { recursive: true, force: true });

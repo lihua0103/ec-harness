@@ -119,7 +119,15 @@ function decisionEvidenceOf({ knowledgeId = "k-1", revision = 2, evidenceId = "d
     ...overrides,
   };
 }
-function makeTrustedPort({ receiptId = FINAL_RECEIPT_FIXTURE.receiptId, records = TEST_RECORDS, receipts = {}, retracted = {}, knowledge = {}, links = {}, overrides = {} } = {}) {
+// KENG-01 r1：知识权威独立当前版表——当前有效版只由本表显式给定，不按候选构造，
+// 绝不回显决策记录自报；历史精确可读不等于当前有效，空读/摘要缺/错版/scope 不符由 binder 判 MISMATCH 拒绝。
+const KNOWLEDGE_AUTHORITY = new Map([
+  ['k-1', { revision: 2, contentDigest: AUTHORITY_SHA, scope: 'plugin' }],
+  ['k-2', { revision: 1, contentDigest: AUTHORITY_SHA, scope: 'plugin' }],
+  ['k-3', { revision: 1, contentDigest: AUTHORITY_SHA, scope: 'plugin' }],
+  ['k-4', { revision: 1, contentDigest: AUTHORITY_SHA, scope: 'plugin' }],
+]);
+function makeTrustedPort({ receiptId = FINAL_RECEIPT_FIXTURE.receiptId, records = TEST_RECORDS, receipts = {}, retracted = {}, knowledge = KNOWLEDGE_AUTHORITY, links = {}, overrides = {} } = {}) {
   const get = (id) => (records instanceof Map ? records.get(id) : records?.[id]);
   const port = {
     decisionEvidenceGet: (id) => get(id),
@@ -131,11 +139,9 @@ function makeTrustedPort({ receiptId = FINAL_RECEIPT_FIXTURE.receiptId, records 
       return [{ evidenceId: id, plannedRoundId: rec.nextRoundCheck.plannedRoundId, criterionId: rec.nextRoundCheck.criterionId, outcome: "IMPROVED", receiptId: "next-rcpt:" + id, observedAt: "2026-12-22T03:00:00.000Z" }];
     },
     knowledgeRevisionGet: (entryId) => {
-      if (Object.prototype.hasOwnProperty.call(knowledge, entryId)) return knowledge[entryId];
-      for (const rec of (records instanceof Map ? records.values() : Object.values(records ?? {}))) {
-        if (rec?.knowledgeRef?.entryId === entryId) return { revision: rec.knowledgeRef.revision, contentDigest: rec.knowledgeRef.contentDigest, scope: rec.knowledgeRef.scope };
-      }
-      return undefined;
+      // KENG-01 r1：只读显式独立权威当前版表，空读返回 undefined 由 binder 拒绝，绝不回显决策记录自报。
+      if (knowledge instanceof Map) return knowledge.get(entryId);
+      return Object.prototype.hasOwnProperty.call(knowledge, entryId) ? knowledge[entryId] : undefined;
     },
     evidenceReceiptLinkGet: (id) => (Object.prototype.hasOwnProperty.call(links, id) ? links[id] : { evidenceId: id, receiptId }),
     ...overrides,
@@ -154,6 +160,7 @@ function contentOf({ knowledgeId, revision, claims = ["候选 claim"], runId = "
   return {
     knowledgeId,
     revision,
+    contentDigest: AUTHORITY_SHA,
     claims,
     state: "CANDIDATE",
     riskLevel: "LOW",
@@ -551,6 +558,59 @@ test('AP17i：edc 驱动共享覆盖不足扣留受控码，真冲突/高风险�
   const autoRun = await run(contentOf({ knowledgeId: 'k-4', revision: 1, claims: ['候选 claim 逐字'] }));
   assert.equal(autoRun.results[0].outcome, 'ACTIVATED');
   assert.equal(autoRun.accepts.length, 1);
+});
+
+test('KENG-01 r1：知识权威独立表为当前版唯一来源——空读/摘要缺/错版/scope不符/自报/异常全拒且零激活', async () => {
+  const runWith = async ({ knowledge = KNOWLEDGE_AUTHORITY, content = null } = {}) => {
+    const accepts = [];
+    const candidate = content ?? contentOf({ knowledgeId: 'k-1', revision: 2, claims: ['候选 claim 逐字'] });
+    const results = await activateCandidates({
+      client: {
+        readKnowledge: async () => ({ status: 200, json: candidate }),
+        acceptOperator: async (input) => { accepts.push(input); return { status: 200, json: { result: { outcome: 'ACTIVATED' } } }; },
+      },
+      endorse: [{ knowledgeId: candidate.knowledgeId, revision: candidate.revision, marker: 'ENDORSE', verdict: 'endorse' }],
+      manifestItems: [{ knowledgeId: candidate.knowledgeId, revision: candidate.revision, title: '经验一', roleId: 'clinical.dm' }],
+      reviewRun: { runId: 'run-qc', workId: 'work-1', roleId: 'clinical.qc', state: 'SUCCEEDED' },
+      artifacts: { roundId: 'E1', projectId: 'proj-1' },
+      formalInput: { ...formalInputFixture(), trustedEvidencePort: makeTrustedPort({ receiptId: FINAL_RECEIPT_FIXTURE.receiptId, knowledge }) },
+      fetchImpl: authorityFetchImpl(),
+      token: 'unit-fixture-credential',
+      env: authorityEnv(),
+    });
+    return { results, accepts };
+  };
+  const rejectedBlockers = async (label, authority, content = contentOf({ knowledgeId: 'k-1', revision: 2, claims: ['候选 claim 逐字'] })) => {
+    const bad = await runWith({ knowledge: authority, content });
+    assert.equal(bad.results[0].outcome, 'NOT_ACTIVATED', label);
+    assert.equal(bad.accepts.length, 0, label);
+    assert.ok(Array.isArray(bad.results[0].evidence?.blockers), label);
+    return bad.results[0].evidence.blockers;
+  };
+  // 同链正例对照：独立权威表给出当前版（k-1@2 同摘要同 scope）时原链放行激活。
+  const control = await runWith();
+  assert.equal(control.results[0].outcome, 'ACTIVATED');
+  assert.equal(control.accepts.length, 1);
+  // 反例只换权威侧一项，决策记录与正例逐字段相同：
+  assert.ok((await rejectedBlockers('空读', new Map())).includes('DECISION_EVIDENCE_KNOWLEDGE_MISMATCH'), '空读');
+  assert.ok((await rejectedBlockers('摘要缺', new Map([['k-1', { revision: 2, scope: 'plugin' }]]))).includes('DECISION_EVIDENCE_KNOWLEDGE_MISMATCH'), '摘要缺');
+  assert.ok((await rejectedBlockers('错版', new Map([['k-1', { revision: 3, contentDigest: AUTHORITY_SHA, scope: 'plugin' }]]))).includes('DECISION_EVIDENCE_KNOWLEDGE_MISMATCH'), '错版');
+  assert.ok((await rejectedBlockers('scope不符', new Map([['k-1', { revision: 2, contentDigest: AUTHORITY_SHA, scope: 'workflow' }]]))).includes('DECISION_EVIDENCE_KNOWLEDGE_MISMATCH'), 'scope不符');
+  // 权威查询异常：TRUSTED_PORT_ERROR 直拒，不重试不 park、零正式接受。
+  assert.ok((await rejectedBlockers('异常', { get 'k-1'() { throw new Error('AUTHORITY_TRANSIENT'); } })).includes('ACCEPTANCE_TRUSTED_PORT_ERROR'), '异常');
+  // 自报不得激活：决策记录伪造摘要、权威表仍持真实当前版 → 拒（旧回显替身会按自报放行）。
+  const forgedContent = contentOf({ knowledgeId: 'k-1', revision: 2, claims: ['候选 claim 逐字'] });
+  const forgedIds = contentRefsOf({ knowledgeId: 'k-1', revision: 2 }).map((ref) => ref.evidenceId);
+  const savedRecords = forgedIds.map((id) => [id, TEST_RECORDS.get(id)]);
+  for (const [id, rec] of savedRecords) {
+    TEST_RECORDS.set(id, { ...rec, knowledgeRef: { ...rec.knowledgeRef, contentDigest: 'f'.repeat(64) } });
+  }
+  try {
+    const blockers = await rejectedBlockers('自报', KNOWLEDGE_AUTHORITY, forgedContent);
+    assert.ok(blockers.includes('DECISION_EVIDENCE_KNOWLEDGE_MISMATCH'), '自报');
+  } finally {
+    for (const [id, rec] of savedRecords) TEST_RECORDS.set(id, rec);
+  }
 });
 
 test('A8R1 回合级共同材料逐件缺失/非法阻断激活，三件齐全时原候选零差异透传', async () => {

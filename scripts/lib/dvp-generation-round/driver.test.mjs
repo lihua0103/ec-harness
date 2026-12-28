@@ -178,17 +178,21 @@ function formalFreeze() {
   };
 }
 
-function dvpReceipt({ sha, inputDigest, roundId = 'R4', shortName = 'P1' }) {
+// R1-QC AC4：生产契约（控制面 final-receipt-service 恒发 parentReceiptId）——正向夹具补父ID；
+// producerRunId 参数化对应当轮 lead run（真实 producer 绑定）。负向用例在各自测试内改写/删除
+// 字段构造，不改本夹具默认与既有断言。
+function dvpReceipt({ sha, inputDigest, roundId = 'R4', shortName = 'P1', producerRunId = 'run-lead-1' }) {
   return {
     schemaVersion: 'final-receipt/v1',
     receiptId: 'receipt-dvp-1',
+    parentReceiptId: 'receipt-parent-1',
     state: 'ACTIVE',
     terminalState: 'COMPLETE',
     receiptType: 'final',
     identity: { tenantId: 't1', projectId: 'proj-1', artifactId: 'art-1', revision: 1 },
     revision: 1,
     artifactId: 'art-1',
-    producerRunId: 'run-lead-1',
+    producerRunId,
     formationId: 'formation-1',
     reviewAttemptId: 'review-1',
     eligibility: { state: 'ELIGIBLE' },
@@ -198,9 +202,9 @@ function dvpReceipt({ sha, inputDigest, roundId = 'R4', shortName = 'P1' }) {
   };
 }
 
-function dvpConsumeBody({ sha, inputDigest, roundId = 'R4', shortName = 'P1' }) {
+function dvpConsumeBody({ sha, inputDigest, roundId = 'R4', shortName = 'P1', producerRunId = 'run-lead-1' }) {
   return {
-    receipt: dvpReceipt({ sha, inputDigest, roundId, shortName }),
+    receipt: dvpReceipt({ sha, inputDigest, roundId, shortName, producerRunId }),
     verdict: { authorized: true, consumerRunId: 'run-consumer-1' },
     verifiedArtifact: { artifactId: 'art-1', revision: 1, sha256: sha },
   };
@@ -272,7 +276,7 @@ test('目标文本包含全部输入目录、产物路径、检索硬约束与�
       'preview',
       'expectedSha256',
       `禁止读取 ${locations.baselineDir} 目录下任何文件`,
-      '禁止使用 pwsh、子进程、子代理与向人提问',
+      '禁止使用 pwsh、子进程与向人提问',
       '只使用当前 profile 提供的工具',
       '.xls',
       'docx',
@@ -315,6 +319,19 @@ test('目标文本包含全部输入目录、产物路径、检索硬约束与�
     // CR-02：模板串必须插值，不得残留 ${generatedPath} 字面量（路径未展开会误导非 lead 步骤）。
     assert.ok(!goal.includes('${generatedPath}'), 'generatedPath 必须以实际绝对路径展开');
     assert.ok(goal.includes(locations.generatedPath), '非 lead 步骤写入禁令中的交付路径须为实际路径');
+    // R1-A1：撤销无依据的绝对子代理禁令（仅迁移此一条旧规格，不放宽其余约束）；正反断言直接锁定实际下发文本，不与源码共用常量。
+    assert.ok(goal.includes('禁止使用 pwsh、子进程与向人提问'), '必须保留 pwsh、子进程与向人提问禁令');
+    assert.ok(goal.includes('只使用当前 profile 提供的工具'), '必须保留 profile 工具边界');
+    assert.ok(goal.includes('仅在当前授权、工具可用且确有必要时才可委派'), '委派须限定当前授权、工具可用且确有必要');
+    assert.ok(goal.includes('不强制委派'), '委派不得强制');
+    assert.ok(goal.includes('不可递归越权'), '不得递归越权');
+    assert.ok(goal.includes('协助同受人工成品隔离约束'), '协助须同受人工成品隔离约束');
+    assert.ok(goal.includes('不替独立 QC 判定或主笔写入'), '协助不得替独立 QC 或主笔写入');
+    assert.ok(goal.includes('无委派仍须独立完成'), '无委派仍须独立完成');
+    assert.ok(goal.includes('检索义务不免'), '检索义务不免');
+    assert.ok(!goal.includes('禁止使用 pwsh、子进程、子代理与向人提问'), '旧绝对子代理禁令不得残留');
+    assert.ok(!goal.includes('子代理与向人提问'), '旧禁令措辞不得残留');
+    assert.ok(!goal.includes('必须委派'), '不得出现强制委派要求');
     assert.ok(!goal.includes(CREDENTIAL));
     assert.ok(!/Bearer\s+\S/i.test(goal));
     assert.ok(!goal.includes('Authorization'));
@@ -425,7 +442,7 @@ test('A6/DVP 正式正向流程：本地 HTTP 鉴权成功 + 受权消费 + QC �
     const captured = [];
     await withReceiptServer((req) => {
       if (req.headers.authorization !== `Bearer ${FORMAL_TOKEN}`) return { status: 401, body: { code: 'UNAUTHENTICATED' } };
-      return { status: 200, body: dvpConsumeBody({ sha: generatedSha, inputDigest: freezeInputDigest }) };
+      return { status: 200, body: dvpConsumeBody({ sha: generatedSha, inputDigest: freezeInputDigest, producerRunId: 'run-lead-9' }) };
     }, async ({ base, requests }) => {
       const logs = [];
       const summary = await runProject({
@@ -887,7 +904,7 @@ test('HTTP 全链路：建工作不含场景字段、发队形用 dvp.produce、
     const captured = [];
     await withReceiptServer((req) => {
       if (req.headers.authorization !== `Bearer ${FORMAL_TOKEN}`) return { status: 401, body: { code: 'UNAUTHENTICATED' } };
-      return { status: 200, body: dvpConsumeBody({ sha: generatedSha, inputDigest: freezeInputDigest }) };
+      return { status: 200, body: dvpConsumeBody({ sha: generatedSha, inputDigest: freezeInputDigest, producerRunId: 'run-lead-http' }) };
     }, async ({ base }) => {
       const summary = await runProject({
         ctx: {
@@ -1102,5 +1119,188 @@ test('REV-DSH r5-A 反向：DVP 正式链缺显式受权消费 run 时不取 lea
     assert.equal(existsSync(locations.deliverableExcelPath), false);
     assert.equal(summary.status, 'PARTIAL');
     assert.equal(summary.terminalState, 'MISSING_DIGEST');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// R1-QC/r1 AC4：受权 QC 封存终稿判定与真实 producer 绑定（仅新增用例，原有断言不动）
+// ---------------------------------------------------------------------------
+
+test('R1-QC AC4 正向：受权 QC 封存新版（lead 写簿差异）按封存终稿判 COMPLETE 并实际评分', async () => {
+  await withTempDir(async (dir) => {
+    const { locations, project, generatedSha, freeze, freezeInputDigest } = await seedFormalDvp(dir);
+    // 主笔写簿为旧版（合法新修订）：磁盘交付件与 lead 写簿不一致，QC 封存=磁盘实算。
+    writeFileSync(
+      join(locations.workspaceDir, '.platform', 'runs', 'run-lead-1', 'platform-result.json'),
+      JSON.stringify({ workbookSha256: createHash('sha256').update('lead-older-draft').digest('hex') }),
+    );
+    const captured = [];
+    await withReceiptServer(() => ({
+      status: 200,
+      body: dvpConsumeBody({ sha: generatedSha, inputDigest: freezeInputDigest }),
+    }), async ({ base }) => {
+      const summary = await runProject({
+        ctx: dvpFormalCtx({ dir, base, freeze, compareRound: fakeCompareRound(captured) }),
+        project,
+      });
+      assert.equal(captured.length, 1);
+      assert.equal(summary.terminalState, 'COMPLETE');
+      assert.equal(summary.formalScoring, true);
+      assert.equal(summary.status, 'SUCCEEDED');
+      assert.ok(!summary.failureCodes.includes('ARTIFACT_DIGEST_MISMATCH'));
+    });
+  });
+});
+
+test('R1-QC AC4 反向：receipt.producerRunId 与当轮 lead 不一致（错 producer/跨轮）拒绝，compare=0', async () => {
+  await withTempDir(async (dir) => {
+    const { locations, project, generatedSha, freeze, freezeInputDigest } = await seedFormalDvp(dir);
+    writeFileSync(
+      join(locations.workspaceDir, '.platform', 'runs', 'run-lead-1', 'platform-result.json'),
+      JSON.stringify({ workbookSha256: createHash('sha256').update('lead-older-draft').digest('hex') }),
+    );
+    const captured = [];
+    await withReceiptServer(() => ({
+      status: 200,
+      body: dvpConsumeBody({ sha: generatedSha, inputDigest: freezeInputDigest, producerRunId: 'run-lead-other-round' }),
+    }), async ({ base }) => {
+      const summary = await runProject({
+        ctx: dvpFormalCtx({ dir, base, freeze, compareRound: fakeCompareRound(captured) }),
+        project,
+      });
+      assert.equal(captured.length, 0);
+      assert.equal(summary.formalScoring, false);
+      assert.ok(summary.failureCodes.includes('FINAL_RECEIPT_INVALID'));
+      assert.ok(summary.failureCodes.includes('FORMAL_STATE_NOT_COMPLETE'));
+      assert.equal(summary.terminalState, 'STALE_ARTIFACT');
+      assert.equal(existsSync(locations.deliverableExcelPath), false);
+    });
+  });
+});
+
+test('R1-QC AC4 反向：当轮 lead run 缺失时先拒且不请求控制面，compare=0', async () => {
+  await withTempDir(async (dir) => {
+    const { locations, project, freeze } = await seedFormalDvp(dir);
+    const captured = [];
+    let fetchCalls = 0;
+    const view = {
+      ...terminalView(),
+      steps: terminalView().steps.map((step) => (step.stepId === 'lead' ? { ...step, runId: null } : step)),
+    };
+    const summary = await runProject({
+      ctx: {
+        ...dvpFormalCtx({ dir, base: 'http://127.0.0.1:1', freeze, compareRound: fakeCompareRound(captured) }),
+        client: makeClient({ view, runContext: authorizedRunContext(join(dir, 'P1', 'workspace')) }),
+        fetchImpl: async () => { fetchCalls += 1; throw new Error('lead run 缺失不得请求控制面'); },
+      },
+      project,
+    });
+    assert.equal(fetchCalls, 0, '空 qcLeadRunId 不得发控制面消费请求');
+    assert.equal(captured.length, 0);
+    assert.equal(summary.formalScoring, false);
+    assert.ok(summary.failureCodes.includes('FINAL_RECEIPT_INVALID'));
+    assert.ok(summary.failureCodes.includes('FORMAL_STATE_NOT_COMPLETE'));
+    assert.equal(summary.status, 'PARTIAL');
+    assert.equal(existsSync(locations.deliverableExcelPath), false);
+  });
+});
+
+test('R1-QC AC4 反向：receipt.roundId 与当轮 roundId 不一致拒绝，compare=0', async () => {
+  await withTempDir(async (dir) => {
+    const { locations, project, generatedSha, freeze, freezeInputDigest } = await seedFormalDvp(dir);
+    const captured = [];
+    const body = dvpConsumeBody({ sha: generatedSha, inputDigest: freezeInputDigest });
+    body.receipt.roundId = 'R9';
+    await withReceiptServer(() => ({ status: 200, body }), async ({ base, requests }) => {
+      const summary = await runProject({
+        ctx: dvpFormalCtx({ dir, base, freeze, compareRound: fakeCompareRound(captured) }),
+        project,
+      });
+      assert.equal(requests.length, 1);
+      assert.equal(captured.length, 0);
+      assert.equal(summary.formalScoring, false);
+      assert.ok(summary.failureCodes.includes('FINAL_RECEIPT_INVALID'));
+      assert.ok(summary.failureCodes.includes('FORMAL_STATE_NOT_COMPLETE'));
+      assert.equal(summary.status, 'PARTIAL');
+      assert.equal(existsSync(locations.deliverableExcelPath), false);
+    });
+  });
+});
+
+test('R1-QC AC4 反向：回执缺 parentReceiptId 拒绝，compare=0', async () => {
+  await withTempDir(async (dir) => {
+    const { project, generatedSha, freeze, freezeInputDigest } = await seedFormalDvp(dir);
+    const captured = [];
+    const body = dvpConsumeBody({ sha: generatedSha, inputDigest: freezeInputDigest });
+    delete body.receipt.parentReceiptId;
+    await withReceiptServer(() => ({ status: 200, body }), async ({ base }) => {
+      const summary = await runProject({
+        ctx: dvpFormalCtx({ dir, base, freeze, compareRound: fakeCompareRound(captured) }),
+        project,
+      });
+      assert.equal(captured.length, 0);
+      assert.equal(summary.formalScoring, false);
+      assert.ok(summary.failureCodes.includes('FINAL_RECEIPT_INVALID'));
+      assert.ok(summary.failureCodes.includes('FORMAL_STATE_NOT_COMPLETE'));
+    });
+  });
+});
+
+test('R1-QC AC4 反向：verifiedArtifact.parentReceiptId 与回执父ID冲突拒绝，compare=0', async () => {
+  await withTempDir(async (dir) => {
+    const { project, generatedSha, freeze, freezeInputDigest } = await seedFormalDvp(dir);
+    const captured = [];
+    const body = dvpConsumeBody({ sha: generatedSha, inputDigest: freezeInputDigest });
+    body.verifiedArtifact.parentReceiptId = 'receipt-parent-conflict';
+    await withReceiptServer(() => ({ status: 200, body }), async ({ base }) => {
+      const summary = await runProject({
+        ctx: dvpFormalCtx({ dir, base, freeze, compareRound: fakeCompareRound(captured) }),
+        project,
+      });
+      assert.equal(captured.length, 0);
+      assert.equal(summary.formalScoring, false);
+      assert.ok(summary.failureCodes.includes('FINAL_RECEIPT_INVALID'));
+      assert.ok(summary.failureCodes.includes('FORMAL_STATE_NOT_COMPLETE'));
+    });
+  });
+});
+
+test('R1-QC AC4 反向：verdict.authorized=false 无授权拒绝，compare=0', async () => {
+  await withTempDir(async (dir) => {
+    const { project, generatedSha, freeze, freezeInputDigest } = await seedFormalDvp(dir);
+    const captured = [];
+    const body = dvpConsumeBody({ sha: generatedSha, inputDigest: freezeInputDigest });
+    body.verdict = { authorized: false, consumerRunId: 'run-consumer-1' };
+    await withReceiptServer(() => ({ status: 200, body }), async ({ base }) => {
+      const summary = await runProject({
+        ctx: dvpFormalCtx({ dir, base, freeze, compareRound: fakeCompareRound(captured) }),
+        project,
+      });
+      assert.equal(captured.length, 0);
+      assert.equal(summary.formalScoring, false);
+      assert.ok(summary.failureCodes.includes('FINAL_RECEIPT_INVALID'));
+      assert.ok(summary.failureCodes.includes('FORMAL_STATE_NOT_COMPLETE'));
+    });
+  });
+});
+
+test('R1-QC AC4 反向：QC 封存摘要与磁盘实算不一致（错封存）拒绝，compare=0', async () => {
+  await withTempDir(async (dir) => {
+    const { project, generatedSha, freeze, freezeInputDigest } = await seedFormalDvp(dir);
+    const captured = [];
+    const otherSha = createHash('sha256').update('qc-seal-other-version').digest('hex');
+    await withReceiptServer(() => ({
+      status: 200,
+      body: dvpConsumeBody({ sha: otherSha, inputDigest: freezeInputDigest }),
+    }), async ({ base }) => {
+      const summary = await runProject({
+        ctx: dvpFormalCtx({ dir, base, freeze, compareRound: fakeCompareRound(captured) }),
+        project,
+      });
+      assert.equal(captured.length, 0);
+      assert.equal(summary.formalScoring, false);
+      assert.ok(summary.failureCodes.includes('ARTIFACT_DIGEST_MISMATCH'));
+      assert.ok(summary.failureCodes.includes('FORMAL_STATE_NOT_COMPLETE'));
+    });
   });
 });

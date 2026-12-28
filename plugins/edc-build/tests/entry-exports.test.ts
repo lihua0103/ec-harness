@@ -34,9 +34,9 @@ function setupPlugin(): { tools: Map<string, Tool>; captured: Array<{ context: R
         ? { version: 1, sha256: BASELINE_SHA, sourceProject: 'SYNTH' }
         : null,
     }),
-    captureSafeAbstract: (context: Record<string, unknown>, input: Record<string, unknown>) => {
+    unifiedCaptureSafeAbstract: (context: Record<string, unknown>, input: Record<string, unknown>) => {
       captured.push({ context, input });
-      return { status: 'CANDIDATE', knowledgeId: 'k-1', revision: 1 };
+      return { status: 'DELIVERED', knowledgeId: 'k-1', revision: 1, contentDigest: 'd'.repeat(64), duplicate: false };
     },
   };
   const ctx = {
@@ -82,7 +82,6 @@ function captureWorkspace(t: TestContext): { dir: string; manifestPath: string }
 
 function captureArgs(dir: string): Record<string, unknown> {
   return {
-    sourceCaseId: 'case-1',
     projectId: '11111111-1111-4111-8111-111111111112',
     directory: dir,
     diffManifestPath: 'round-R1-diff.json',

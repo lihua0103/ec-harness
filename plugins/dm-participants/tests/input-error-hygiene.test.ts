@@ -32,8 +32,8 @@ async function withHost(
     registerContribution: () => () => {},
     registerAgentManifest: () => () => {},
     importSeeds: () => ({ imported: 0, revised: 0, conflicts: [], digest: 'synthetic-seed-fixture' }),
-    searchPinnedForRun: (): never => { throw new Error('unexpected knowledge access'); },
-  } satisfies Pick<Context['clinicalKnowledge'], 'registerContribution' | 'registerAgentManifest' | 'importSeeds' | 'searchPinnedForRun'>;
+    unifiedPluginSearch: (): never => { throw new Error('unexpected knowledge access'); },
+  } satisfies Pick<Context['clinicalKnowledge'], 'registerContribution' | 'registerAgentManifest' | 'importSeeds' | 'unifiedPluginSearch'>;
   try {
     process.env.DSH_HOME = home;
     ctx.provide('systemPrompt', prompt);

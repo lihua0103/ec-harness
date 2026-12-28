@@ -5,16 +5,15 @@ export * from './claims/claim-digest.js';
 export * from './claims/activation-evidence.js';
 export * from './consumption/license.js';
 export * from './consumption/activation.js';
-export * from './triage/learning-triage.js';
 export * from './usage/usage-facts.js';
 export * from './retrieval/retrieval-call-ledger.js';
 export * from './i18n/translation-freshness.js';
 export * from './revocation/watermark.js';
-export * from './lens/validation-lens.js';
 export * from './safety.js';
 export * from './hygiene.js';
 export * from './knowledge-reasoning.js';
 export * from './manifest.js';
+export * from './unified/index.js';
 export * from './clinicalRoles.js';
 export * from './clinicalRoleJudgment.js';
 export * from './scope.js';
@@ -22,14 +21,10 @@ export * from './identity-scope.js';
 export * from './evidence.js';
 export * from './preferences.js';
 export * from './learning.js';
-export * from './learning/clinical-patterns.js';
-export * from './learning/learning-signal-dispatch.js';
 export * from './feedback.js';
 export { KnowledgeStore, searchText, AUDIT_GENESIS, auditEventHash, AUDIT_ANCHOR_INTERVAL } from './store.js';
 export type {
   CitationRecord,
-  ProjectionRecord,
-  ProjectionOutcome,
   ReceiptRecord,
   ValidationRequestRow,
   ReceiptPermissionRow,
@@ -68,5 +63,3 @@ export type {
   KnowledgeServiceServerOptions,
   KnowledgeServiceCredential,
 } from './http.js';
-export { ACCEPTANCE_OPS, AcceptanceError, buildAcceptanceSuite, evaluateAcceptance, jsonPointer, loadAcceptanceEvidence } from './acceptance.js';
-export type { AcceptanceCheck, AcceptanceEvidence, AcceptanceGuard, AcceptanceOp, AcceptanceSpec } from './acceptance.js';

@@ -193,6 +193,7 @@ test('L1：显式决策反例——缺服务端角色/未装配登记/未知 run
 test('DE-01：显式决策经真实内存账本收口——PENDING 受理，自报 PASSED 与无权威解析器拒绝', () => {
   const digest = 'c'.repeat(64);
   const ledger = createDecisionEvidenceLedger({
+    trustedOrganizationId: 'acme', trustedRegion: 'eu',
     resolveKnowledge: (entryId) => entryId === 'kn-1' ? { revision: 2, contentDigest: digest, scope: 'project' } : undefined,
   });
   const decisionInput = {
@@ -214,7 +215,7 @@ test('DE-01：显式决策经真实内存账本收口——PENDING 受理，自�
     ...decisionInput, idempotencyKey: 'idem-d-passed',
     nextRoundCheck: { plannedRoundId: 'round-2', criterionId: 'crit-1', status: 'PASSED' },
   }, { trustedRole: 'clinical.dm', resolveRun: registeredRun }), /DECISION_EVIDENCE_INVALID/);
-  const bareLedger = createDecisionEvidenceLedger();
+  const bareLedger = createDecisionEvidenceLedger({ trustedOrganizationId: 'acme', trustedRegion: 'eu' });
   const barePort = { ...portOf(), decisionEvidenceSubmit: (input, opts) => bareLedger.submit(input, opts) };
   assert.throws(() => submitExplicitDecisionEvidence(barePort, servicePrincipal, {
     ...decisionInput, idempotencyKey: 'idem-d-no-resolver',

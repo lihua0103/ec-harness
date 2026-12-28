@@ -24,10 +24,6 @@ function profileError(code: string, message: string): Error & { code: string } {
   return Object.assign(new Error(message), { code });
 }
 
-/** 学习信号的固定来源标注：个案语义见 learning.ts；projectionVersion 随本入口的落行约定走版本号。 */
-const CORRECTION_PLUGIN_ID = 'project-profile';
-const CORRECTION_PROJECTION_VERSION = 'profile-correction-v1';
-
 /** 更正请求的输入联合摘要（与登记的 inputDigest 同语义，共用 pp_input_digest 唯一索引）：
  *  对 baseRevision + 更正字段/值 + 证据引用取 canonical SHA-256，同一更正请求必得同一摘要。
  *  actor/reason 是留痕文案，不参与摘要；纯函数。 */
@@ -42,46 +38,15 @@ function existingCorrection(conn: PgKnowledgeConn, projectId: string, revision: 
     "SELECT sequence FROM profile_audit WHERE project_id=? AND revision=? AND action='correct' ORDER BY sequence DESC LIMIT 1",
     [projectId, revision],
   )[0];
-  const learning = conn.query('SELECT case_id FROM learning_cases WHERE event_id=?', [`profile-correction:${projectId}:${revision}`])[0];
   return {
     projectId,
     revision,
     auditSequence: audit ? Number(audit.sequence) : 0,
-    learningCaseId: learning && String(learning.case_id) !== '' ? String(learning.case_id) : '',
+    learningCaseId: '',
   };
 }
 
-/** 学习信号落行（business.clarified）：与 applyCorrection 主流程同事务的固定形状 insert。 */
-function insertLearningCase(conn: PgKnowledgeConn, input: ProfileCorrectionInput, eventId: string, inputDigest: string, now: string): void {
-  const sourceEvent = {
-    eventId,
-    contributor: input.actor,
-    projectionVersion: CORRECTION_PROJECTION_VERSION,
-    kind: 'business.clarified' as const,
-    runId: eventId,
-    inputDigest,
-  };
-  conn.execute(
-    'INSERT INTO learning_cases(case_id,org_id,region,plugin_id,project_id,event_id,source_event,hypothesis_key,category,status,proposal,created_at,updated_at,role_id,scenario,role_version) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,NULL,NULL,NULL)',
-    [
-      randomUUID(),
-      '',
-      '',
-      CORRECTION_PLUGIN_ID,
-      input.projectId,
-      eventId,
-      canonical(sourceEvent),
-      `field-correction:${input.field}`,
-      'project-profile-correction',
-      'PENDING',
-      null,
-      now,
-      now,
-    ],
-  );
-}
-
-/** 人工更正（PRJ-05）：基线修订 + 更正字段 → 新修订；同事务写 profile_audit 一条与学习个案一条。
+/** 人工更正（PRJ-05）：基线修订 + 更正字段 → 新修订；同事务写 profile_audit 一条。
  *  同一更正请求重放（input_digest 命中既有修订）直接返回该修订及其原留痕，不新增行、不抛错；
  *  基线文档损坏→ PROFILE_DOCUMENT_CORRUPT。 */
 export function applyProfileCorrection(conn: PgKnowledgeConn, input: ProfileCorrectionInput): ProfileCorrectionResult {
@@ -137,16 +102,12 @@ export function applyProfileCorrection(conn: PgKnowledgeConn, input: ProfileCorr
         [input.projectId, nextRevision, 'correct', input.field, input.actor, input.reason, now],
       )[0]?.sequence ?? 0,
     );
-    const eventId = `profile-correction:${input.projectId}:${nextRevision}`;
-    insertLearningCase(conn, input, eventId, inputDigest, now);
-    // 更正后按 event_id 反查学习个案 ID（同事务已写入，缺失即内部不一致）。
-    const learning = conn.query('SELECT case_id FROM learning_cases WHERE event_id=?', [eventId])[0];
-    if (!learning || typeof learning.case_id !== 'string' || !learning.case_id) throw profileError('PROFILE_LEARNING_SIGNAL_MISSING', '学习信号写入失败');
     return {
       projectId: input.projectId,
       revision: nextRevision,
       auditSequence,
-      learningCaseId: learning.case_id,
+      // V2.1：旧学习个案已删除，更正不再写学习个案。
+      learningCaseId: '',
     };
   });
 }

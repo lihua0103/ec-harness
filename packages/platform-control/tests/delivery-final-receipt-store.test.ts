@@ -13,6 +13,7 @@ import { PgConnection } from '../src/pg/pg-connection.js';
 import { openFixtureSchemaUrl } from './pg-fixture.js';
 import {
   deliveryEligibilityAppend,
+  deliveryFinalReceiptInsert,
   deliveryFinalReceiptIssueAtomic,
   deliveryFinalReceiptLatestByArtifact,
   deliveryFinalReceiptTransition,
@@ -20,6 +21,7 @@ import {
   deliveryRevisionAllocateMax,
   deliveryRevisionAllocationInsert,
 } from '../src/pg/store/delivery-final-receipt.js';
+import { openFinalReceiptFenceScope, registerFinalReceiptFenceToken } from '../src/delivery/final-receipt-fence.js';
 import {
   InMemoryDeliveryFinalReceiptStore,
   type DeliveryFinalReceiptIssueInput,
@@ -214,6 +216,20 @@ const pg = (t: TestContext): PgConnection => {
   return conn as PgConnection;
 };
 
+/** 生产写围栏（EL03B1）：存储层原子签发必须在同连接事务围栏内登记一次性完整 token 才放行。
+ *  夹具按生产同款顺序：开作用域（expectedRevision＝本次分配号）→ 登记 token（与输入 fenceToken 全等）→ 原子签发。 */
+const issueWithFence = (c: PgConnection, input: DeliveryFinalReceiptIssueInput): ReturnType<typeof deliveryFinalReceiptIssueAtomic> => {
+  const identity = {
+    tenantId: input.allocation.tenantId,
+    projectId: input.allocation.projectId,
+    artifactId: input.allocation.artifactId,
+  };
+  return openFinalReceiptFenceScope(c, identity, input.allocation.revision, () => {
+    registerFinalReceiptFenceToken(c, identity, input.allocation.fenceToken, input.allocation.revision);
+    return deliveryFinalReceiptIssueAtomic(c, input);
+  });
+};
+
 test('PG：迁移真实建表（四表在场）', (t) => {
   const c = pg(t);
   for (const table of ['delivery_revision_allocations', 'delivery_final_receipts', 'delivery_eligibility', 'delivery_outbox']) {
@@ -226,17 +242,23 @@ test('PG：原子签发+outbox 同事务可见；重复幂等；同键异内容/
   const c = pg(t);
   const identity = { tenantId: 'tenant-1', projectId: 'proj-1', artifactId: 'artifact-1' };
   const input = receiptInput({ keySuffix: '1' });
-  const issue = deliveryFinalReceiptIssueAtomic(c, input);
+  const issue = issueWithFence(c, input);
   assert.equal(issue.replayed, false);
   assert.equal(deliveryRevisionAllocateMax(c, identity), 1);
   const count = () => Number((c.prepare('SELECT count(*) AS n FROM delivery_final_receipts').get() as { n: string | number }).n);
   assert.equal(count(), 1);
-  const replay = deliveryFinalReceiptIssueAtomic(c, receiptInput({ keySuffix: '1' }));
+  // 重放：生产路径由服务层在进入写路径前按幂等键返回原回执；存储层幂等预检在 deliveryFinalReceiptInsert
+  // （围栏是一次性写闸，同一保留号不得二次过闸，故重放/冲突映射直接核对 insert 层）。
+  const replay = deliveryFinalReceiptInsert(c, receiptInput({ keySuffix: '1' }));
   assert.equal(replay.replayed, true);
   assert.equal(count(), 1);
-  assertErrorCode(() => deliveryFinalReceiptIssueAtomic(c, receiptInput({ keySuffix: '1', artifactSha: HEX('bb') })), 'ISSUANCE_CONFLICT');
+  // 同键异内容（同派生幂等键、换 receiptId 使回执摘要不同）→ ISSUANCE_CONFLICT；同签发键换新幂等键 → IDEMPOTENCY_KEY_REUSED。
   assertErrorCode(
-    () => deliveryFinalReceiptIssueAtomic(c, receiptInput({ keySuffix: '2', issuanceKey: 'issuance-1' })),
+    () => deliveryFinalReceiptInsert(c, receiptInput({ keySuffix: '1b' })),
+    'ISSUANCE_CONFLICT',
+  );
+  assertErrorCode(
+    () => deliveryFinalReceiptInsert(c, receiptInput({ keySuffix: '2', issuanceKey: 'issuance-1', artifactSha: HEX('cc') })),
     'IDEMPOTENCY_KEY_REUSED',
   );
   assert.equal(count(), 1);
@@ -245,10 +267,10 @@ test('PG：原子签发+outbox 同事务可见；重复幂等；同键异内容/
 test('PG：事务原子性——回滚后回执/分配/outbox 三者皆无；同键重签成功（跨重启不残留半签）', (t) => {
   const c = pg(t);
   const identity = { tenantId: 'tenant-2', projectId: 'proj-2', artifactId: 'artifact-2' };
-  const input = () => receiptInput({ keySuffix: '9', issuanceKey: 'issuance-9', receiptId: 'rcpt-rollback', projectId: 'proj-2', artifactId: 'artifact-2' });
+  const input = () => receiptInput({ keySuffix: '9', issuanceKey: 'issuance-9', receiptId: 'rcpt-rollback', tenantId: 'tenant-2', projectId: 'proj-2', artifactId: 'artifact-2' });
   c.exec('BEGIN');
   try {
-    deliveryFinalReceiptIssueAtomic(c, input());
+    issueWithFence(c, input());
   } finally {
     c.exec('ROLLBACK');
   }
@@ -256,13 +278,13 @@ test('PG：事务原子性——回滚后回执/分配/outbox 三者皆无；同
   assert.equal(deliveryFinalReceiptLatestByArtifact(c, identity), undefined);
   const outbox = c.prepare('SELECT count(*) AS n FROM delivery_outbox WHERE aggregate_id=?').get('rcpt-rollback') as { n: string | number };
   assert.equal(Number(outbox.n), 0);
-  const issue = deliveryFinalReceiptIssueAtomic(c, input());
+  const issue = issueWithFence(c, input());
   assert.equal(issue.replayed, false);
 });
 
 test('PG：write-once 触发器——内容列 UPDATE 与 DELETE 一律拒绝', (t) => {
   const c = pg(t);
-  const issue = deliveryFinalReceiptIssueAtomic(c, receiptInput({ keySuffix: '3', issuanceKey: 'issuance-3', receiptId: 'rcpt-wonce' }));
+  const issue = issueWithFence(c, receiptInput({ keySuffix: '3', issuanceKey: 'issuance-3', receiptId: 'rcpt-wonce', tenantId: 'tenant-wonce', projectId: 'proj-wonce', artifactId: 'artifact-wonce' }));
   assert.equal(issue.replayed, false);
   assert.throws(() => {
     c.prepare('UPDATE delivery_final_receipts SET artifact_sha256=? WHERE receipt_id=?').run(HEX('ee'), 'rcpt-wonce');
@@ -275,7 +297,7 @@ test('PG：write-once 触发器——内容列 UPDATE 与 DELETE 一律拒绝', 
 test('PG：撤回后最新可查（REVOKED + previousState），终态再迁移冲突', (t) => {
   const c = pg(t);
   const identity = { tenantId: 'tenant-3', projectId: 'proj-3', artifactId: 'artifact-3' };
-  const issue = deliveryFinalReceiptIssueAtomic(c, receiptInput({ keySuffix: '4', issuanceKey: 'issuance-4', receiptId: 'rcpt-revoke' }));
+  const issue = issueWithFence(c, receiptInput({ keySuffix: '4', issuanceKey: 'issuance-4', receiptId: 'rcpt-revoke', tenantId: 'tenant-3', projectId: 'proj-3', artifactId: 'artifact-3' }));
   const revoked = deliveryFinalReceiptTransition(c, issue.receiptId, { to: 'REVOKED', actor: 'op-1', reason: 'qa-revoke', at: NOW });
   assert.equal(revoked.receipt.state, 'REVOKED');
   assert.equal(revoked.receipt.previousState, 'ACTIVE');
@@ -290,10 +312,14 @@ test('PG：撤回后最新可查（REVOKED + previousState），终态再迁移�
 
 test('PG：同修订换键重签 FINAL_RECEIPT_CONFLICT；资格按尝试留痕幂等（评审冻结 vs 放行复验分行）', (t) => {
   const c = pg(t);
-  const base = receiptInput({ keySuffix: '5', issuanceKey: 'issuance-5', receiptId: 'rcpt-dup-id' });
-  deliveryFinalReceiptIssueAtomic(c, base);
+  const base = receiptInput({ keySuffix: '5', issuanceKey: 'issuance-5', receiptId: 'rcpt-dup-id', tenantId: 'tenant-5', projectId: 'proj-5', artifactId: 'artifact-5' });
+  issueWithFence(c, base);
+  // 同修订换「新幂等键」重签：插入层按身份唯一拒绝（围栏下同一保留号本身不得二次过闸）。
   assertErrorCode(
-    () => deliveryFinalReceiptIssueAtomic(c, receiptInput({ keySuffix: '6', issuanceKey: 'issuance-6', receiptId: 'rcpt-dup-id-2' })),
+    () => deliveryFinalReceiptInsert(c, receiptInput({
+      keySuffix: '6', issuanceKey: 'issuance-6', receiptId: 'rcpt-dup-id-2', idempotencyKey: HEX('99'),
+      tenantId: 'tenant-5', projectId: 'proj-5', artifactId: 'artifact-5',
+    })),
     'FINAL_RECEIPT_CONFLICT',
   );
   const row = (attempt: string) => ({
@@ -316,10 +342,11 @@ test('PG：同修订换键重签 FINAL_RECEIPT_CONFLICT；资格按尝试留痕�
 
 test('PG：allocation 唯一约束冲突映射（同幂等键=ISSUANCE_CONFLICT，同身份修订=FINAL_RECEIPT_CONFLICT）', (t) => {
   const c = pg(t);
-  const input = receiptInput({ keySuffix: '7', issuanceKey: 'issuance-7', receiptId: 'rcpt-alloc' });
-  deliveryFinalReceiptIssueAtomic(c, input);
+  const input = receiptInput({ keySuffix: '7', issuanceKey: 'issuance-7', receiptId: 'rcpt-alloc', tenantId: 'tenant-7', projectId: 'proj-7', artifactId: 'artifact-7' });
+  issueWithFence(c, input);
   assertErrorCode(
-    () => deliveryRevisionAllocationInsert(c, { ...input.allocation, revision: 2, receiptId: null }),
+    // 只撞幂等键唯一索引（issuance_key 换新，避免两个唯一约束同时命中时 PG 先报 issuance_key）。
+    () => deliveryRevisionAllocationInsert(c, { ...input.allocation, revision: 2, issuanceKey: 'issuance-7-dup', receiptId: null }),
     'ISSUANCE_CONFLICT',
   );
   assertErrorCode(

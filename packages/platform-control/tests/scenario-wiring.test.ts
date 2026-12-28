@@ -11,7 +11,8 @@ import type { InputCommit } from '../src/store.js';
 import type { Principal } from '../src/policy.js';
 import { runScenarioOf } from '../src/scenarios/scenario-match.js';
 import { planFromScenario } from '../src/scenarios/plan-from-scenario.js';
-import { SCENARIOS_V1 } from '../src/scenarios/scenarios.v1.js';
+import { SCENARIOS_V1, templateScenario } from '../src/scenarios/templates.v1.js';
+import { createScenarioRegistry, type ScenarioRegistry } from '../src/scenarios/scenario-registry.js';
 import type { Scenario } from '../src/scenarios/scenario-schema.js';
 import { draft, withDescriptor } from './helpers.js';
 
@@ -30,11 +31,21 @@ class CaptureExecutor implements RunExecutor {
 }
 
 /** 不注入 scenarios：验证服务构造时的默认接线（内置五场景注册表）。 */
-const setup = async (options: { roleExists?: (roleId: string) => boolean } = {}) => {
+const templateRegistry = (): ScenarioRegistry => {
+  const registry = createScenarioRegistry({ roleExists: () => true });
+  for (const id of ['dvp.produce', 'dvp.revise', 'listing.produce', 'listing.rerun-batch', 'participants.produce']) {
+    const target = templateScenario(id);
+    if (target === undefined) throw new Error(`template missing: ${id}`);
+    registry.register(target, { purpose: 'evaluation' });
+  }
+  return registry;
+};
+const setup = async (options: { roleExists?: (roleId: string) => boolean; scenarios?: ScenarioRegistry } = {}) => {
   const root = await mkdtemp(join(tmpdir(), 'platform-scenario-wiring-'));
   const service = new PlatformControlService(join(root, 'control.sqlite'), new CaptureExecutor(), undefined, {
     requireArtifacts: false,
     ...(options.roleExists ? { roleExists: options.roleExists } : {}),
+    ...(options.scenarios ? { scenarios: options.scenarios } : {}),
   });
   for (const [appId, defaultScenario] of [
     ['ec.dvp', 'dvp.produce'],
@@ -66,7 +77,7 @@ test('default wiring: builtin registry is present and every run records a scenar
     assert.ok(fact, '未注入 scenarios 时 run.scenario 也必须已冻结');
     assert.equal(fact.id, 'dvp.produce');
     assert.equal(fact.match, 'default');
-    assert.equal(fact.formation, 'coauthor');
+    assert.equal(fact.formation, 'autonomous');
   } finally {
     service.close();
     await rm(root, { recursive: true, force: true });
@@ -77,11 +88,11 @@ test('all five builtin scenarios match by declaration (not fallback)', async () 
   const { root, service } = await setup();
   try {
     const cases = [
-      { appId: 'ec.dvp', scenario: 'dvp.produce', formation: 'coauthor' },
-      { appId: 'ec.dvp', scenario: 'dvp.revise', formation: 'production-qc' },
-      { appId: 'ec.listing', scenario: 'listing.produce', formation: 'production-qc' },
-      { appId: 'ec.listing', scenario: 'listing.rerun-batch', formation: 'single-direct' },
-      { appId: 'ec.participants', scenario: 'participants.produce', formation: 'production-qc' },
+      { appId: 'ec.dvp', scenario: 'dvp.produce', formation: 'autonomous' },
+      { appId: 'ec.dvp', scenario: 'dvp.revise', formation: 'autonomous' },
+      { appId: 'ec.listing', scenario: 'listing.produce', formation: 'autonomous' },
+      { appId: 'ec.listing', scenario: 'listing.rerun-batch', formation: 'autonomous' },
+      { appId: 'ec.participants', scenario: 'participants.produce', formation: 'autonomous' },
     ];
     for (const item of cases) {
       const work = newWork(service, item.appId, `场景 ${item.scenario}`);
@@ -100,7 +111,7 @@ test('all five builtin scenarios match by declaration (not fallback)', async () 
 });
 
 test('formation start refuses a role above the allowed ceiling (SCENARIO_ROLE_NOT_ALLOWED)', async () => {
-  const { root, service } = await setup({ roleExists: () => true });
+  const { root, service } = await setup({ roleExists: () => true, scenarios: templateRegistry() });
   try {
     service.setFormationEnabled(true);
     const work = newWork(service, 'ec.dvp', '越界岗位');
@@ -121,7 +132,7 @@ test('formation start refuses a role above the allowed ceiling (SCENARIO_ROLE_NO
 });
 
 test('formation start refuses a plan missing a required role (SCENARIO_REQUIRED_ROLE_MISSING)', async () => {
-  const { root, service } = await setup({ roleExists: () => true });
+  const { root, service } = await setup({ roleExists: () => true, scenarios: templateRegistry() });
   try {
     service.setFormationEnabled(true);
     const work = newWork(service, 'ec.dvp', '缺必备岗位');

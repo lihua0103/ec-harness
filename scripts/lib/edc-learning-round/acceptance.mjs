@@ -97,7 +97,7 @@ export function buildAcceptanceSpec({ candidateContent, reviewRun, judgment: jud
   return { spec, evidence: { documents } };
 }
 
-async function activateOne({ client, candidate, manifestItem, judgment, reviewRun, artifacts, formalInput = null, revokedHistory = [], fetchImpl, token = null, knowledgeToken = null, env = process.env }) {
+async function activateOne({ client, candidate, manifestItem, judgment, reviewRun, artifacts, formalInput = null, revokedHistory = [], revocationValidator, fetchImpl, token = null, knowledgeToken = null, env = process.env }) {
   const base = {
     knowledgeId: candidate.knowledgeId,
     revision: candidate.revision,
@@ -113,7 +113,7 @@ async function activateOne({ client, candidate, manifestItem, judgment, reviewRu
     } catch (error) {
       return { ...base, outcome: 'NOT_ACTIVATED', code: 'ACCEPTANCE_CONTEXT_UNAVAILABLE', evidence: { mode: 'diagnostic', blockers: [errorCodeOf(error)] } };
     }
-    const revoked = revocationBlockers({ candidateContent: { knowledgeId: candidate.knowledgeId }, revision: candidate.revision, revokedHistory: context.revokedHistory, formalInput });
+    const revoked = revocationBlockers({ candidateContent: { knowledgeId: candidate.knowledgeId }, revision: candidate.revision, revokedHistory: context.revokedHistory, formalInput, revocationValidator });
     if (revoked.length > 0) {
       return { ...base, outcome: 'NOT_ACTIVATED', code: 'ACCEPTANCE_RECORD_REVOKED', evidence: { mode: 'diagnostic', blockers: revoked } };
     }
@@ -144,7 +144,7 @@ async function activateOne({ client, candidate, manifestItem, judgment, reviewRu
     // 无凭据不得跳过校验或回退旧路径：未接线权威回执时显式拒绝。
     return { ...base, outcome: 'NOT_ACTIVATED', code: 'ACCEPTANCE_FORMAL_INPUT_MISSING', evidence: { mode: 'authoritative', blockers: ['ACCEPTANCE_FORMAL_INPUT_MISSING'] } };
   }
-  const verdict = verifyAcceptanceEvidence({ formalInput, reviewRun, candidate, candidateContent: content, revokedHistory: context.revokedHistory, activePatterns: context.activePatterns });
+  const verdict = verifyAcceptanceEvidence({ formalInput, reviewRun, candidate, candidateContent: content, revokedHistory: context.revokedHistory, activePatterns: context.activePatterns, revocationValidator });
   if (!verdict.ok) {
     return {
       ...base, outcome: 'NOT_ACTIVATED', code: verdict.code ?? 'ACCEPTANCE_EVIDENCE_INCOMPLETE',
@@ -178,7 +178,7 @@ async function activateOne({ client, candidate, manifestItem, judgment, reviewRu
     candidateContent: content,
     revokedHistory: context.revokedHistory,
     formalInput,
-  });
+  }, { revocationValidator });
   if (!recheck.ok) {
     return {
       ...base, outcome: 'NOT_ACTIVATED', code: recheck.blockers[0] ?? 'ACCEPTANCE_RECORD_REVOKED',
@@ -216,7 +216,7 @@ async function activateOne({ client, candidate, manifestItem, judgment, reviewRu
 }
 
 /** 逐个 ENDORSE 候选激活：核对 manifest 与逐条判断 → 读库内候选内容 → 构造 spec/evidence → POST /acceptance/operator。 */
-export async function activateCandidates({ client, endorse, manifestItems, reviewRun, artifacts, formalInput = null, revokedHistory = [], fetchImpl, token = null, knowledgeToken = null, env = process.env }) {
+export async function activateCandidates({ client, endorse, manifestItems, reviewRun, artifacts, formalInput = null, revokedHistory = [], revocationValidator, fetchImpl, token = null, knowledgeToken = null, env = process.env }) {
   const manifestByKey = new Map((Array.isArray(manifestItems) ? manifestItems : [])
     .map((item) => [`${item.knowledgeId}@${item.revision}`, item]));
   const judgmentByKey = new Map();
@@ -249,7 +249,7 @@ export async function activateCandidates({ client, endorse, manifestItems, revie
       continue;
     }
     results.push(await activateOne({
-      client, candidate, manifestItem, judgment: endorseItems[0], reviewRun, artifacts, formalInput, revokedHistory, fetchImpl, token, knowledgeToken, env,
+      client, candidate, manifestItem, judgment: endorseItems[0], reviewRun, artifacts, formalInput, revokedHistory, revocationValidator, fetchImpl, token, knowledgeToken, env,
     }));
   }
   return results;

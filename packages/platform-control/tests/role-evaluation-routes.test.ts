@@ -17,6 +17,7 @@ import {
 } from '../src/training/role-evaluation-store.js';
 import { createRoleEvaluationService } from '../src/training/role-evaluation-service.js';
 import { createRoleEvaluationPreregistrations } from '../src/training/role-evaluation-preregistration.js';
+import { DEFAULT_PAIRING_KEY_SPEC } from '../src/training/preregistration.js';
 import type { EvaluationCase, EvaluationRun } from '../src/training/evaluation-set.js';
 import { closeFixtureDb, openFixtureDb } from './pg-fixture.js';
 import {
@@ -389,9 +390,11 @@ test('preregistrations：POST 登记 201 → GET 留档 200；写读路由分别
       scenarioId: 'scenario-s1',
       projectId: 'proj-1',
       evaluationSet: { setId: 'set-route-1', caseIds: ['case-01', 'case-02'] },
+      pairingKeySpec: DEFAULT_PAIRING_KEY_SPEC,
       arms: [
-        { armId: 'arm-t', role: 'treatment' },
-        { armId: 'arm-c', role: 'control' },
+        { armId: 'arm-collab', kind: 'collaboration' },
+        { armId: 'arm-single', kind: 'single-run' },
+        { armId: 'arm-fixed', kind: 'fixed-script' },
       ],
       strata: ['cluster-1'],
       primaryMetric: 'first-attempt-pass',
@@ -430,9 +433,11 @@ test('preregistrations：POST 登记 201 → GET 留档 200；写读路由分别
       scenarioId: 'scenario-s1',
       projectId: 'proj-1',
       evaluationSet: { setId: 'set-route-2', caseIds: ['case-01', 'case-02'] },
+      pairingKeySpec: DEFAULT_PAIRING_KEY_SPEC,
       arms: [
-        { armId: 'arm-t', role: 'treatment' },
-        { armId: 'arm-c', role: 'control' },
+        { armId: 'arm-collab', kind: 'collaboration' },
+        { armId: 'arm-single', kind: 'single-run' },
+        { armId: 'arm-fixed', kind: 'fixed-script' },
       ],
       strata: ['cluster-1'],
       primaryMetric: 'first-attempt-pass',

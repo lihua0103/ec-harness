@@ -18,6 +18,7 @@ import {
   type VizGrid,
 } from '../src/scenarios/plugin-source-cases.js';
 import { SCENARIOS_V1 } from '../src/scenarios/scenarios.v1.js';
+import { templateScenario } from '../src/scenarios/templates.v1.js';
 
 // EL-15：三插件来源 case 入口（来源事件/个案编号/来源版本/项目范围）与独立对照；
 // 只使用合成夹具，不引用真实项目数据。
@@ -292,15 +293,22 @@ test('dm-viz 标签互换、encode 交换、不支持维度与格点不符均被
   assert.equal(seriesSwap.ok, false);
   assert.ok(seriesSwap.reasonCodes.includes('VIZ_ENCODE_TAMPERED'));
 
-  // 不支持的维度解释
-  const unsupported = validateVizSourceCase({
+  // 维度解释是开放词表（2026-12-27）：三方一致的业务维度通过；形状非法（空白）才拒。
+  const openDimension = validateVizSourceCase({
     core: { ...vizCore, dimension: 'subject_private' },
     sourceCase,
     chart: vizChart({ dimension: 'subject_private' }),
     grid: vizGrid({ dimension: 'subject_private' }),
   });
-  assert.equal(unsupported.ok, false);
-  assert.ok(unsupported.reasonCodes.includes('VIZ_DIMENSION_UNSUPPORTED:subject_private'));
+  assert.equal(openDimension.ok, true, openDimension.reasonCodes.join(','));
+  const malformedDimension = validateVizSourceCase({
+    core: { ...vizCore, dimension: '   ' },
+    sourceCase,
+    chart: vizChart({ dimension: '   ' }),
+    grid: vizGrid({ dimension: '   ' }),
+  });
+  assert.equal(malformedDimension.ok, false);
+  assert.ok(malformedDimension.reasonCodes.includes('VIZ_DIMENSION_INVALID'), malformedDimension.reasonCodes.join(','));
 
   // 坐标交换
   const swappedCoordinates = validateVizSourceCase({
@@ -429,7 +437,10 @@ test('三插件独立场景声明不引用 DVP 场景标识且不复制 DVP 场�
 });
 
 test('引用 DVP 标识、DVP 专有步骤名或直接复制 DVP 场景被拒并返回禁止码', () => {
-  const dvpProduce = scenarioById('dvp.produce');
+  // 2026-12-26：内置业务场景改为自主策略声明（无合著结构），DVP 合著结构真源在显式模板库；
+  // 复制 DVP 场景的用例必须取模板库声明，才能覆盖「合著结构直接复制」护栏。
+  const dvpProduce = templateScenario('dvp.produce');
+  assert.ok(dvpProduce !== undefined && dvpProduce.coauthorStructure !== undefined, 'DVP 模板场景必须带合著结构');
   const copied = validatePluginScenarioDeclarations({ plugin: 'dm-listing', scenario: dvpProduce });
   assert.equal(copied.ok, false);
   assert.ok(copied.reasonCodes.includes(DVP_SCENARIO_REUSE_FORBIDDEN));

@@ -44,12 +44,6 @@ import {
 } from './scheduling/progress-child.js';
 import { verifyInstalledArtifacts } from './artifact-verify.js';
 import { knowledgeBindingArtifact } from './knowledge-binding.js';
-import { isKnowledgeReviewRun, KNOWLEDGE_REVIEW_PATCH_FILE, KNOWLEDGE_REVIEW_PATCH_YAML } from './scenarios/knowledge-review.js';
-import {
-  isKnowledgeCurationRun,
-  KNOWLEDGE_CURATION_PATCH_FILE,
-  KNOWLEDGE_CURATION_PATCH_YAML,
-} from './scenarios/knowledge-curation.js';
 import {
   DOMAIN_CONTROL_FILE,
   PosixProcessGroupSupervisor,
@@ -77,10 +71,12 @@ import {
   WorkerLaunchGuard,
   observeWithin,
   readWorkerManifest,
+  resolveWorkerPracticeBriefs,
   sessionActivities,
   workerPrompt,
   type ExitEvidenceStore,
   type WorkerConfig,
+  type WorkerExecutorOptions,
   type WorkerNotification,
 } from './worker.js';
 
@@ -271,6 +267,7 @@ export class ChildProcessWorkerExecutor implements RunExecutor {
   constructor(
     private readonly config: ChildWorkerConfig,
     private readonly exitEvidence?: ExitEvidenceStore,
+    private readonly options: WorkerExecutorOptions = {},
   ) {
     if (!isAbsolute(config.dshHome) || !isAbsolute(config.workspace)) {
       throw new PlatformError('WORKER_CONFIG_INVALID', 'dshHome/workspace 必须是绝对路径');
@@ -547,7 +544,10 @@ export class ChildProcessWorkerExecutor implements RunExecutor {
     const jobPath = join(jobDir, 'job.json');
     // EL-07/J5（QA02）：child 入口与 in-process 同源消费权威 deploymentPath 指引证据；缺证据严格拒。
     const guidanceEvidence = await loadWorkerGuidanceEvidence(plan, this.config);
-    const prompt = workerPrompt(run, plan, workspace, inputs, guidanceEvidence);
+    const practiceBriefs = await resolveWorkerPracticeBriefs(
+      this.options.practiceBriefFor, run, plan, knowledge?.declaration === 'declared-none',
+    );
+    const prompt = workerPrompt(run, plan, workspace, inputs, guidanceEvidence, practiceBriefs);
     // (i) Run 知识绑定随单投递（child-process 模式同款）：绑定文件 + per-run patch 进 job 目录，
     // worker 宿主快照解析器本地未命中（worker-home 存储分离）时读文件还原，与对话路径同源。
     const harnessPatches = [...(this.config.patches ?? [])];
@@ -556,19 +556,6 @@ export class ChildProcessWorkerExecutor implements RunExecutor {
       await writeFile(join(jobDir, 'knowledge-binding.json'), JSON.stringify(bindingArtifact.file, null, 2), { mode: 0o600 });
       await writeFile(join(jobDir, 'knowledge-binding.patch.yml'), bindingArtifact.patchYaml, { mode: 0o600 });
       harnessPatches.push(join(jobDir, 'knowledge-binding.patch.yml'));
-    }
-    // WP-C 复盘派发腿（child-process 模式同款）：复盘 Run 随单投递 reviewTools patch 进 job 目录，
-    // worker 宿主的 ec-platform-knowledge bundle 据此注册复盘技能；非复盘 Run 不投递。
-    if (isKnowledgeReviewRun(run)) {
-      const reviewPatchPath = join(jobDir, KNOWLEDGE_REVIEW_PATCH_FILE);
-      await writeFile(reviewPatchPath, KNOWLEDGE_REVIEW_PATCH_YAML, { mode: 0o600 });
-      harnessPatches.push(reviewPatchPath);
-    }
-    // 系统知识沉淀派发腿（child-process 同款）：curation Run 随单投递 reviewTools patch 进 job 目录。
-    if (isKnowledgeCurationRun(run)) {
-      const curationPatchPath = join(jobDir, KNOWLEDGE_CURATION_PATCH_FILE);
-      await writeFile(curationPatchPath, KNOWLEDGE_CURATION_PATCH_YAML, { mode: 0o600 });
-      harnessPatches.push(curationPatchPath);
     }
     // EL-07/J6（CR04）：父侧核验后的同代封套/入口绑定随 job 下发；child 启动 harness 前按真实字节复核。
     const releaseBinding = verifiedReleaseEnvelope === undefined

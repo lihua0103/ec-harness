@@ -45,6 +45,12 @@ var validateIdentity = (identity) => {
       throw new PlanError("PLAN_IDENTITY_INVALID", `contract ${ref.version}`);
     }
   }
+  if (identity.clinicalRoles !== void 0) {
+    const snapshot = identity.clinicalRoles;
+    if (snapshot.version !== "1") throw new PlanError("PLAN_IDENTITY_INVALID", "clinicalRoles version");
+    const recomputed = digestOf({ version: snapshot.version, roles: snapshot.roles, requirements: snapshot.requirements });
+    if (recomputed !== snapshot.digest) throw new PlanError("PLAN_IDENTITY_INVALID", "clinicalRoles digest");
+  }
 };
 function resolveExecutionPlan(release2) {
   identifier(release2.appId);
@@ -1824,6 +1830,173 @@ function isReviewCurrent(reviewHandoff, probe) {
   return { current: true };
 }
 
+// src/orchestration/frozen-role-context.ts
+import { createHash as createHash5 } from "node:crypto";
+var FROZEN_ROLE_CONTEXT_SCHEMA = "dsh.frozen-role-context/1";
+var FROZEN_ROLE_SOURCE = "plan-steps";
+var FROZEN_ROLE_CONTEXT_ERROR = "FROZEN_ROLE_CONTEXT_INVALID";
+var FROZEN_SUPPLIER_ROLE_ALIASES = ["edc-builder", "clinical.edc-builder"];
+var FrozenRoleContextError = class extends Error {
+  constructor(code, message) {
+    super(message ?? code);
+    this.code = code;
+    this.name = "FrozenRoleContextError";
+  }
+  code;
+};
+var invalid2 = (detail) => new FrozenRoleContextError(FROZEN_ROLE_CONTEXT_ERROR, detail);
+var FROZEN_KEYS = [
+  "schema",
+  "scenarioId",
+  "scenarioDigest",
+  "supplierRoles",
+  "executionRoles",
+  "roleSource",
+  "bindingDigest"
+];
+var IDENTIFIER = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,159}$/;
+var DIGEST = /^[0-9a-f]{64}$/;
+var isPlainObject4 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+var assertClosedKeys2 = (value, allowed, label) => {
+  for (const key of Object.keys(value)) {
+    if (!allowed.includes(key)) throw invalid2(`${label} \u542B\u672A\u77E5\u952E ${key}`);
+  }
+};
+var parseText = (value, label) => {
+  if (typeof value !== "string" || !IDENTIFIER.test(value)) throw invalid2(`${label} \u975E\u6CD5: ${String(value)}`);
+  return value;
+};
+var parseDigest = (value, label) => {
+  if (typeof value !== "string" || !DIGEST.test(value)) throw invalid2(`${label} \u975E\u6CD5: ${String(value)}`);
+  return value;
+};
+var parseRoleList = (value, label) => {
+  if (!Array.isArray(value) || value.length === 0) throw invalid2(`${label} \u5FC5\u987B\u662F\u975E\u7A7A\u6570\u7EC4`);
+  const roles = value.map((roleId, index) => parseText(roleId, `${label}[${index}]`));
+  if (new Set(roles).size !== roles.length) throw invalid2(`${label} \u542B\u91CD\u590D\u89D2\u8272`);
+  return roles;
+};
+var isSupplierAlias = (roleId) => FROZEN_SUPPLIER_ROLE_ALIASES.includes(roleId);
+var isReservedSupplierName = (roleId) => FROZEN_SUPPLIER_ROLE_ALIASES.includes(roleId.trim().toLowerCase());
+var validatePartition = (supplierRoles, executionRoles) => {
+  if (supplierRoles.length === 0) throw invalid2("supplierRoles \u4E0D\u5F97\u4E3A\u7A7A");
+  if (!supplierRoles.some(isSupplierAlias)) throw invalid2("supplierRoles \u7F3A\u5C11\u4F9B\u6750\u89D2\u8272");
+  for (const roleId of supplierRoles) {
+    if (!isSupplierAlias(roleId)) throw invalid2(`supplierRoles \u542B\u975E\u4F9B\u6750\u89D2\u8272: ${roleId}`);
+  }
+  for (const roleId of executionRoles) {
+    if (isReservedSupplierName(roleId)) throw invalid2(`executionRoles \u6DF7\u5165\u4F9B\u6750\u89D2\u8272: ${roleId}`);
+  }
+};
+function frozenCanonicalJson(value) {
+  if (value === null || typeof value === "string" || typeof value === "boolean") return JSON.stringify(value);
+  if (typeof value === "number" && Number.isFinite(value)) return JSON.stringify(value);
+  if (Array.isArray(value)) return `[${value.map(frozenCanonicalJson).join(",")}]`;
+  if (isPlainObject4(value)) {
+    const keys = Object.keys(value).filter((key) => value[key] !== void 0).sort();
+    return `{${keys.map((key) => `${JSON.stringify(key)}:${frozenCanonicalJson(value[key])}`).join(",")}}`;
+  }
+  throw invalid2("non-json-value");
+}
+var sha256 = (value) => createHash5("sha256").update(frozenCanonicalJson(value)).digest("hex");
+var frozenRoleContextDigest = (fields) => {
+  const { planWithoutContext, ...context } = fields;
+  return sha256({
+    context: { schema: FROZEN_ROLE_CONTEXT_SCHEMA, ...context },
+    plan: planWithoutContext
+  });
+};
+var stepsExecutionRoles = (planWithoutContext) => {
+  const steps = planWithoutContext.steps;
+  if (!Array.isArray(steps) || steps.length === 0) throw invalid2("plan.steps \u5FC5\u987B\u662F\u975E\u7A7A\u6570\u7EC4");
+  const roles = [];
+  for (const step of steps) {
+    if (!isPlainObject4(step)) throw invalid2("plan.steps[] \u4E0D\u662F\u5BF9\u8C61");
+    const roleId = parseText(step.roleId, "plan.steps[].roleId");
+    if (!roles.includes(roleId)) roles.push(roleId);
+  }
+  return roles;
+};
+var withoutFrozenRoleContext = (plan) => {
+  const { frozenRoleContext: _omitted, ...rest } = plan;
+  return rest;
+};
+var sameRoles = (left, right) => left.length === right.length && left.every((roleId, index) => roleId === right[index]);
+function parseFrozenRoleContext(value) {
+  if (!isPlainObject4(value)) throw invalid2("frozenRoleContext \u5FC5\u987B\u662F\u5BF9\u8C61");
+  assertClosedKeys2(value, FROZEN_KEYS, "frozenRoleContext");
+  if (value.schema !== FROZEN_ROLE_CONTEXT_SCHEMA) {
+    throw invalid2(`schema \u5FC5\u987B\u662F ${FROZEN_ROLE_CONTEXT_SCHEMA}`);
+  }
+  const scenarioId = parseText(value.scenarioId, "scenarioId");
+  const scenarioDigest = parseDigest(value.scenarioDigest, "scenarioDigest");
+  const supplierRoles = parseRoleList(value.supplierRoles, "supplierRoles");
+  const executionRoles = parseRoleList(value.executionRoles, "executionRoles");
+  validatePartition(supplierRoles, executionRoles);
+  if (value.roleSource !== FROZEN_ROLE_SOURCE) throw invalid2(`roleSource \u5FC5\u987B\u662F ${FROZEN_ROLE_SOURCE}`);
+  const bindingDigest = parseDigest(value.bindingDigest, "bindingDigest");
+  return {
+    schema: FROZEN_ROLE_CONTEXT_SCHEMA,
+    scenarioId,
+    scenarioDigest,
+    supplierRoles,
+    executionRoles,
+    roleSource: FROZEN_ROLE_SOURCE,
+    bindingDigest
+  };
+}
+function createFrozenRoleContext(input) {
+  if (!isPlainObject4(input)) throw invalid2("input \u5FC5\u987B\u662F\u5BF9\u8C61");
+  if (!isPlainObject4(input.planWithoutContext)) throw invalid2("planWithoutContext \u5FC5\u987B\u662F\u5BF9\u8C61");
+  if ("frozenRoleContext" in input.planWithoutContext) throw invalid2("planWithoutContext \u4E0D\u5F97\u542B frozenRoleContext");
+  const scenarioId = parseText(input.scenarioId, "scenarioId");
+  const scenarioDigest = parseDigest(input.scenarioDigest, "scenarioDigest");
+  const supplierRoles = parseRoleList(input.supplierRoles, "supplierRoles");
+  const executionRoles = parseRoleList(input.executionRoles, "executionRoles");
+  validatePartition(supplierRoles, executionRoles);
+  const plan = input.planWithoutContext;
+  if (plan.scenarioId !== scenarioId) throw invalid2("scenarioId \u4E0E\u8BA1\u5212\u4E0D\u4E00\u81F4");
+  const stepRoles = stepsExecutionRoles(plan);
+  if (!sameRoles(stepRoles, executionRoles)) throw invalid2("executionRoles \u4E0E\u8BA1\u5212\u6B65\u9AA4\u4E0D\u4E00\u81F4");
+  const bindingDigest = frozenRoleContextDigest({
+    scenarioId,
+    scenarioDigest,
+    supplierRoles,
+    executionRoles,
+    roleSource: FROZEN_ROLE_SOURCE,
+    planWithoutContext: plan
+  });
+  return parseFrozenRoleContext({
+    schema: FROZEN_ROLE_CONTEXT_SCHEMA,
+    scenarioId,
+    scenarioDigest,
+    supplierRoles,
+    executionRoles,
+    roleSource: FROZEN_ROLE_SOURCE,
+    bindingDigest
+  });
+}
+function verifyFrozenRoleContext(plan) {
+  if (!isPlainObject4(plan)) throw invalid2("\u8BA1\u5212\u5FC5\u987B\u662F\u5BF9\u8C61");
+  const raw = plan.frozenRoleContext;
+  if (raw === void 0) return void 0;
+  const context = parseFrozenRoleContext(raw);
+  if (plan.scenarioId !== context.scenarioId) throw invalid2("scenarioId \u4E0E\u8BA1\u5212\u4E0D\u4E00\u81F4");
+  const planWithoutContext = withoutFrozenRoleContext(plan);
+  const stepRoles = stepsExecutionRoles(planWithoutContext);
+  if (!sameRoles(stepRoles, context.executionRoles)) throw invalid2("executionRoles \u4E0E\u8BA1\u5212\u6B65\u9AA4\u4E0D\u4E00\u81F4");
+  const expected = frozenRoleContextDigest({
+    scenarioId: context.scenarioId,
+    scenarioDigest: context.scenarioDigest,
+    supplierRoles: context.supplierRoles,
+    executionRoles: context.executionRoles,
+    roleSource: context.roleSource,
+    planWithoutContext
+  });
+  if (context.bindingDigest !== expected) throw invalid2("bindingDigest \u4E0E\u8BA1\u5212\u4E0D\u4E00\u81F4");
+  return context;
+}
+
 // src/orchestration/plan-schema.ts
 var OrchestrationPlanError = class extends Error {
   constructor(code, message) {
@@ -1843,7 +2016,8 @@ var PLAN_KEYS = /* @__PURE__ */ new Set([
   "changeReason",
   "predicateRegistryRevision",
   "steps",
-  "budget"
+  "budget",
+  "frozenRoleContext"
 ]);
 var STEP_KEYS = /* @__PURE__ */ new Set([
   "stepId",
@@ -1860,25 +2034,25 @@ var STEP_KEYS = /* @__PURE__ */ new Set([
 var PLAN_BUDGET_KEYS = /* @__PURE__ */ new Set(["maxSteps", "maxTokens", "maxDurationMs", "maxRetries", "maxConcurrency"]);
 var STEP_BUDGET_KEYS = /* @__PURE__ */ new Set(["tokens", "durationMs"]);
 var DONE_WHEN_KEYS = /* @__PURE__ */ new Set(["predicateIds"]);
-var invalid2 = (detail) => new OrchestrationPlanError("ORCHESTRATION_PLAN_INVALID", detail);
+var invalid3 = (detail) => new OrchestrationPlanError("ORCHESTRATION_PLAN_INVALID", detail);
 var identifier3 = (value) => /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,159}$/.test(value);
-var isPlainObject4 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
-var assertClosedKeys2 = (value, allowed, label) => {
+var isPlainObject5 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+var assertClosedKeys3 = (value, allowed, label) => {
   for (const key of Object.keys(value)) {
-    if (!allowed.has(key)) throw invalid2(`${label} \u542B\u672A\u77E5\u952E ${key}`);
+    if (!allowed.has(key)) throw invalid3(`${label} \u542B\u672A\u77E5\u952E ${key}`);
   }
 };
 var parseIdentifier = (value, label) => {
-  if (typeof value !== "string" || !identifier3(value)) throw invalid2(`${label} \u975E\u6CD5: ${String(value)}`);
+  if (typeof value !== "string" || !identifier3(value)) throw invalid3(`${label} \u975E\u6CD5: ${String(value)}`);
   return value;
 };
 var parseIdentifierList = (value, label) => {
-  if (!Array.isArray(value)) throw invalid2(`${label} \u5FC5\u987B\u662F\u6570\u7EC4`);
+  if (!Array.isArray(value)) throw invalid3(`${label} \u5FC5\u987B\u662F\u6570\u7EC4`);
   return value.map((item, index) => parseIdentifier(item, `${label}[${index}]`));
 };
 var parseCount = (value, label, minimum) => {
   if (typeof value !== "number" || !Number.isSafeInteger(value) || value < minimum) {
-    throw invalid2(`${label} \u5FC5\u987B\u662F\u4E0D\u5C0F\u4E8E ${minimum} \u7684\u6574\u6570: ${String(value)}`);
+    throw invalid3(`${label} \u5FC5\u987B\u662F\u4E0D\u5C0F\u4E8E ${minimum} \u7684\u6574\u6570: ${String(value)}`);
   }
   return value;
 };
@@ -1889,29 +2063,29 @@ var parseOptionalVersion = (value, label) => {
 };
 var parseOptionalText = (value, label) => {
   if (value === void 0) return void 0;
-  if (typeof value !== "string" || !value.trim()) throw invalid2(`${label} \u5FC5\u987B\u662F\u975E\u7A7A\u6587\u6848`);
+  if (typeof value !== "string" || !value.trim()) throw invalid3(`${label} \u5FC5\u987B\u662F\u975E\u7A7A\u6587\u6848`);
   return value;
 };
 var parseStepBudget = (value, label) => {
-  if (!isPlainObject4(value)) throw invalid2(`${label} \u4E0D\u662F\u5BF9\u8C61`);
-  assertClosedKeys2(value, STEP_BUDGET_KEYS, label);
+  if (!isPlainObject5(value)) throw invalid3(`${label} \u4E0D\u662F\u5BF9\u8C61`);
+  assertClosedKeys3(value, STEP_BUDGET_KEYS, label);
   return {
     tokens: parseCount(value.tokens, `${label}.tokens`, 1),
     durationMs: parseCount(value.durationMs, `${label}.durationMs`, 1)
   };
 };
 var parseDoneWhen = (value, label) => {
-  if (!isPlainObject4(value)) throw invalid2(`${label} \u4E0D\u662F\u5BF9\u8C61`);
-  assertClosedKeys2(value, DONE_WHEN_KEYS, label);
+  if (!isPlainObject5(value)) throw invalid3(`${label} \u4E0D\u662F\u5BF9\u8C61`);
+  assertClosedKeys3(value, DONE_WHEN_KEYS, label);
   const predicateIds = parseIdentifierList(value.predicateIds, `${label}.predicateIds`);
-  if (predicateIds.length === 0) throw invalid2(`${label}.predicateIds \u4E0D\u5F97\u4E3A\u7A7A`);
+  if (predicateIds.length === 0) throw invalid3(`${label}.predicateIds \u4E0D\u5F97\u4E3A\u7A7A`);
   return { predicateIds };
 };
 var parseStep = (value, index) => {
   const label = `steps[${index}]`;
-  if (!isPlainObject4(value)) throw invalid2(`${label} \u4E0D\u662F\u5BF9\u8C61`);
-  assertClosedKeys2(value, STEP_KEYS, label);
-  if (typeof value.started !== "boolean") throw invalid2(`${label}.started \u5FC5\u987B\u662F\u5E03\u5C14\u503C`);
+  if (!isPlainObject5(value)) throw invalid3(`${label} \u4E0D\u662F\u5BF9\u8C61`);
+  assertClosedKeys3(value, STEP_KEYS, label);
+  if (typeof value.started !== "boolean") throw invalid3(`${label}.started \u5FC5\u987B\u662F\u5E03\u5C14\u503C`);
   return {
     stepId: parseIdentifier(value.stepId, `${label}.stepId`),
     roleId: parseIdentifier(value.roleId, `${label}.roleId`),
@@ -1926,8 +2100,8 @@ var parseStep = (value, index) => {
   };
 };
 var parsePlanBudget = (value) => {
-  if (!isPlainObject4(value)) throw invalid2("budget \u4E0D\u662F\u5BF9\u8C61");
-  assertClosedKeys2(value, PLAN_BUDGET_KEYS, "budget");
+  if (!isPlainObject5(value)) throw invalid3("budget \u4E0D\u662F\u5BF9\u8C61");
+  assertClosedKeys3(value, PLAN_BUDGET_KEYS, "budget");
   return {
     maxSteps: parseCount(value.maxSteps, "budget.maxSteps", 1),
     maxTokens: parseCount(value.maxTokens, "budget.maxTokens", 1),
@@ -1937,25 +2111,25 @@ var parsePlanBudget = (value) => {
   };
 };
 var parseSteps = (value) => {
-  if (!Array.isArray(value)) throw invalid2("steps \u5FC5\u987B\u662F\u6570\u7EC4");
-  if (value.length === 0) throw invalid2("steps \u4E0D\u5F97\u4E3A\u7A7A");
+  if (!Array.isArray(value)) throw invalid3("steps \u5FC5\u987B\u662F\u6570\u7EC4");
+  if (value.length === 0) throw invalid3("steps \u4E0D\u5F97\u4E3A\u7A7A");
   const steps = value.map((item, index) => parseStep(item, index));
   const seen = /* @__PURE__ */ new Set();
   for (const step of steps) {
-    if (seen.has(step.stepId)) throw invalid2(`\u6B65\u9AA4\u53F7\u91CD\u590D ${step.stepId}`);
+    if (seen.has(step.stepId)) throw invalid3(`\u6B65\u9AA4\u53F7\u91CD\u590D ${step.stepId}`);
     seen.add(step.stepId);
   }
   return steps;
 };
 function parseOrchestrationPlan(value) {
-  if (!isPlainObject4(value)) throw invalid2("\u7F16\u6392\u8BA1\u5212\u5FC5\u987B\u662F\u5BF9\u8C61");
-  assertClosedKeys2(value, PLAN_KEYS, "\u7F16\u6392\u8BA1\u5212");
+  if (!isPlainObject5(value)) throw invalid3("\u7F16\u6392\u8BA1\u5212\u5FC5\u987B\u662F\u5BF9\u8C61");
+  assertClosedKeys3(value, PLAN_KEYS, "\u7F16\u6392\u8BA1\u5212");
   if (value.schema !== ORCHESTRATION_PLAN_SCHEMA) {
-    throw invalid2(`schema \u5FC5\u987B\u662F ${ORCHESTRATION_PLAN_SCHEMA}`);
+    throw invalid3(`schema \u5FC5\u987B\u662F ${ORCHESTRATION_PLAN_SCHEMA}`);
   }
   const version = parsePositiveVersion(value.version, "version");
   const parentVersion = parseOptionalVersion(value.parentVersion, "parentVersion");
-  return {
+  const base = {
     schema: ORCHESTRATION_PLAN_SCHEMA,
     planId: parseIdentifier(value.planId, "planId"),
     version,
@@ -1967,6 +2141,17 @@ function parseOrchestrationPlan(value) {
     steps: parseSteps(value.steps),
     budget: parsePlanBudget(value.budget)
   };
+  if (value.frozenRoleContext === void 0) return base;
+  let frozenRoleContext;
+  try {
+    const verified = verifyFrozenRoleContext({ ...base, frozenRoleContext: value.frozenRoleContext });
+    if (verified === void 0) throw new FrozenRoleContextError("FROZEN_ROLE_CONTEXT_INVALID", "missing");
+    frozenRoleContext = verified;
+  } catch (error) {
+    if (error instanceof FrozenRoleContextError) throw invalid3(`frozenRoleContext: ${error.message}`);
+    throw error;
+  }
+  return { ...base, frozenRoleContext };
 }
 
 // src/orchestration/plan-validate.ts
@@ -2264,11 +2449,11 @@ function planContextLoad(budget, input) {
     reason: `\u5F3A\u5236\u5206\u6BB5\uFF0C\u4E0D\u8BFB\u5168\u6587\uFF1A${why}`
   };
 }
-var isPlainObject5 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+var isPlainObject6 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 var isNonEmptyStringArray = (value) => Array.isArray(value) && value.length > 0 && value.every((item) => typeof item === "string" && item.trim().length > 0);
 var isNonEmptyText = (value) => typeof value === "string" && value.trim().length > 0;
 function assertSummaryRetains(summary) {
-  if (!isPlainObject5(summary)) {
+  if (!isPlainObject6(summary)) {
     throw new ContextBudgetError("CONTEXT_SUMMARY_INCOMPLETE", "\u6458\u8981\u5FC5\u987B\u662F\u5BF9\u8C61");
   }
   const missing = [];
@@ -2302,31 +2487,31 @@ var PROPOSAL_KEYS = /* @__PURE__ */ new Set([
 ]);
 var TARGET_KEYS = /* @__PURE__ */ new Set(["toolId", "retrievalQuery", "consultRoleId"]);
 var TARGET_FIELD_KEYS = ["toolId", "retrievalQuery", "consultRoleId"];
-var invalid3 = (detail) => new OrchestratorProposalError("PROPOSAL_INVALID", detail);
-var isPlainObject6 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
-var assertClosedKeys3 = (value, allowed, label) => {
+var invalid4 = (detail) => new OrchestratorProposalError("PROPOSAL_INVALID", detail);
+var isPlainObject7 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+var assertClosedKeys4 = (value, allowed, label) => {
   for (const key of Object.keys(value)) {
-    if (!allowed.has(key)) throw invalid3(`${label} \u542B\u672A\u77E5\u952E ${key}`);
+    if (!allowed.has(key)) throw invalid4(`${label} \u542B\u672A\u77E5\u952E ${key}`);
   }
 };
 var parseIdentifier2 = (value, label) => {
   if (typeof value !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,159}$/.test(value)) {
-    throw invalid3(`${label} \u975E\u6CD5: ${String(value)}`);
+    throw invalid4(`${label} \u975E\u6CD5: ${String(value)}`);
   }
   return value;
 };
 var parseRevision = (value, label) => {
   if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 1) {
-    throw invalid3(`${label} \u5FC5\u987B\u662F\u4E0D\u5C0F\u4E8E 1 \u7684\u6574\u6570: ${String(value)}`);
+    throw invalid4(`${label} \u5FC5\u987B\u662F\u4E0D\u5C0F\u4E8E 1 \u7684\u6574\u6570: ${String(value)}`);
   }
   return value;
 };
-var parseText = (value, label) => {
-  if (typeof value !== "string" || !value.trim()) throw invalid3(`${label} \u5FC5\u987B\u662F\u975E\u7A7A\u6587\u6848`);
+var parseText2 = (value, label) => {
+  if (typeof value !== "string" || !value.trim()) throw invalid4(`${label} \u5FC5\u987B\u662F\u975E\u7A7A\u6587\u6848`);
   return value;
 };
 var parseEvidenceRefs = (value, label) => {
-  if (!Array.isArray(value)) throw invalid3(`${label} \u5FC5\u987B\u662F\u6570\u7EC4`);
+  if (!Array.isArray(value)) throw invalid4(`${label} \u5FC5\u987B\u662F\u6570\u7EC4`);
   return value.map((item, index) => parseIdentifier2(item, `${label}[${index}]`));
 };
 var requiredTargetKey = (kind) => {
@@ -2335,35 +2520,35 @@ var requiredTargetKey = (kind) => {
   return "consultRoleId";
 };
 var parseTarget = (value, kind) => {
-  if (!isPlainObject6(value)) throw invalid3("target \u4E0D\u662F\u5BF9\u8C61");
-  assertClosedKeys3(value, TARGET_KEYS, "target");
+  if (!isPlainObject7(value)) throw invalid4("target \u4E0D\u662F\u5BF9\u8C61");
+  assertClosedKeys4(value, TARGET_KEYS, "target");
   const required = requiredTargetKey(kind);
   const target = {};
   if (value.toolId !== void 0) target.toolId = parseIdentifier2(value.toolId, "target.toolId");
-  if (value.retrievalQuery !== void 0) target.retrievalQuery = parseText(value.retrievalQuery, "target.retrievalQuery");
+  if (value.retrievalQuery !== void 0) target.retrievalQuery = parseText2(value.retrievalQuery, "target.retrievalQuery");
   if (value.consultRoleId !== void 0) target.consultRoleId = parseIdentifier2(value.consultRoleId, "target.consultRoleId");
   const others = TARGET_FIELD_KEYS.filter((key) => key !== required);
   for (const key of others) {
-    if (target[key] !== void 0) throw invalid3(`kind=${kind} \u7684 target \u4E0D\u5F97\u643A\u5E26 ${key}`);
+    if (target[key] !== void 0) throw invalid4(`kind=${kind} \u7684 target \u4E0D\u5F97\u643A\u5E26 ${key}`);
   }
-  if (target[required] === void 0) throw invalid3(`kind=${kind} \u7684 target \u5FC5\u987B\u643A\u5E26 ${required}`);
+  if (target[required] === void 0) throw invalid4(`kind=${kind} \u7684 target \u5FC5\u987B\u643A\u5E26 ${required}`);
   return target;
 };
 var parseKind = (value) => {
   if (value === "tool-selection" || value === "knowledge-retrieval" || value === "consult") return value;
-  throw invalid3(`kind \u5FC5\u987B\u662F ${PROPOSAL_KINDS.join("|")} \u4E4B\u4E00: ${String(value)}`);
+  throw invalid4(`kind \u5FC5\u987B\u662F ${PROPOSAL_KINDS.join("|")} \u4E4B\u4E00: ${String(value)}`);
 };
 function parseProposal(value) {
-  if (!isPlainObject6(value)) throw invalid3("\u7F16\u6392\u5EFA\u8BAE\u5FC5\u987B\u662F\u5BF9\u8C61");
-  assertClosedKeys3(value, PROPOSAL_KEYS, "\u7F16\u6392\u5EFA\u8BAE");
+  if (!isPlainObject7(value)) throw invalid4("\u7F16\u6392\u5EFA\u8BAE\u5FC5\u987B\u662F\u5BF9\u8C61");
+  assertClosedKeys4(value, PROPOSAL_KEYS, "\u7F16\u6392\u5EFA\u8BAE");
   const kind = parseKind(value.kind);
   return {
     kind,
     stepRef: parseIdentifier2(value.stepRef, "stepRef"),
     expectedPlanRevision: parseRevision(value.expectedPlanRevision, "expectedPlanRevision"),
     triggerObservationRef: parseIdentifier2(value.triggerObservationRef, "triggerObservationRef"),
-    rationale: parseText(value.rationale, "rationale"),
-    expectedObservation: parseText(value.expectedObservation, "expectedObservation"),
+    rationale: parseText2(value.rationale, "rationale"),
+    expectedObservation: parseText2(value.expectedObservation, "expectedObservation"),
     evidenceRefs: parseEvidenceRefs(value.evidenceRefs, "evidenceRefs"),
     target: parseTarget(value.target, kind)
   };
@@ -2702,7 +2887,7 @@ function assertModelSwitchAuthorized(requestedModelId, authorizedModelId) {
 }
 
 // src/failure/subject-data-guard.ts
-import { createHash as createHash5 } from "node:crypto";
+import { createHash as createHash6 } from "node:crypto";
 var SUBJECT_ID_PATTERNS = [
   "(?<![\\w-])\\d{2,3}-\\d{2,4}(?![\\w-])",
   "\\b[A-Z]{2,5}-\\d{2,6}\\b",
@@ -2726,7 +2911,16 @@ var KNOWN_METADATA_PREFIXES = Object.freeze([
   "EC",
   "FEC",
   "DY",
-  "DYN"
+  "DYN",
+  // REV：对照/评审遗留项编号（如 REV-001），非受试者号（2026-12-26 R5 DBD 供稿实证误杀）。
+  "REV",
+  // QC/SS/OPT/UAT：DVP 质疑项/受试者状态 UAT 用例/选项等通用规则与用例编号（如 QC-01、SS-01~06、
+  // OPT-05、UAT-01；2026-12-26 R6 dm-lead/medical 与 2026-12-28 R11 生成 QC 实证误杀）。
+  // 受试者语境紧邻时仍按编号拦截。
+  "QC",
+  "SS",
+  "OPT",
+  "UAT"
 ]);
 var SUBJECT_DATE_PATTERN = "\\d{4}[-/\u5E74]\\d{1,2}[-/\u6708]\\d{1,2}\u65E5?";
 var SUBJECT_FEATURE_PATTERNS = ["\\d{1,3}\\s*\u5C81", "[\u7537\u5973]"];
@@ -2744,6 +2938,7 @@ var SUBJECT_LABEL_WINDOW = 10;
 var SUBJECT_RANGE_UNIT_AFTER = /^(?:天|日|周|月|年|岁|小时|分钟|秒|行|页|次|例|个|条|项|mg|kg|mL|ml|%|％)/;
 var SUBJECT_RANGE_WORD_BEFORE = /(?:窗口|区间|范围|之间|以内|以上|以下|上限|下限|±|~|～|至|到)$/;
 var SUBJECT_LABEL_NEARBY = /(?:受试者|受试|患者|病人|病例|中心|筛选|随机|编号|SUBJ|subject|participant|patient|cent(?:er|re)|site|\bID\b)/i;
+var METADATA_RANGE_CONTEXT = /(?:rows?\b|lines?\b|sheet|mergedRange|coverage|manifest|[0-9四五六七八九十]+\s*行|行号|行范围|行段|合并区|锚点|清单|规则|条款|条目)/i;
 var isRangeLikeContext = (text, start, end) => {
   const labelBefore = text.slice(Math.max(0, start - SUBJECT_LABEL_WINDOW), start);
   const labelAfter = text.slice(end, end + SUBJECT_LABEL_WINDOW);
@@ -2751,7 +2946,8 @@ var isRangeLikeContext = (text, start, end) => {
   const after = text.slice(end, end + SUBJECT_RANGE_WINDOW);
   if (SUBJECT_RANGE_UNIT_AFTER.test(after.replace(/^\s+/, ""))) return true;
   const before = text.slice(Math.max(0, start - SUBJECT_RANGE_WINDOW), start);
-  return SUBJECT_RANGE_WORD_BEFORE.test(before.replace(/\s+$/, ""));
+  if (SUBJECT_RANGE_WORD_BEFORE.test(before.replace(/\s+$/, ""))) return true;
+  return METADATA_RANGE_CONTEXT.test(before) || METADATA_RANGE_CONTEXT.test(after);
 };
 var maskStandardUuids = (text) => {
   const pattern = new RegExp(UUID_SOURCE, "g");
@@ -2815,7 +3011,7 @@ var ruleDescriptorOf = (index) => {
   if (index === 2) return { kind: "SUBJECT_ID_LETTER_DIGITS", basis: "SUBJECT_ID_3" };
   return { kind: "SUBJECT_ID_CENTER_SEQ", basis: `SUBJECT_ID_${index + 1}` };
 };
-var excerptHashOf = (text, start, end) => createHash5("sha256").update(text.slice(start, end), "utf8").digest("hex").slice(0, 16);
+var excerptHashOf = (text, start, end) => createHash6("sha256").update(text.slice(start, end), "utf8").digest("hex").slice(0, 16);
 function detectSubjectLevelData(text) {
   const { masked, protectedHits } = maskStandardUuids(text);
   const candidates = [...protectedHits];
@@ -3649,68 +3845,68 @@ var LOCATION_KEYS = /* @__PURE__ */ new Set([
   "field"
 ]);
 var EVIDENCE_KEYS = /* @__PURE__ */ new Set(["kind", "refId", "quote", "digest"]);
-var invalid4 = (detail) => new ReviewFindingError("REVIEW_FINDING_INVALID", detail);
+var invalid5 = (detail) => new ReviewFindingError("REVIEW_FINDING_INVALID", detail);
 var isJsonObject3 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
-var assertClosedKeys4 = (value, allowed, label) => {
+var assertClosedKeys5 = (value, allowed, label) => {
   for (const key of Object.keys(value)) {
-    if (!allowed.has(key)) throw invalid4(`${label} \u542B\u672A\u77E5\u952E ${key}`);
+    if (!allowed.has(key)) throw invalid5(`${label} \u542B\u672A\u77E5\u952E ${key}`);
   }
 };
-var parseText2 = (value, label) => {
-  if (typeof value !== "string" || !value.trim()) throw invalid4(`${label} \u5FC5\u987B\u662F\u975E\u7A7A\u5B57\u7B26\u4E32`);
+var parseText3 = (value, label) => {
+  if (typeof value !== "string" || !value.trim()) throw invalid5(`${label} \u5FC5\u987B\u662F\u975E\u7A7A\u5B57\u7B26\u4E32`);
   return value;
 };
 var parsePositiveInt = (value, label) => {
   if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 1) {
-    throw invalid4(`${label} \u5FC5\u987B\u662F\u4E0D\u5C0F\u4E8E 1 \u7684\u6574\u6570`);
+    throw invalid5(`${label} \u5FC5\u987B\u662F\u4E0D\u5C0F\u4E8E 1 \u7684\u6574\u6570`);
   }
   return value;
 };
 var DIGEST_PATTERN = /^[0-9a-f]{64}$/;
-var parseDigest = (value, label) => {
-  const digest = parseText2(value, label);
-  if (!DIGEST_PATTERN.test(digest)) throw invalid4(`${label} \u5FC5\u987B\u662F 64 \u4F4D\u5341\u516D\u8FDB\u5236\u5185\u5BB9\u6458\u8981`);
+var parseDigest2 = (value, label) => {
+  const digest = parseText3(value, label);
+  if (!DIGEST_PATTERN.test(digest)) throw invalid5(`${label} \u5FC5\u987B\u662F 64 \u4F4D\u5341\u516D\u8FDB\u5236\u5185\u5BB9\u6458\u8981`);
   return digest;
 };
 var parseEnum = (value, allowed, label) => {
-  if (typeof value !== "string") throw invalid4(`${label} \u5FC5\u987B\u662F ${allowed.join("/")}`);
+  if (typeof value !== "string") throw invalid5(`${label} \u5FC5\u987B\u662F ${allowed.join("/")}`);
   const match = allowed.find((item) => item === value);
-  if (match === void 0) throw invalid4(`${label} \u5FC5\u987B\u662F ${allowed.join("/")}`);
+  if (match === void 0) throw invalid5(`${label} \u5FC5\u987B\u662F ${allowed.join("/")}`);
   return match;
 };
 var parseLocation = (value) => {
-  if (!isJsonObject3(value)) throw invalid4("location \u5FC5\u987B\u662F\u5BF9\u8C61");
-  assertClosedKeys4(value, LOCATION_KEYS, "location");
+  if (!isJsonObject3(value)) throw invalid5("location \u5FC5\u987B\u662F\u5BF9\u8C61");
+  assertClosedKeys5(value, LOCATION_KEYS, "location");
   const lineStart = parsePositiveInt(value["lineStart"], "location.lineStart");
   const lineEnd = parsePositiveInt(value["lineEnd"], "location.lineEnd");
-  if (lineEnd < lineStart) throw invalid4("location.lineEnd \u4E0D\u5F97\u5C0F\u4E8E location.lineStart");
+  if (lineEnd < lineStart) throw invalid5("location.lineEnd \u4E0D\u5F97\u5C0F\u4E8E location.lineStart");
   return {
-    artifactId: parseText2(value["artifactId"], "location.artifactId"),
+    artifactId: parseText3(value["artifactId"], "location.artifactId"),
     artifactRevision: parsePositiveInt(value["artifactRevision"], "location.artifactRevision"),
-    section: parseText2(value["section"], "location.section"),
+    section: parseText3(value["section"], "location.section"),
     lineStart,
     lineEnd,
-    field: parseText2(value["field"], "location.field")
+    field: parseText3(value["field"], "location.field")
   };
 };
 var parseEvidenceList = (value) => {
-  if (!Array.isArray(value)) throw invalid4("evidence \u5FC5\u987B\u662F\u6570\u7EC4");
-  if (value.length === 0) throw invalid4("evidence \u4E0D\u5F97\u4E3A\u7A7A\uFF1A\u6BCF\u6761\u53D1\u73B0\u81F3\u5C11\u4E00\u6761\u8BC1\u636E\u5F15\u7528");
+  if (!Array.isArray(value)) throw invalid5("evidence \u5FC5\u987B\u662F\u6570\u7EC4");
+  if (value.length === 0) throw invalid5("evidence \u4E0D\u5F97\u4E3A\u7A7A\uFF1A\u6BCF\u6761\u53D1\u73B0\u81F3\u5C11\u4E00\u6761\u8BC1\u636E\u5F15\u7528");
   return value.map((item, index) => {
     const label = `evidence[${index}]`;
-    if (!isJsonObject3(item)) throw invalid4(`${label} \u5FC5\u987B\u662F\u5BF9\u8C61`);
-    assertClosedKeys4(item, EVIDENCE_KEYS, label);
+    if (!isJsonObject3(item)) throw invalid5(`${label} \u5FC5\u987B\u662F\u5BF9\u8C61`);
+    assertClosedKeys5(item, EVIDENCE_KEYS, label);
     return {
       kind: parseEnum(item["kind"], REVIEW_EVIDENCE_KINDS, `${label}.kind`),
-      refId: parseText2(item["refId"], `${label}.refId`),
-      quote: parseText2(item["quote"], `${label}.quote`),
-      digest: parseDigest(item["digest"], `${label}.digest`)
+      refId: parseText3(item["refId"], `${label}.refId`),
+      quote: parseText3(item["quote"], `${label}.quote`),
+      digest: parseDigest2(item["digest"], `${label}.digest`)
     };
   });
 };
 var parsePremiseRefs = (value) => {
-  if (!Array.isArray(value)) throw invalid4("premiseRefs \u5FC5\u987B\u662F\u6570\u7EC4");
-  return value.map((item, index) => parseText2(item, `premiseRefs[${index}]`));
+  if (!Array.isArray(value)) throw invalid5("premiseRefs \u5FC5\u987B\u662F\u6570\u7EC4");
+  return value.map((item, index) => parseText3(item, `premiseRefs[${index}]`));
 };
 function deepFreeze4(value) {
   if (Array.isArray(value)) {
@@ -3724,14 +3920,14 @@ function deepFreeze4(value) {
   }
 }
 function parseFinding(value) {
-  if (!isJsonObject3(value)) throw invalid4("\u590D\u6838\u53D1\u73B0\u5FC5\u987B\u662F\u5BF9\u8C61");
-  assertClosedKeys4(value, FINDING_KEYS, "\u590D\u6838\u53D1\u73B0");
+  if (!isJsonObject3(value)) throw invalid5("\u590D\u6838\u53D1\u73B0\u5FC5\u987B\u662F\u5BF9\u8C61");
+  assertClosedKeys5(value, FINDING_KEYS, "\u590D\u6838\u53D1\u73B0");
   const finding = {
-    id: parseText2(value["id"], "id"),
+    id: parseText3(value["id"], "id"),
     severity: parseEnum(value["severity"], REVIEW_FINDING_SEVERITIES, "severity"),
     location: parseLocation(value["location"]),
     evidence: parseEvidenceList(value["evidence"]),
-    suggestion: parseText2(value["suggestion"], "suggestion"),
+    suggestion: parseText3(value["suggestion"], "suggestion"),
     reviewKind: parseEnum(value["reviewKind"], REVIEW_KINDS, "reviewKind"),
     status: parseEnum(value["status"], REVIEW_FINDING_STATUSES, "status"),
     premiseRefs: parsePremiseRefs(value["premiseRefs"])
@@ -4903,19 +5099,19 @@ var DELIVERY_FACT_AXES = ["knowledgeState", "audienceRelease", "qcUat", "clinica
 var KNOWLEDGE_STATES = ["CANDIDATE", "ACTIVE", "CONFLICT", "SUPERSEDED", "REVOKED"];
 var QC_UAT_STATES = ["NOT_RUN", "PASSED", "FAILED"];
 var CLINICAL_APPROVALS = ["NOT_SUBMITTED", "APPROVED", "REJECTED"];
-var isPlainObject7 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+var isPlainObject8 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 var pickEnum = (value, allowed) => {
   if (typeof value !== "string") return void 0;
   return allowed.find((candidate) => candidate === value);
 };
 var pickAudienceRelease = (value) => {
-  if (!isPlainObject7(value) || typeof value.released !== "boolean") return void 0;
+  if (!isPlainObject8(value) || typeof value.released !== "boolean") return void 0;
   const fact = { released: value.released };
   if (typeof value.revision === "number") fact.revision = value.revision;
   return fact;
 };
 function pickDeliveryFacts(value) {
-  const source = isPlainObject7(value) ? value : {};
+  const source = isPlainObject8(value) ? value : {};
   const facts = {};
   const knowledgeState = pickEnum(source.knowledgeState, KNOWLEDGE_STATES);
   if (knowledgeState !== void 0) facts.knowledgeState = knowledgeState;
@@ -5828,9 +6024,14 @@ export {
   EXPERIENCE_LEVELS,
   EXPERIENCE_THRESHOLDS,
   ExternalHandoffError,
+  FROZEN_ROLE_CONTEXT_ERROR,
+  FROZEN_ROLE_CONTEXT_SCHEMA,
+  FROZEN_ROLE_SOURCE,
+  FROZEN_SUPPLIER_ROLE_ALIASES,
   FailureHandoffError,
   FairQueueError,
   FormationError,
+  FrozenRoleContextError,
   GLOBAL_CONSERVATIVE_DEFAULT,
   GLOBAL_CONSERVATIVE_DEFAULT_ANNOTATION,
   GUIDANCE_DIGEST_STRICT_ENV,
@@ -5946,6 +6147,7 @@ export {
   createBudgetLedger,
   createChangeNote,
   createFormation,
+  createFrozenRoleContext,
   createHandoff,
   createLaunchPermitRegistry,
   createNoProgressDetector,
@@ -5976,6 +6178,8 @@ export {
   findInputGeneration,
   findStep,
   freezeInputChangeState,
+  frozenCanonicalJson,
+  frozenRoleContextDigest,
   grantLaunchPermit,
   guidanceStrictEnabled,
   handoffReconciliation,
@@ -6000,6 +6204,7 @@ export {
   openInputGeneration,
   parseDecisionPolicy,
   parseFinding,
+  parseFrozenRoleContext,
   parseHandoff,
   parseOrchestrationPlan,
   parseProposal,
@@ -6064,6 +6269,7 @@ export {
   validatePlan,
   validateProposal,
   validateSnapshot,
+  verifyFrozenRoleContext,
   verifyGuidanceChain,
   verifyReturn,
   verifyRoleCredential,

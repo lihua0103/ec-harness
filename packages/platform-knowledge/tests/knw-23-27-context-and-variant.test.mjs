@@ -82,8 +82,8 @@ const refOf = (record) => ({ knowledgeId: record.knowledgeId, revision: record.r
 
 test('KNW-23: 过滤顺序为可见性 → 撤回/冲突 → 适用性，排除项逐条给原因', () =>
   withService((service) => {
-    // 1) 跨租户不可见：即使随后被撤回，原因仍是 NOT_VISIBLE（可见性先行）。
-    const hidden = service.capture({ ...ctx, orgId: 'acme' }, cardSeed('p.hidden'));
+    // 1) 不可见（跨插件作用域；同 '' 命名空间可取得真实行）：即使随后被撤回，原因仍是 NOT_VISIBLE（可见性先行）。
+    const hidden = service.capture({ pluginId: 'other' }, cardSeed('p.hidden'));
     writerOf(service, (writer) => writer.setState('p.hidden', hidden.revision, 'REVOKED', '测试撤回'));
     // 2) 可见但已撤回：撤回先于适用性/状态过滤。
     const revoked = activate(service, service.capture(ctx, cardSeed('p.revoked')));

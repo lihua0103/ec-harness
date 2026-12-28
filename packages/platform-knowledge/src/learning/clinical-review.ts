@@ -84,9 +84,13 @@ export function bindClinicalSource(store: KnowledgeStore, record: KnowledgeRecor
 }
 
 export function reviewSource(store: KnowledgeStore, record: KnowledgeRecord) {
-  const source = store.learningCaseByKnowledgeId(record.knowledgeId, {
-    orgId: record.orgId ?? '', region: record.region ?? '',
-  });
+  // V2.1：旧学习个案存储已删除；仅保留 marker 快照判定（旧临床来源标记不可降级为普通候选）。
+  const legacy = store as unknown as {
+    learningCaseByKnowledgeId?: (knowledgeId: string, tenant: { orgId: string; region: string }) => LearningCaseRecord | undefined;
+  };
+  const source = typeof legacy.learningCaseByKnowledgeId === 'function'
+    ? legacy.learningCaseByKnowledgeId(record.knowledgeId, { orgId: record.orgId ?? '', region: record.region ?? '' })
+    : undefined;
   const marker = store.optionalSnapshot(markerKey(record));
   // 升级前个案没有绑定摘要。临床段损坏、缺岗位或只剩临床工件定位时都不能降为普通候选。
   const semantics = source?.sourceEvent?.semantics;

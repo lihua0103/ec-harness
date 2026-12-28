@@ -4,20 +4,26 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import test from 'node:test';
-import { PlatformError } from '../src/registry.js';
-import { LocalOperatorPolicy, type Principal } from '../src/policy.js';
-import { PlatformControlService } from '../src/service.js';
-import { createWorkbenchServer } from '../src/http.js';
-import { InMemoryDeliveryFinalReceiptStore } from '../src/delivery/final-receipt-store.js';
-import { createServerFinalReceiptSources } from '../src/delivery/final-receipt-sources.js';
-import { createFinalReceiptProductionSystem } from '../src/delivery/final-receipt-production.js';
-import {
+import type { Principal } from '../src/policy.js';
+import { installFinalReceiptPgMock, createMockPgPlatformStore } from './final-receipt-pg-fixture.js';
+import { receiptStoreSelect, receiptStoreCommand, receiptAux } from './final-receipt-memory-sql.js';
+import type { FinalReceiptIssueRequest } from '../src/delivery/final-receipt-service.js';
+import type { ConsumerAuthorization } from '../src/delivery/provenance-check.js';
+
+// EL03B5：生产签发入口只认真实 PgPlatformStore 绑定的受控写入器（同连接事务围栏）。
+// 受控连接桩必须先于任何 src 模块加载注册，故 src 模块一律在此之后动态导入。
+await installFinalReceiptPgMock();
+const { PlatformError } = await import('../src/registry.js');
+const { LocalOperatorPolicy } = await import('../src/policy.js');
+const { PlatformControlService } = await import('../src/service.js');
+const { createWorkbenchServer } = await import('../src/http.js');
+const { createServerFinalReceiptSources } = await import('../src/delivery/final-receipt-sources.js');
+const { createFinalReceiptProductionSystem } = await import('../src/delivery/final-receipt-production.js');
+const {
   currentSnapshotDigestOf,
   qcSealOf,
   resolveRunFinalReceiptIdentity,
-} from '../src/delivery/final-receipt-production.js';
-import type { FinalReceiptIssueRequest } from '../src/delivery/final-receipt-service.js';
-import type { ConsumerAuthorization } from '../src/delivery/provenance-check.js';
+} = await import('../src/delivery/final-receipt-production.js');
 
 process.env.DELIVERY_FINAL_RECEIPT_V1 = '1';
 
@@ -133,6 +139,8 @@ const baseState = (): FakeState => ({
 /** 非 PG 假库：只按 SQL 语义返回冻结记录（不同库表、不伪造请求自报值）。 */
 function makeDb(state: FakeState) {
   const rowsOf = (sql: string, params: readonly unknown[]): Record<string, unknown>[] | undefined => {
+    const storeRows = receiptStoreSelect(sql, params, state);
+    if (storeRows !== undefined) return storeRows;
     if (sql.includes('FROM runs WHERE run_id=?')) {
       return state.run === null || state.run.runId !== params[0] ? [] : [{ body: JSON.stringify(state.run) }];
     }
@@ -218,27 +226,61 @@ function makeDb(state: FakeState) {
     return rows;
   };
 
+  const getRow = (sql: string, params: readonly unknown[]): Record<string, unknown> | undefined => {
+    if (sql.includes('FROM run_artifacts')) {
+      const [runId, relativePath] = params;
+      const hit = state.artifacts.filter((row) => row.run_id === runId
+        && (row.name === relativePath || row.sealed_path === relativePath));
+      return shape(sql, hit)[0];
+    }
+    return shape(sql, rowsOf(sql, params) ?? [])[0];
+  };
+  const allRows = (sql: string, params: readonly unknown[]): Record<string, unknown>[] => {
+    if (sql.includes('FROM run_artifacts')) {
+      const [runId, relativePath] = params;
+      return shape(sql, state.artifacts.filter((row) => row.run_id === runId
+        && (row.name === relativePath || row.sealed_path === relativePath)));
+    }
+    return shape(sql, rowsOf(sql, params) ?? []);
+  };
+  const runRow = (sql: string, params: readonly unknown[]): unknown => {
+    const cmd = receiptStoreCommand(sql, params, state);
+    if (cmd !== undefined) return cmd;
+    if (sql.includes('INSERT INTO audit_events')) {
+      const [actor, action, target, details, createdAt, correlationId] = params;
+      const audits = ((state as { audits?: unknown[] }).audits ??= []);
+      audits.push({ actor: String(actor), action: String(action), target: String(target), details: { raw: String(details), createdAt, correlationId } });
+      return { changes: 1, rowCount: 1 };
+    }
+    return { changes: 1, rowCount: 1 };
+  };
+  let transactionDepth = 0;
   return {
+    get transactionDepth() { return transactionDepth; },
+    exec(): void {},
+    close(): void {},
     prepare(sql: string) {
       return {
-        get(...params: unknown[]) {
-          if (sql.includes('FROM run_artifacts')) {
-            const [runId, relativePath] = params;
-            const hit = state.artifacts.filter((row) => row.run_id === runId
-              && (row.name === relativePath || row.sealed_path === relativePath));
-            return shape(sql, hit)[0];
-          }
-          return shape(sql, rowsOf(sql, params) ?? [])[0];
-        },
-        all(...params: unknown[]) {
-          if (sql.includes('FROM run_artifacts')) {
-            const [runId, relativePath] = params;
-            return shape(sql, state.artifacts.filter((row) => row.run_id === runId
-              && (row.name === relativePath || row.sealed_path === relativePath)));
-          }
-          return shape(sql, rowsOf(sql, params) ?? []);
-        },
+        get: (...params: unknown[]) => getRow(sql, params),
+        all: (...params: unknown[]) => allRows(sql, params),
+        run: (...params: unknown[]) => runRow(sql, params),
       };
+    },
+    transaction<T>(action: () => T): T {
+      if (transactionDepth > 0) return action();
+      const receiptsSnapshot = state.receipts.map((row) => ({ ...row }));
+      const aux = receiptAux(state);
+      const allocationsSnapshot = aux.allocations.map((row) => ({ ...row }));
+      transactionDepth += 1;
+      try {
+        return action();
+      } catch (error) {
+        state.receipts.splice(0, state.receipts.length, ...receiptsSnapshot);
+        aux.allocations.splice(0, aux.allocations.length, ...allocationsSnapshot);
+        throw error;
+      } finally {
+        transactionDepth -= 1;
+      }
     },
   };
 }
@@ -290,31 +332,31 @@ const throwsCode = (code: string, detail?: string) => (error: unknown): boolean 
   return true;
 };
 
-function productionSystemWith(state: FakeState, sources?: ReturnType<typeof createServerFinalReceiptSources>) {
-  const db = makeDb(state);
-  const store = Object.assign(new InMemoryDeliveryFinalReceiptStore(), { db });
+async function productionSystemWith(state: FakeState, sources?: ReturnType<typeof createServerFinalReceiptSources>) {
+  const backend = makeDb(state);
+  const { store, db } = await createMockPgPlatformStore(backend);
   return createFinalReceiptProductionSystem({
-    store,
+    store: store as never,
     db: db as never,
     ...(sources !== undefined ? { sources } : {}),
     now: () => NOW,
   });
 }
 
-function serverOf(state: FakeState, injected?: Record<string, unknown>) {
-  const db = makeDb(state);
-  const store = Object.assign(new InMemoryDeliveryFinalReceiptStore(), { db });
+async function serverOf(state: FakeState, injected?: Record<string, unknown>) {
+  const backend = makeDb(state);
+  const { store } = await createMockPgPlatformStore(backend);
   const policy = new LocalOperatorPolicy({ allowedProjects: [PROJECT] });
   const service = Object.assign(Object.create(PlatformControlService.prototype), {
     policy,
     store,
     ...(injected ?? {}),
-  }) as unknown as PlatformControlService;
+  }) as unknown as InstanceType<typeof PlatformControlService>;
   return createWorkbenchServer({ service, authenticate: () => principal });
 }
 
 async function withServer<T>(state: FakeState, fn: (port: number) => Promise<T>, injected?: Record<string, unknown>): Promise<T> {
-  const server = serverOf(state, injected);
+  const server = await serverOf(state, injected);
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   try {
@@ -386,12 +428,12 @@ test('AP2-02 生产构造链非 PG 默认接线正例：/api/delivery/final-rece
   });
 });
 
-test('AP2-03 同 run 两回执：QC 封存与正式回执区分；两个 final 回执歧义拒；正式回执不得冒充 QC', () => {
+test('AP2-03 同 run 两回执：QC 封存与正式回执区分；两个 final 回执歧义拒；正式回执不得冒充 QC', async () => {
   const state = baseState();
   const db = makeDb(state) as never;
   // 同 run 的 qc + final 两行：身份只按 final 解析，不因 QC 行歧义。
   assert.deepEqual(resolveRunFinalReceiptIdentity(db, RUN), { tenantId: ORG, projectId: PROJECT, artifactId: ARTIFACT });
-  const { service } = productionSystemWith(state, createServerFinalReceiptSources(db));
+  const { service } = await productionSystemWith(state, createServerFinalReceiptSources(db));
   const issued = service.issueFinalReceipt(requestOf());
   assert.deepEqual(qcSealOf(db, issued.receipt), { artifactId: ARTIFACT, revision: 1, sha256: SHA });
   // 同 run 两个 final 回执（不同 artifact）→ 身份歧义拒绝。
@@ -403,14 +445,14 @@ test('AP2-03 同 run 两回执：QC 封存与正式回执区分；两个 final �
   // 无独立 QC 明确批准（真实来源 collaboration_revisions 的 qc 行缺失）：只剩协作修订/终稿行不得自证 QC → 拒签。
   state.revisions = state.revisions.filter((row) => row.receipt_type !== 'qc');
   state.receipts = state.receipts.filter((row) => !(row.review_attempt_id === ATTEMPT && row.receipt_type === 'qc'));
-  const fresh = productionSystemWith(state, createServerFinalReceiptSources(makeDb(state) as never));
+  const fresh = await productionSystemWith(state, createServerFinalReceiptSources(makeDb(state) as never));
   assert.throws(() => fresh.service.issueFinalReceipt(requestOf({ submissionId: 'sub-qc-missing' })), throwsCode('FINAL_RECEIPT_INVALID', 'qc:missing'));
 });
 
-test('AP2-04 授权与边界负例：缺授权/错误 consumer/跨项目拒；显式注入保留且动态撤权拒；资格撤回拒', () => {
+test('AP2-04 授权与边界负例：缺授权/错误 consumer/跨项目拒；显式注入保留且动态撤权拒；资格撤回拒', async () => {
   const state = baseState();
   // 默认来源无授权上下文：授权上下文缺失时不得宣称 authorized=true（独立 grant 核实前拒签）。
-  const defaults = productionSystemWith(state, createServerFinalReceiptSources(makeDb(state) as never));
+  const defaults = await productionSystemWith(state, createServerFinalReceiptSources(makeDb(state) as never));
   assert.throws(() => defaults.service.issueFinalReceipt(requestOf({
     consumer: { consumerRunId: 'run-c1', purpose: 'scoring', authorized: true },
   })), throwsCode('FINAL_RECEIPT_INVALID', 'consumer-grant:missing'));
@@ -432,7 +474,7 @@ test('AP2-04 授权与边界负例：缺授权/错误 consumer/跨项目拒；�
     provenanceOf: createServerFinalReceiptSources(makeDb(state) as never).provenanceOf,
     consumerAuthorizationOf: () => currentGrant,
   };
-  const explicit = productionSystemWith(state, injected as never);
+  const explicit = await productionSystemWith(state, injected as never);
   assert.throws(() => explicit.service.issueFinalReceipt(requestOf({
     consumer: { consumerRunId: 'run-c2', purpose: 'scoring', authorized: true },
   })), throwsCode('FINAL_RECEIPT_INVALID', 'consumer-grant.consumerRunId:mismatch'));
@@ -452,7 +494,7 @@ test('AP2-04 授权与边界负例：缺授权/错误 consumer/跨项目拒；�
     purpose: 'scoring', consumerRunId: 'run-c1', currentSnapshotDigest: SNAP,
   }), throwsCode('FINAL_RECEIPT_INVALID', 'consumer.authorization:missing'));
   // 跨项目授予（allowedProjects 不含当前项目）拒。
-  const cross = productionSystemWith(state, {
+  const cross = await productionSystemWith(state, {
     ...injected,
     consumerAuthorizationOf: () => ({ ...grant, allowedProjects: ['P2'] }),
   } as never);

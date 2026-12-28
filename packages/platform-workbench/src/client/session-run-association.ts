@@ -105,6 +105,14 @@ export function associationFromRunDetail(
   detail: RunAssociationDetail | null | undefined,
   options?: { hostHome?: RunHostHome | null },
 ): RunSessionAssociation {
+  // 2026-12-27（UI 数据流修复）：运行页面与会话 chat 必须读同一份真实对话。
+  // 本次运行实际产生的原生会话（result.sessionId）是唯一权威数据源：存在即绑定到它
+  // （host home 统一后可由工作台直接 retain 原生会话）；锚定会话只是发起时的工作绑定，
+  // 仅在运行尚未产出自己会话（例如失败前）时回落到运行投影。
+  const nativeSessionId = detail?.result?.sessionId
+  if (typeof nativeSessionId === 'string' && nativeSessionId.length > 0) {
+    return { status: 'bound', sessionId: nativeSessionId }
+  }
   const anchor = detail?.anchor
   if (anchor && typeof anchor.sessionId === 'string' && anchor.sessionId.length > 0) {
     const source: 'page' | 'chat' = anchor.source === 'chat' ? 'chat' : 'page'
@@ -115,10 +123,10 @@ export function associationFromRunDetail(
       anchor,
       retainable: anchorBelongsToHostHome(anchor, options?.hostHome),
       reasonKey: 'runSession.projected',
-      reason: '该运行在不同执行域执行；对话以运行投影展示，不跨 home 挂载宿主会话。',
+      reason: '该运行尚未记录独立原生会话；对话以运行投影展示，不跨 home 挂载宿主会话。',
     }
   }
-  const sessionId = detail?.result?.sessionId ?? detail?.sessionId
+  const sessionId = detail?.sessionId
   if (typeof sessionId === 'string' && sessionId.length > 0) {
     return { status: 'bound', sessionId }
   }

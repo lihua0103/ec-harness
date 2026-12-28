@@ -5,7 +5,7 @@
 import { KnowledgeService, type SearchOptions } from './service.js';
 import type { KnowledgePrincipal } from './identity-scope.js';
 import type { KnowledgeSnapshot } from './snapshot-readonly.js';
-import { type KnowledgeContext, type KnowledgeDraft, type KnowledgeRecord } from './schema.js';
+import { type KnowledgeContext, type KnowledgeRecord } from './schema.js';
 import type { ValidationRequest } from './validation-protocol.js';
 export interface KnowledgeScopeDeclaration {
     pluginId: string;
@@ -54,7 +54,8 @@ export declare class KnowledgeScopeBoundary {
         nextOffset: number | null;
         resultDigest: string;
         searchMode: "FTS5_TRIGRAM" | "HYBRID_RRF_PGVECTOR" | "HYBRID_RRF_APP_COSINE";
-        matched: number;
+        matched: number | null;
+        narrowedTotal: number | null;
         ranking: string;
         reason?: "FILTERS_EXCLUDED_ALL" | undefined;
         profileBasis?: {
@@ -62,6 +63,7 @@ export declare class KnowledgeScopeBoundary {
             status: "draft" | "confirmed";
             pendingRevision?: number;
         } | undefined;
+        excludedTruncated?: boolean | undefined;
         narrowedOut?: number | undefined;
         truncated?: boolean | undefined;
         offset: number;
@@ -98,6 +100,66 @@ export declare class KnowledgeScopeBoundary {
         searchMode: "SCOPED_UNICODE_SUBSTRING";
         excludedReasons: Pick<import("./applicability/profile-narrowing.ts").ApplicabilityExclusion, "knowledgeId" | "revision" | "reason">[];
     };
+    /** 语义检索入口（2026-12-27）：调用方已向量化的查询直接带入词法+向量融合；否则由服务向量化。
+     *  未装配 embedding 时与 search() 逐字段一致。 */
+    searchAdaptive(request: ScopeRequest, options?: SearchOptions, queryEmbedding?: number[]): Promise<{
+        degraded?: import("./service.js").HybridDegradedEntry[] | undefined;
+        hybrid?: Record<string, unknown> | undefined;
+        roleFilter?: {} | null | undefined;
+        pendingEvidence?: {} | null | undefined;
+        applicabilityUnknown?: {} | null | undefined;
+        excludedReasons?: {} | null | undefined;
+        items: KnowledgeRecord[];
+        total: number;
+        nextOffset: number | null;
+        resultDigest: string;
+        searchMode: "FTS5_TRIGRAM" | "HYBRID_RRF_PGVECTOR" | "HYBRID_RRF_APP_COSINE";
+        matched: number | null;
+        narrowedTotal: number | null;
+        ranking: string;
+        reason?: "FILTERS_EXCLUDED_ALL" | undefined;
+        profileBasis?: {
+            revision: number;
+            status: "draft" | "confirmed";
+            pendingRevision?: number;
+        } | undefined;
+        excludedTruncated?: boolean | undefined;
+        narrowedOut?: number | undefined;
+        truncated?: boolean | undefined;
+        offset: number;
+    } | {
+        reason?: "FILTERS_EXCLUDED_ALL" | "NO_RECORD_IN_SCOPE" | undefined;
+        matched: number;
+        ranking: "topics-only";
+        roleFilter?: import("./applicability/role-narrowing.ts").RoleFilterMeta | undefined;
+        profileBasis?: {
+            revision: number;
+            status: "draft" | "confirmed";
+            pendingRevision?: number;
+        } | undefined;
+        pendingEvidence?: {
+            knowledgeId: string;
+            revision: number;
+            fields: string[];
+        }[] | undefined;
+        applicabilityUnknown?: Pick<import("./applicability/profile-narrowing.ts").ApplicabilityUnknown, "knowledgeId" | "revision" | "reason">[] | undefined;
+        items: (KnowledgeRecord & {
+            revalidationPending?: true;
+        } & {
+            currencyUnknown?: true;
+        } & {
+            applicabilityUnknown?: true;
+        } & {
+            sourceCount?: 0;
+            redacted?: true;
+        })[];
+        total: number;
+        offset: number;
+        nextOffset: number | null;
+        resultDigest: string;
+        searchMode: "SCOPED_UNICODE_SUBSTRING";
+        excludedReasons: Pick<import("./applicability/profile-narrowing.ts").ApplicabilityExclusion, "knowledgeId" | "revision" | "reason">[];
+    }>;
     searchPinned(request: ScopeRequest, snapshot: KnowledgeSnapshot, options?: SearchOptions): {
         reason?: import("./retrieval.ts").ZeroMatchReason | undefined;
         escalations?: import("./authority/escalation.ts").AuthorityEscalation[] | undefined;
@@ -111,6 +173,8 @@ export declare class KnowledgeScopeBoundary {
         } | null;
         missingSlots: import("./retrieval.ts").MissingSlotDisclosure[];
         conflicts: import("./retrieval.ts").ConflictDisclosure[];
+        semanticMatched?: string[] | undefined;
+        roleFilter?: import("./applicability/role-narrowing.ts").RoleFilterMeta | undefined;
         profileBasis?: {
             revision: number;
             status: "draft" | "confirmed";
@@ -151,6 +215,8 @@ export declare class KnowledgeScopeBoundary {
         } | null;
         missingSlots: import("./retrieval.ts").MissingSlotDisclosure[];
         conflicts: import("./retrieval.ts").ConflictDisclosure[];
+        semanticMatched?: string[] | undefined;
+        roleFilter?: import("./applicability/role-narrowing.ts").RoleFilterMeta | undefined;
         profileBasis?: {
             revision: number;
             status: "draft" | "confirmed";
@@ -176,6 +242,13 @@ export declare class KnowledgeScopeBoundary {
         resultDigest: string;
         searchMode: "PINNED_SNAPSHOT";
         excludedReasons: Pick<import("./applicability/profile-narrowing.ts").ApplicabilityExclusion, "knowledgeId" | "revision" | "reason">[];
+        bind: {
+            bindId: string | null;
+            bindingEpoch: number;
+            bindDigest: string | null;
+            snapshotDigest: string;
+            total: number;
+        };
     };
     get(request: ScopeRequest, knowledgeId: string, revision?: number): KnowledgeRecord;
     events(request: ScopeRequest, knowledgeId: string, offset?: number, limit?: number): {
@@ -183,8 +256,9 @@ export declare class KnowledgeScopeBoundary {
         total: number;
         offset: number;
     };
-    capture(request: ScopeRequest, draft: KnowledgeDraft, expectedRevision?: number): KnowledgeRecord;
-    captureSafeAbstract(request: ScopeRequest, input: Parameters<KnowledgeService['captureSafeAbstract']>[1]): import("./safety.ts").SafeCaptureResult;
+    /** V2.1 统一学习捕获（插件知识沉淀工具后端）：边界只做插件/作用域上下文派生与形状校验，
+     *  写入统一知识库由服务层完成。 */
+    unifiedCaptureSafeAbstract(request: ScopeRequest, input: Parameters<KnowledgeService['unifiedCaptureSafeAbstract']>[1], proposedBy?: string, expectedSourceRunId?: string): import("./safety.ts").SafeCaptureResult;
     /** D29 legacy 收口：门面不提供"无主体即激活"的通道。激活必须由带 Principal 的调用方发起，
      *  服务层再按 kind 收口（仅 validator 可激活）；工具面固定以 agent 主体调用并因此被拒。 */
     validate(request: ScopeRequest, knowledgeId: string, revision: number, validatorId: string, principal: KnowledgePrincipal): Promise<{

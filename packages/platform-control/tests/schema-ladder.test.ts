@@ -54,3 +54,14 @@ test('CR-06：C-19 跨租户发现视图纳入受管迁移（control-schema 与�
       `${name} 必须幂等建出 run_command_due_orgs`);
   }
 });
+
+test('DMDBD-01/02：project_profile applicability 与独立来源列在两份 DDL 中幂等补列', () => {
+  for (const [name, sql] of [['control-schema', controlSql], ['schema-ladder', ladderSql]] as const) {
+    assert.match(sql, /ALTER TABLE project_profile ADD COLUMN IF NOT EXISTS applicability TEXT\b/i,
+      `${name} 必须幂等补 project_profile.applicability`);
+    assert.match(sql, /ALTER TABLE project_profile ADD COLUMN IF NOT EXISTS source_protocol_version TEXT\b/i,
+      `${name} 必须幂等补 project_profile.source_protocol_version`);
+    assert.match(sql, /ALTER TABLE project_profile ADD COLUMN IF NOT EXISTS source_als_version TEXT\b/i,
+      `${name} 必须幂等补 project_profile.source_als_version`);
+  }
+});

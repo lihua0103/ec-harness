@@ -2,6 +2,7 @@
 // 终态运行把“run→知识版本+结局”聚合并推给知识服务。全部合成数据/临时目录。
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { captureSyntheticSeed } from './synthetic-seed.js';
 import { spawn } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -257,7 +258,7 @@ test('B2：终态运行把 run→知识版本聚合推给知识服务（HTTP 通
       topics: safeSeed('acme.method').topics,
     }]),
   });
-  const captured = knowledge.capture({ pluginId: 'kn-p', orgId: 'acme', region: 'eu' }, safeSeed('acme.method'));
+  const captured = captureSyntheticSeed(knowledge, { pluginId: 'kn-p', orgId: 'acme', region: 'eu' }, safeSeed('acme.method'));
   knowledge.registerValidator('kn-p', {
     id: 'suite-acme', version: '1', knowledgeIds: [captured.knowledgeId],
     coverage: [{ knowledgeId: captured.knowledgeId, candidateDigest: captured.contentDigest, claims: [...(captured.claims ?? [])] }],

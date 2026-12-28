@@ -36,3 +36,32 @@ export {
   type ClinicalRoleSnapshotV2,
 } from './snapshot-v2.js';
 export { assertRoleCardsUsable, assertVerified } from './enablement.js';
+
+export {
+  roleExperienceBundleOf,
+  roleExperienceGuidance,
+  roleKnowledgeTopics,
+  roleHasTrait,
+  isIndependentReviewRole,
+  roleCatalogueHas,
+  roleCatalogueForPlanner,
+  ROLE_EXPERIENCE_STANDARD_IDS,
+  type RoleExperienceBundle,
+  type RoleCatalogueEntry,
+  type RoleTrait,
+} from './role-experience.js';
+export { deriveRoleExperienceCard, traitsOfCard } from './role-card-derivation.js';
+export {
+  ROLE_CARD_VALIDATION_RECEIPT_SCHEMA,
+  ROLE_CARD_VALIDATOR_ROLE,
+  ROLE_CARD_VALIDATION_CHECKS,
+  roleCardContentDigest,
+  validateRoleCardExperience,
+  createRoleCardValidationReceipt,
+  parseRoleCardValidationReceipt,
+  verifyRoleCardValidationReceipt,
+  type RoleCardValidationCheck,
+  type RoleCardValidationReceipt,
+  type RoleCardValidationResult,
+} from './role-card-validation.js';
+export { ROLE_CARD_VALIDATION_RECEIPTS } from './receipts.v1.js';

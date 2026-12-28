@@ -371,7 +371,7 @@ export interface ReconcileResult {
 /** 从写簿各区 IR 抽取对账规则行（id + anchorRef）。 */
 export function pageRulesFromSections(sections: {
   crossField?: CrossFieldRule[];
-  fieldLevel?: Array<{ fieldOid: string; anchorRef?: string }>;
+  fieldLevel?: Array<{ fieldOid: string; formOid?: string; anchorRef?: string }>;
   manualReview?: ManualReviewRule[];
   manualReviewProgramming?: ManualReviewRule[];
   dynamic?: DynamicSpec[];
@@ -380,8 +380,10 @@ export function pageRulesFromSections(sections: {
     // logic 仅当可解析为规范日期窗口或时间规范时随行携带（对账窗口/时间语义用）；非窗口/时间逻辑不附行，
     // DATE_WINDOW/TEMPORAL 锚点命中无 logic 行按 COVERAGE_WINDOW_MISSING 拒——fail-closed 不变。
     EditChecks: (sections.crossField ?? []).map((r) => ({ id: r.id, ...(r.anchorRef !== undefined ? { anchorRef: r.anchorRef } : {}), ...(r.logic !== undefined && (parseDateWindow(r.logic) !== null || parseTemporal(r.logic) !== null) ? { logic: r.logic } : {}) })),
-    // 字段级页没有业务 id：以 fieldOid 作对账标识（ALS 字段天然唯一）。
-    FieldEditChecks: (sections.fieldLevel ?? []).map((s) => ({ id: s.fieldOid, ...(s.anchorRef !== undefined ? { anchorRef: s.anchorRef } : {}) })),
+    // 字段级页行身份=ALS active 字段 id（formOid.fieldOid，与锚点 ref 同一口径）：同一 fieldOid 可跨表单
+    // 复用（如 VS/VS2/VS3 均有 TEMP），只用裸 fieldOid 会被 duplicateIds 误判 COVERAGE_ANCHOR_DUP。
+    // 调用方只给裸 fieldOid（无 formOid）时保持原 id，兼容无表单前缀的历史行。
+    FieldEditChecks: (sections.fieldLevel ?? []).map((s) => ({ id: s.formOid ? `${s.formOid}.${s.fieldOid}` : s.fieldOid, ...(s.anchorRef !== undefined ? { anchorRef: s.anchorRef } : {}) })),
     ManualReview: [...(sections.manualReview ?? []), ...(sections.manualReviewProgramming ?? [])].map((r) => ({ id: r.id, ...(r.anchorRef !== undefined ? { anchorRef: r.anchorRef } : {}) })),
     Dynamic: (sections.dynamic ?? []).map((r) => ({ id: r.id, ...(r.anchorRef !== undefined ? { anchorRef: r.anchorRef } : {}) })),
   };
@@ -664,6 +666,54 @@ export const INPUT_COVERAGE_MIN_RATIO = 0.95;
  *  单页锚点超过 expectedRules×1.5 视为凑数，拒绝）。 */
 export const INPUT_COVERAGE_PAGE_MAX_MULTIPLIER = 1.5;
 
+/** 覆盖护栏的部署可调口径（2026-12-27 用户裁定：阈值不在提示词与代码里写死，由部署配置提供；
+ *  上列常量只是内置缺省）。四个比率逐键可覆盖，提示词文案从同一份取值渲染。 */
+export interface CoverageGuardrailSettings {
+  /** 写簿：某页 已写/锚点 的下限（低于即 FAIL）。 */
+  minRatio: number;
+  /** 写簿：某页 已写/锚点 的上限（高于即 FAIL）。 */
+  maxRatio: number;
+  /** 应写清单：锚点数相对 ALS active 量级的下限。 */
+  inputMinRatio: number;
+  /** 应写清单：单页锚点相对规则总量预期的上限倍数。 */
+  pageMaxMultiplier: number;
+}
+
+export const DEFAULT_COVERAGE_GUARDRAIL: Readonly<CoverageGuardrailSettings> = {
+  minRatio: COVERAGE_GUARDRAIL_RATIO,
+  maxRatio: COVERAGE_MAX_RATIO,
+  inputMinRatio: INPUT_COVERAGE_MIN_RATIO,
+  pageMaxMultiplier: INPUT_COVERAGE_PAGE_MAX_MULTIPLIER,
+};
+
+const GUARDRAIL_BOUNDS: Record<keyof CoverageGuardrailSettings, readonly [number, number]> = {
+  // 下限比率允许 0（部署显式关闭该下限）；上限与倍数自 1 起，保证 minRatio ≤ maxRatio 有意义。
+  minRatio: [0, 1],
+  maxRatio: [1, 100],
+  inputMinRatio: [0, 1],
+  pageMaxMultiplier: [1, 100],
+};
+
+/** 解析部署配置的 coverageGuardrail：逐键覆盖内置缺省；未知键、非有限数或越界一律抛
+ *  DVP_COVERAGE_GUARDRAIL_INVALID（fail-closed，不静默回落缺省）。 */
+export function resolveCoverageGuardrail(raw: unknown): CoverageGuardrailSettings {
+  const resolved: CoverageGuardrailSettings = { ...DEFAULT_COVERAGE_GUARDRAIL };
+  if (raw === undefined || raw === null) return resolved;
+  if (typeof raw !== 'object' || Array.isArray(raw)) throw new DvpError('DVP_COVERAGE_GUARDRAIL_INVALID', 'coverageGuardrail 须为对象');
+  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (!(key in GUARDRAIL_BOUNDS)) throw new DvpError('DVP_COVERAGE_GUARDRAIL_INVALID', `coverageGuardrail 未知键：${key}`);
+    const [low, high] = GUARDRAIL_BOUNDS[key as keyof CoverageGuardrailSettings];
+    if (typeof value !== 'number' || !Number.isFinite(value) || value < low || value > high) {
+      throw new DvpError('DVP_COVERAGE_GUARDRAIL_INVALID', `coverageGuardrail.${key} 须为 [${low}, ${high}] 内的数值`);
+    }
+    resolved[key as keyof CoverageGuardrailSettings] = value;
+  }
+  if (resolved.minRatio > resolved.maxRatio) {
+    throw new DvpError('DVP_COVERAGE_GUARDRAIL_INVALID', 'coverageGuardrail.minRatio 不得大于 maxRatio');
+  }
+  return resolved;
+}
+
 export interface InputCoverageCheckRow {
   bucket: string;
   anchors: number;
@@ -692,9 +742,10 @@ export interface InputCoverageCheck {
 export function checkCoverageAgainstInputExpectation(
   manifest: CoverageManifest,
   expectation: InputCoverageExpectation,
-  options: { minRatio?: number } = {},
+  options: { minRatio?: number; pageMaxMultiplier?: number } = {},
 ): InputCoverageCheck {
   const minRatio = options.minRatio ?? INPUT_COVERAGE_MIN_RATIO;
+  const pageMaxMultiplier = options.pageMaxMultiplier ?? INPUT_COVERAGE_PAGE_MAX_MULTIPLIER;
   const positive = (value: unknown): number => (typeof value === 'number' && Number.isFinite(value) && value > 0 ? Math.trunc(value) : 0);
   const expectedFields = positive(expectation.activeFields);
   const expectedRules = positive(expectation.activeChecks) + positive(expectation.activeDerivations);
@@ -718,7 +769,7 @@ export function checkCoverageAgainstInputExpectation(
   ];
   if (expectedRules > 0) {
     // 规则页逐页正数 + 上限：任一页缺席或单页爆量凑数都 FAIL（JSON 形状不因分母语义而放水）。
-    const maxPerPage = expectedRules * INPUT_COVERAGE_PAGE_MAX_MULTIPLIER;
+    const maxPerPage = expectedRules * pageMaxMultiplier;
     for (const page of ['EditChecks', 'ManualReview', 'Dynamic'] as const) {
       const anchors = pageCounts[page];
       const reasons: string[] = [];
@@ -738,7 +789,7 @@ export function checkCoverageAgainstInputExpectation(
   const detail = failed
     .map((r) => {
       if (r.bucket.endsWith('/page_anchors_bounds')) {
-        return `${r.bucket}: 页锚点 ${r.anchors}（须 >0 且 ≤ 规则预期×${INPUT_COVERAGE_PAGE_MAX_MULTIPLIER}）[${(r.reasons ?? []).join('/')}]`;
+        return `${r.bucket}: 页锚点 ${r.anchors}（须 >0 且 ≤ 规则预期×${pageMaxMultiplier}）[${(r.reasons ?? []).join('/')}]`;
       }
       return `${r.bucket}: 锚点 ${r.anchors} / 输入预期 ${r.expected}（${Math.round((r.ratio ?? 0) * 100)}% < 下限 ${Math.round(minRatio * 100)}%）`;
     })

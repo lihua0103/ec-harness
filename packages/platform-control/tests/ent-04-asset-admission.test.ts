@@ -24,6 +24,8 @@ const entry = {
   enabled: true,
   verification: 'provider-declared',
   parameters: { maxTokens: true },
+  // I18-02/K-12：驻留判定两侧区域都必须显式声明，否则 fail-closed 拒绝；本例是「同区」资产。
+  region: 'cn-north',
 };
 const catalogDraft = () => ({
   catalogId: 'deployment.default',

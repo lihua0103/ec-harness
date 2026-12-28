@@ -168,7 +168,7 @@ async function runRound(api, env, options, round, roundDir, log) {
           }
         },
       })
-      formationView = waited.view ?? formationView
+      formationView = waited.queryFailed ? null : (waited.view ?? formationView)
       timedOut = waited.timedOut
       const filled = await fillStepRunIdsFromWorkRuns(api, work.workId, waited.steps)
       if (filled.length > 0) {
@@ -216,9 +216,11 @@ async function runRound(api, env, options, round, roundDir, log) {
           appId: work.appId,
           appVersion: work.appVersion,
         },
-        outcome: timedOut
-          ? { status: 'timeout', reason: `队形在 ${options.timeoutMin} 分钟内未到全步骤终态` }
-          : { status: 'completed', reason: '队形到达全步骤终态' },
+        outcome: waited.queryFailed
+          ? { status: 'FORMATION_QUERY_FAILED', reason: '未到截止连续5次队形查询失败，受控失败（非超时）' }
+          : timedOut
+            ? { status: 'timeout', reason: `队形在 ${options.timeoutMin} 分钟内未到全步骤终态` }
+            : { status: 'completed', reason: '队形到达全步骤终态' },
         notes: launch.notes,
         formationAttempt: launch.attempts,
         roundAt: new Date(roundStartMs).toISOString(),
@@ -268,11 +270,13 @@ async function runRound(api, env, options, round, roundDir, log) {
         appId: work.appId,
         appVersion: work.appVersion,
       },
-      outcome: !waited.ok
-        ? { status: 'timeout', reason: `单 Run 在 ${options.timeoutMin} 分钟内未到终态（状态序列 ${waited.states.join(' -> ')}）` }
-        : finalState === 'SUCCEEDED'
-          ? { status: 'completed', reason: '单 Run 到达 SUCCEEDED' }
-          : { status: 'failed', reason: `单 Run 终态 ${finalState}` },
+      outcome: !waited.ok && waited.queryFailed
+        ? { status: 'FORMATION_QUERY_FAILED', reason: '未到截止连续5次 Run 查询失败，受控失败（非超时）' }
+        : !waited.ok
+          ? { status: 'timeout', reason: `单 Run 在 ${options.timeoutMin} 分钟内未到终态（状态序列 ${waited.states.join(' -> ')}）` }
+          : finalState === 'SUCCEEDED'
+            ? { status: 'completed', reason: '单 Run 到达 SUCCEEDED' }
+            : { status: 'failed', reason: `单 Run 终态 ${finalState}` },
       notes: launch.notes,
       formationAttempt: launch.attempts,
       roundAt: new Date(roundStartMs).toISOString(),

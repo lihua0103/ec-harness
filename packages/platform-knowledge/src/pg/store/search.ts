@@ -43,10 +43,16 @@ function escapeLike(value: string): string {
  *  - hold 行按行租户精确钉住（COALESCE 归一，与 K-14 / inventory 同口径），他租户或另一
  *    region 的 hold 既不串入也不误伤本租户行；
  *  - holds 表缺失时查询原样抛错（fail-closed，与 inventory 口径一致：不可用 ≠ 未隔离）。 */
-function holdExclusion(): string {
-  return ` AND NOT (r.state='CANDIDATE' AND EXISTS(SELECT 1 FROM knowledge_revision_holds h
-      WHERE h.org_id=COALESCE(r.org_id,'') AND h.region=COALESCE(r.region,'')
-      AND h.knowledge_id=r.id AND h.revision=r.revision AND h.held))`;
+/** 租户可见性 SQL：租户精确匹配 + 受控种子（importSeeds 登记且 tenantless 的 plug-in 记录）全租户可见。
+ *  M1-01：受控种子与未知归属旧行分开——未登记的 NULL 旧行仍按 K-14 隐藏。 */
+function tenantVisibility(alias: string, hasOrg: boolean, hasRegion: boolean): string {
+  const parts: string[] = [];
+  if (hasOrg) parts.push(`COALESCE(${alias}.org_id,'')=?`);
+  if (hasRegion) parts.push(`COALESCE(${alias}.region,'')=?`);
+  if (parts.length === 0) return '';
+  const seed = ` OR (${alias}.scope='plugin' AND ${alias}.org_id IS NULL AND ${alias}.region IS NULL`
+    + ` AND EXISTS (SELECT 1 FROM knowledge_seed_states s WHERE s.plugin_id=${alias}.plugin_id AND s.knowledge_id=${alias}.id))`;
+  return ` AND ((${parts.join(' AND ')})${seed})`;
 }
 
 /** 方案 D 正文谓词：单字走 chars、双字走 bigrams、三字+ 走 ILIKE（trigram 索引）。 */
@@ -129,8 +135,7 @@ export function scoped(
   projectId?: string,
   tenant?: { orgId?: string; region?: string },
 ): KnowledgeRecord[] {
-  const orgClause = tenant?.orgId !== undefined ? "AND COALESCE(r.org_id,'')=?" : '';
-  const regionClause = tenant?.region !== undefined ? "AND COALESCE(r.region,'')=?" : '';
+  const orgClause = tenantVisibility('r', tenant?.orgId !== undefined, tenant?.region !== undefined);
   const args: unknown[] = [pluginId, pluginId, projectId ?? ''];
   if (tenant?.orgId !== undefined) args.push(tenant.orgId);
   if (tenant?.region !== undefined) args.push(tenant.region);
@@ -138,7 +143,7 @@ export function scoped(
     .query(
       `SELECT r.* FROM knowledge_revisions r WHERE (r.scope='shared' OR
       (r.plugin_id=? AND r.scope='plugin') OR (r.plugin_id=? AND r.project_id=? AND r.scope='project'))
-      ${orgClause} ${regionClause}${holdExclusion()} ORDER BY r.id,r.revision DESC`,
+      ${orgClause} ORDER BY r.id,r.revision DESC`,
       args,
     )
     .map(decode);
@@ -190,9 +195,7 @@ export function ftsPage(
   });
   args.push(...stateList, pluginId, pluginId, projectId ?? '');
   // K-14 统一口径：有租户上下文精确匹配（NULL 旧行不可见）；'' 上下文经 COALESCE 匹配 ''/NULL 旧行。
-  const tenantClause =
-    (tenant?.orgId !== undefined ? " AND COALESCE(r.org_id,'')=?" : '') +
-    (tenant?.region !== undefined ? " AND COALESCE(r.region,'')=?" : '');
+  const tenantClause = tenantVisibility('r', tenant?.orgId !== undefined, tenant?.region !== undefined);
   if (tenant?.orgId !== undefined) args.push(tenant.orgId);
   if (tenant?.region !== undefined) args.push(tenant.region);
   const statePlaceholders = stateList.map(() => '?').join(',');
@@ -217,7 +220,7 @@ export function ftsPage(
       WHERE ${predicates.join(' AND ')} AND r.state IN (${statePlaceholders}) AND (
         r.scope='shared' OR (r.plugin_id=? AND r.scope='plugin')
         OR (r.plugin_id=? AND r.project_id=? AND r.scope='project'))${tenantClause}
-      ${facetClauses.join('\n')}${holdExclusion()}
+      ${facetClauses.join('\n')}
     ),
     newest AS (SELECT id, MAX(revision) AS revision FROM matched GROUP BY id)
     SELECT r.id AS id, r.revision AS revision, r.digest AS digest, r.state AS state, r.org_id AS org_id, r.region AS region
@@ -241,13 +244,11 @@ export function ftsPage(
     // （org/region），同 (id,revision) 的他租户行不会被命中、也不会覆盖当前租户或 NULL 遗留行的正文。
     const placeholders = page.map(() => '(?,?)').join(',');
     const bodyArgs: unknown[] = page.flatMap((ref) => [ref.id, ref.revision]);
-    const bodyTenantClause =
-      (tenant?.orgId !== undefined ? " AND COALESCE(org_id,'')=?" : '') +
-      (tenant?.region !== undefined ? " AND COALESCE(region,'')=?" : '');
+    const bodyTenantClause = tenantVisibility('kr', tenant?.orgId !== undefined, tenant?.region !== undefined);
     if (tenant?.orgId !== undefined) bodyArgs.push(tenant.orgId);
     if (tenant?.region !== undefined) bodyArgs.push(tenant.region);
     const bodyRows = conn.query(
-      `SELECT * FROM knowledge_revisions WHERE (id, revision) IN (${placeholders})${bodyTenantClause}`,
+      `SELECT * FROM knowledge_revisions kr WHERE (kr.id, kr.revision) IN (${placeholders})${bodyTenantClause}`,
       bodyArgs,
     );
     const byRef = new Map(
@@ -309,15 +310,13 @@ export function recordsForEmbeddingRefs(
   args.push(...stateList, options.pluginId, options.pluginId, options.projectId ?? '');
   if (options.orgId !== undefined) args.push(options.orgId);
   if (options.region !== undefined) args.push(options.region);
-  // K-14 统一口径：与 ftsPage/scoped 同谓词，向量召回不引入更宽的租户可见性。
-  const tenantClause =
-    (options.orgId !== undefined ? " AND COALESCE(r.org_id,'')=?" : '') +
-    (options.region !== undefined ? " AND COALESCE(r.region,'')=?" : '');
+  // K-14 统一口径：与 ftsPage/scoped 同谓词（含受控种子全局可见），向量召回不引入更宽的租户可见性。
+  const tenantClause = tenantVisibility('r', options.orgId !== undefined, options.region !== undefined);
   const statePlaceholders = stateList.map(() => '?').join(',');
   const rows = conn.query(
     `SELECT r.* FROM knowledge_revisions r WHERE (${tupleClauses.join(' OR ')})
      AND r.state IN (${statePlaceholders}) AND (r.scope='shared' OR (r.plugin_id=? AND r.scope='plugin')
-     OR (r.plugin_id=? AND r.project_id=? AND r.scope='project'))${tenantClause}${holdExclusion()}`,
+     OR (r.plugin_id=? AND r.project_id=? AND r.scope='project'))${tenantClause}`,
     args,
   );
   const byKey = new Map<string, KnowledgeRecord>();

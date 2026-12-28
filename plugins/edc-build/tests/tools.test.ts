@@ -57,6 +57,7 @@ function makeReferenceAls(withLogic: boolean, blankMatrixRows = 0): Buffer {
 
 test('tools register the business tools', () => {
   assert.deepEqual(registered.map((tool) => tool.name), [
+    'edc_build_als_evidence_verify',
     'edc_build_compile', 'edc_build_reconcile', 'edc_build_benchmark',
     'edc_build_als_diff', 'edc_build_from_design', 'edc_build_als_normalize',
     'edc_build_attribute_round', 'edc_build_als_dictionary_rebind', 'edc_build_knowledge_capture',
@@ -167,8 +168,11 @@ test('managed method review is advisory on all three tools and the model cannot 
     { matrixBase64: matrix, alsBase64: als, edcFamily: 'rave' },
     { alsBase64: als, baselineBase64: als, edcFamily: 'rave' },
   ];
-  for (const [i, tool] of tools.slice(0, 3).entries()) {
-    const original = await call(tool.name, inputs[i]!);
+  const reviewed = ['edc_build_compile', 'edc_build_reconcile', 'edc_build_benchmark'];
+  for (const [i, name] of reviewed.entries()) {
+    const tool = tools.find((entry) => entry.name === name);
+    assert.ok(tool, `缺失受管方法复核工具 ${name}`);
+    const original = await call(name, inputs[i]!);
     const managed = await tool.execute(inputs[i] as never, { signal: new AbortController().signal } as never) as Record<string, unknown>;
     const { knowledge: source, ...a } = original;
     const { knowledge: review, ...b } = managed;

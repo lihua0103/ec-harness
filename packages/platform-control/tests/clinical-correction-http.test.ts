@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import test from 'node:test';
 import { createWorkbenchServer } from '../src/http.js';
-import { createKnowledgeCapture, type KnowledgeCaptureDeps, type KnowledgeCaptureSink } from '../src/learning/knowledge-capture.js';
+import { createKnowledgeCapture, type KnowledgeCaptureDeps } from '../src/learning/knowledge-capture.js';
 import { LocalOperatorPolicy, type Principal } from '../src/policy.js';
 import { PlatformControlService, type KnowledgeCaptureEvent } from '../src/service.js';
 import type { RunRecord } from '../src/store.js';
@@ -42,12 +42,15 @@ function fixture(authenticate: () => Principal) {
   const state = { files: [{ name: 'rules.xlsx', digest: '2'.repeat(64), createdAt: '2026-12-17' }] };
   const work = { revision: 3 };
   const policy = new LocalOperatorPolicy({ allowedProjects: ['P1'] });
-  const sink: KnowledgeCaptureSink = () => ({ outcome: 'CANDIDATE' });
+  const access = {
+    unifiedClosure: async () => ({ runId: 'run1', releaseVersion: 1, decisions: [] }),
+    unifiedReportGap: async () => ({ gapId: 'gap-1', duplicate: false }),
+  };
   const capture = createKnowledgeCapture({
     isClosed: () => false, policy: () => policy, knowledgeScope: () => ({ mode: 'local' }),
     runProjectId: () => 'P1',
     runs: { get: () => run },
-    knowledgeCaptureSink: () => sink,
+    knowledgeAccess: () => access,
     auditWithRedaction: (...args: unknown[]) => audit.push(args),
     authorizeCorrection: (user: Principal, record: RunRecord) => policy.authorize(user, 'work.edit', { projectId: record.knowledge?.projectId }),
     store: {
@@ -136,10 +139,12 @@ test('AC01/AC02 预览→确认落 CORRECTED；同幂等键重放同 correctionI
     assert.equal(effect.items[0]?.provesOperationOnly, true);
     assert.ok(effect.items[0]?.effectLabel.includes('未证明改善'));
     // SLA 评估：有配置即提醒并升级审计，系统不自动处置。
+    // 确认时间取真实时钟（路由不接受客户端时钟）：评估时刻相对当前时钟取 +2h，避免固定日期被真实
+    // 时钟越过导致未滞留超过 1 小时而漏升级。
     const slaRes = await postJson(port, '/api/clinical-corrections/sla', {
       projectId: 'P1',
       slaConfig: { default: { reminderAfterHours: 0, escalationAfterHours: 1 } },
-      now: '2026-12-23T00:00:00.000Z',
+      now: new Date(Date.now() + 2 * 60 * 60 * 1000).toISOString(),
     });
     assert.equal(slaRes.status, 200, slaRes.text);
     const sla = slaRes.json as { reminders: unknown[]; escalations: unknown[]; autoDispositions: unknown[]; backlog: unknown[] };

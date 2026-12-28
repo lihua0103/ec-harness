@@ -47,7 +47,7 @@ interface Tool {
   execute: (args: unknown, exec: unknown) => Promise<unknown>;
 }
 
-/** 工具级桩：clinicalKnowledge.searchPinnedForRun 返回合成快照；platformControl 桩可选注入。
+/** 工具级桩：clinicalKnowledge.unifiedPluginSearch 返回合成快照；platformControl 桩可选注入。
  *  r10-I5：child 带 get 计数桩——两 sink 只经 scoped.get 解析（生产纪律）；getCalls 供用例证明
  *  通道解析真被走查（否则 sink 恒缺席、⑦b/c/d 只会假过）。 */
 function pluginTools(options: { platformControl?: Record<string, unknown>; snapshot?: readonly (SnapshotEntry & { cardMeta?: { scenarioFamily: string } })[] } = {}): { tools: Map<string, Tool>; getCalls: string[] } {
@@ -65,7 +65,7 @@ function pluginTools(options: { platformControl?: Record<string, unknown>; snaps
     registerValidator: () => () => {},
     registerAgentManifest: () => {},
     importSeeds: () => ({}),
-    searchPinnedForRun: (_context: unknown, runId: string, pageOptions: { offset?: number; limit?: number }) => {
+    unifiedPluginSearch: (_context: unknown, runId: string, pageOptions: { offset?: number; limit?: number }) => {
       void runId;
       const offset = pageOptions.offset ?? 0;
       const limit = pageOptions.limit ?? 100;
@@ -400,7 +400,7 @@ test('⑦e 工具级：快照绑定缺失/越快照引用按合同包装成结�
       registerValidator: () => () => {},
       registerAgentManifest: () => {},
       importSeeds: () => ({}),
-      searchPinnedForRun: () => {
+      unifiedPluginSearch: () => {
         throw new Error('KNOWLEDGE_RUN_BINDING_UNAVAILABLE');
       },
     },

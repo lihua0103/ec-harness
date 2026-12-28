@@ -1108,10 +1108,29 @@ CREATE TABLE IF NOT EXISTS project_profile(
       status TEXT NOT NULL CHECK (status IN ('draft','confirmed')),
       created_at TEXT NOT NULL,
       applicability TEXT,
+      source_protocol_version TEXT,
+      source_als_version TEXT,
       PRIMARY KEY(project_id, version)
     );
 
 CREATE INDEX IF NOT EXISTS project_profile_latest ON project_profile(project_id, version DESC);
+
+-- PRJ-08/DMDBD-01/02：存量库幂等补列（applicability 与独立来源修订；历史行保持 NULL＝来源不可用，
+-- 不回填、不从字段推断）。已达 v11 的旧库由 store.ts controlMigrationsUpToDate 探针发现缺列后重放本文件补齐，无需新版本号。
+ALTER TABLE project_profile ADD COLUMN IF NOT EXISTS applicability TEXT;
+ALTER TABLE project_profile ADD COLUMN IF NOT EXISTS source_protocol_version TEXT;
+ALTER TABLE project_profile ADD COLUMN IF NOT EXISTS source_als_version TEXT;
+-- 2026-12-27 PG 迁移缺陷修复：version 必须是 BIGINT（latestConfirmed 的 keyset 游标以 Number.MAX_SAFE_INTEGER
+-- 起步，INTEGER 列在 PostgreSQL 上直接报 22003 out of range；SQLite 时代不报，迁移后才暴露）。
+-- CREATE TABLE IF NOT EXISTS 不会改既有表：按旧 DDL（INTEGER）建成的表在此探测后就地改型，重复执行无副作用。
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM information_schema.columns
+              WHERE table_schema = current_schema() AND table_name = 'project_profile'
+                AND column_name = 'version' AND data_type = 'integer') THEN
+    ALTER TABLE project_profile ALTER COLUMN version TYPE BIGINT;
+  END IF;
+END $$;
 
 -- 八项阻断逐项留关闭证据：缺证据即未关，准入保持拒绝。
     CREATE TABLE IF NOT EXISTS identity_blocker_state(
@@ -1165,7 +1184,7 @@ CREATE INDEX IF NOT EXISTS membership_channel_events_lookup ON membership_channe
       scenario_id TEXT NOT NULL,
       name TEXT NOT NULL,
       version BIGINT NOT NULL,
-      default_formation TEXT NOT NULL CHECK(default_formation IN ('coauthor','single-direct','production-qc','review-board','relay','consult','sparring')),
+      default_formation TEXT NOT NULL CHECK(default_formation IN ('coauthor','single-direct','production-qc','review-board','relay','consult','sparring','autonomous')),
       match_criteria TEXT NOT NULL,
       status TEXT NOT NULL CHECK(status IN ('active','retired')),
       created_at TEXT NOT NULL,
@@ -1176,7 +1195,7 @@ CREATE INDEX IF NOT EXISTS scenario_catalog_status ON scenario_catalog(status, s
 
 -- 队形声明：declaration 是七种队形之一的 JSON 声明；coauthor_structure 仅在合著型场景上出现。
     CREATE TABLE IF NOT EXISTS formation_declaration(
-      formation_id TEXT NOT NULL CHECK(formation_id IN ('coauthor','single-direct','production-qc','review-board','relay','consult','sparring')),
+      formation_id TEXT NOT NULL CHECK(formation_id IN ('coauthor','single-direct','production-qc','review-board','relay','consult','sparring','autonomous')),
       scenario_id TEXT NOT NULL,
       version BIGINT NOT NULL,
       declaration TEXT NOT NULL,
@@ -1541,11 +1560,20 @@ CREATE UNIQUE INDEX IF NOT EXISTS defect_patterns_candidate_natural_key
 CREATE TABLE IF NOT EXISTS project_profile_center_bindings(
   project_id TEXT NOT NULL,
   center_id TEXT NOT NULL,
-  version INTEGER NOT NULL CHECK (version >= 1),
+  version BIGINT NOT NULL CHECK (version >= 1),
   bound_by TEXT NOT NULL,
   bound_at TEXT NOT NULL,
   PRIMARY KEY(project_id, center_id)
 );
+-- 同 project_profile.version：旧库 INTEGER 就地改型为 BIGINT（2026-12-27 PG 迁移缺陷修复）。
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM information_schema.columns
+              WHERE table_schema = current_schema() AND table_name = 'project_profile_center_bindings'
+                AND column_name = 'version' AND data_type = 'integer') THEN
+    ALTER TABLE project_profile_center_bindings ALTER COLUMN version TYPE BIGINT;
+  END IF;
+END $$;
 
 -- 接力交接（src/scenarios/relay-wiring.ts）。
 CREATE TABLE IF NOT EXISTS relay_handoffs(

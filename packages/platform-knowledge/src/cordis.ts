@@ -4,10 +4,9 @@
 import type { Context } from '@deepseek-ai/cordis';
 import { defineTool } from '@deepseek-ai/dsh-tools';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
-import { createPublicKey } from 'node:crypto';
 import { dirname, join, resolve } from 'node:path';
 import { parseKnowledgeManifest } from './manifest.js';
-import { AUTO_VALIDATION_SUITE_ID, createAutoKnowledgeValidatorFactory } from './auto-validation.js';
+import { attachUnifiedKnowledgeHooks } from './unified/hooks.js';
 import { createKnowledgeAuthorityStore } from './authority-store.js';
 import { KnowledgeService, type SearchOptions } from './service.js';
 import type { SafetyChecker } from './safety.js';
@@ -15,10 +14,7 @@ import { deriveContext, KnowledgeScopeBoundary, validateScopeDeclaration, type K
 import { verifySnapshotDigest, type KnowledgeSnapshot } from './snapshot-readonly.js';
 import { digest, type KnowledgeContext, type KnowledgeDraft } from './schema.js';
 import type { KnowledgePrincipal } from './identity-scope.js';
-import type { ProjectionOutcome } from './store.js';
-import type { LearningCaseStatus } from './learning.js';
-import { clinicalReviewWindow } from './learning/clinical-patterns.js';
-import { createKnowledgeServiceServer, credentialAuthenticator, installedHttpSecurity, type KnowledgeHttpSecurity, type KnowledgeReviewSecurity } from './http.js';
+import { createKnowledgeServiceServer, credentialAuthenticator, installedHttpSecurity, type KnowledgeHttpSecurity } from './http.js';
 import { withSourceDisclosure } from './retrieval.js';
 import { resolveTrustedRole, TRUSTED_ROLE_MISMATCH, TrustedRoleError } from './retrieval/trusted-role.js';
 import { learningRoleResolverOfRegistry, learningRunAuthorizationOfRegistry, type LearningRoleRequest } from './retrieval/learning-role-resolver.js';
@@ -29,7 +25,6 @@ import { FileAuditAnchorSink } from './audit-anchor-file.js';
 import { readRunBindingRunId, resolveRunBindingFile } from './run-binding-file.js';
 import type { RunBindingResolution, RunBindingRole } from './binding.js';
 import type { NextRoundAuthorityLookup } from './feedback/next-round-authority.js';
-import { lensViewerResolverOf, loadLensViewerDirectory } from './lens/lens-viewer-directory.js';
 import { validateReleasePolicyShape } from './release.js';
 import type { Server } from 'node:http';
 import { openClinicalConsumer, type ClinicalConsumer, type PinnedCitationAuthority } from './consume-plugin.js';
@@ -63,7 +58,7 @@ interface PluginTemplateMethods {
 }
 type PluginKnowledge = Pick<KnowledgeService,
   'registerContribution' | 'registerAgentManifest' | 'registerValidator' | 'importSeeds' |
-  'validatorIds' | 'search' | 'searchPinnedForRun' | 'captureSafeAbstract' | 'events' | 'get' | 'validate' |
+  'validatorIds' | 'search' | 'searchPinnedForRun' | 'unifiedPluginSearch' | 'unifiedCaptureSafeAbstract' | 'events' | 'get' | 'validate' |
   'recordFeedback'> &
   PluginTemplateMethods & { retrievalContext?: () => KnowledgeRetrievalContext };
 
@@ -294,22 +289,13 @@ export function pluginKnowledgeFacade(service: KnowledgeService, bindingPath?: s
       if (property === 'retrievalContext' && retrievalContext) return retrievalContext;
       if (property === 'templateBySha') return templates.templateBySha;
       if (property === 'templateLatest') return templates.templateLatest;
-      if (property === 'learningCaseOpen' && typeof target.learningCaseOpen === 'function') {
-        return (request: KnowledgeContext, input: Parameters<KnowledgeService['learningCaseOpen']>[1]) => {
-          const stamped = stampRunRole(input as unknown as RunBindingRoleInput, bindingRunRole(bindingPath, false));
-          return target.learningCaseOpen(
-            withRunBinding(request, bindingPath, false),
-            stamped as unknown as Parameters<KnowledgeService['learningCaseOpen']>[1],
-          );
-        };
-      }
-      if (property === 'captureSafeAbstract' && typeof target.captureSafeAbstract === 'function') {
+      if (property === 'unifiedCaptureSafeAbstract' && typeof target.unifiedCaptureSafeAbstract === 'function') {
         return (
-          request: Parameters<KnowledgeService['captureSafeAbstract']>[0],
-          input: Parameters<KnowledgeService['captureSafeAbstract']>[1],
+          request: Parameters<KnowledgeService['unifiedCaptureSafeAbstract']>[0],
+          input: Parameters<KnowledgeService['unifiedCaptureSafeAbstract']>[1],
           proposedBy?: string,
           expectedSourceRunId?: string,
-        ) => target.captureSafeAbstract(
+        ) => target.unifiedCaptureSafeAbstract(
           withRunBinding(request, bindingPath, false), input, proposedBy, expectedSourceRunId,
         );
       }
@@ -336,11 +322,12 @@ export function productionPluginKnowledge(service: KnowledgeService, bindingPath
     templateLatest: templates.templateLatest,
     validatorIds: service.validatorIds.bind(service),
     searchPinnedForRun: service.searchPinnedForRun.bind(service),
+    unifiedPluginSearch: service.unifiedPluginSearch.bind(service),
     // Phase 0 反馈账：生产裁剪面只放行反馈写入这一条写通道（租户/主体由绑定盖章，见 pluginFeedbackMethod）。
     recordFeedback: pluginFeedbackMethod(service, bindingPath, false),
     // A01-01 r8 裁决：生产裁剪面同样按装配闭包显式暴露只读检索上下文（未注入=缺席=未知宿主）。
     ...(retrievalContext ? { retrievalContext } : {}),
-    captureSafeAbstract: forbidden, events: forbidden, get: forbidden, search: forbidden, validate: forbidden,
+unifiedCaptureSafeAbstract: forbidden, events: forbidden, get: forbidden, search: forbidden, validate: forbidden,
   });
 }
 declare module '@deepseek-ai/cordis' {
@@ -362,7 +349,7 @@ declare module '@deepseek-ai/cordis' {
   }
 }
 type WorkerKnowledgeService = Pick<KnowledgeService, 'readPinned'> &
-  Partial<Pick<KnowledgeService, 'retrievalCalls' | 'learningCaseOpen' | 'recordFeedback'>>;
+  Partial<Pick<KnowledgeService, 'retrievalCalls' | 'recordFeedback' | 'unifiedPluginSearch'>>;
 type WorkerRetrievalCallRow = ReturnType<KnowledgeService['retrievalCalls']>[number] & { createdAt?: string };
 interface WorkerRetrievalCallView {
   callId: string;
@@ -464,6 +451,13 @@ export function createWorkerKnowledgeReader(
       try {
         const checked = runId && guardedRead(request, runId, {
           states: ['ACTIVE'], topics: options.topics, scenarioFamilies: options.scenarioFamilies,
+          // 统一知识库设计 6.3：任何分支都不得丢弃或改写请求中的主题与查询意图。
+          ...(options.query !== undefined ? { query: options.query } : {}),
+          // 语义检索：调用方预先向量化得到的查询向量原样透传（固定快照内按向量近邻补召回）。
+          ...(options.queryEmbedding !== undefined ? { queryEmbedding: options.queryEmbedding } : {}),
+          ...(options.roleId !== undefined ? { roleId: options.roleId } : {}),
+          ...(options.scope !== undefined ? { scope: options.scope } : {}),
+          ...(options.budget !== undefined ? { budget: options.budget } : {}),
           offset: options.offset, limit: options.limit,
         });
         if (checked) {
@@ -506,66 +500,46 @@ export function createWorkerKnowledgeReader(
       );
       return writeFeedback.call(service, stamped, { actorId: `plugin:${stamped.pluginId}`, kind: 'service' }, input);
     },
-    /** 新开学习个案（PENDING）：按绑定文件还原受信上下文，与同进程/HTTP learningCaseOpen 同输入形状；
-     *  兼容 (context, input) 与 (principal, context, input) 两种调用。 */
-    learningCaseOpen(...callArgs: unknown[]) {
-      const isContext = (value: unknown): value is Record<string, unknown> & { pluginId: string } => {
-        if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
-        return typeof (value as Record<string, unknown>).pluginId === 'string';
-      };
-      const request = isContext(callArgs[0]) && callArgs.length === 2 ? callArgs[0] : callArgs[1];
-      const input = isContext(callArgs[0]) && callArgs.length === 2 ? callArgs[1] : callArgs[2];
-      if (!isContext(request) || !input || typeof input !== 'object' || Array.isArray(input))
-        return Promise.reject(new Error('KNOWLEDGE_LEARNING_CASE_INPUT_INVALID'));
-      const wrapped = input as { sourceEvent?: unknown; hypothesisKey?: unknown };
-      if (!wrapped.sourceEvent || typeof wrapped.sourceEvent !== 'object' || typeof wrapped.hypothesisKey !== 'string')
-        return Promise.reject(new Error('KNOWLEDGE_LEARNING_CASE_INPUT_INVALID'));
-      const openCase = service.learningCaseOpen;
-      if (typeof openCase !== 'function') return Promise.reject(new Error('KNOWLEDGE_LEARNING_CASE_UNAVAILABLE'));
-      try {
-        if (!initial || readFileSync(path, 'utf8') !== initial) throw new Error('KNOWLEDGE_RUN_BINDING_UNAVAILABLE');
-        const raw = JSON.parse(initial) as { runId?: string; context?: KnowledgeContext };
-        const runId = raw?.runId;
-        if (typeof runId !== 'string' || !runId.trim()) throw new Error('KNOWLEDGE_RUN_BINDING_UNAVAILABLE');
-        const binding = resolveRunBindingFile(path, runId, undefined, requireCenter);
-        if (!binding || !('snapshot' in binding) || !binding.context.projectId || !verifySnapshotDigest(binding.snapshot))
-          throw new Error('KNOWLEDGE_RUN_BINDING_UNAVAILABLE');
-        const { pluginId } = request as unknown as KnowledgeContext;
-        const grants = scopes.filter((scope) => scope.pluginId === pluginId);
-        const [declared] = grants;
-        if (!declared || binding.context.pluginId !== pluginId) throw new Error('KNOWLEDGE_RUN_BINDING_UNAVAILABLE');
-        for (const grant of grants) {
-          if (grant.orgId !== binding.context.orgId || grant.region !== binding.context.region)
-            throw new Error('KNOWLEDGE_RUN_BINDING_UNAVAILABLE');
-          try { deriveContext(grant, binding.context); } catch { throw new Error('KNOWLEDGE_RUN_BINDING_UNAVAILABLE'); }
-        }
-        for (const key of ['pluginId', 'projectId', 'orgId', 'region', 'scenario', 'edc', 'locale'] as const) {
-          if (raw.context?.[key] !== binding.context[key] ||
-              (request[key] !== undefined && request[key] !== binding.context[key]))
-            throw new Error('KNOWLEDGE_RUN_BINDING_UNAVAILABLE');
-        }
-        const role = bindingRunRole(path, requireCenter);
-        if (role !== undefined) {
-          if (request.roleId !== undefined && request.roleId !== role.roleId)
-            throw new Error('KNOWLEDGE_SCOPE_ESCALATION');
-          if (request.roleVersion !== undefined && role.roleVersion !== undefined && request.roleVersion !== role.roleVersion)
-            throw new Error('KNOWLEDGE_RUN_BINDING_UNAVAILABLE');
-        }
-        const context: KnowledgeContext = {
-          ...deriveContext(declared, binding.context),
-          ...(role !== undefined
-            ? { roleId: role.roleId, ...(role.roleVersion !== undefined ? { roleVersion: role.roleVersion } : {}) }
-            : {}),
-        };
-        const stamped = stampRunRole(wrapped as unknown as RunBindingRoleInput, role);
-        return Promise.resolve(openCase.call(
-          service,
-          context,
-          stamped as unknown as Parameters<KnowledgeService['learningCaseOpen']>[1],
-        ));
-      } catch (error) {
-        return Promise.reject(error);
+    /** M3/D04：插件统一知识适配——固定绑定文件校验（摘要/作用域/上下文一致）后，
+     *  经服务端统一知识库按同一 Run 绑定检索；不经旧库 readPinned，不回落活库。 */
+    unifiedPluginSearch(request: KnowledgeContext, expectedRun: string, options: SearchOptions = {}) {
+      if (!initial || readFileSync(path, 'utf8') !== initial) throw new Error('KNOWLEDGE_RUN_BINDING_UNAVAILABLE');
+      const raw = JSON.parse(initial) as { runId?: string; context?: KnowledgeContext };
+      const runId = raw?.runId;
+      if (typeof runId !== 'string' || !runId.trim() || runId !== expectedRun) throw new Error('KNOWLEDGE_RUN_BINDING_UNAVAILABLE');
+      const binding = resolveRunBindingFile(path, runId, undefined, requireCenter);
+      if (!binding || !('snapshot' in binding) || !binding.context.projectId || !verifySnapshotDigest(binding.snapshot)) {
+        throw new Error('KNOWLEDGE_RUN_BINDING_UNAVAILABLE');
       }
+      const { pluginId } = request;
+      const grants = scopes.filter((scope) => scope.pluginId === pluginId);
+      const [declared] = grants;
+      if (!declared || binding.context.pluginId !== pluginId) throw new Error('KNOWLEDGE_RUN_BINDING_UNAVAILABLE');
+      for (const grant of grants) {
+        if (grant.orgId !== binding.context.orgId || grant.region !== binding.context.region) {
+          throw new Error('KNOWLEDGE_RUN_BINDING_UNAVAILABLE');
+        }
+        try { deriveContext(grant, binding.context); } catch { throw new Error('KNOWLEDGE_RUN_BINDING_UNAVAILABLE'); }
+      }
+      for (const key of ['pluginId', 'projectId', 'orgId', 'region', 'scenario', 'edc', 'locale'] as const) {
+        if (raw.context?.[key] !== binding.context[key] ||
+            (request[key] !== undefined && request[key] !== binding.context[key])) {
+          throw new Error('KNOWLEDGE_RUN_BINDING_UNAVAILABLE');
+        }
+      }
+      const context = deriveContext(declared, binding.context);
+      const search = service.unifiedPluginSearch;
+      if (typeof search !== 'function') throw new Error('KNOWLEDGE_RUN_BINDING_UNAVAILABLE');
+      const result = search.call(service, context, runId, {
+        ...(options.topics !== undefined ? { topics: options.topics } : {}),
+        ...(options.scenarioFamilies !== undefined ? { scenarioFamilies: options.scenarioFamilies } : {}),
+        ...(options.query !== undefined ? { query: options.query } : {}),
+        ...(options.states !== undefined ? { states: options.states } : {}),
+        ...(options.offset !== undefined ? { offset: options.offset } : {}),
+        ...(options.limit !== undefined ? { limit: options.limit } : {}),
+      });
+      if (!initial || readFileSync(path, 'utf8') !== initial) throw new Error('KNOWLEDGE_RUN_BINDING_UNAVAILABLE');
+      return result;
     },
     read(pluginId: string, topics: string[]) {
       const checked = guardedRead({ pluginId }, undefined, { states: ['ACTIVE'], topics, limit: 32 });
@@ -577,8 +551,10 @@ export function createWorkerKnowledgeReader(
         blocked.add(pair.with);
       }
       return found.items.filter((item) =>
-        item.state === 'ACTIVE' && item.pluginId === pluginId && !blocked.has(item.knowledgeId)
-        && (item.scope === 'plugin' || (item.scope === 'project' && item.projectId === context.projectId))
+        item.state === 'ACTIVE' && !blocked.has(item.knowledgeId)
+        && (item.pluginId === undefined || item.pluginId === pluginId)
+        && (item.scope === 'shared' || item.scope === 'plugin'
+          || (item.scope === 'project' && item.projectId === context.projectId))
         && binding.snapshot.records.some((ref) => ref.knowledgeId === item.knowledgeId
           && ref.revision === item.revision && ref.contentDigest === item.contentDigest)
       ).map(({ knowledgeId, revision, contentDigest, method, preconditions, notApplicable, cardMeta }) => ({
@@ -597,19 +573,58 @@ export function isClinicalConsumer(
   return true;
 }
 
-/** Unmanaged hosts retain the original strict service call. A worker failure is always terminal. */
+/** 插件固定快照消费页形状（统一库适配层输出；与既有插件消费面兼容）。 */
+export interface PluginPinnedItem {
+  knowledgeId: string;
+  revision: number;
+  contentDigest: string;
+  state?: string;
+  scope?: string;
+  projectId?: string;
+  pluginId?: string;
+  kind?: string;
+  title?: string;
+  method?: string;
+  scenarios?: string[];
+  edc?: string[];
+  topics?: string[];
+  preconditions?: string[];
+  notApplicable?: string[];
+  counterexamples?: string[];
+  sources?: string[];
+  cardMeta?: { scenarioFamily: string; appliesTo?: { edcFamilies?: string[] } };
+  [key: string]: unknown;
+}
+export interface PluginPinnedPage {
+  items: PluginPinnedItem[];
+  total: number;
+  offset?: number;
+  nextOffset: number | null;
+  missingSlots?: Array<{ knowledgeId: string }>;
+  conflicts?: Array<{ knowledgeId: string; with: string }>;
+  inputManifest?: { digest: string; artifacts: string[] } | null;
+  evidence?: unknown;
+  [key: string]: unknown;
+}
+
+/** M3/D04：插件固定快照消费统一走统一知识库适配层（同一授权/同一快照引用），
+ *  不再回退旧 knowledge_revisions 检索或活库；适配层缺席一律失败关闭。 */
 export function searchPluginPinned(
-  ctx: Context, request: KnowledgeContext, runId: string, options: SearchOptions, legacyTopic?: string,
-) {
-  if (isClinicalConsumer(ctx.clinicalKnowledge, request.pluginId))
-    return ctx.clinicalKnowledge.searchPinnedForRun(request, runId, options);
+  ctx: Context, request: KnowledgeContext, runId: string, options: SearchOptions, _legacyTopic?: string,
+): PluginPinnedPage {
+  const holder = ctx.clinicalKnowledge as unknown as {
+    unifiedPluginSearch?: (request: KnowledgeContext, runId: string, options: SearchOptions) => unknown;
+  } | undefined;
+  if (holder && typeof holder.unifiedPluginSearch === 'function') {
+    return holder.unifiedPluginSearch(request, runId, options) as unknown as PluginPinnedPage;
+  }
   try {
     const worker = ctx.get?.('clinicalWorkerKnowledge');
-    if (worker !== undefined) return worker.searchPinnedForRun(request, runId, options);
+    if (worker !== undefined && typeof worker.unifiedPluginSearch === 'function') {
+      return worker.unifiedPluginSearch(request, runId, options) as unknown as PluginPinnedPage;
+    }
   } catch { throw new Error('KNOWLEDGE_RUN_BINDING_UNAVAILABLE'); }
-  // Listing's legacy topic hint ('medical', etc.) is distinct from a frozen Run scenario.
-  const context = legacyTopic === undefined ? request : { ...request, scenario: legacyTopic };
-  return ctx.clinicalKnowledge.searchPinnedForRun(context, runId, options);
+  throw new Error('KNOWLEDGE_RUN_BINDING_UNAVAILABLE');
 }
 
 export interface KnowledgeServiceCredentialConfig {
@@ -629,7 +644,6 @@ export interface ResolvedHttpConfig {
   host?: string;
   token?: string;
   serviceCredentials?: KnowledgeServiceCredentialConfig[];
-  reviewSecurity?: KnowledgeReviewSecurity;
 }
 export interface Config {
   /** Absolute, or relative to `DSH_HOME`. 显式传入按该路径派生 PG 命名空间（KnowledgeStore 门面命名契约）；
@@ -648,7 +662,7 @@ export interface Config {
   /** H02-01 / REG-07：审计链独立受控锚点的库外文件（只增、自带哈希链）。应位于知识服务数据库
    *  之外的受控位置（独立盘/只增存储，由运维提供）。相对路径按 DSH_HOME 解析。未配置 = 只有库内锚点。 */
   auditAnchorFile?: string;
-  /** 复盘工具面开关（默认关闭）：learning_cases / learning_case_dispose / candidates 与 knowledge-review 技能
+  /** 复盘工具面开关（默认关闭）：工具面捕获（platform_knowledge_capture_safe）只在显式复盘 profile 放行。
    *  只在操作者复盘 profile 显式开启。生成面（web/worker）不开启时，模型在生成阶段无法读取候选/个案元数据，
    *  候选与个案的阅读收口到操作者复盘 principal，而不是靠提示词自律。 */
   reviewTools?: boolean;
@@ -671,9 +685,6 @@ export interface Config {
     token?: string;
     host?: string;
     serviceCredentials?: KnowledgeServiceCredentialConfig[];
-    /** 本地受信复核安全配置（JSON 文件）：Ed25519 公钥、独立复核 operator 凭据、
-     *  服务信任、允许的项目与在岗复核来源。密钥只在启动解析结果中。 */
-    reviewSecurity?: { configFile: string };
   };
   /** D17 Worker 固定消费（跨 home/机器）：配置后本进程不建/不读本机活库，
    *  知识检索只走中心服务的 R-01 readPinned。未配置 knowledgePluginId = 应用声明不消费知识。 */
@@ -689,6 +700,8 @@ export interface Config {
    *  配置后在装配期读入并注入 KnowledgeService；hybrid flag 开启而基线缺失/不达门禁 → 服务拒绝启用
    *  hybrid（词法 + DEGRADED，fail-closed）。文件不可读/不可解析在装配期显式失败（配置错误，不静默）。 */
   evalBaselineFile?: string;
+  /** 语义命中相似度下限（0..1，可选）：固定快照补召回与活库向量通道共用；缺省 0.55。 */
+  semanticMinScore?: number;
   /** (i) 执行端 Run 绑定随单投递：dispatch 把本 Run 的知识绑定（只含标识与摘要）写进 job
    *  目录，并经 per-run cordis patch 把该路径注入本 bundle（worker profile 中真实存在、
    *  承载快照解析器的实体）。配置后，Run 快照解析器本地未命中时同步读该文件还原绑定，
@@ -698,10 +711,6 @@ export interface Config {
   /** 同 runBindingFile 的目录形态（可选）：无 runBindingFile 时按 `worker-<runId>-…/knowledge-binding.json`
    *  查找本 Run 的绑定文件（取 mtime 最新），供未逐单注入路径的宿主回落解析；缺省不启用。 */
   runBindingDir?: string;
-  /** KNW-10 验证镜头查看者名册（可选）：只读 JSON 文件（dsh.lens-viewers/1）路径。配置后，
-   *  候选仅可由名册登记的主体（按 actorId 匹配）经验证镜头读取；文件缺失/形状不符启动即失败。
-   *  相对路径按 DSH_HOME 解析。未配置 = 名册端口未装配，镜头读取一律拒绝（失败关闭）。 */
-  lensViewerDirectoryFile?: string;
 }
 const resolveSecretRef = (value: string, field: string): string => {
   if (!value.startsWith('env:')) return value;
@@ -713,130 +722,6 @@ const resolveSecretRef = (value: string, field: string): string => {
 };
 
 const LOOPBACK_HOSTS = new Set(['127.0.0.1', '::1', 'localhost']);
-const REVIEW_IDENTIFIER_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:/-]*$/;
-const REVIEW_HEADER_TOKEN_PATTERN = /^[!-~]+$/;
-
-function invalidReviewSecurity(field: string): never {
-  throw new Error(`KNOWLEDGE_CONFIG_INVALID:http.reviewSecurity.${field}`);
-}
-
-function isValidReviewIdentifier(value: unknown): value is string {
-  return typeof value === 'string' && value.length > 0 && value.length <= 160 && REVIEW_IDENTIFIER_PATTERN.test(value);
-}
-
-function parseReviewSecurityFile(value: unknown): KnowledgeReviewSecurity {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) invalidReviewSecurity('configFile');
-  const raw = value as Record<string, unknown>;
-  const allowedKeys = new Set([
-    'schemaVersion', 'keyId', 'publicKeyPem', 'reviewToken', 'operator', 'serviceTrust', 'allowedProjects', 'clinicalReview',
-  ]);
-  for (const key of Object.keys(raw)) if (!allowedKeys.has(key)) invalidReviewSecurity(key);
-  if (raw.schemaVersion !== 1) invalidReviewSecurity('schemaVersion');
-  if (typeof raw.keyId !== 'string' || !raw.keyId || raw.keyId.length > 160 || !REVIEW_HEADER_TOKEN_PATTERN.test(raw.keyId)) {
-    invalidReviewSecurity('keyId');
-  }
-  if (typeof raw.publicKeyPem !== 'string' || !raw.publicKeyPem.trim()) invalidReviewSecurity('publicKeyPem');
-  let publicKey: ReturnType<typeof createPublicKey>;
-  try {
-    publicKey = createPublicKey(raw.publicKeyPem);
-  } catch {
-    invalidReviewSecurity('publicKeyPem');
-  }
-  if (publicKey.asymmetricKeyType !== 'ed25519') invalidReviewSecurity('publicKeyPem');
-  if (typeof raw.reviewToken !== 'string' || !raw.reviewToken) invalidReviewSecurity('reviewToken');
-  const token = resolveSecretRef(raw.reviewToken, 'http.reviewSecurity.reviewToken');
-  if (!token) invalidReviewSecurity('reviewToken');
-  const operator = raw.operator;
-  if (!operator || typeof operator !== 'object' || Array.isArray(operator)) invalidReviewSecurity('operator');
-  const op = operator as Record<string, unknown>;
-  for (const key of Object.keys(op)) {
-    if (!['actorId', 'orgId', 'region', 'pluginIds'].includes(key)) invalidReviewSecurity(`operator.${key}`);
-  }
-  if (!isValidReviewIdentifier(op.actorId)) invalidReviewSecurity('operator.actorId');
-  if (!isValidReviewIdentifier(op.orgId)) invalidReviewSecurity('operator.orgId');
-  if (!isValidReviewIdentifier(op.region)) invalidReviewSecurity('operator.region');
-  if (!Array.isArray(op.pluginIds) || !op.pluginIds.length || op.pluginIds.length > 64 ||
-      op.pluginIds.some((id) => !isValidReviewIdentifier(id)) || new Set(op.pluginIds).size !== op.pluginIds.length) {
-    invalidReviewSecurity('operator.pluginIds');
-  }
-  const pluginIds = [...(op.pluginIds as string[])];
-  const trust = raw.serviceTrust;
-  if (!trust || typeof trust !== 'object' || Array.isArray(trust)) invalidReviewSecurity('serviceTrust');
-  const tr = trust as Record<string, unknown>;
-  for (const key of Object.keys(tr)) {
-    if (!['trustedUpstreams', 'audience', 'acceptedPurposes'].includes(key)) invalidReviewSecurity(`serviceTrust.${key}`);
-  }
-  const stringList = (item: unknown, field: string): string[] => {
-    if (!Array.isArray(item) || !item.length || item.length > 64 ||
-        item.some((entry) => typeof entry !== 'string' || !entry.trim() || entry.length > 160)) invalidReviewSecurity(field);
-    return [...(item as string[])];
-  };
-  const trustedUpstreams = stringList(tr.trustedUpstreams, 'serviceTrust.trustedUpstreams');
-  if (typeof tr.audience !== 'string' || !tr.audience.trim() || tr.audience.length > 160) invalidReviewSecurity('serviceTrust.audience');
-  const acceptedPurposes = stringList(tr.acceptedPurposes, 'serviceTrust.acceptedPurposes');
-  if (!acceptedPurposes.includes('knowledge.review.accept')) invalidReviewSecurity('serviceTrust.acceptedPurposes');
-  const projects = raw.allowedProjects;
-  if (!Array.isArray(projects) || !projects.length || projects.length > 256) invalidReviewSecurity('allowedProjects');
-  const allowedProjects: Array<{ pluginId: string; projectId: string }> = [];
-  const seenProjects = new Set<string>();
-  for (const entry of projects) {
-    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) invalidReviewSecurity('allowedProjects');
-    const item = entry as Record<string, unknown>;
-    for (const key of Object.keys(item)) {
-      if (key !== 'pluginId' && key !== 'projectId') invalidReviewSecurity(`allowedProjects.${key}`);
-    }
-    if (!isValidReviewIdentifier(item.pluginId) || !isValidReviewIdentifier(item.projectId)) {
-      invalidReviewSecurity('allowedProjects');
-    }
-    const key = `${item.pluginId}\u0000${item.projectId}`;
-    if (seenProjects.has(key)) invalidReviewSecurity('allowedProjects.duplicate');
-    seenProjects.add(key);
-    allowedProjects.push({ pluginId: item.pluginId, projectId: item.projectId });
-  }
-  if (allowedProjects.some((entry) => !pluginIds.includes(entry.pluginId))) {
-    invalidReviewSecurity('allowedProjects.pluginId');
-  }
-  const clinicalReview = raw.clinicalReview;
-  if (!clinicalReview || typeof clinicalReview !== 'object' || Array.isArray(clinicalReview)) invalidReviewSecurity('clinicalReview');
-  const cr = clinicalReview as Record<string, unknown>;
-  for (const key of Object.keys(cr)) {
-    if (key !== 'source' && key !== 'windowMs') invalidReviewSecurity(`clinicalReview.${key}`);
-  }
-  if (typeof cr.source !== 'string' || !cr.source.trim() || cr.source.length > 256) invalidReviewSecurity('clinicalReview.source');
-  if (!Number.isSafeInteger(cr.windowMs) || (cr.windowMs as number) < 1_000 || (cr.windowMs as number) > 86_400_000) {
-    invalidReviewSecurity('clinicalReview.windowMs');
-  }
-  return {
-    keyId: raw.keyId,
-    publicKeyPem: raw.publicKeyPem,
-    token,
-    principal: { actorId: op.actorId as string, kind: 'operator', orgId: op.orgId as string, region: op.region as string, pluginIds },
-    serviceTrust: { trustedUpstreams, audience: tr.audience as string, acceptedPurposes },
-    allowedProjects,
-    clinicalReview: { source: cr.source as string, windowMs: cr.windowMs as number },
-  };
-}
-
-function loadReviewSecurityConfig(raw: unknown): KnowledgeReviewSecurity | undefined {
-  if (raw === undefined) return undefined;
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) invalidReviewSecurity('configFile');
-  for (const key of Object.keys(raw as Record<string, unknown>)) {
-    if (key !== 'configFile') invalidReviewSecurity(key);
-  }
-  const configFile = (raw as Record<string, unknown>).configFile;
-  if (typeof configFile !== 'string' || !configFile.trim() || configFile.length > 1024) invalidReviewSecurity('configFile');
-  const home = resolve(process.env.DSH_HOME ?? '.runtime/dsh-home');
-  const file = resolve(home, configFile);
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
-  } catch {
-    invalidReviewSecurity('configFile');
-  }
-  return parseReviewSecurityFile(parsed);
-}
-
-
 /** DSH-007 启动前解析与校验（在 validateConfig/apply 内强制执行，配置错误拒绝启动）：
  *  - `env:VAR` secretRef 就地解析；env 缺失拒绝。解析值只存在于返回对象，不写回配置、不进日志。
  *  - 非回环监听必须带通道 token；无 token 仅显式受控回环开发模式（缺省绑 127.0.0.1）。
@@ -848,7 +733,7 @@ export function resolveHttpConfig(config: Config): ResolvedHttpConfig | undefine
   if (http === undefined) return undefined;
   if (!http || typeof http !== 'object' || Array.isArray(http)) throw new Error('KNOWLEDGE_CONFIG_INVALID:http');
   for (const key of Object.keys(http)) {
-    if (key !== 'port' && key !== 'token' && key !== 'host' && key !== 'serviceCredentials' && key !== 'reviewSecurity') {
+    if (key !== 'port' && key !== 'token' && key !== 'host' && key !== 'serviceCredentials') {
       throw new Error(`KNOWLEDGE_CONFIG_INVALID:http.${key}`);
     }
   }
@@ -902,16 +787,9 @@ export function resolveHttpConfig(config: Config): ResolvedHttpConfig | undefine
   if (!LOOPBACK_HOSTS.has(host) && token === undefined) {
     throw new Error('KNOWLEDGE_CONFIG_INVALID:http.token');
   }
-  const reviewSecurity = loadReviewSecurityConfig(http.reviewSecurity);
   const credentialTokens = (serviceCredentials ?? []).map((credential) => credential.token);
   if (token !== undefined && credentialTokens.includes(token)) {
     throw new Error('KNOWLEDGE_CONFIG_INVALID:http.serviceCredentials');
-  }
-  if (reviewSecurity !== undefined && token !== undefined && reviewSecurity.token === token) {
-    throw new Error('KNOWLEDGE_CONFIG_INVALID:http.reviewSecurity.token');
-  }
-  if (reviewSecurity !== undefined && credentialTokens.includes(reviewSecurity.token)) {
-    throw new Error('KNOWLEDGE_CONFIG_INVALID:http.reviewSecurity.token');
   }
   if (new Set(credentialTokens).size !== credentialTokens.length) {
     throw new Error('KNOWLEDGE_CONFIG_INVALID:http.serviceCredentials.duplicate');
@@ -921,7 +799,6 @@ export function resolveHttpConfig(config: Config): ResolvedHttpConfig | undefine
     ...(http.host !== undefined ? { host: http.host } : {}),
     ...(token !== undefined ? { token } : {}),
     ...(serviceCredentials !== undefined ? { serviceCredentials } : {}),
-    ...(reviewSecurity !== undefined ? { reviewSecurity } : {}),
   };
 }
 
@@ -936,12 +813,11 @@ const validateConfig = (
   embedding?: EmbeddingEndpointConfigInput;
   rerank?: RerankEndpointConfigInput;
   evalBaselineFile?: string;
+  semanticMinScore?: number;
   http?: ResolvedHttpConfig;
   consume?: KnowledgeConsumeConfig;
   runBindingFile?: string;
   runBindingDir?: string;
-  /** KNW-10：验证镜头查看者名册文件（绝对路径，validateConfig 已按 DSH_HOME 解析）。 */
-  lensViewerDirectoryFile?: string;
   /** H04-01：组织发布策略。生产部署必须显式给出，否则自动晋级/缩减保护不可达（QA P0-5）。 */
   releasePolicy?: unknown;
   /** H04-01：强制策略模式（REG-02：非开发部署必须显式声明；开发模式缺省 false）。 */
@@ -961,10 +837,14 @@ const validateConfig = (
   for (const key of Object.keys(config))
     if (key !== 'storePath' && key !== 'scopes' && key !== 'corpusDocPrefixes' && key !== 'http' && key !== 'consume'
       && key !== 'runBindingFile' && key !== 'runBindingDir' && key !== 'releasePolicy' && key !== 'enforceReleasePolicy' && key !== 'templateTenant'
-      && key !== 'auditAnchorFile' && key !== 'reviewTools' && key !== 'lensViewerDirectoryFile'
+      && key !== 'auditAnchorFile' && key !== 'reviewTools'
       && key !== 'requireApprovedValidators' && key !== 'trustDeliveredServiceBinding'
-      && key !== 'hybridSearch' && key !== 'embedding' && key !== 'rerank' && key !== 'evalBaselineFile')
+      && key !== 'hybridSearch' && key !== 'embedding' && key !== 'rerank' && key !== 'evalBaselineFile' && key !== 'semanticMinScore')
       throw new Error(`KNOWLEDGE_CONFIG_INVALID:${key}`);
+  if (config.semanticMinScore !== undefined
+    && (typeof config.semanticMinScore !== 'number' || !Number.isFinite(config.semanticMinScore)
+      || config.semanticMinScore < 0 || config.semanticMinScore > 1))
+    throw new Error('KNOWLEDGE_CONFIG_INVALID:semanticMinScore');
   // Phase 1（KNOWLEDGE-UPGRADE-PLAN-20261221）：混合检索配置解析（默认关闭）。形状错误/隐私门禁
   // 拒绝（外部端点缺 allowExternal+privacyApprovalRef）显式抛 KNOWLEDGE_CONFIG_INVALID:*，失败关闭。
   if (config.hybridSearch !== undefined || config.embedding !== undefined || config.rerank !== undefined) {
@@ -1000,9 +880,6 @@ const validateConfig = (
     throw new Error('KNOWLEDGE_CONFIG_INVALID:runBindingFile');
   if (config.runBindingDir !== undefined && (typeof config.runBindingDir !== 'string' || !config.runBindingDir.trim()))
     throw new Error('KNOWLEDGE_CONFIG_INVALID:runBindingDir');
-  if (config.lensViewerDirectoryFile !== undefined
-    && (typeof config.lensViewerDirectoryFile !== 'string' || !config.lensViewerDirectoryFile.trim()))
-    throw new Error('KNOWLEDGE_CONFIG_INVALID:lensViewerDirectoryFile');
   // H04-01 生产装配：策略形状在此校验（部署写错就启动失败，而不是静默不生效）。
   if (config.enforceReleasePolicy !== undefined && typeof config.enforceReleasePolicy !== 'boolean')
     throw new Error('KNOWLEDGE_CONFIG_INVALID:enforceReleasePolicy');
@@ -1056,10 +933,6 @@ const validateConfig = (
     // dispatch 写进 job 目录的是绝对路径；相对路径按 DSH_HOME 解析，避免按控制面进程 cwd 误读。
     ...(config.runBindingFile !== undefined ? { runBindingFile: resolve(home, config.runBindingFile) } : {}),
     ...(config.runBindingDir !== undefined ? { runBindingDir: resolve(home, config.runBindingDir) } : {}),
-    // KNW-10：查看者名册与知识库分离；相对路径按 DSH_HOME 解析，不按进程 cwd 误读。
-    ...(config.lensViewerDirectoryFile !== undefined
-      ? { lensViewerDirectoryFile: resolve(home, config.lensViewerDirectoryFile) }
-      : {}),
     // H04-01 生产装配：策略与强制位必须能被部署注入（QA P0-5：此前白名单拒绝，导致策略门不可达）。
     ...(releasePolicy !== undefined ? { releasePolicy } : {}),
     // REG-02：解析后的强制位总是有值（开发模式 false / 其余部署显式声明）。
@@ -1076,6 +949,7 @@ const validateConfig = (
     ...(config.embedding !== undefined ? { embedding: config.embedding } : {}),
     ...(config.rerank !== undefined ? { rerank: config.rerank } : {}),
     ...(config.evalBaselineFile !== undefined ? { evalBaselineFile: resolve(home, config.evalBaselineFile) } : {}),
+    ...(config.semanticMinScore !== undefined ? { semanticMinScore: config.semanticMinScore } : {}),
   };
 };
 
@@ -1177,60 +1051,6 @@ function registerConsumeTools(ctx: Context, config: KnowledgeConsumeConfig, path
     }),
   }));
 }
-
-/** ADR-0005 L-C：知识智能体复盘技能正文。只写目标、可用能力、边界与验收，不编排工具调用顺序（规范 §6.3）。
- *  提炼由插件知识智能体在操作者触发的任务里完成；个案不是知识，候选止于 CANDIDATE，模型不能自评验证通过。 */
-const KNOWLEDGE_REVIEW_SKILL = `# 知识复盘（knowledge-review）
-
-## 目标
-把本插件 PENDING 学习个案提炼成跨项目可复用的方法抽象，或如实记为无需复用（NO_REUSABLE）/ 仍待分析（PENDING）。
-复盘由操作者触发；每个结论必须可追溯到个案 ID。
-
-## 可用能力
-- platform_knowledge_learning_cases：列出个案标识、结局和受控临床复核提示。冲突仅检查当前返回页，位置摘要不可用于跨项目匹配。发现冲突或证据不足时保持待审，不自动采纳。
-- platform_knowledge_projections：查看事件投影台账（PENDING_ANALYSIS 等结局）。
-- platform_knowledge_candidates：列出现有学习候选（CANDIDATE）元数据。
-- platform_knowledge_search（states:["CANDIDATE"]）/ platform_knowledge_get：在声明范围内检索与读取知识。
-- platform_knowledge_capture_safe：提交受限方法抽象（必带 sourceCaseId；止于 CANDIDATE，内容经平台卫生检查）。
-- platform_knowledge_learning_case_dispose：记录个案处置结局（操作者动作）。
-- 查看运行事实（Run 产物与事件）用控制面既有工具：platform_run_get / platform_run_artifacts / platform_run_events。
-
-## 边界
-- 抽象里不得出现项目正文、本机路径、受试者信息、工具输出原文或项目代号（plugin scope；卫生检查拒绝并只回类别计数）。
-- 候选止于 CANDIDATE：激活由独立验证套件或操作者证据验收完成，模型面不能自评验证通过，任何模型侧工具都不能产生 ACTIVE。
-- 个案不是知识：它只是运行台账的标识与结局，不进修订表、不进索引、不进快照。
-- 不把运行产物内容复制进知识库；需要证据时引用标识（runId、digest），不复制正文。
-
-## 验收
-- 每个被处理的 PENDING 个案：要么有来源它的候选（capture_safe 回执带 sourceCaseId），要么有明确处置结局（NO_REUSABLE / PENDING / CONFLICT）。
-- 复盘报告只列个案 ID、结局与候选 ID，不包含项目正文。`.trim();
-
-/** 知识库工程师技能正文（知识库工程师能力清单 v1 的可执行流程）：自主处理系统经验、结构化抽象、
- *  证据与来源、topics/cardMeta 与去项目化；只提交候选，绝不伪造状态或调用验证工具。 */
-const KNOWLEDGE_ENGINEER_SKILL = `# 知识库工程师（knowledge-engineer）
-
-## 目标
-把本插件 PENDING 学习个案自主提炼成可检索、可执行、可迁移、可追责的知识候选，或如实记为无需复用 / 冲突 / 仍待分析。
-召回优先：覆盖多 EDC 系统（如 Rave 等）、多项目、多分期与不同项目类型——宁多积累人工/系统处理经验，也不能少漏；项目/EDC/分期特定经验按 scope 合规入库（项目数据留 project scope；跨项目才去项目化新 ID 新建候选）。
-召回优先只适用于已去项目化/脱敏的抽象经验，绝不放宽卫生闸：禁写真实项目名称/项目代号/方案号/研究编号/中心/受试者/患者信息、真实业务数值或记录、真实日期/凭据；只写泛化的 EDC 系统类型、项目类型/分期、疾病/场景类别与抽象方法；遇真实信息必须先清洗去标识，无法安全抽象则不写入（按规则处置并说明原因），不得把原始材料搬入候选或 cardMeta/edc/topics/sources。
-每条结论必须可追溯到个案 ID 与证据来源；候选止于 CANDIDATE，激活由平台受信验证链完成。
-
-## 可执行流程
-1. 读 PENDING 个案：platform_knowledge_learning_cases（status=PENDING）列出待处理个案；逐个处理，不遗漏。
-2. 查重与冲突：用 platform_knowledge_search（states:["CANDIDATE","ACTIVE"]）、platform_knowledge_get、platform_knowledge_search_run（按 Run 固定集合）查找现有条目；判断是否已覆盖、是否重复、是否与现有条目冲突或需补边界。位置摘要不可用于跨项目匹配。
-3. 可复用（召回优先）：用 platform_knowledge_capture_safe 提交结构化候选——必带 sourceCaseId；plugin scope（不带 projectId；同项目专属经验留在 project scope，不把项目固定数据挤进跨项目通用池）；applicability / method / validationStrategy / limitations / syntheticCases 字段完整；在 edc / scenarios / cardMeta / topics / notApplicable / preconditions 中如实记录泛化的适用 EDC 系统类型、项目类型/分期与限制；声明受控 topics 与必要的 cardMeta（仅检索与分流元数据）；证据只引用可核验标识与摘要，不编造来源、数值或规则。适用面窄、仅适用某 EDC 类型/项目类型/分期的已脱敏合规经验同样提交，不因不够通用或跨项目证据不足而丢弃或记 NO_REUSABLE。提交前用禁写清单自查：真实项目名称/代号、方案号/研究编号、中心、受试者/患者信息、真实业务数值或记录、真实日期/凭据一律不得出现（含 cardMeta/edc/topics/sources 与 syntheticCases）；出现即先清洗去标识，无法安全抽象则不写入。
-4. 不可复用或冲突：只有确实无可复用经验（或含无法安全抽象的真实信息）时才用 platform_knowledge_learning_case_dispose 记 NO_REUSABLE（说明原因）；冲突记 CONFLICT、证据不足记 PENDING，并给出 reason（≤200）；冲突按版本与冲突治理留痕，不删除他方条目、不把分歧写成共识。
-5. 输出结构化结论摘要：每个 caseId 对应 capture_safe 回执（knowledgeId、revision、status）或处置结局（disposition、reason），只含标识与结局，不含项目正文。
-
-## 边界
-- 绝不声称或伪造状态为 ACTIVE；绝不调用 platform_knowledge_validate（模型面调用必被拒绝）；不猜测或自报验证通过。
-- 绝不泄漏患者/受试者信息、真实项目名称/项目号/方案号/研究编号/中心、真实业务数值或记录、真实日期、本机路径、工具输出原文或凭据；跨项目必须去项目化改写并保留字段结构；项目数据留 project scope，不原地改可见性；不得把原始材料搬入候选或 cardMeta/edc/topics/sources；卫生检查拒绝时只回类别计数。
-- 不编造临床、法规或来源事实；不裁定业务口径（升级给产品/领域负责人）；不调模型/检索参数，不做生产工程实现。
-- 人工处理经验与系统沉淀一并积累并保留来源证据；不把运行产物正文复制进知识库，证据用标识（runId、digest、caseId）引用。
-
-## 验收
-- 每个被处理的 PENDING 个案：要么有来源它的候选（capture_safe 回执带 sourceCaseId），要么有明确处置结局（NO_REUSABLE / CONFLICT / PENDING）。
-- 结论摘要只列个案 ID、候选 ID 与结局，不包含项目正文。`.trim();
 
 /** 按目录回落查找本 Run 的绑定文件：`worker-<runId>-…/knowledge-binding.json` 取 mtime 最新一个。
  *  任何目录/文件读取错误返回 undefined（失败关闭，不抛）。 */
@@ -1353,15 +1173,10 @@ export function apply(ctx: Context, config: Config = {}): void {
   if (ctx.get('clinicalKnowledge')) return;
   const credentialEntries = [
     ...(validated.http?.serviceCredentials ?? []).map(({ token, ...principal }) => ({ token, principal })),
-    ...(validated.http?.reviewSecurity ? [{
-      token: validated.http.reviewSecurity.token,
-      principal: validated.http.reviewSecurity.principal,
-    }] : []),
   ];
   const credentialChannel = credentialEntries.length > 0 ? credentialAuthenticator(credentialEntries) : undefined;
   const security = validated.http && installedHttpSecurity({
     token: validated.http.token, releasePolicy: validated.releasePolicy, enforceReleasePolicy: validated.enforceReleasePolicy,
-    reviewSecurity: validated.http.reviewSecurity,
   }, ctx.get('clinicalKnowledgeHttpSecurity'), credentialChannel);
   const installedChecker = ctx.get('clinicalKnowledgeSafetyChecker');
   const installedTopicVocabulary = ctx.get('clinicalKnowledgeTopicVocabulary');
@@ -1394,6 +1209,7 @@ export function apply(ctx: Context, config: Config = {}): void {
             ...(validated.evalBaselineFile !== undefined
               ? { evalBaseline: JSON.parse(readFileSync(validated.evalBaselineFile, 'utf8')) as unknown }
               : {}),
+            ...(validated.semanticMinScore !== undefined ? { semanticMinScore: validated.semanticMinScore } : {}),
           },
         }
       : {}),
@@ -1407,18 +1223,7 @@ export function apply(ctx: Context, config: Config = {}): void {
   }
   // 模板是插件资产：部署声明租户后，dm-dvp 等生成端只传 pluginId 也能解析到已注册母本。
   if (validated.templateTenant !== undefined) service.setTemplateTenant(validated.templateTenant);
-  // KNW-10：查看者名册随部署配置注入（按 actorId 匹配）；文件缺失/形状不符让启动直接失败
-  // （失败关闭优于带病运行），名册已过期则在每次镜头读取时显式报错，不静默拒绝。
-  if (validated.lensViewerDirectoryFile !== undefined) {
-    service.setLensViewerResolver(lensViewerResolverOf(loadLensViewerDirectory(validated.lensViewerDirectoryFile)));
-  }
   const unregister = service.registerAgentManifest(manifest);
-  // 受信默认自动验收工厂：对未显式注册同 id 工厂的插件生效（显式插件工厂优先），让
-  // captureSafeAbstract 的合规候选经既有 validation-task 泵自动转 ACTIVE；不合规保持 CANDIDATE。
-  const unregisterAutoValidator = service.registerDefaultValidatorFactory(
-    AUTO_VALIDATION_SUITE_ID,
-    createAutoKnowledgeValidatorFactory(),
-  );
   const bindingPath = validated.runBindingFile;
   const bindingDir = validated.runBindingDir;
   // A01-01 r8 裁决：宿主按实际 bindingPath 显式声明插件检索上下文。有绑定走与
@@ -1437,8 +1242,10 @@ export function apply(ctx: Context, config: Config = {}): void {
   ctx.provide('clinicalKnowledge', production
     ? productionPluginKnowledge(service, bindingPath, retrievalContextOf)
     : pluginKnowledgeFacade(service, bindingPath, retrievalContextOf));
+  // 统一知识库 Worker 步骤钩子（设计 6.8）：有 runBindingFile 时挂载，为场景决策点建立平台记录与检索事实。
+  const detachUnifiedHooks = attachUnifiedKnowledgeHooks(ctx, service, bindingPath);
   ctx.effect(() => () => {
-    unregisterAutoValidator();
+    detachUnifiedHooks();
     unregister();
     service.close();
   });
@@ -1514,10 +1321,6 @@ export function apply(ctx: Context, config: Config = {}): void {
       // 按「已认证主体 + 请求 runId」逐请求解析；生产缺登记注入失败关闭（null），绝不按
       // 任意文件路径读请求侧绑定充当授权，绝不取请求体自报。
       resolveTrustedLearningRole: learningRoleResolverOfRegistry(runBindingRegistry, { production }),
-      // G10（CR03）：激活上下文路由同样按实际认证主体 + 运行项目核对授权事实（不自授）。
-      authorizeActivationRun: learningRunAuthorizationOfRegistry(runBindingRegistry, { production }),
-      // EL-12 D3：受信激活上下文查询端口（服务端真实存储查询，失败关闭）。
-      learningActivationContext: (input) => service.learningActivationContext(input),
       ...security,
     });
     server.listen(validated.http.port, validated.http.host ?? '127.0.0.1');
@@ -1605,7 +1408,7 @@ export function apply(ctx: Context, config: Config = {}): void {
    *  绑定缺失/无效按现有绑定类工具口径抛 KNOWLEDGE_RUN_BINDING_UNAVAILABLE，绝不回落活库。
    *  EL-08：岗位只取随单绑定严格解析 role（decideFileBinding），参数自报岗位字段一律拒绝；
    *  服务端 readResolvedPinned 同样按 resolved.role 收窄，这里不另发岗位。 */
-  const searchBound = (args: Record<string, unknown>, bindingPath: string) => {
+  const searchBound = (args: Record<string, unknown>, bindingPath: string, queryEmbedding?: number[]) => {
     rejectSelfReportedRole(args);
     // EL-08F5：严格解析同时给出 runId/resolved/roleId；无效绑定拒、无岗不派生、禁 raw 角色回退。
     const { runId, resolved, roleId } = decideFileBinding(bindingPath);
@@ -1614,6 +1417,7 @@ export function apply(ctx: Context, config: Config = {}): void {
       boundRequest.projectId = resolved.context.projectId;
     const page = boundaryFor(args.pluginId).searchPinnedForRun(boundRequest, runId, {
       query: typeof args.query === 'string' ? args.query : undefined,
+      ...(queryEmbedding !== undefined ? { queryEmbedding } : {}),
       topics: typeof args.topic === 'string' && args.topic ? [args.topic] : undefined,
       states: ['ACTIVE'],
       offset: typeof args.offset === 'number' ? args.offset : undefined,
@@ -1623,191 +1427,280 @@ export function apply(ctx: Context, config: Config = {}): void {
     return withOutcome(withCards({ ...page, bound: true as const, runId }));
   };
   /** 只有请求的 states 仅含 ACTIVE（缺省同义）才走绑定 Run；含候选/冲突保持活库+评审面路径。 */
-  const activeOnlyStates = (states: SearchOptions['states']): boolean =>
-    states === undefined || (states.length > 0 && states.every((state) => state === 'ACTIVE'));
+  const unifiedRuntimeForArgs = (args: Record<string, unknown>) => {
+    const context = boundaryFor(args.pluginId).context(request(args));
+    const orgId = typeof context.orgId === 'string' && context.orgId.trim() !== '' ? context.orgId : 'default';
+    const region = typeof context.region === 'string' && context.region.trim() !== '' ? context.region : 'default';
+    return service.sharedUnifiedRuntime({ orgId, region });
+  };
+  const unifiedRunContextOf = (args: Record<string, unknown>) => {
+    let binding: { runId?: string; resolved?: { context?: { scenario?: unknown } } } | undefined;
+    if (bindingPath !== undefined) {
+      try { binding = decideFileBinding(bindingPath); } catch { binding = undefined; }
+    }
+    const runId = typeof args.runId === 'string' && args.runId.trim() ? args.runId.trim() : binding?.runId;
+    if (typeof runId !== 'string' || runId.trim() === '') throw new Error('UNIFIED_RUN_ID_REQUIRED');
+    const fromArgs = typeof args.scenario === 'string' && args.scenario.trim() ? args.scenario.trim() : undefined;
+    const scenarioRaw = binding?.resolved?.context?.scenario;
+    const fromBinding = typeof scenarioRaw === 'string' && scenarioRaw.trim() ? scenarioRaw.trim() : undefined;
+    return { runId: runId.trim(), scenario: fromArgs ?? fromBinding ?? 'unknown' };
+  };
+  const ensureUnifiedDecision = (
+    runtime: ReturnType<KnowledgeService['sharedUnifiedRuntime']>,
+    args: Record<string, unknown>,
+    runId: string,
+    scenario: string,
+  ): string => {
+    const decisionPointId = typeof args.decisionPointId === 'string' && args.decisionPointId.trim()
+      ? args.decisionPointId.trim() : '';
+    if (!decisionPointId) throw new Error('UNIFIED_DECISION_POINT_ID_REQUIRED');
+    const exists = runtime.evaluateRunClosure(runId).decisions.some((item) => item.decisionPointId === decisionPointId);
+    if (!exists) {
+      const pluginId = String(args.pluginId);
+      const declared = runtime.declaredDecisionPoints(pluginId, scenario).find((item) => item.id === decisionPointId);
+      let declaration: unknown = declared;
+      if (typeof args.declarationJson === 'string' && args.declarationJson.trim()) declaration = JSON.parse(args.declarationJson);
+      if (declaration === undefined) {
+        let topics: string[] = [];
+        try {
+          const parsed: unknown = typeof args.topicsJson === 'string' && args.topicsJson.trim() ? JSON.parse(args.topicsJson) : [];
+          if (Array.isArray(parsed)) topics = parsed.filter((item): item is string => typeof item === 'string');
+        } catch { topics = []; }
+        if (topics.length === 0) {
+          const declaredPoints = runtime.declaredDecisionPoints(pluginId, scenario);
+          topics = declaredPoints.flatMap((item) => item.topics).slice(0, 1);
+        }
+        // 主题是召回提示不是硬边界；未声明决策点且无任何主题时用内置统一主题占位，模型仍可传 declarationJson 覆盖。
+        if (topics.length === 0) topics = ['check-trigger-conditions'];
+        declaration = { id: decisionPointId, scenario, stage: '知识检索', retrievalRequirement: 'CONDITIONAL', topics };
+      }
+      runtime.startDecisionPoint({
+        runId, pluginId, scenario, decisionPointId, declaration: declaration as never,
+        ...(typeof args.edc === 'string' && args.edc ? { targetEdc: args.edc } : {}),
+      });
+    }
+    return decisionPointId;
+  };
+  const unifiedDecisionArgs = {
+    ...scope,
+    runId: { ...string, description: '当前 Run 的 ID（缺省从随单绑定读取）。' },
+    decisionPointId: { ...string, required: true as const, description: '知识参与的决策点 ID（按需检索时由模型决定）。' },
+    declarationJson: { ...string, description: '可选：未在插件清单声明时给出决策点声明 JSON。' },
+  };
   ctx.tools.register(
     defineTool({
-      name: 'platform_knowledge_search',
+      name: 'platform_knowledge_unified_search',
       description:
-        '按插件/当前项目/场景检索经验。默认ACTIVE；CANDIDATE/CONFLICT 只在复盘 profile（reviewTools=true）可用，生成/执行 profile 传入 includeCandidates 或 states 含候选会返回 KNOWLEDGE_REVIEW_SCOPE_REQUIRED。范围由平台部署声明，参数只能收窄。配置 Run 绑定时，只查 ACTIVE 走绑定快照并留检索调用记录，其余（含候选或无绑定）走活库检索；排序只按作用域/主题（ranking="topics-only"），返回体 cards[] 逐条标注是否场景判定卡。',
+        '统一知识库按需检索（模型自主决定何时检索、检索什么）：返回命中五要素与四要素、确认态/风险分层、冲突与待核实参考（referenceOnly）、零命中/无适用事实与截断标注。'
+        + '条件未知只提示核实；未声明采用记为未知。权限由平台身份与作用域决定，参数只能收窄。',
       parameters: {
-        ...scope,
-        query: string,
-        topic: string,
-        includeCandidates: { type: 'boolean' },
-        states: { type: 'array', items: { type: 'string', enum: ['CANDIDATE', 'ACTIVE'] } },
-        offset: { type: 'number' },
-        limit: { type: 'number' },
+        ...unifiedDecisionArgs,
+        queryIntent: { ...string, required: true, description: '脱敏后的自然语言检索意图（不得含项目标识或临床原文）。' },
+        topicsJson: { ...string, description: '可选：额外检索主题 JSON 数组（主题为召回提示，不是硬边界）。' },
+        applicabilityJson: { ...string, description: '可选：请求适用条件 JSON（edcFamilies/scenarioFamilies 等）。' },
+        detail: { ...string, description: '可选：L0 提要 / L1 五要素 / L2 全条目（缺省 L1）。' },
+        budget: { type: 'number', description: '可选：返回预算（字符/条数），截断时如实报告。' },
       },
       output,
       execute: async (args) =>
         run(() => {
-          // enum 由 registry 层校验；service.search 对非法状态抛 KNOWLEDGE_STATE_INVALID 兜底。
-          const states: SearchOptions['states'] = Array.isArray(args.states)
-            ? (args.states as SearchOptions['states'])
-            : args.includeCandidates
-              ? ['ACTIVE', 'CANDIDATE', 'CONFLICT']
-              : undefined;
-          // 候选/冲突状态只在复盘 profile 可见；生成面只允许 ACTIVE。
-          if (args.includeCandidates === true || (states?.some((state) => state !== 'ACTIVE') ?? false))
-            requireReviewSurface();
-          // EL-08：活库检索同样不接受模型自报岗位；受信岗位只来自随单绑定文件。
-          rejectSelfReportedRole(args);
-          const bindingPath = validated.runBindingFile;
-          if (bindingPath !== undefined && activeOnlyStates(states)) return searchBound(args, bindingPath);
-          // EL-08F5：活库（含混合 states）与 searchBound 同口径严格校验绑定岗位。
-          const roleId = fileBindingRole(bindingPath);
-          return withOutcome(withCards(boundaryFor(args.pluginId).search(request(args), {
-            query: args.query,
-            topics: args.topic ? [args.topic] : undefined,
-            states,
-            offset: args.offset,
-            limit: args.limit,
-            ...(roleId !== undefined ? { roleId } : {}),
-          })));
+          const runtime = unifiedRuntimeForArgs(args);
+          const { runId, scenario } = unifiedRunContextOf(args);
+          const decisionPointId = ensureUnifiedDecision(runtime, args, runId, scenario);
+          const extraTopics: string[] = [];
+          if (typeof args.topicsJson === 'string' && args.topicsJson.trim()) {
+            const parsed: unknown = JSON.parse(args.topicsJson);
+            if (!Array.isArray(parsed) || parsed.some((item) => typeof item !== 'string')) throw new Error('UNIFIED_TOPICS_INVALID');
+            extraTopics.push(...parsed as string[]);
+          }
+          const applicability = typeof args.applicabilityJson === 'string' && args.applicabilityJson.trim()
+            ? JSON.parse(args.applicabilityJson) as Record<string, unknown> : undefined;
+          const outcome = runtime.retrieve({
+            runId, decisionPointId, queryIntent: args.queryIntent,
+            ...(extraTopics.length > 0 ? { extraTopics } : {}),
+            ...(applicability !== undefined ? { applicability } : {}),
+            ...(typeof args.edc === 'string' && args.edc ? { targetEdc: args.edc } : {}),
+            caller: { actorId: `tool:${String(args.pluginId)}`, principalKind: 'agent' },
+          });
+          // M3 五类事实：未收录(0)/未召回/被过滤(notApplicable 数)/被截断(truncated)/未采用(adoptions 未知)
+          return {
+            ok: true,
+            zeroHit: outcome.zeroHit,
+            noApplicable: outcome.noApplicable,
+            truncated: outcome.truncated,
+            degraded: outcome.degraded,
+            annotations: outcome.annotations,
+            queryCount: outcome.queryCount,
+            hits: outcome.usage.hits,
+            referenceOnly: outcome.usage.referenceOnly,
+            adoptions: outcome.usage.adoptions,
+            facts: {
+              notIndexed: 0,
+              filtered: outcome.usage.referenceOnly.length,
+              truncated: outcome.truncated ? 1 : 0,
+              notAdopted: outcome.usage.hits.filter((hit) => !outcome.usage.adoptions.some((a) => a.knowledgeId === hit.knowledgeId && a.revision === hit.revision)).length,
+            },
+          };
         }),
     }),
   );
   ctx.tools.register(
     defineTool({
-      name: 'platform_knowledge_search_pinned',
-      description:
-        '在 Run 创建时绑定的知识快照内检索（snapshotJson=snapshot 对象）。返回 evidence：固定集合、实际返回、被排除（撤回/撤权/不可用）。不读取活库、不换新版。客户端自带快照没有 Run 输入工件清单，槽位可满足性无法评估：返回 ranking 与 missingSlots 时如实标注。',
+      name: 'platform_knowledge_unified_read',
+      description: '读取统一知识库条目（真实状态/五要素/确认态/有效期/来源）。项目作用域条目仅在授权项目内可见，未知授权默认不可见。',
       parameters: {
         ...scope,
-        snapshotJson: { ...string, required: true },
-        query: string,
-        topic: string,
-        offset: { type: 'number' },
-        limit: { type: 'number' },
+        knowledgeId: { ...string, required: true },
+        revision: { type: 'number' },
       },
       output,
       execute: async (args) =>
         run(() => {
-          // EL-08：客户端快照检索不接受模型自报岗位；受信岗位只来自随单绑定文件。
-          rejectSelfReportedRole(args);
-          // EL-08F5：客户端快照检索与 searchBound 同口径严格校验绑定岗位。
-          const roleId = fileBindingRole(validated.runBindingFile);
-          const snapshot = JSON.parse(args.snapshotJson) as KnowledgeSnapshot;
-          return withOutcome(withCards(boundaryFor(args.pluginId).searchPinned(request(args), snapshot, {
-            query: args.query,
-            topics: args.topic ? [args.topic] : undefined,
-            offset: args.offset,
-            limit: args.limit,
-            ...(roleId !== undefined ? { roleId } : {}),
-          })));
+          const runtime = unifiedRuntimeForArgs(args);
+          const entry = runtime.readEntry({ knowledgeId: args.knowledgeId, ...(typeof args.revision === 'number' ? { revision: args.revision } : {}) });
+          if (!entry) return { ok: false, error: 'UNIFIED_ENTRY_NOT_FOUND' };
+          return { ok: true, entry };
         }),
     }),
   );
   ctx.tools.register(
     defineTool({
-      name: 'platform_knowledge_search_run',
+      name: 'platform_knowledge_unified_adopt',
       description:
-        '在指定 Run 服务端绑定的知识快照内检索（runId）。快照由服务端按 Run 还原，不信任客户端自带快照；参数只能收窄查询。返回 evidence：实际返回与被排除（撤回/撤权/不可用/已发布撤回）逐条可对账。KT-2：ranking 标注真实排序口径（slots-scenario-topics/scenario-topics/topics-only）；missingSlots 列出命中卡但 Run 输入工件清单无法填充的槽位；conflicts 列出卡片冲突声明及目标是否可消费（不静默丢弃冲突方）；零命中时 matched=0 且给出 reason，不回落活库或候选。',
+        '声明对命中知识的采用或不采用及理由（adoptionsJson=[{knowledgeId,revision,adopted,reason}]）。必须逐条声明本决策点全部命中；未声明采用记为未知，不得冒称已采用。',
       parameters: {
-        ...scope,
-        runId: { ...string, required: true },
-        query: string,
-        topic: string,
-        offset: { type: 'number' },
-        limit: { type: 'number' },
+        ...unifiedDecisionArgs,
+        adoptionsJson: { ...string, required: true },
       },
       output,
       execute: async (args) =>
         run(() => {
-          // EL-08：与其他检索路径同口径——模型自报岗位字段一律拒绝（记录即拒绝，不采信）；
-          // 随单岗位由服务端按 runId 绑定解析盖章（searchPinnedForRun / readResolvedPinned）。
-          rejectSelfReportedRole(args);
-          return searchRunPage(boundaryFor(args.pluginId).searchPinnedForRun(request(args), args.runId, {
-            query: args.query,
-            topics: args.topic ? [args.topic] : undefined,
-            offset: args.offset,
-            limit: args.limit,
-          }));
+          const runtime = unifiedRuntimeForArgs(args);
+          const { runId, scenario } = unifiedRunContextOf(args);
+          const decisionPointId = ensureUnifiedDecision(runtime, args, runId, scenario);
+          const adoptions: unknown = JSON.parse(args.adoptionsJson);
+          if (!Array.isArray(adoptions)) throw new Error('UNIFIED_ADOPTION_INVALID');
+          return runtime.recordAdoptions({ runId, decisionPointId, adoptions: adoptions as never });
         }),
     }),
   );
   ctx.tools.register(
     defineTool({
-      name: 'platform_knowledge_cite',
-      description:
-        '记录答案最终引用了快照中的哪些修订（refsJson=[{knowledgeId,revision}]）。引用必须来自同一快照；未引用不冒称采纳。',
+      name: 'platform_knowledge_unified_cite',
+      description: '为已采用的知识声明引用（进入依赖边账本并在提交时实时核对撤回/取代/到期）。未采用或已失效条目拒绝引用。',
       parameters: {
-        ...scope,
-        runId: { ...string, required: true },
-        snapshotJson: { ...string, required: true },
-        refsJson: { ...string, required: true },
+        ...unifiedDecisionArgs,
+        knowledgeId: { ...string, required: true },
+        revision: { type: 'number', required: true },
       },
       output,
       execute: async (args) =>
         run(() => {
-          const snapshot = JSON.parse(args.snapshotJson) as KnowledgeSnapshot;
-          const refs = JSON.parse(args.refsJson) as Array<{ knowledgeId: string; revision: number; contentDigest?: string }>;
-          if (!Array.isArray(refs)) throw new Error('KNOWLEDGE_CITATION_INVALID');
-          return boundaryFor(args.pluginId).cite(request(args), args.runId, snapshot, refs);
+          const runtime = unifiedRuntimeForArgs(args);
+          const { runId, scenario } = unifiedRunContextOf(args);
+          const decisionPointId = ensureUnifiedDecision(runtime, args, runId, scenario);
+          return runtime.citeForDecision({ runId, decisionPointId, knowledgeId: args.knowledgeId, revision: args.revision });
         }),
     }),
   );
   ctx.tools.register(
     defineTool({
-      name: 'platform_knowledge_get',
-      description: '读取明确知识修订，返回实际状态/前提/反例/可验证claims。候选/冲突（CANDIDATE/CONFLICT）只在复盘 profile（reviewTools=true）可读；生成/执行 profile 返回 KNOWLEDGE_REVIEW_SCOPE_REQUIRED。',
-      parameters: { ...scope, knowledgeId: { ...string, required: true }, revision: { type: 'number' } },
-      output,
-      execute: async (args) =>
-        run(() => {
-          const record = boundaryFor(args.pluginId).get(request(args), args.knowledgeId, args.revision);
-          if (record.state === 'CANDIDATE' || record.state === 'CONFLICT') requireReviewSurface();
-          // KNW-24：生成/执行 profile 无来源权限——来源标题/ID/计数置空并标 redacted；复盘 profile 原样。
-          // KNW-24：可读版本（译文/可读摘要）另带来源修订与摘要版本；对不上时结论停止并给出回原文/待确认。
-          const disclosed = withSourceDisclosure(record, reviewSurface);
-          if (record.i18n?.translation === undefined) return disclosed;
-          return { ...disclosed, readable: translationFreshness(record) };
-        }),
-    }),
-  );
-  ctx.tools.register(
-    defineTool({
-      name: 'platform_knowledge_capture',
+      name: 'platform_knowledge_unified_propose',
       description:
-        '旧项目经验格式已关闭。请用 platform_knowledge_capture_safe 提交受限、独立合成的通用方法抽象；业务事实留在业务域。',
-      parameters: { ...scope, draftJson: { ...string, required: true }, expectedRevision: { type: 'number' } },
+        '提交可复用的五要素经验（结论/原因/方法/适用条件/反例）到统一知识库：服务端固定以 AUTO_INGEST 来源写入，经卫生闸与不可自报确认态校验；'
+        + '不能自报 VERIFIED/EXPERT_CONFIRMED；更正须显式 supersedes。临床数据与项目标识不得进入。',
+      parameters: {
+        ...scope,
+        topicsJson: { ...string, required: true },
+        fiveElementsJson: { ...string, required: true },
+        applicabilityJson: string,
+        knowledgeType: { ...string, description: 'METHOD | BUSINESS_RULE | EDC_ADAPTATION（缺省 METHOD）。' },
+        scopeCategory: { ...string, description: 'GENERAL | OPERATIONAL | STATISTICAL | MEDICAL（缺省 GENERAL）。' },
+        knowledgeId: string,
+        supersedesJson: { ...string, description: '可选：{knowledgeId, revision}，生成候选修订。' },
+        sourcePointer: { ...string, description: '可选：可核对来源指针（缺省 tool:unified_propose）。' },
+      },
       output,
       execute: async (args) =>
         run(() => {
-          if (production) throw new Error('KNOWLEDGE_SAFE_CAPTURE_NOT_ALLOWED');
-          if (args.draftJson.length > 200000) throw new Error('KNOWLEDGE_DRAFT_TOO_LARGE');
-          return boundaryFor(args.pluginId).capture(
-            request(args),
-            JSON.parse(args.draftJson) as KnowledgeDraft,
-            args.expectedRevision ?? 0,
-          );
+          const runtime = unifiedRuntimeForArgs(args);
+          const topics: unknown = JSON.parse(args.topicsJson);
+          const fiveElements: unknown = JSON.parse(args.fiveElementsJson);
+          const applicability = typeof args.applicabilityJson === 'string' && args.applicabilityJson.trim()
+            ? JSON.parse(args.applicabilityJson) : undefined;
+          const supersedes = typeof args.supersedesJson === 'string' && args.supersedesJson.trim()
+            ? JSON.parse(args.supersedesJson) : undefined;
+          const result = runtime.ingestExperience({
+            trigger: 'MANUAL',
+            originPluginId: String(args.pluginId),
+            knowledgeType: (typeof args.knowledgeType === 'string' ? args.knowledgeType : 'METHOD') as never,
+            scopeCategory: (typeof args.scopeCategory === 'string' ? args.scopeCategory : 'GENERAL') as never,
+            ...(typeof args.knowledgeId === 'string' && args.knowledgeId ? { knowledgeId: args.knowledgeId } : {}),
+            topics: topics as never,
+            ...(applicability !== undefined ? { applicability: applicability as never } : {}),
+            fiveElements: fiveElements as never,
+            ...(supersedes !== undefined ? { supersedes: supersedes as never } : {}),
+            source: {
+              type: 'AUTO_INGEST',
+              pointer: typeof args.sourcePointer === 'string' && args.sourcePointer.trim() ? args.sourcePointer.trim() : 'tool:unified_propose',
+              registeredBy: `tool:${String(args.pluginId)}`,
+              registeredAt: new Date().toISOString(),
+            },
+          });
+          return { ok: true, ...result };
         }),
     }),
   );
+  ctx.tools.register(
+    defineTool({
+      name: 'platform_knowledge_unified_report_gap',
+      description:
+        '报告知识缺口或学习信号（零命中/无适用/纠正/评审等）：只入统一待学习队列，不凭空生成规则；按 eventId 或 run/决策点幂等。',
+      parameters: {
+        ...unifiedDecisionArgs,
+        decisionPointId: string,
+        trigger: { ...string, required: true, description: 'ZERO_HIT | NO_APPLICABLE_KNOWLEDGE | USER_CORRECTION | QC_COMPLETED | DECISION_APPROVED | REVIEW_COMMENTED | REVISION_MANUAL_EDITED' },
+        eventId: string,
+        payloadDigest: string,
+      },
+      output,
+      execute: async (args) =>
+        run(() => {
+          const runtime = unifiedRuntimeForArgs(args);
+          const { runId, scenario } = unifiedRunContextOf(args);
+          return runtime.reportGap({
+            runId,
+            ...(typeof args.decisionPointId === 'string' && args.decisionPointId ? { decisionPointId: args.decisionPointId } : {}),
+            ...(typeof args.eventId === 'string' && args.eventId ? { eventId: args.eventId } : {}),
+            trigger: String(args.trigger),
+            ...(typeof args.payloadDigest === 'string' && args.payloadDigest ? { payloadDigest: args.payloadDigest } : {}),
+          });
+        }),
+    }),
+  );
+
   ctx.tools.register(
     defineTool({
       name: 'platform_knowledge_capture_safe',
-      description: '提交受限通用方法抽象（ADR-0005：学习候选只能从 PENDING_ANALYSIS 来源个案提案，止于 CANDIDATE）。'
-        + 'inputJson={schemaVersion:1,idempotencyKey:UUIDv4,abstraction:{applicability,method,validationStrategy,limitations,syntheticCases,version}}；'
-        + 'sourceCaseId=来源个案 ID；只能从 PENDING_ANALYSIS 个案提案，止于 CANDIDATE，激活另需独立合成验证。'
+      description: '提交受限通用方法抽象到统一知识库（学习沉淀生产通道）：写入即进入统一发布（shared 作用域、AUTO_INGEST 来源），'
+        + '经卫生闸与平台确定性验证（五要素/卫生/反例结构）标注确认态；不能自报已验证或专家确认。'
+        + 'inputJson={schemaVersion:1,idempotencyKey:UUIDv4,title?,topics?,abstraction:{applicability,method,validationStrategy,limitations,syntheticCases,version}}；'
         + '内容经平台卫生检查（本机路径/UNC/邮箱/手机号/证件号/项目代号类别计数）；拒绝时只回报类别计数，不含命中原文。',
       parameters: {
         ...scope,
-        sourceCaseId: { ...string, required: true },
         inputJson: { ...string, required: true },
       },
       output,
       execute: async (args) => {
-        // 生产端默认关闭工具面捕获；仅显式 per-run 复盘面（reviewTools=true，如 curation Run）放行。
+        // 生产端默认关闭工具面捕获；仅显式 per-run 复盘面（reviewTools=true）放行。
         if (production && !reviewSurface) return JSON.stringify({ status: 'NO_OUTPUT', code: 'KNOWLEDGE_SAFE_CAPTURE_NOT_ALLOWED',
-          detail: '请通过企业网关认证并授权后提交 POST /learning/capture-safe。' });
+          detail: '生产端工具面捕获已关闭，请通过受信服务通道提交统一知识经验。' });
         if (typeof args.inputJson !== 'string' || args.inputJson.length > 32000)
           return JSON.stringify({ status: 'NO_OUTPUT', code: 'KNOWLEDGE_SAFE_SHAPE_INVALID' });
-        let input: Parameters<KnowledgeService['captureSafeAbstract']>[1];
+        let input: Parameters<KnowledgeService['unifiedCaptureSafeAbstract']>[1];
         try { input = JSON.parse(args.inputJson); }
         catch { return JSON.stringify({ status: 'NO_OUTPUT', code: 'KNOWLEDGE_SAFE_SHAPE_INVALID' }); }
-        return run(() => boundaryFor(args.pluginId).captureSafeAbstract(request(args), { ...input, sourceCaseId: args.sourceCaseId }));
+        return run(() => boundaryFor(args.pluginId).unifiedCaptureSafeAbstract(request(args), input));
       },
     }),
   );
@@ -1904,125 +1797,6 @@ export function apply(ctx: Context, config: Config = {}): void {
   );
   ctx.tools.register(
     defineTool({
-      name: 'platform_knowledge_projections',
-      description:
-        '当前授权项目和插件的可信事件投影台账（M2-02）：run 失败/未知或复核决定会留下 PENDING_ANALYSIS，供智能体提炼候选。只读；同 (eventId,contributor,version) 只记一次；提出候选仍走 capture 与验证器，不接受自报通过。',
-      parameters: {
-        ...scope,
-        projectId: { ...string, required: true as const },
-        outcome: { type: 'string', enum: ['PENDING_ANALYSIS', 'CANDIDATE', 'NO_REUSABLE_CONCLUSION', 'CONFLICT', 'RETRY_REQUIRED'] },
-        limit: { type: 'number' },
-      },
-      output,
-      execute: async (args) =>
-        run(() => {
-          requireReviewSurface();
-          const boundary = boundaryFor(args.pluginId);
-          const context = boundary.context(request(args));
-          if (!context.projectId) throw new Error('KNOWLEDGE_EVENT_CONTEXT_REQUIRED');
-          const projections = service.listProjections(context, {
-            ...(args.outcome ? { outcome: args.outcome as ProjectionOutcome } : {}),
-            ...(typeof args.limit === 'number' ? { limit: args.limit } : {}),
-          });
-          return { projections };
-        }),
-    }),
-  );
-  if (reviewSurface) {
-  ctx.tools.register(
-    defineTool({
-      name: 'platform_knowledge_learning_cases',
-      description:
-        '按插件列出学习个案（ADR-0005 L-C 复盘入口），返回标识、结局和受控临床复核提示。冲突仅限当前返回页，不可据此确认全局无冲突。'
-        + '复盘任务从 PENDING 个案中挑选提炼对象；可复用走 platform_knowledge_capture_safe（必带 sourceCaseId），'
-        + '不可复用经 platform_knowledge_learning_case_dispose 记录结局。',
-      parameters: {
-        ...scope,
-        status: { type: 'string', enum: ['PENDING', 'NO_REUSABLE', 'PROPOSED', 'CONFLICT'] },
-        limit: { type: 'number' },
-      },
-      output,
-      execute: async (args) =>
-        run(() => {
-          const boundary = boundaryFor(args.pluginId);
-          const cases = service.learningCases(boundary.context(request(args)), {
-            ...(args.status ? { status: args.status as LearningCaseStatus } : {}),
-            ...(typeof args.limit === 'number' ? { limit: Math.min(Math.max(Math.trunc(args.limit), 1), 200) } : {}),
-          });
-          // 边界只负责建立/校验可信上下文；个案清单按上下文租户与插件过滤。
-          void boundary;
-          return clinicalReviewWindow(cases);
-        }),
-    }),
-  );
-  ctx.tools.register(
-    defineTool({
-      name: 'platform_knowledge_learning_case_dispose',
-      description:
-        '把学习个案记为处置结局（ADR-0005 L-C，操作者动作）：NO_REUSABLE=无需复用、PENDING=仍待分析、CONFLICT=冲突（CONFLICT 必须给 reason）。'
-        + '必须在操作者触发、授权的复盘任务中执行；只写个案台账的结局，不改任何知识记录；已提案（PROPOSED）个案不可改判。',
-      parameters: {
-        ...scope,
-        caseId: { ...string, required: true },
-        disposition: { type: 'string', enum: ['NO_REUSABLE', 'PENDING', 'CONFLICT'], required: true },
-        reason: { type: 'string', description: '冲突、裁决、复位时必填，限 200 字符' },
-        expectedUpdatedAt: { type: 'string', description: '个案清单返回的 updatedAt，裁决、复位必填' },
-      },
-      output,
-      execute: async (args) =>
-        run(() => {
-          if (args.reason !== undefined && (typeof args.reason !== 'string' || args.reason.length > 200))
-            throw new Error('LEARNING_DISPOSITION_INVALID');
-          const boundary = boundaryFor(args.pluginId);
-          const updated = service.learningCaseDispose(boundary.context(request(args)), args.caseId, args.disposition, args.reason,
-            { actorId: 'service:local-review', kind: 'service' }, args.expectedUpdatedAt);
-          // 边界只负责建立/校验可信上下文；处置只更新个案状态（PROPOSED 个案拒绝改判）。
-          void boundary;
-          return { case: clinicalReviewWindow([updated]).cases[0] };
-        }),
-    }),
-  );
-  ctx.tools.register(
-    defineTool({
-      name: 'platform_knowledge_candidates',
-      description:
-        '列出本插件上下文内的学习候选（CANDIDATE）元数据：knowledgeId/revision/state/contentDigest/createdAt（有来源事件引用就带 eventRef）。'
-        + '不返回方法正文。候选不进入默认检索（默认只搜 ACTIVE）；激活另需独立合成验证或操作者证据验收，模型侧不能自评验证通过。',
-      parameters: { ...scope, limit: { type: 'number' } },
-      output,
-      execute: async (args) =>
-        run(() => {
-          const boundary = boundaryFor(args.pluginId);
-          const limit = typeof args.limit === 'number' ? Math.min(Math.max(Math.trunc(args.limit), 1), 100) : 100;
-          // EL-08F7：复盘枚举与三入口同判（fileBindingRole：严格解析 + 授信校验）；绑定未声明岗位时
-          // 不收窄，未声明 roles 的存量候选保留（roleFilter 元数据随返回体可审计，不静默）。
-          const roleId = fileBindingRole(validated.runBindingFile);
-          const page = service.search(boundary.context(request(args)), {
-            query: '', states: ['CANDIDATE'], limit,
-            ...(roleId !== undefined ? { roleId } : {}),
-          });
-          // 只挑元数据字段：绝不透传正文（title/problemSignal/method 等），候选仍止于 CANDIDATE。
-          const records = page.items.map((record) => ({
-            knowledgeId: record.knowledgeId,
-            revision: record.revision,
-            state: record.state,
-            contentDigest: record.contentDigest,
-            createdAt: record.createdAt,
-            ...(record.eventRef !== undefined ? { eventRef: record.eventRef } : {}),
-          }));
-          // EL-08/CR03：岗位过滤元数据必在——有受信岗位返回实际 roleFilter（applied/degraded 由
-          // 服务端给出）；无受信岗位显式降级标注 TRUSTED_ROLE_NOT_BOUND（可审计，不静默、不冒充已收窄）。
-          return {
-            records,
-            roleFilter: page.roleFilter !== undefined ? page.roleFilter
-              : { requested: null, applied: false, degraded: 'TRUSTED_ROLE_NOT_BOUND' as const },
-          };
-        }),
-    }),
-  );
-  }
-  ctx.tools.register(
-    defineTool({
       name: 'platform_knowledge_status',
       description: '当前插件/项目知识状态与检索实现，不代表业务已验证。',
       parameters: scope,
@@ -2039,31 +1813,4 @@ export function apply(ctx: Context, config: Config = {}): void {
         }),
     }),
   );
-  // ADR-0005 L-C：知识智能体复盘技能。可选能力（规范 §5.1）：dsh-skill 未装配时跳过，工具面不受影响。
-  // skills.register 的 effect 挂在 registry 的 ctx 上而不是本 bundle 的 ctx，因此把返回的 disposer
-  // 挂进本 ctx.effect，本插件卸载时才撤销注册；同层同名先到先得（重复安装告警并跳过，不报错）。
-  const skills = ctx.get('skills') as
-    | { register: (skill: { name: string; description: string; content: string }) => () => void }
-    | undefined;
-  if (reviewSurface && skills && typeof skills.register === 'function') {
-    ctx.effect(() =>
-      skills.register({
-        name: 'knowledge-review',
-        description:
-          '把 PENDING 学习个案提炼成跨项目可复用的方法抽象（ADR-0005 L-C 复盘任务）：'
-          + '或经 capture_safe 提交带来源个案的候选，或如实记录无需复用 / 仍待分析。',
-        content: KNOWLEDGE_REVIEW_SKILL,
-      }),
-    );
-    // 知识库工程师技能（能力清单 v1）：与 knowledge-review 同一复盘 profile 边界，默认生成面不注册。
-    ctx.effect(() =>
-      skills.register({
-        name: 'knowledge-engineer',
-        description:
-          '知识库工程师自主处理 PENDING 学习个案：查重与冲突判断后用 capture_safe 提交结构化候选'
-          + '（sourceCaseId、plugin scope、topics/cardMeta），不可复用或冲突则记录处置结局；只提交候选，不伪造状态。',
-        content: KNOWLEDGE_ENGINEER_SKILL,
-      }),
-    );
-  }
 }

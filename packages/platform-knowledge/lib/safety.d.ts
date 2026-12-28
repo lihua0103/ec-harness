@@ -14,9 +14,12 @@ export interface SafeAbstraction {
 }
 /** KT-1 场景判定卡元数据（closed-key）。卡主体仍是 SafeAbstraction 六字段；cardMeta 只做检索与
  *  分流元数据，不携带权限、信任或激活语义（激活仍只走 claims/coverage 与操作者验收两道门）。
- *  场景族是封闭枚举，新族随软件变更注册——不接受请求/模型自造族名。 */
+ *  场景族是开放词表（2026-12-27 用户裁定：不以写死枚举限制 Harness 可判定的场景）：族名是 Harness 对
+ *  判定场景的命名，只做形状校验（小写 token，≤64 字符）；下列清单是内置族目录，供检索分组、专用物化
+ *  口径与工具描述使用，不是封闭集合——内置族之外的场景族同样可登记、可检索、可物化。 */
 export declare const CARD_SCENARIO_FAMILIES: readonly ["visit-applicability", "date-window", "visit-design", "form-design", "field-design", "rule-design"];
-export type CardScenarioFamily = (typeof CARD_SCENARIO_FAMILIES)[number];
+export type CardScenarioFamily = string;
+export declare function isCardScenarioFamily(value: unknown): value is CardScenarioFamily;
 export declare const CARD_PAGES: readonly ["EC", "FEC", "MR", "Dynamic", "FORMAT"];
 export type CardPage = (typeof CARD_PAGES)[number];
 export declare const CARD_CONFLICT_RELATIONS: readonly ["conflicts", "refines", "variant-of"];

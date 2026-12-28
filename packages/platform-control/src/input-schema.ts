@@ -5,8 +5,10 @@
  *    因此不存在「声明了却被静默忽略」的校验语义；
  *  - Run 创建/换批的同一冻结入口（RunRepository.create → validateRunInput）按声明校验
  *    applicationOptions；未声明 inputSchema 的应用保持 opaque 透传（诚实的现状合同）。
- *  - 场景归属独立于 schema：提交了 applicationOptions.listingType 就必须属于应用声明的
- *    listingTypes；未声明场景的应用不接受该参数。
+ *  - 场景标签是开放的（2026-12-27 用户裁定：不以写死的类型清单限制 Harness）：应用声明的 listingTypes
+ *    是界面预设，不是封闭集合——提交的 applicationOptions.listingType 只要是形状合法的标签就冻结，
+ *    不在预设里的类型原样交给应用与 Harness 处理；确需封闭集合的应用用自己的 inputSchema.enum 明示声明。
+ *    未声明这一维度的应用不接受该参数（参数相关性，不是能力限制）。
  *
  *  支持关键字：type / properties / required / additionalProperties(布尔) / items /
  *  enum / const / minLength / maxLength / minimum / maximum / minItems / maxItems。
@@ -122,6 +124,14 @@ function validateValue(schema: Record<string, unknown>, value: unknown, path: st
   }
 }
 
+/** 场景标签长度上限（开放词表，只限形状）。 */
+export const LISTING_TYPE_MAX_LENGTH = 64;
+const listingTypeWellFormed = (value: unknown): value is string =>
+  typeof value === 'string'
+  && value.trim() !== ''
+  && value.length <= LISTING_TYPE_MAX_LENGTH
+  && !/[\u0000-\u001f\u007f]/.test(value);
+
 /** Run 冻结前校验（创建与换批共用）：非法输入抛 RUN_INPUT_INVALID，调用方事务回滚、零写入。
  *  descriptor 来自服务端登记记录，绝不取自请求参数。 */
 export function validateRunInput(
@@ -129,13 +139,13 @@ export function validateRunInput(
   input: unknown,
 ): void {
   const options = isRecord(input) ? input.applicationOptions : undefined;
-  // 场景归属：提交了 listingType 就必须属于应用自己的声明；未声明场景的应用不接受它。
+  // 场景标签：应用声明了这一维度（listingTypes 为预设）即接受任何形状合法的标签；未声明该维度的应用不接受它。
   if (isRecord(options) && options.listingType !== undefined) {
-    const declared = descriptor.listingTypes;
-    if (typeof options.listingType !== 'string'
-      || !Array.isArray(declared) || declared.length === 0
-      || !declared.includes(options.listingType)) {
-      fail('applicationOptions.listingType', 'not a scenario declared by this application');
+    if (!Array.isArray(descriptor.listingTypes)) {
+      fail('applicationOptions.listingType', 'listing type is not a dimension this application declares');
+    }
+    if (!listingTypeWellFormed(options.listingType)) {
+      fail('applicationOptions.listingType', 'not a well-formed listing type label');
     }
   }
   // 声明了封闭 schema 的应用必须提交符合合同的 applicationOptions；未声明则 opaque 透传。

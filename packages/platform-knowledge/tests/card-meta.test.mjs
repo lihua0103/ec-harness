@@ -41,9 +41,15 @@ test('cardMeta is closed-key: unknown keys, missing keys and off-enum values are
   assert.equal(parsed.triage[0].page, 'EC');
   assert.ok(CARD_PAGES.includes(parsed.triage[0].page));
 
+  // 2026-12-27：场景族是开放词表——内置族之外、形状合法的族名同样被接受（不再按内置清单拒绝）。
+  assert.equal(parseCardMeta(cardMeta({ scenarioFamily: 'self-invented-family' })).scenarioFamily, 'self-invented-family');
   const rejects = [
     cardMeta({ extra: 'x' }),
-    cardMeta({ scenarioFamily: 'self-invented-family' }),
+    cardMeta({ scenarioFamily: 'MadeUp' }),
+    cardMeta({ scenarioFamily: 'has space' }),
+    cardMeta({ scenarioFamily: '' }),
+    cardMeta({ scenarioFamily: 'x'.repeat(65) }),
+    cardMeta({ scenarioFamily: 42 }),
     cardMeta({ appliesTo: { pageSet: ['EC'], edcFamilies: ['any'], extra: 'x' } }),
     cardMeta({ appliesTo: { pageSet: [], edcFamilies: ['any'] } }),
     cardMeta({ appliesTo: { pageSet: ['Other'], edcFamilies: ['any'] } }),
@@ -68,7 +74,9 @@ test('seeds must declare cardMeta explicitly (null for non-cards); no silent exe
   assert.equal(parseSafeSeed(nonCard).cardMeta, null, '显式 null 合法');
   const missing = { knowledgeId: nonCard.knowledgeId, topics: nonCard.topics, abstraction: nonCard.abstraction };
   assert.equal(parseSafeSeed(missing), undefined, '缺 cardMeta 键的种子不被接受');
-  assert.throws(() => parseSafeSeed({ ...missing, cardMeta: cardMeta({ scenarioFamily: 'made-up' }) }),
+  const invented = parseSafeSeed({ ...missing, cardMeta: cardMeta({ scenarioFamily: 'made-up' }) });
+  assert.equal(invented.cardMeta.scenarioFamily, 'made-up', '内置族之外的场景族可登记');
+  assert.throws(() => parseSafeSeed({ ...missing, cardMeta: cardMeta({ scenarioFamily: 'Not-A-Token' }) }),
     new RegExp(KNOWLEDGE_CARD_META_INVALID));
   // capture 输入（模型侧）：cardMeta 可选，出现即封闭校验，显式 null 与缺省等价。
   const input = { schemaVersion: 1, idempotencyKey: '00000000-0000-4000-8000-000000000000', abstraction: nonCard.abstraction };

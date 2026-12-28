@@ -4,6 +4,7 @@ import type { OutboxSettlementFence, OutboxSettlementPort, RunRecord } from '../
 import type { Principal } from '../src/policy.js';
 import { PlatformError } from '../src/registry.js';
 import { PlatformControlService } from '../src/service.js';
+import { EMERGENCY_BAN_AUTHORITY_UNAVAILABLE, EMERGENCY_BAN_INPUT_INVALID } from '../src/release/emergency-ban-service.js';
 import {
   OUTBOX_DUPLICATE_SUPPRESSED,
   OutboxSettlementError,
@@ -118,6 +119,18 @@ class MemoryOutboxPort implements OutboxSettlementPort {
         audit: (actor, action, target, details) => {
           if (this.failAuditAction === action) throw new Error('AUDIT_APPEND_FAILED');
           this.audits.push({ actor, action, target, details: structuredClone(details) });
+        },
+        emergencyBanBlockedAudit: (actor, runId, details) => {
+          if (this.failAuditAction === 'RELEASE_EMERGENCY_BAN_BLOCKED') throw new Error('AUDIT_APPEND_FAILED');
+          const duplicate = this.audits.some((entry) => entry.action === 'RELEASE_EMERGENCY_BAN_BLOCKED'
+            && entry.target === runId
+            && entry.details.requestKind === 'dispatch'
+            && entry.details.reason === details.reason);
+          if (duplicate) return false;
+          this.audits.push({
+            actor, action: 'RELEASE_EMERGENCY_BAN_BLOCKED', target: runId, details: structuredClone(details),
+          });
+          return true;
         },
       };
       settle(fence);
@@ -256,8 +269,10 @@ test('审计抛错回滚：状态写入与审计同事务回滚，回滚后同�
   assert.equal(port.audits.filter((entry) => entry.action === OUTBOX_DUPLICATE_SUPPRESSED).length, 1);
 });
 
-test('stale QUEUED/IN_PROGRESS：退避挂起不 DONE、不耗尽 attempts；终态才算重复、取消不误报', () => {
+test('在途 QUEUED/STARTING/RUNNING/IN_PROGRESS：退避挂起不 DONE、不耗尽 attempts；终态才算重复、取消不误报', () => {
   assert.deepEqual(classifyDispatchRedelivery({ state: 'QUEUED', cancelRequested: false }), { outcome: 'active', reason: 'RUN_ACTIVE_QUEUED' });
+  assert.deepEqual(classifyDispatchRedelivery({ state: 'STARTING', cancelRequested: false }), { outcome: 'active', reason: 'RUN_ACTIVE_STARTING' });
+  assert.deepEqual(classifyDispatchRedelivery({ state: 'RUNNING', cancelRequested: false }), { outcome: 'active', reason: 'RUN_ACTIVE_RUNNING' });
   assert.deepEqual(classifyDispatchRedelivery({ state: 'IN_PROGRESS', cancelRequested: false }), { outcome: 'active', reason: 'RUN_ACTIVE_IN_PROGRESS' });
   assert.deepEqual(classifyDispatchRedelivery({ state: 'CANCELLED', cancelRequested: false }), { outcome: 'cancelled', reason: 'RUN_CANCELLED' });
   assert.deepEqual(classifyDispatchRedelivery({ state: 'QUEUED', cancelRequested: true }), { outcome: 'active', reason: 'RUN_ACTIVE_QUEUED' });
@@ -289,6 +304,23 @@ test('stale QUEUED/IN_PROGRESS：退避挂起不 DONE、不耗尽 attempts；终
   });
   assert.notEqual(single.row('dispatch-run-8').state, 'DONE');
   assert.notEqual(single.row('dispatch-run-8').state, 'DEAD');
+
+  // STARTING/RUNNING 是正式在途态：重投同结算分支 park 退避，净耗零，不 DONE、不写重复抑制
+  const running = new MemoryOutboxPort();
+  running.enqueue('dispatch-run-8r', 'run-8r');
+  running.claim('dispatch-run-8r', 'token-h2');
+  assert.equal(
+    settleOutboxPark(running, target('dispatch-run-8r', 'run-8r', 'token-h2', 3), 'RUN_REVISION_STALE:RUN_ACTIVE_RUNNING', nextAttemptAt),
+    true,
+  );
+  assert.deepEqual({
+    state: running.row('dispatch-run-8r').state,
+    attempts: running.row('dispatch-run-8r').attempts,
+    claimedBy: running.row('dispatch-run-8r').claimedBy,
+  }, { state: 'PENDING', attempts: 0, claimedBy: undefined });
+  assert.notEqual(running.row('dispatch-run-8r').state, 'DONE');
+  assert.notEqual(running.row('dispatch-run-8r').state, 'DEAD');
+  assert.equal(running.audits.filter((entry) => entry.action === OUTBOX_DUPLICATE_SUPPRESSED).length, 0);
 
   // 取消只完成，不写重复抑制；终态才写重复抑制
   const cancelPort = new MemoryOutboxPort();
@@ -324,8 +356,8 @@ class MemoryDispatchStore extends MemoryOutboxPort {
   readonly auditRows: AuditEntry[] = [];
   readonly autonomyAudits: unknown[] = [];
   failAutonomyAudit = false;
-  outboxClaim(token: string, at: string, limit: number): Array<{ messageId: string; runId: string; attempts: number }> {
-    const claimed: Array<{ messageId: string; runId: string; attempts: number }> = [];
+  outboxClaim(token: string, at: string, limit: number): Array<{ messageId: string; runId: string; attempts: number; lastError?: string }> {
+    const claimed: Array<{ messageId: string; runId: string; attempts: number; lastError?: string }> = [];
     for (const row of this.rows.values()) {
       if (claimed.length >= limit) break;
       if (row.state !== 'PENDING' || row.nextAttemptAt > at) continue;
@@ -334,7 +366,7 @@ class MemoryDispatchStore extends MemoryOutboxPort {
       row.claimExpiresAt = at;
       row.attempts += 1;
       row.updatedAt = at;
-      claimed.push({ messageId: row.messageId, runId: row.runId, attempts: row.attempts });
+      claimed.push({ messageId: row.messageId, runId: row.runId, attempts: row.attempts, lastError: row.lastError });
     }
     return claimed;
   }
@@ -358,7 +390,7 @@ const runRecord = (runId: string, state: string, cancelRequested = false): RunRe
 interface ServiceRigOptions {
   initial: RunRecord;
   reread?: () => RunRecord;
-  dispatchError?: Error;
+  dispatchError?: Error | (() => Error);
   onDispatch?: (store: MemoryDispatchStore) => void;
   runFor?: (runId: string, reads: number) => RunRecord;
 }
@@ -395,7 +427,8 @@ const serviceRig = (options: ServiceRigOptions) => {
     dispatchRun: async (runId: string) => {
       calls.dispatched.push(runId);
       options.onDispatch?.(store);
-      if (options.dispatchError !== undefined) throw options.dispatchError;
+      const error = typeof options.dispatchError === 'function' ? options.dispatchError() : options.dispatchError;
+      if (error !== undefined) throw error;
     },
     // 注入真实生产方法（不再用直接抛错的替身掩盖 4092 吞错）。
     recordAutoDispositionFor: realRecordAutoDispositionFor,
@@ -424,6 +457,33 @@ test('服务级 dispatchOutbox：取消中仍 QUEUED/IN_PROGRESS 不 DONE、不�
   assert.equal(rig.store.audits.some((entry) => entry.action === OUTBOX_DUPLICATE_SUPPRESSED), false);
   assert.equal(rig.store.autonomyAudits.length, 0);
   assert.equal(rig.store.auditRows.length, 0);
+});
+
+test('服务级 dispatchOutbox：活跃 STARTING/RUNNING 重投遇 STALE/STATE_INVALID 走真实 park 退避，净耗零、不 DONE/不重复/不死信', async () => {
+  for (const state of ['STARTING', 'RUNNING'] as const) {
+    for (const code of ['RUN_REVISION_STALE', 'RUN_DISPATCH_STATE_INVALID'] as const) {
+      const rig = serviceRig({
+        initial: runRecord('run-live', 'QUEUED'),
+        reread: () => runRecord('run-live', state),
+        dispatchError: new PlatformError(code),
+      });
+      rig.store.enqueue('dispatch-live', 'run-live', '2026-12-23T00:00:00.000Z');
+      const result = await rig.tick();
+      assert.equal(result.claimed, 1);
+      assert.deepEqual(rig.calls.dispatched, ['run-live']);
+      assert.equal(result.retried, 1);
+      assert.equal(result.skipped, 0);
+      const row = rig.store.row('dispatch-live');
+      assert.equal(row.state, 'PENDING');
+      assert.equal(row.attempts, 0);
+      assert.equal(row.claimedBy, undefined);
+      assert.equal(row.lastError, `${code}:RUN_ACTIVE_${state}`);
+      assert.equal(row.nextAttemptAt, new Date(Date.parse('2026-12-23T00:01:00.000Z') + 15000).toISOString());
+      assert.equal(rig.store.audits.some((entry) => entry.action === OUTBOX_DUPLICATE_SUPPRESSED), false);
+      assert.equal(rig.store.autonomyAudits.length, 0);
+      assert.equal(rig.store.auditRows.length, 0);
+    }
+  }
 });
 
 test('服务级 dispatchOutbox：重读终态同事务 duplicate audit、普通成功不误记、迟到零写', async () => {
@@ -918,4 +978,162 @@ test('审计固定码：recordAutoDispositionFor 非strict error 固定并保留
     return true;
   });
   assert.equal(strictStore.auditRows.length, 0);
+});
+test('服务级 dispatchOutbox：命中封禁活动 run park 净耗 0，首拍审计 runId+state+reason，同码不刷屏，超轮次不 DEAD', async () => {
+  let currentError: PlatformError = new PlatformError('APP_RELEASE_BANNED', 'app-svc@1.0.0');
+  const rig = serviceRig({
+    initial: runRecord('run-ban1', 'QUEUED'),
+    reread: () => runRecord('run-ban1', 'QUEUED'),
+    dispatchError: () => currentError,
+  });
+  rig.store.enqueue('dispatch-ban1', 'run-ban1', '2026-12-23T00:00:00.000Z');
+  const first = await rig.tick();
+  assert.equal(first.claimed, 1);
+  assert.deepEqual(rig.calls.dispatched, ['run-ban1']);
+  assert.equal(first.dead, 0);
+  assert.equal(first.retried, 0);
+  assert.equal(first.skipped, 1);
+  const row = rig.store.row('dispatch-ban1');
+  assert.equal(row.state, 'PENDING');
+  assert.equal(row.attempts, 0);
+  assert.equal(row.claimedBy, undefined);
+  assert.equal(row.lastError, 'APP_RELEASE_BANNED');
+  const blocked = () => rig.store.audits.filter((entry) => entry.action === 'RELEASE_EMERGENCY_BAN_BLOCKED');
+  assert.equal(blocked().length, 1);
+  assert.equal(blocked()[0]?.target, 'run-ban1');
+  assert.deepEqual(blocked()[0]?.details, { appId: 'app-svc', appVersion: '1.0.0', state: 'QUEUED', requestKind: 'dispatch', reason: 'APP_RELEASE_BANNED' });
+  for (let round = 0; round < 4; round++) {
+    row.nextAttemptAt = '2026-12-23T00:00:00.000Z';
+    const again = await rig.tick();
+    assert.equal(again.claimed, 1);
+    assert.equal(again.dead, 0);
+    assert.equal(again.retried, 0);
+    assert.equal(rig.store.row('dispatch-ban1').state, 'PENDING');
+    assert.equal(rig.store.row('dispatch-ban1').attempts, 0);
+  }
+  assert.equal(blocked().length, 1); // 同码重复挂起不刷审计（按 action+requestKind+reason 原子判重）
+  // reason 变化补一条（实际拒绝码变化，而非仅 lastError 变化）
+  currentError = new PlatformError(EMERGENCY_BAN_AUTHORITY_UNAVAILABLE, 'app-svc@1.0.0');
+  row.nextAttemptAt = '2026-12-23T00:00:00.000Z';
+  await rig.tick();
+  assert.equal(blocked().length, 2);
+  assert.equal(blocked().at(-1)?.details.reason, EMERGENCY_BAN_AUTHORITY_UNAVAILABLE);
+  assert.equal(blocked().at(-1)?.details.requestKind, 'dispatch');
+  assert.equal(rig.store.row('dispatch-ban1').state, 'PENDING');
+  // 同 reason 再拍不再刷
+  row.nextAttemptAt = '2026-12-23T00:00:00.000Z';
+  await rig.tick();
+  assert.equal(blocked().length, 2);
+});
+
+test('服务级 dispatchOutbox：直派已写首拍后 outbox 认领同 run 同 reason 不重复写（不再凭 lastError 判重）', async () => {
+  const rig = serviceRig({
+    initial: runRecord('run-ban3', 'QUEUED'),
+    reread: () => runRecord('run-ban3', 'QUEUED'),
+    dispatchError: new PlatformError('APP_RELEASE_BANNED', 'app-svc@1.0.0'),
+  });
+  // 直派先写首拍（details 形状与 dispatchRun 直派一致）；outbox 认领时 last_error 仍为空。
+  rig.store.audits.push({
+    actor: 'op-svc', action: 'RELEASE_EMERGENCY_BAN_BLOCKED', target: 'run-ban3',
+    details: { appId: 'app-svc', appVersion: '1.0.0', state: 'QUEUED', requestKind: 'dispatch', reason: 'APP_RELEASE_BANNED' },
+  });
+  rig.store.enqueue('dispatch-ban3', 'run-ban3', '2026-12-23T00:00:00.000Z');
+  const first = await rig.tick();
+  assert.equal(first.skipped, 1);
+  const blocked = () => rig.store.audits.filter((entry) => entry.action === 'RELEASE_EMERGENCY_BAN_BLOCKED');
+  assert.equal(blocked().length, 1); // 直派→outbox 恰一条
+  assert.equal(rig.store.row('dispatch-ban3').lastError, 'APP_RELEASE_BANNED');
+  // outbox 已写首拍后再同 reason 认领（同 run）仍恰一条
+  rig.store.row('dispatch-ban3').nextAttemptAt = '2026-12-23T00:00:00.000Z';
+  await rig.tick();
+  assert.equal(blocked().length, 1);
+});
+
+test('QA-03：APP_RELEASE_BAN_INPUT_INVALID 非受控码在 outbox 不 park，走原 retry/dead 合同且无封禁首拍审计', async () => {
+  const rig = serviceRig({
+    initial: runRecord('run-input', 'QUEUED'),
+    reread: () => runRecord('run-input', 'QUEUED'),
+    dispatchError: new PlatformError(EMERGENCY_BAN_INPUT_INVALID, 'bad'),
+  });
+  rig.store.enqueue('dispatch-input', 'run-input', '2026-12-23T00:00:00.000Z');
+  const first = await rig.tick();
+  assert.equal(first.retried, 1);
+  assert.equal(first.skipped, 0);
+  assert.equal(first.dead, 0);
+  const row = rig.store.row('dispatch-input');
+  assert.equal(row.state, 'PENDING');
+  assert.equal(row.attempts, 1); // 未退款 park（非受控码走原 retry）
+  assert.equal(row.lastError?.startsWith(EMERGENCY_BAN_INPUT_INVALID), true);
+  assert.equal(rig.store.audits.some((entry) => entry.action === 'RELEASE_EMERGENCY_BAN_BLOCKED'), false);
+  // 原 retry/dead 合同：达到 OUTBOX_MAX_ATTEMPTS(5) 后死信，仍不写封禁首拍审计
+  for (let i = 0; i < 4; i++) {
+    row.nextAttemptAt = '2026-12-23T00:00:00.000Z';
+    await rig.tick();
+  }
+  assert.equal(rig.store.row('dispatch-input').state, 'DEAD');
+  assert.equal(rig.store.audits.some((entry) => entry.action === 'RELEASE_EMERGENCY_BAN_BLOCKED'), false);
+});
+
+test('服务级 dispatchOutbox：权威不可读固定异码 park 净耗 0，与命中分开码，不派发不 DONE 不死信', async () => {
+  const rig = serviceRig({
+    initial: runRecord('run-ban2', 'RUNNING'),
+    reread: () => runRecord('run-ban2', 'RUNNING'),
+    dispatchError: new PlatformError(EMERGENCY_BAN_AUTHORITY_UNAVAILABLE, 'app-svc@1.0.0'),
+  });
+  rig.store.enqueue('dispatch-ban2', 'run-ban2', '2026-12-23T00:00:00.000Z');
+  const result = await rig.tick();
+  assert.deepEqual(rig.calls.dispatched, ['run-ban2']);
+  assert.equal(result.dead, 0);
+  assert.equal(result.retried, 0);
+  const row = rig.store.row('dispatch-ban2');
+  assert.equal(row.state, 'PENDING');
+  assert.equal(row.attempts, 0);
+  assert.equal(row.lastError, EMERGENCY_BAN_AUTHORITY_UNAVAILABLE);
+  const audits = rig.store.audits.filter((entry) => entry.action === 'RELEASE_EMERGENCY_BAN_BLOCKED');
+  assert.equal(audits.length, 1);
+  assert.deepEqual(audits[0]?.details, { appId: 'app-svc', appVersion: '1.0.0', state: 'RUNNING', requestKind: 'dispatch', reason: EMERGENCY_BAN_AUTHORITY_UNAVAILABLE });
+});
+
+test('服务级 dispatchOutbox：封禁下取消/终态仍原合同——不派发、不 park、无首拍封禁审计', async () => {
+  const cancel = serviceRig({
+    initial: runRecord('run-ban4', 'QUEUED', true),
+    dispatchError: new PlatformError('APP_RELEASE_BANNED', 'app-svc@1.0.0'),
+  });
+  cancel.store.enqueue('dispatch-ban4', 'run-ban4', '2026-12-23T00:00:00.000Z');
+  const c = await cancel.tick();
+  assert.deepEqual(cancel.calls.dispatched, []);
+  assert.equal(c.skipped, 1);
+  assert.equal(cancel.store.row('dispatch-ban4').state, 'PENDING'); // 取消中活跃 run：原合同退避挂起（同既有取消中 QUEUED 语义）
+  assert.equal(cancel.store.row('dispatch-ban4').lastError, 'RUN_CANCEL_PENDING:RUN_ACTIVE_QUEUED');
+  assert.equal(cancel.store.audits.some((entry) => entry.action === 'RELEASE_EMERGENCY_BAN_BLOCKED'), false);
+
+  const terminal = serviceRig({
+    initial: runRecord('run-ban5', 'QUEUED'),
+    reread: () => runRecord('run-ban5', 'FAILED'),
+    dispatchError: new PlatformError('APP_RELEASE_BANNED', 'app-svc@1.0.0'),
+  });
+  terminal.store.enqueue('dispatch-ban5', 'run-ban5', '2026-12-23T00:00:00.000Z');
+  const t2 = await terminal.tick();
+  assert.equal(t2.skipped, 1);
+  assert.equal(terminal.store.row('dispatch-ban5').state, 'DONE');
+  assert.equal(terminal.store.audits.some((entry) => entry.action === 'RELEASE_EMERGENCY_BAN_BLOCKED'), false);
+});
+
+test('服务级 dispatchOutbox：真实确败按原合同超次数上限死信（与封禁 park 分流）', async () => {
+  const rig = serviceRig({
+    initial: runRecord('run-cap1', 'QUEUED'),
+    reread: () => runRecord('run-cap1', 'QUEUED'),
+    dispatchError: new PlatformError('WORKER_TEMPORARY', 'worker down'),
+  });
+  rig.store.enqueue('dispatch-cap1', 'run-cap1', '2026-12-23T00:00:00.000Z');
+  let rounds = 0;
+  while (rig.store.row('dispatch-cap1').state !== 'DEAD' && rounds < 15) {
+    rig.store.row('dispatch-cap1').nextAttemptAt = '2026-12-23T00:00:00.000Z';
+    await rig.tick();
+    rounds++;
+  }
+  const row = rig.store.row('dispatch-cap1');
+  assert.equal(row.state, 'DEAD');
+  assert.equal(row.lastError?.startsWith('WORKER_TEMPORARY'), true);
+  assert.equal(rig.store.audits.some((entry) => entry.action === 'RELEASE_EMERGENCY_BAN_BLOCKED'), false);
 });

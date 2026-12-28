@@ -39,12 +39,17 @@ const bindBase = (over = {}) => ({
   releaseDigest: 'release-digest-1', idempotencyKey: 'bind:run-1:1', ...over,
 });
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const publish = (service, entries) => service.publishRelease(manager(), {
+  pluginId: 'demo', audience: 'org:acme', entries, expectedVersion: 0,
+});
 
 test('bindKnowledge：内容寻址不可变、幂等同键同内容复用、异内容冲突、getBinding 租户掩蔽', async () => {
   const s = makeService();
   try {
     const receipt = await activate(s.service, 'demo.k1');
     assert.equal(receipt.state, 'ACTIVE');
+    // 旧库无发布指针不再回退活库快照（D04）：先发布统一清单再绑定。
+    publish(s.service, [{ knowledgeId: 'demo.k1', revision: receipt.revision }]);
     const b1 = s.service.bindKnowledge(manager(), bindBase());
     assert.equal(b1.snapshot.total, 1);
     assert.equal(b1.snapshot.records[0].knowledgeId, 'demo.k1');
@@ -53,7 +58,7 @@ test('bindKnowledge：内容寻址不可变、幂等同键同内容复用、异�
     assert.equal(b1.policy.mode, 'PINNED');
     assert.equal(b1.policy.declaration, 'consumes');
     assert.match(b1.bindDigest, /^[a-f0-9]{64}$/);
-    assert.equal(b1.release, undefined, '无发布指针时绑定不含 release');
+    assert.equal(b1.release?.version, 1, '存在发布指针时绑定携带发布身份');
     assert.ok(Date.parse(b1.validUntil) > Date.parse(b1.issuedAt), 'validUntil 晚于 issuedAt');
     assert.ok(b1.bindingEpoch > 0);
 
@@ -140,6 +145,7 @@ test('readPinned：按 runId 服务端解析固定修订，升级不漂移；缺
   const s = makeService();
   try {
     const receipt = await activate(s.service, 'demo.k1');
+    publish(s.service, [{ knowledgeId: 'demo.k1', revision: receipt.revision }]);
     const bind = s.service.bindKnowledge(manager(), bindBase({ idempotencyKey: 'read-1' }));
     s.service.setRunBindingResolver((runId) => {
       if (runId === 'run-1') return { bindId: bind.bindId, context: ctx() };
@@ -170,7 +176,8 @@ test('readPinned：按 runId 服务端解析固定修订，升级不漂移；缺
 test('readPinned：过期绑定拒绝（EXPIRED），revalidate 也报告 EXPIRED', async () => {
   const s = makeService();
   try {
-    await activate(s.service, 'demo.k1');
+    const receipt = await activate(s.service, 'demo.k1');
+    publish(s.service, [{ knowledgeId: 'demo.k1', revision: receipt.revision }]);
     const bind = s.service.bindKnowledge(manager(), bindBase({ idempotencyKey: 'ttl', requestedTtlSeconds: 1 }));
     s.service.setRunBindingResolver((runId) => (runId === 'run-1' ? { bindId: bind.bindId, context: ctx() } : undefined));
     await delay(1100);

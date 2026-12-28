@@ -20,8 +20,8 @@ import {
 } from './template-xlsx.js';
 import { parseWorkbookInputJson, type TemplateOptions, type WorkbookInput } from './input.js';
 import {
-  checkCoverageAgainstInputExpectation, pageRulesFromSections, reconcileCoverage, unknownAlsAnchorRefs,
-  type InputCoverageExpectation,
+  DEFAULT_COVERAGE_GUARDRAIL, checkCoverageAgainstInputExpectation, pageRulesFromSections, reconcileCoverage, unknownAlsAnchorRefs,
+  type CoverageGuardrailSettings, type InputCoverageExpectation,
 } from './coverage.js';
 import { isBlockingIssue, SUBJECT_STATUS_SHEET_NAME } from './rules.js';
 import { compareAlsDateWindows, type AlsDateWindow, type AlsWindowWrittenRule } from './als-date-window.js';
@@ -171,8 +171,9 @@ function sourceCellRow(headers: string[], values: string[]): string[] {
   return Array.from({ length: width }, (_, i) => isReservedUatHeader(headers[i]) ? '' : values[i] ?? '');
 }
 
-/** Version History 是运行时记录页：母本不预置历史行。调用方未提供 versionHistory 时，用本次生成的
- *  版本/日期/操作者（project 元数据）合成一条运行历史行；无证据的列留空，不编造签署人与备注。 */
+/** Version History 是文档控制历史页：母本移植时母本已有历史行逐行保留，本次运行行追加其后。
+ *  调用方未提供 versionHistory 时，用本次生成的版本/日期/操作者（project 元数据）合成一条运行历史行；
+ *  无证据的列留空，不编造签署人与备注。 */
 function runtimeVersionRows(project: WorkbookInput['project']): WorkbookInput['versionHistory'] {
   const version = project?.dvpVersion ? String(project.dvpVersion) : '';
   const date = project?.dvpDate ? String(project.dvpDate) : '';
@@ -784,7 +785,7 @@ export function assertWorkspaceRoot(directory: string): string {
 
 /** 写出 DVP 草稿工作簿。outputPath 必须落在 directory 内；默认拒绝覆盖已存在文件。
  *  template.templatePath 提供时改为母本移植：生成数据行落进公司实物母本（治理页/样式/页可见性逐字节保留；
- *  Version History 由本次运行写入，不继承母本历史行）。
+ *  Version History 保留母本历史行并把本次运行行追加其后）。
  *  templatePath 缺省且 useRegistry!==false 时经 options.resolveTemplate 解析平台模板注册表最新版
  *  （缺陷 c：内置模板自动跟随最新；注册表空 → TEMPLATE_REGISTRY_EMPTY 显式失败，不静默降级骨架；
  *  R13 禁骨架兜底：注册表能解析到母本时 useRegistry=false 被拒绝（TEMPLATE_REGISTRY_REQUIRED），
@@ -794,8 +795,10 @@ export function writeDvpWorkbook(
   directory: string,
   outputPath: string,
   documentJson: string,
-  options: { overwrite?: boolean; preview?: boolean; expectedSha256?: string; resolveTemplate?: () => RegistryTemplate | undefined; inputExpectation?: InputCoverageExpectation; formalChain?: FormalChainOptions } = {},
+  options: { overwrite?: boolean; preview?: boolean; expectedSha256?: string; resolveTemplate?: () => RegistryTemplate | undefined; inputExpectation?: InputCoverageExpectation; formalChain?: FormalChainOptions; coverageGuardrail?: CoverageGuardrailSettings } = {},
 ): WriteResult {
+  // 覆盖护栏口径由部署配置提供（缺省内置值）；提示词、应写清单与写簿三处用同一份取值。
+  const guardrail = options.coverageGuardrail ?? DEFAULT_COVERAGE_GUARDRAIL;
   let base: string;
   try { base = realpathSync(resolve(directory)); } catch { throw new DvpError('DIRECTORY_NOT_FOUND'); }
   const target = resolveWithinDirectory(base, outputPath, 'OUTPUT_OUTSIDE_DIRECTORY');
@@ -855,7 +858,10 @@ if (options.inputExpectation) {
         `应写清单存在未命中 ALS active 集合的 source:'ALS' 锚点 ref：${unknownRefs.slice(0, 10).join('；')}${unknownRefs.length > 10 ? `（+${unknownRefs.length - 10} 条）` : ''}。FieldEditChecks 锚点 ref 必须是 ALS active 字段 formOid.fieldOid，EditChecks/ManualReview/Dynamic 必须是 active 检查 checkName 或派生 derivationName。`,
       );
     }
-    const inputCheck = checkCoverageAgainstInputExpectation(input.coverage, options.inputExpectation);
+    const inputCheck = checkCoverageAgainstInputExpectation(input.coverage, options.inputExpectation, {
+      minRatio: guardrail.inputMinRatio,
+      pageMaxMultiplier: guardrail.pageMaxMultiplier,
+    });
     if (!inputCheck.ok) {
       throw new DvpError(
         'COVERAGE_INPUT_UNDERCOVERAGE',
@@ -1029,7 +1035,7 @@ const { sheets, fidelity } = buildSheets(input);
       manualReview: input.manualReview,
       manualReviewProgramming: input.manualReviewProgramming,
       dynamic: input.dynamic,
-    }));
+    }), { guardrailRatio: guardrail.minRatio, maxRatio: guardrail.maxRatio });
     coverageReceipt = {
       manifestSha256: createHash('sha256').update(manifestJson).digest('hex'),
       rows: result.rows,
@@ -1042,7 +1048,7 @@ const { sheets, fidelity } = buildSheets(input);
         .map((r) => `${r.page}: 已写 ${r.written} / 锚点 ${r.anchors}（${r.ratio === null ? 'NA' : `${Math.round(r.ratio * 100)}%`}）`
           + `${r.reasons?.length ? `[${r.reasons.join('/')}]` : ''}`)
         .join('；');
-      throw new DvpError('COVERAGE_GUARDRAIL_FAIL', `量级/对账护栏未过：${detail}。写簿条数必须与应写清单锚点一致（<95% 缩水、>150% 过量、锚外写 uncovered、重复 anchorRef/id 一律拒绝）——按锚点补齐规则或修正清单，不接受「模型认为写完了」。`);
+      throw new DvpError('COVERAGE_GUARDRAIL_FAIL', `量级/对账护栏未过：${detail}。写簿条数必须与应写清单锚点一致（<${Math.round(guardrail.minRatio * 100)}% 缩水、>${Math.round(guardrail.maxRatio * 100)}% 过量、锚外写 uncovered、重复 anchorRef/id 一律拒绝）——按锚点补齐规则或修正清单，不接受「模型认为写完了」。`);
     }
   }
   if (input.template.templatePath !== undefined || registryAssetBytes !== undefined) {
@@ -1123,8 +1129,8 @@ const { sheets, fidelity } = buildSheets(input);
     effectiveFidelity = finalColumnFidelity(new Uint8Array(buffer), transplanted.receipts, fidelity, templateIssues);
     templateNotices = [
       `TEMPLATE_TRANSPLANT_SOURCE:${templateInfo.sha256}`,
-      'TEMPLATE_TRANSPLANT：治理页（Cover/Approval Form）与母本其余内容逐字节保留；Version History 按本次运行写入（不继承母本历史）；数据行克隆母本骨架行（逐格沿用 s= 样式，只换值）。',
-      ...transplanted.receipts.map((r) => `TEMPLATE_TRANSPLANT:${r.status}:${r.templateSheet}<-${r.generatedSheet}:${r.dataRows ?? 0}rows/${r.columns ?? 0}cols/${r.mappedColumns ?? 0}mapped`),
+      'TEMPLATE_TRANSPLANT：治理页（Cover/Approval Form）与母本其余内容逐字节保留；Version History 保留母本历史行并追加本次运行行；数据行克隆母本骨架行（逐格沿用 s= 样式，只换值）。',
+      ...transplanted.receipts.map((r) => `TEMPLATE_TRANSPLANT:${r.status}:${r.templateSheet}<-${r.generatedSheet}:${r.dataRows ?? 0}rows/${r.columns ?? 0}cols/${r.mappedColumns ?? 0}mapped${r.preservedRows ? `/${r.preservedRows}preserved` : ''}`),
       ...transplanted.receipts
         .filter((r) => r.status !== 'TRANSPLANTED' && r.dataRowsCleared !== undefined)
         .map((r) => `TEMPLATE_DATA_ROWS_CLEARED:${r.templateSheet}:${r.dataRowsCleared}`),

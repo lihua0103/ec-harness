@@ -7,7 +7,7 @@ import {
   type UniversalPattern,
 } from './coverage.js';
 import { DvpError } from './parse.js';
-import type { CardScenarioFamily } from '@ec-clinical/platform-knowledge/safety';
+import { isCardScenarioFamily, type CardScenarioFamily } from '@ec-clinical/platform-knowledge/safety';
 
 export const MATERIALIZER_INPUT_INVALID = 'MATERIALIZER_INPUT_INVALID';
 
@@ -84,9 +84,9 @@ export interface MaterializeScenarioCardInput {
   conflicts?: string[];
 }
 
-const FAMILIES = new Set<CardScenarioFamily>([
-  'visit-applicability', 'date-window', 'visit-design', 'form-design', 'field-design', 'rule-design',
-]);
+// 场景族是开放词表（2026-12-27）：族名只做形状校验（isCardScenarioFamily）；内置族的专用物化口径
+// （sourceRequirement 的来源门禁）按名匹配，内置族之外的场景族走通用口径（不额外设来源门禁，
+// 由卡自己的证据槽位声明来源优先级）。
 const PAGES = new Set<CoveragePage>(['EditChecks', 'FieldEditChecks', 'ManualReview', 'Dynamic']);
 const SOURCES = new Set(['ALS', 'PROTOCOL', 'FORM_VISIT', 'UNIVERSAL']);
 const PATTERNS = new Set(['MISSING_REQUIRED', 'DATE_ORDER', 'FUTURE_DATE', 'RANGE_NUMERIC']);
@@ -263,7 +263,7 @@ function artifactGate(available: string[] | undefined, required: string): boolea
 
 export function materializeScenarioCard(input: MaterializeScenarioCardInput): MaterializationResult {
   if (!input || typeof input !== 'object') fail('INPUT_OBJECT');
-  if (!FAMILIES.has(input.scenarioFamily)) fail('SCENARIO_FAMILY');
+  if (!isCardScenarioFamily(input.scenarioFamily)) fail('SCENARIO_FAMILY');
   const evidence = parseEvidence(input.evidence);
   const available = input.availableArtifacts === undefined ? undefined : stringList(input.availableArtifacts, 'AVAILABLE_ARTIFACTS', true);
   const ref = input.knowledgeRef === undefined ? undefined : validateKnowledgeRef(input.knowledgeRef);

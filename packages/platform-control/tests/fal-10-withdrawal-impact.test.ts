@@ -2,6 +2,7 @@
  *  交付出口（包送出）遇到命中撤回水位的包必须拒绝。 */
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { captureSyntheticSeed } from './synthetic-seed.js';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -54,7 +55,7 @@ const safeSeed = (id: string): SafeSeed => ({
 
 const activate = (knowledge: KnowledgeService, id: string) => {
   const context = { pluginId: 'kn-p', orgId: 'acme', region: 'eu' };
-  const captured = knowledge.capture(context, safeSeed(id));
+  const captured = captureSyntheticSeed(knowledge, context, safeSeed(id));
   assert.ok(captured.claims?.length, 'capture must expose the abstraction claim');
   knowledge.registerValidator('kn-p', {
     id: `suite-${id}`, version: '1', knowledgeIds: [id],

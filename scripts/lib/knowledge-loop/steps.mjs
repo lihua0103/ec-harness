@@ -56,7 +56,7 @@ export const STEP_ORDER = [
   { id: 'APP', title: '选择声明知识插件的应用', fn: stepSelectKnowledgeApp },
   { id: 'WORK', title: '项目文件入工作空间并建工作', fn: stepStageProjectAndWork },
   { id: 'R1', title: 'R1 发起运行并等终态', fn: stepRunRound1 },
-  { id: 'DIFF', title: '注册母本并产出差异集 manifest', fn: stepDiffEvidence },
+  { id: 'DIFF', title: '产出差异集 manifest（基线只读对比）', fn: stepDiffEvidence },
   { id: 'CAPTURE', title: 'PENDING 个案沉淀候选知识', fn: stepCaptureKnowledge },
   { id: 'ACCEPT', title: '证据闸验收激活候选', fn: stepAcceptKnowledge },
   { id: 'R2', title: 'R2 同项目再发起（发起时冻结知识绑定）', fn: stepRunRound2 },
@@ -324,27 +324,13 @@ export async function stepRunRound1(ctx) {
   return makeStep('R1', 'R1 发起运行并等终态', 'PASS', { runId, finalState, stateTransitions: waited.states.length })
 }
 
-// 契约：DIFF —— 注册母本（对比基线必须=平台模板注册表最新版）、下载产物 xlsx、spawn
-// dvp-round-comparison 产出 dvp-round-diff capture manifest，并核验基线/产物摘要一致。
+// 契约：DIFF —— 只读人工基线（统一知识库设计 9.1：训练脚本不再把基线文件自动登记为模板）、
+// 下载产物 xlsx、spawn dvp-round-comparison 产出 dvp-round-diff capture manifest，并核验基线/产物摘要一致。
 export async function stepDiffEvidence(ctx) {
   const workspaceDir = ctx.workspaceDir
   const baselinePath = path.join(workspaceDir, ctx.baselineFile)
   const baselineBytes = fs.readFileSync(baselinePath)
   const baselineSha256 = createHash('sha256').update(baselineBytes).digest('hex')
-  const registered = await ctx.client.registerTemplate({
-    pluginId: ctx.options.plugin,
-    assetBase64: baselineBytes.toString('base64'),
-    sha256: baselineSha256,
-    note: 'knowledge-loop-acceptance 基线注册',
-  })
-  if (registered.status >= 300) {
-    return makeStep('DIFF', '注册母本并产出差异集 manifest', 'FAIL', { baselineSha256 }, `模板注册失败 HTTP ${registered.status}（${JSON.stringify(registered.json)}）`)
-  }
-  const latest = await ctx.client.templateLatest(ctx.options.plugin)
-  const latestSha256 = latest.json?.result?.sha256 ?? latest.json?.sha256 ?? null
-  if (latestSha256 !== baselineSha256) {
-    return makeStep('DIFF', '注册母本并产出差异集 manifest', 'FAIL', { baselineSha256, latestSha256 }, '注册后 templateLatest 摘要与基线不一致')
-  }
   ctx.templateSha256 = baselineSha256
 
   const artifactsResp = await actionRequest(ctx.api, ctx.budget, 'GET', `/api/runs/${encodeURIComponent(ctx.run1Id)}/artifacts`)
@@ -419,8 +405,8 @@ export async function stepDiffEvidence(ctx) {
   ctx.baselineSha256 = baselineSha256
   ctx.generatedName = generatedName
   ctx.generatedSha256 = generatedSha256
-  return makeStep('DIFF', '注册母本并产出差异集 manifest', 'PASS', {
-    templateVersion: registered.json?.result?.version ?? registered.json?.version ?? null,
+  return makeStep('DIFF', '产出差异集 manifest（基线只读对比）', 'PASS', {
+    templateVersion: null,
     templateSha256: baselineSha256,
     generatedName,
     generatedSha256,

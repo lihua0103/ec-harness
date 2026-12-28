@@ -1,5 +1,5 @@
-/** 学习沉淀链路：不带 sourceCaseId 时按差异清单来源运行新开个案再沉淀、岗位优先取运行绑定、
- *  runId 缺省取读取器真实 runId、cordis 根上下文不触发 inject 报错。夹具全部合成。 */
+/** 统一知识库沉淀链路：提交即写入统一库（shared、AUTO_INGEST），返回 DELIVERED 回执；
+ *  岗位优先取运行绑定、不再新开学习个案、旧个案参数被拒、cordis 根上下文不触发 inject 报错。夹具全部合成。 */
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -87,126 +87,92 @@ interface CaptureRecord {
   runId: unknown;
 }
 
-function captureKnowledge(
-  captured: CaptureRecord[],
-  learningCaseOpen?: (request: unknown, input: unknown) => unknown,
-): CaptureKnowledge {
+function captureKnowledge(captured: CaptureRecord[]): CaptureKnowledge {
   return {
     templateBySha: (input) => ({
       template: input.pluginId === 'edc-build' && input.sha256 === BASELINE_SHA
         ? { version: 1, sha256: BASELINE_SHA, sourceProject: 'SYNTH' }
         : null,
     }),
-    captureSafeAbstract: (context, input, _proposedBy, expectedSourceRunId) => {
+    unifiedCaptureSafeAbstract: (context, input, _proposedBy, expectedSourceRunId) => {
       captured.push({ context: context as Record<string, unknown>, input: input as unknown as Record<string, unknown>, runId: expectedSourceRunId });
-      return { status: 'CANDIDATE', knowledgeId: 'k-1', revision: 1 };
+      return { status: 'DELIVERED', knowledgeId: 'k-1', revision: 1, contentDigest: 'd'.repeat(64), duplicate: false };
     },
-    ...(learningCaseOpen ? { learningCaseOpen } : {}),
   };
 }
 
-test('不带 sourceCaseId 时按差异清单来源运行新开个案并沉淀，岗位取运行绑定', async (t) => {
+test('成功沉淀返回 DELIVERED 回执，context 带插件/项目/读取器岗位，入参 roleId 不覆盖读取器', async (t) => {
   passValidator(t);
   const ws = writeManifest(t, RUN_MANIFEST);
-  const opens: Array<{ context: Record<string, unknown>; input: Record<string, unknown>; self: unknown }> = [];
   const captured: CaptureRecord[] = [];
-  const runtime = {
-    runId: 'run-c1',
-    roleId: 'clinical.dbd',
-    roleVersion: '1.0.0',
-    learningCaseOpen(this: unknown, context: unknown, input: unknown) {
-      opens.push({
-        context: context as Record<string, unknown>,
-        input: input as Record<string, unknown>,
-        self: this,
-      });
-      return { case: { caseId: 'case-fresh-1', status: 'PENDING' } };
-    },
-  };
+  const runtime = { runId: 'run-c1', roleId: 'clinical.dbd', roleVersion: '1.0.0' };
   const result = await executeKnowledgeCaptureTool(
     { ...captureArgs(ws.dir, ws.relPath), roleId: 'clinical.stats' },
     captureKnowledge(captured),
     runtime,
   );
   assert.equal(result.ok, true);
-  assert.equal(result.caseOpened, true);
-  assert.equal(result.caseId, 'case-fresh-1');
-  assert.equal(opens.length, 1);
-  const opened = opens[0]!;
-  assert.equal(opened.self, runtime);
-  assert.equal(opened.context.projectId, PROJECT_ID);
-  assert.equal(opened.context.roleId, 'clinical.dbd');
-  assert.equal(opened.context.roleVersion, '1.0.0');
-  assert.equal(opened.context.scenario, 'edc.distill');
-  const sourceEvent = opened.input.sourceEvent as {
-    eventId: string;
-    runId: string;
-    contributor: string;
-    semantics: { clinical: { roleId: string; roleVersion?: string; clinical: { runId: string } } };
-  };
-  assert.equal(sourceEvent.runId, RUN_MANIFEST);
-  assert.ok(sourceEvent.eventId.startsWith('learning-fresh:run-c1:'));
-  assert.equal(sourceEvent.contributor, 'edc-build');
-  assert.equal(opened.input.hypothesisKey, 'PENDING_ANALYSIS');
-  assert.equal(sourceEvent.semantics.clinical.roleId, 'clinical.dbd');
-  assert.equal(sourceEvent.semantics.clinical.roleVersion, '1.0.0');
-  assert.equal(sourceEvent.semantics.clinical.clinical.runId, RUN_MANIFEST);
+  assert.equal(result.status, 'DELIVERED');
+  assert.equal(result.knowledgeId, 'k-1');
+  assert.equal(result.revision, 1);
+  assert.equal(result.contentDigest, 'd'.repeat(64));
+  assert.equal(result.duplicate, false);
   assert.equal(captured.length, 1);
-  assert.equal(captured[0]!.input.sourceCaseId, 'case-fresh-1');
+  assert.deepEqual(captured[0]!.context, {
+    pluginId: 'edc-build',
+    projectId: PROJECT_ID,
+    roleId: 'clinical.dbd',
+    roleVersion: '1.0.0',
+  });
   assert.equal(captured[0]!.runId, RUN_MANIFEST);
-  assert.equal(captured[0]!.context.roleId, 'clinical.dbd');
-  assert.equal(captured[0]!.context.roleVersion, '1.0.0');
+  assert.equal('sourceCaseId' in captured[0]!.input, false);
+  assert.equal(captured[0]!.input.title, '合成字段文案只落 PreText 的通用判据');
+  assert.deepEqual(captured[0]!.input.topics, ['database-design']);
 });
 
-test('带 sourceCaseId 时不新开个案', async (t) => {
+test('不再新开学习个案：无 learningCaseOpen 也可成功沉淀', async (t) => {
   passValidator(t);
   const ws = writeManifest(t, RUN_MANIFEST);
   const captured: CaptureRecord[] = [];
-  let opens = 0;
   const result = await executeKnowledgeCaptureTool(
-    { ...captureArgs(ws.dir, ws.relPath), sourceCaseId: 'case-existing' },
-    captureKnowledge(captured, () => {
-      opens += 1;
-      return { caseId: 'case-unused' };
-    }),
-    { runId: 'run-c1', learningCaseOpen: () => { opens += 1; return { caseId: 'case-unused' }; } },
+    captureArgs(ws.dir, ws.relPath),
+    captureKnowledge(captured),
+    { runId: 'run-c1' },
   );
   assert.equal(result.ok, true);
-  assert.equal(result.caseOpened, false);
-  assert.equal(result.caseId, 'case-existing');
-  assert.equal(opens, 0);
+  assert.equal(result.status, 'DELIVERED');
+  assert.equal(result.knowledgeId, 'k-1');
   assert.equal(captured.length, 1);
-  assert.equal(captured[0]!.input.sourceCaseId, 'case-existing');
   assert.equal(captured[0]!.runId, RUN_MANIFEST);
+  assert.deepEqual(captured[0]!.context, { pluginId: 'edc-build', projectId: PROJECT_ID });
 });
 
-test('读取器与 knowledge 都没有 learningCaseOpen 且不带 sourceCaseId 时拒绝', async (t) => {
+test('旧个案参数 sourceCaseId 已从契约移除，提交即整条拒绝', async (t) => {
   passValidator(t);
   const ws = writeManifest(t, RUN_MANIFEST);
   const captured: CaptureRecord[] = [];
   await assert.rejects(
-    executeKnowledgeCaptureTool(captureArgs(ws.dir, ws.relPath), captureKnowledge(captured), { runId: 'run-c1' }),
-    (error: unknown) => error instanceof EdcBuildError && error.code === 'KNOWLEDGE_LEARNING_CASE_UNAVAILABLE',
+    executeKnowledgeCaptureTool(
+      { ...captureArgs(ws.dir, ws.relPath), sourceCaseId: 'case-1' },
+      captureKnowledge(captured),
+      { runId: 'run-c1' },
+    ),
+    (error: unknown) => error instanceof EdcBuildError && error.code === 'KNOWLEDGE_SAFE_SHAPE_INVALID',
   );
   assert.equal(captured.length, 0);
 });
 
 const ROOT_ALLOWED = new Set(['clinicalKnowledge', 'get', 'tools', 'skills', 'userQuestions', 'effect']);
 
-test('cordis 根上下文下 capture 工具取读取器岗位并新开个案，不抛 inject 错', async (t) => {
+test('cordis 根上下文下 capture 工具取读取器岗位并调用 unifiedCaptureSafeAbstract，不抛 inject 错', async (t) => {
   passValidator(t);
   const ws = writeManifest(t, RUN_MANIFEST);
   const tools = new Map<string, Tool>();
   const captured: CaptureRecord[] = [];
-  const opens: Array<{ context: Record<string, unknown>; input: Record<string, unknown> }> = [];
   const worker = {
     runId: 'run-c1',
     roleId: 'clinical.dbd',
     roleVersion: '1.0.0',
-    learningCaseOpen(context: unknown, input: unknown) {
-      opens.push({ context: context as Record<string, unknown>, input: input as Record<string, unknown> });
-      return { case: { caseId: 'case-cordis-1', status: 'PENDING' } };
-    },
   };
   const knowledge = {
     registerAgentManifest: () => () => {},
@@ -217,9 +183,9 @@ test('cordis 根上下文下 capture 工具取读取器岗位并新开个案，�
         ? { version: 1, sha256: BASELINE_SHA, sourceProject: 'SYNTH' }
         : null,
     }),
-    captureSafeAbstract: (context: unknown, input: unknown, _proposedBy: unknown, runId: unknown) => {
-      captured.push({ context: context as Record<string, unknown>, input: input as Record<string, unknown>, runId });
-      return { status: 'CANDIDATE', knowledgeId: 'k-1', revision: 1 };
+    unifiedCaptureSafeAbstract: (context: unknown, input: unknown, _proposedBy: unknown, runId: unknown) => {
+      captured.push({ context: context as Record<string, unknown>, input: input as unknown as Record<string, unknown>, runId });
+      return { status: 'DELIVERED', knowledgeId: 'k-cordis', revision: 2, contentDigest: 'e'.repeat(64), duplicate: false };
     },
   };
   const target = {
@@ -241,17 +207,16 @@ test('cordis 根上下文下 capture 工具取读取器岗位并新开个案，�
   assert.ok(tool, 'edc_build_knowledge_capture 已注册');
   const result = await tool.execute(captureArgs(ws.dir, ws.relPath), exec);
   assert.equal(result.ok, true, JSON.stringify(result));
-  assert.equal(result.caseOpened, true);
-  assert.equal(result.caseId, 'case-cordis-1');
-  assert.equal(opens.length, 1);
-  assert.equal(opens[0]!.context.roleId, 'clinical.dbd');
-  assert.equal(opens[0]!.context.roleVersion, '1.0.0');
-  const sourceEvent = opens[0]!.input.sourceEvent as { runId: string; eventId: string };
-  assert.equal(sourceEvent.runId, RUN_MANIFEST);
-  assert.ok(sourceEvent.eventId.startsWith('learning-fresh:run-c1:'));
+  assert.equal(result.status, 'DELIVERED');
+  assert.equal(result.knowledgeId, 'k-cordis');
+  assert.equal(result.revision, 2);
   assert.equal(captured.length, 1);
-  assert.equal(captured[0]!.input.sourceCaseId, 'case-cordis-1');
+  assert.equal(captured[0]!.context.pluginId, 'edc-build');
+  assert.equal(captured[0]!.context.projectId, PROJECT_ID);
   assert.equal(captured[0]!.context.roleId, 'clinical.dbd');
+  assert.equal(captured[0]!.context.roleVersion, '1.0.0');
+  assert.equal(captured[0]!.runId, RUN_MANIFEST);
+  assert.equal('sourceCaseId' in captured[0]!.input, false);
 });
 
 // ---------- runId 缺省 ----------

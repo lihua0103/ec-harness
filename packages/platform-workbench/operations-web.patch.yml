@@ -11,14 +11,17 @@
 # - 员工叠加层 employee-web.patch.yml 不得应用到运维 profile；本文件刻意不复制其任何 disabled 行。
 # 运维宿主的服务端授权、身份与监听边界不由本文件承担（D04 BLK-5 / D09），本文件只冻结行集合。
 #
-# retained-rows: ui-sidebar tool-plugin-manager schedule tool-schedule goal command-goal tool-goal hmr
+# retained-rows: ui-sidebar
+#
+# 2026-12-27 能力面修订：员工叠加层不再禁用任何 Harness 原生能力行（goal / schedule / 插件管理 /
+# HMR 由上游 bundle 决定，各宿主一致），因此"员工禁用、运维保留"的互补集合只剩界面行 ui-sidebar。
 #
 # 应用方式：dsh web 启动参数追加 `--patch <repo>/packages/platform-workbench/operations-web.patch.yml`，
 # 或按同一行集合声明合并进 `<DSH_HOME>/profiles/ops/cordis.patch.yml`（apply-employee-web-profile.cjs
 # 只服务员工 profile，不用于运维）。
 #
 # 冻结断言：packages/platform-workbench/tests/host-profile-rows.test.ts 断言本文件没有任何 disabled 行，
-# 且上方 retained-rows 恰好是员工契约的 8 行——增删都是组合漂移，必须同步工单与断言。
+# 且上方 retained-rows 恰好是员工契约的互补集合——增删都是组合漂移，必须同步工单与断言。
 #
 # 空数组是设计决定，不是占位：本层不改变任何 profile 行。
 []

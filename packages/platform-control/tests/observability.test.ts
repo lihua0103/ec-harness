@@ -65,8 +65,12 @@ test('audit export is an ascending hash chain that detects a removed or edited l
     assert.equal(previous, exported.headDigest);
 
     // A cursor export continues from the last sequence without rewriting earlier lines.
-    const tail = service.auditExport(operator, { after: exported.lastSequence, limit: 100 });
+    // 链式续页必须带上上一页 headDigest（分段导出不许在尾部重造链）。
+    const tail = service.auditExport(operator, {
+      after: exported.lastSequence, headDigest: exported.headDigest, limit: 100,
+    });
     assert.equal(tail.count, 0);
+    assert.equal(tail.headDigest, exported.headDigest);
   } finally {
     service.close();
     await rm(root, { recursive: true, force: true });

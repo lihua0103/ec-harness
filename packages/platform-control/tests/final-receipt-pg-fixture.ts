@@ -466,5 +466,23 @@ export async function installFinalReceiptPgMock(): Promise<{
   };
 }
 
+/** 通用版：用调用方提供的纯内存 PgConnection 后端（实现 prepare/exec/transaction/close）构造
+ *  真实 PgPlatformStore（走构造器绑定的受控签发写入器与同连接事务围栏，不绕过生产闸）。
+ *  须在 installFinalReceiptPgMock() 之后调用（桩解析钩子须已生效）。 */
+export async function createMockPgPlatformStore(backend: unknown): Promise<{
+  store: { db: unknown } & Record<string, unknown>;
+  db: unknown;
+}> {
+  const mockModule = await import(MOCK_PG_CONNECTION_URL) as {
+    __setMockBackendFactory: (factory: () => unknown) => void;
+  };
+  mockModule.__setMockBackendFactory(() => backend);
+  const { PgPlatformStore } = await import('../src/pg/pg-platform-store.js') as unknown as {
+    PgPlatformStore: new (options: { connectionString: string; writerLease: boolean }) => { db: unknown } & Record<string, unknown>;
+  };
+  const store = new PgPlatformStore({ connectionString: 'postgres://127.0.0.1:1/r6h4_generic_mock', writerLease: false });
+  return { store, db: store.db };
+}
+
 /** 供独立断言：测试内按需检查（HEX64 正则仅用于合成夹具形状自检）。 */
 export const isSyntheticHex64 = (value: string): boolean => HEX64.test(value);

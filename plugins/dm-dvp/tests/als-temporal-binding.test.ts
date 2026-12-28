@@ -65,7 +65,7 @@ const R2_VARS = [
   r2vars({ CheckOID: 'VS2_01', VariableName: 'Var1', EventOID: 'V1', FormOID: 'EC', ItemOID: 'ECSTDAT', GetValueType: 'StandardValue' }),
   r2vars({ CheckOID: 'VS2_01', VariableName: 'Var2', EventOID: 'V2', FormOID: 'VS2', ItemOID: 'VSTIM', RecordNo: '1', GetValueType: 'StandardValue' }),
 ];
-const orderDerive = (actions: string[]): AlsDateWindow[] => deriveAlsDateWindows(
+const orderDerive = (actions: string[][]): AlsDateWindow[] => deriveAlsDateWindows(
   [CHECKS_HEADER, rowOf(CHECKS_HEADER)],
   [VARIABLES_HEADER_R2, ...R2_VARS],
   [ACTIONS_HEADER, ...actions],

@@ -42,6 +42,12 @@ export const SUBJECT_ID_PATTERNS: readonly string[] = [
 export const KNOWN_METADATA_PREFIXES: readonly string[] = Object.freeze([
   'MR', 'DBD', 'STAT', 'PC', 'PG', 'MED', 'INT', 'ARCH', 'FAL',
   'PROTO', 'SOP', 'CRF', 'SAP', 'DVP', 'EC', 'FEC', 'DY', 'DYN',
+  // REV：对照/评审遗留项编号（如 REV-001），非受试者号（2026-12-26 R5 DBD 供稿实证误杀）。
+  'REV',
+  // QC/SS/OPT/UAT：DVP 质疑项/受试者状态 UAT 用例/选项等通用规则与用例编号（如 QC-01、SS-01~06、
+  // OPT-05、UAT-01；2026-12-26 R6 dm-lead/medical 与 2026-12-28 R11 生成 QC 实证误杀）。
+  // 受试者语境紧邻时仍按编号拦截。
+  'QC', 'SS', 'OPT', 'UAT',
 ]);
 
 /** 「日期 + 特征组合」的日期与特征写法：同一行同时命中日期、年龄、性别三类才判定命中。 */
@@ -92,10 +98,15 @@ const SUBJECT_RANGE_WORD_BEFORE = /(?:窗口|区间|范围|之间|以内|以上|
 /** 邻近的受试者/中心/编号语境标签：出现则即使呈区间样式也拦截（fail-closed）。 */
 const SUBJECT_LABEL_NEARBY =
   /(?:受试者|受试|患者|病人|病例|中心|筛选|随机|编号|SUBJ|subject|participant|patient|cent(?:er|re)|site|\bID\b)/i;
+/** 行/页/合并区/清单等元数据范围的语境词：数字区间紧邻此类词且无受试者标签时按行号/元数据范围放行
+ *  （如「rows 88-101、405-452」「ADA 四行 410-413 未合并」「合并区 440-452」；2026-12-26 R7 裁定/整合
+ *  正文实证误杀），不是受试者编号。 */
+const METADATA_RANGE_CONTEXT =
+  /(?:rows?\b|lines?\b|sheet|mergedRange|coverage|manifest|[0-9四五六七八九十]+\s*行|行号|行范围|行段|合并区|锚点|清单|规则|条款|条目)/i;
 
-/** 规则 1 的区间放行判定：命中串紧邻时间/计量单位，或前紧邻区间/窗口语义词，且紧挨命中串的
- *  前后窗口内没有受试者/患者/中心/筛选/随机/编号/SUBJ 等标识标签；裸编号、受试者语境与无上下文
- *  可疑串一律返回 false 保持拦截（fail-closed）。 */
+/** 规则 1 的区间放行判定：命中串紧邻时间/计量单位，或前紧邻区间/窗口语义词，或邻近行号/合并区等
+ *  元数据范围语境，且紧挨命中串的前后窗口内没有受试者/患者/中心/筛选/随机/编号/SUBJ 等标识标签；
+ *  裸编号、受试者语境与无上下文可疑串一律返回 false 保持拦截（fail-closed）。 */
 const isRangeLikeContext = (text: string, start: number, end: number): boolean => {
   const labelBefore = text.slice(Math.max(0, start - SUBJECT_LABEL_WINDOW), start);
   const labelAfter = text.slice(end, end + SUBJECT_LABEL_WINDOW);
@@ -103,7 +114,8 @@ const isRangeLikeContext = (text: string, start: number, end: number): boolean =
   const after = text.slice(end, end + SUBJECT_RANGE_WINDOW);
   if (SUBJECT_RANGE_UNIT_AFTER.test(after.replace(/^\s+/, ''))) return true;
   const before = text.slice(Math.max(0, start - SUBJECT_RANGE_WINDOW), start);
-  return SUBJECT_RANGE_WORD_BEFORE.test(before.replace(/\s+$/, ''));
+  if (SUBJECT_RANGE_WORD_BEFORE.test(before.replace(/\s+$/, ''))) return true;
+  return METADATA_RANGE_CONTEXT.test(before) || METADATA_RANGE_CONTEXT.test(after);
 };
 
 /** 完整标准 UUID 在无受试者标识上下文时按系统标识屏蔽（等长空格，保持字符区间）；

@@ -43,6 +43,7 @@ function pluginTools(knowledgeOverride: Record<string, unknown> = {}): Map<strin
       registerValidator: () => () => {},
       registerAgentManifest: () => {},
       importSeeds: () => ({}),
+      retrievalContext: () => ({ status: 'NOT_APPLICABLE' as const }),
       ...knowledgeOverride,
     },
     effect: () => {},

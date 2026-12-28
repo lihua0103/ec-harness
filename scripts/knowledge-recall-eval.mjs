@@ -24,6 +24,8 @@ import {
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, '..');
 const DEFAULT_GOLDEN = join(root, 'fixtures', 'knowledge', 'golden-set-20261221.json');
+/** 混合检索评测的启动基线：向量通道须先过评测门禁才会装配，评测自身用已入库的词法基线启动，再用本次结果出新基线。 */
+const DEFAULT_BOOTSTRAP_BASELINE = join(root, 'fixtures', 'knowledge', 'knowledge-recall-baseline-20261221.json');
 const knowledgeEntryPath = join(root, 'packages', 'platform-knowledge', 'lib', 'index.js');
 const knowledgePackagePath = join(root, 'packages', 'platform-knowledge', 'package.json');
 
@@ -44,6 +46,10 @@ export function parseArgs(argv) {
     k: DEFAULT_EVAL_OPTIONS.k,
     limit: DEFAULT_EVAL_OPTIONS.limit,
     thresholds: undefined,
+    // 混合检索评测（2026-12-27）：--hybrid-config 给出 embedding 端点声明 JSON，评测走语义融合通道，
+    // 产出的基线供部署的评测门禁放行向量通道；缺省仍为纯词法评测。
+    hybridConfig: undefined,
+    bootstrapBaseline: DEFAULT_BOOTSTRAP_BASELINE,
   };
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
@@ -71,6 +77,8 @@ export function parseArgs(argv) {
         break;
       }
       case '--thresholds': options.thresholds = value(); break;
+      case '--hybrid-config': options.hybridConfig = value(); break;
+      case '--bootstrap-baseline': options.bootstrapBaseline = value(); break;
       default: throw new Error(`未知参数：${arg}`);
     }
   }
@@ -156,26 +164,60 @@ function seedRecords(store, records) {
 }
 
 /**
+ * 解析混合检索评测装配（--hybrid-config）。
+ * 用途：读 embedding 端点声明（endpoint/model/dim/version，可选 semanticMinScore）与启动基线，产出
+ *       KnowledgeService 的 hybridSearch 装配；隐私门禁由知识包自己把关（默认仅 loopback/私网端点）。
+ * 参数：options 为 parseArgs 返回值。
+ * 返回：undefined（未要求混合评测）或 { embedding, assembly }。
+ * 异常：声明缺键/形状非法时抛错（fail-closed）。
+ */
+function hybridAssemblyOf(options) {
+  if (options.hybridConfig === undefined) return undefined;
+  const raw = JSON.parse(readFileSync(resolve(options.hybridConfig), 'utf8'));
+  const embedding = raw.embedding ?? raw;
+  for (const key of ['endpoint', 'model', 'version']) {
+    if (typeof embedding[key] !== 'string' || embedding[key].trim() === '') throw new Error(`--hybrid-config 缺少 embedding.${key}`);
+  }
+  if (!Number.isSafeInteger(embedding.dim) || embedding.dim < 1) throw new Error('--hybrid-config 的 embedding.dim 须为正整数');
+  const bootstrap = JSON.parse(readFileSync(resolve(options.bootstrapBaseline), 'utf8'));
+  return {
+    embedding,
+    assembly: {
+      config: {
+        hybridSearch: { enabled: true },
+        embedding: { ...embedding, timeoutMs: embedding.timeoutMs ?? 60000, maxRetries: embedding.maxRetries ?? 2 },
+      },
+      env: {},
+      evalBaseline: bootstrap,
+      pgvectorAvailable: false,
+      ...(typeof raw.semanticMinScore === 'number' ? { semanticMinScore: raw.semanticMinScore } : {}),
+    },
+  };
+}
+
+/**
  * 执行评测主流程（full 模式）。
  * 用途：隔离 PG 临时库（store-target 按 storePath 派生独立库名并自动供给 schema）→ seed →
- *       逐 case 调 service.search → 纯函数核心折算 → 聚合与门禁判定。
+ *       逐 case 调 service.search（混合评测：先给已激活记录写向量，再走 searchAdaptive）→ 纯函数核心折算 →
+ *       聚合与门禁判定。
  * 参数：options 为 parseArgs 返回值；golden 为已校验的 golden 文档；runtime 为 loadKnowledgeRuntime 返回值。
  * 返回：完整报告对象（含 metrics.perCase）。
  * 异常：缺隔离 PG 环境时抛出带运行前置说明的 KNOWLEDGE_PG_URL_REQUIRED 指引错误。
  */
-function runFullEvaluation(options, golden, runtime) {
+async function runFullEvaluation(options, golden, runtime) {
   const tempDir = mkdtempSync(join(tmpdir(), 'kb-recall-eval-'));
+  const hybrid = hybridAssemblyOf(options);
   let service;
   let store;
   try {
     try {
-      service = new runtime.KnowledgeService(join(tempDir, 'knowledge.sqlite'));
+      service = new runtime.KnowledgeService(join(tempDir, 'knowledge.sqlite'), hybrid === undefined ? undefined : { hybridSearch: hybrid.assembly });
     } catch (error) {
       if (String(error?.message ?? error).includes('KNOWLEDGE_PG_URL_REQUIRED')) {
         throw new Error(
           'KNOWLEDGE_PG_URL_REQUIRED：本脚本需要隔离自建 PG 实例（EC_TEST_PG_RUN）。运行前置：'
           + 'node scripts/lib/isolated-pg.cjs node scripts/knowledge-recall-eval.mjs <参数>；'
-          + 'PG 为现役唯一存储，脚本不回落已退役 SQLite，也不指向真实生产库。',
+          + 'PG 为现役唯一存储，不回落已退役 SQLite，也不指向真实生产库。',
         );
       }
       throw error;
@@ -188,11 +230,28 @@ function runFullEvaluation(options, golden, runtime) {
       store.close();
       store = undefined;
     }
+    if (hybrid !== undefined) {
+      // 混合评测：与生产一致——已激活记录先写入向量（embedKnowledgeRevision），检索经生产入口 searchAdaptive。
+      for (const record of golden.records) {
+        if ((record.state ?? 'ACTIVE') !== 'ACTIVE') continue;
+        const entry = registry.get(record.knowledgeId);
+        const outcome = await service.embedKnowledgeRevision({
+          knowledgeId: record.knowledgeId,
+          revision: entry.maxRevision,
+          tenant: { orgId: '', region: '' },
+        });
+        if (outcome.degraded !== undefined || outcome.failed > 0)
+          throw new Error(`向量写入失败（${record.knowledgeId}）：${JSON.stringify(outcome)}`);
+      }
+    }
     const evaluated = [];
     for (const item of golden.cases) {
       const context = { pluginId: item.context.pluginId };
       if (item.context.projectId !== undefined) context.projectId = item.context.projectId;
-      const result = service.search(context, { query: item.query, states: ['ACTIVE'], limit: options.limit });
+      const searchOptions = { query: item.query, states: ['ACTIVE'], limit: options.limit };
+      const result = hybrid === undefined
+        ? service.search(context, searchOptions)
+        : await service.searchAdaptive(context, searchOptions);
       evaluated.push(evaluateCase(item, { items: result.items, total: result.total }, { k: options.k, registry }));
     }
     return { evaluated, registry };
@@ -246,7 +305,12 @@ function buildReport(options, golden, goldenSha256, runtime, evaluated, threshol
     knowledge:
       golden === null
         ? null
-        : { name: runtime.name, version: runtime.version, searchMode: 'service-search-active-states' },
+        : {
+            name: runtime.name,
+            version: runtime.version,
+            searchMode: options.hybridConfig === undefined ? 'service-search-active-states' : 'service-search-adaptive-hybrid',
+            ...(options.hybridConfig !== undefined ? { hybridConfig: JSON.parse(readFileSync(resolve(options.hybridConfig), 'utf8')) } : {}),
+          },
     environment: collectEnvironment(),
     metrics: { ...summary, perCase: evaluated },
     gate: { thresholdsUsed: thresholds, ...gate },
@@ -318,7 +382,7 @@ async function main() {
     console.log(`golden 已校验：records=${shape.recordCount} cases=${shape.caseCount}（recall=${shape.recallCases}, safety=${shape.safetyCases}）sha256=${goldenSha256.slice(0, 12)}…`);
   }
   const runtime = options.dryRun ? null : await loadKnowledgeRuntime();
-  const { evaluated } = options.dryRun ? runDryRun(options) : runFullEvaluation(options, golden, runtime);
+  const { evaluated } = options.dryRun ? runDryRun(options) : await runFullEvaluation(options, golden, runtime);
   const report = buildReport(options, golden, goldenSha256, runtime ?? {}, evaluated, thresholds);
   printSummary(report);
   if (options.printJson) console.log(JSON.stringify(report, null, 2));
@@ -326,7 +390,7 @@ async function main() {
   if (options.writeBaseline !== undefined) {
     if (options.dryRun) throw new Error('--write-baseline 不支持 dry-run：基线数值必须来自 full 评测');
     const baseline = {
-      baselineId: 'knowledge-recall-baseline',
+      baselineId: options.hybridConfig === undefined ? 'knowledge-recall-baseline' : 'knowledge-recall-baseline-hybrid',
       date: report.date,
       golden: { setId: report.golden.setId, version: report.golden.version, sha256: report.golden.sha256 },
       engine: report.engine,

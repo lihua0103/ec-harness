@@ -74,33 +74,22 @@ test.after(() => {
   emptyStore?.close();
 });
 
-test('活库快照：只取各 id 的最新 ACTIVE，按 project/plugin/shared 排序，摘要可重算', (t) => {
+test('D04 无发布指针不再回退旧库活库 ACTIVE：有旧行但无发布清单 → undefined（在线回退已删除）', (t) => {
   if (!PG_READY) return t.skip(SKIP_REASON);
   revision(conn, { id: 'shared.method', revision: 1, digest: 'd-shared', state: 'ACTIVE', scope: 'shared' });
   revision(conn, { id: 'plugin.method', revision: 1, digest: 'd-plugin', state: 'ACTIVE', scope: 'plugin', pluginId: 'kn-p' });
   revision(conn, { id: 'project.method', revision: 1, digest: 'd-project', state: 'ACTIVE', scope: 'project', pluginId: 'kn-p', projectId: 'SYN-001' });
-  revision(conn, { id: 'multi.method', revision: 1, digest: 'd-multi-1', state: 'ACTIVE', scope: 'plugin', pluginId: 'kn-p' });
-  revision(conn, { id: 'multi.method', revision: 2, digest: 'd-multi-2', state: 'ACTIVE', scope: 'plugin', pluginId: 'kn-p' });
-  revision(conn, { id: 'candidate.method', revision: 1, digest: 'd-candidate', state: 'CANDIDATE', scope: 'plugin', pluginId: 'kn-p' });
-  revision(conn, { id: 'other-plugin.method', revision: 1, digest: 'd-other', state: 'ACTIVE', scope: 'plugin', pluginId: 'kn-other' });
-  revision(conn, { id: 'acme.method', revision: 1, digest: 'd-acme', state: 'ACTIVE', scope: 'plugin', pluginId: 'kn-p', orgId: 'acme', region: 'eu' });
-  revision(conn, { id: 'other-org.method', revision: 1, digest: 'd-other-org', state: 'ACTIVE', scope: 'plugin', pluginId: 'kn-p', orgId: 'other', region: 'eu' });
-
-  const snapshot = readSnapshot(conn, context);
-  assert.ok(snapshot);
-  assert.deepEqual(snapshot.records.map((r) => `${r.knowledgeId}@${r.revision}`), [
-    'project.method@1', 'acme.method@1', 'multi.method@2', 'plugin.method@1', 'shared.method@1',
-  ]);
-  assert.equal(snapshot.total, 5);
-  const expected = digest({ context: cleanContext, records: snapshot.records });
-  assert.equal(snapshot.snapshotDigest, expected, 'PG 摘要必须由实际修订集合重算');
-  assert.deepEqual(computeSnapshotDigest(conn, context), snapshot, 'computeSnapshotDigest 等价 readSnapshot');
-  assert.equal(verifySnapshotDigest(snapshot), true);
-  assert.equal(verifySnapshotDigest({ ...snapshot, snapshotDigest: 'tampered' }), false);
+  assert.equal(readSnapshot(conn, context), undefined, '无发布指针时不得读旧库活库 ACTIVE');
+  assert.equal(computeSnapshotDigest(conn, context), undefined, 'computeSnapshotDigest 与 readSnapshot 同口径');
+  assert.equal(readReleasePointer(conn, 'kn-p', { orgId: 'acme', region: 'eu' }), undefined);
 });
 
 test('发布感知快照：清单条目剔除撤回/摘要不符，并并入 project 域 ACTIVE', (t) => {
   if (!PG_READY) return t.skip(SKIP_REASON);
+  // 发布清单回表按租户命名空间精确取行：为 acme/eu 准备合成修订行（均为合成数据）。
+  revision(conn, { id: 'shared.method', revision: 1, digest: 'd-shared', state: 'ACTIVE', scope: 'shared', orgId: 'acme', region: 'eu' });
+  revision(conn, { id: 'plugin.method', revision: 1, digest: 'd-plugin', state: 'ACTIVE', scope: 'plugin', pluginId: 'kn-p', orgId: 'acme', region: 'eu' });
+  revision(conn, { id: 'project.method', revision: 1, digest: 'd-project', state: 'ACTIVE', scope: 'project', pluginId: 'kn-p', projectId: 'SYN-001', orgId: 'acme', region: 'eu' });
   const entries = [
     { knowledgeId: 'shared.method', revision: 1, contentDigest: 'd-shared' },
     { knowledgeId: 'plugin.method', revision: 1, contentDigest: 'd-plugin' },
@@ -130,7 +119,10 @@ test('发布感知快照：清单条目剔除撤回/摘要不符，并并入 pro
   assert.deepEqual(snapshot.records.map((r) => `${r.knowledgeId}@${r.revision}`), [
     'shared.method@1', 'plugin.method@1', 'project.method@1',
   ], '撤回/摘要不符条目必须剔除，project 域条目必须并入（顺序 = 清单序 + project 追加）');
-  assert.deepEqual(readReleasePointer(conn, 'kn-p', { orgId: 'acme', region: 'eu' }), {
+  assert.equal(snapshot.snapshotDigest, digest({ context: cleanContext, records: snapshot.records }), 'PG 摘要必须由实际修订集合重算');
+  assert.equal(verifySnapshotDigest(snapshot), true, '摘要校验通过');
+  assert.equal(verifySnapshotDigest({ ...snapshot, snapshotDigest: 'tampered' }), false, '篡改摘要必须失败');
+    assert.deepEqual(readReleasePointer(conn, 'kn-p', { orgId: 'acme', region: 'eu' }), {
     releaseId: 'rel-1', version: 3, manifestDigest: 'm-1',
   });
 });
@@ -165,14 +157,22 @@ test('偏好引用：只返回 ACTIVE 的全局键与插件覆盖，不含值与
   ]);
 });
 
-test('空表边界：schema 在但无 ACTIVE 记录 → 空快照（total 0），不伪造成 undefined', (t) => {
+test('空清单边界：无指针 → undefined；写出合法空发布清单后 → 空快照（total 0）', (t) => {
   if (!PG_READY) return t.skip(SKIP_REASON);
+  assert.equal(readSnapshot(emptyConn, context), undefined, '无指针不回落活库');
+  emptyConn.execute(
+    `INSERT INTO knowledge_releases(release_id,plugin_id,org_id,region,audience,entries,manifest_digest,approver,state,stage,created_at)
+     VALUES('rel-empty','kn-p','acme','eu','org:acme','[]','m-empty','approver','CURRENT','ACTIVE','2026-12-11T00:00:00.000Z')`,
+  );
+  emptyConn.execute(
+    `INSERT INTO knowledge_release_pointers(plugin_id,org_id,region,release_id,version,updated_at)
+     VALUES('kn-p','acme','eu','rel-empty',1,'2026-12-11T00:00:00.000Z')`,
+  );
   const snapshot = readSnapshot(emptyConn, context);
   assert.ok(snapshot);
   assert.equal(snapshot.total, 0);
   assert.deepEqual(snapshot.records, []);
   assert.equal(snapshot.snapshotDigest, digest({ context: cleanContext, records: [] }));
-  assert.equal(readReleasePointer(emptyConn, 'kn-p', { orgId: 'acme', region: 'eu' }), undefined);
   assert.deepEqual(readActivePreferenceRefs(emptyConn, { orgId: 'acme', region: 'eu' }, 'actor-1', 'kn-p'), []);
 });
 

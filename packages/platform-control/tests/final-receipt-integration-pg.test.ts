@@ -18,7 +18,7 @@ import {
   deliveryOutboxAppend,
   deliveryRevisionAllocateMax,
 } from '../src/pg/store/delivery-final-receipt.js';
-import type { DeliveryFinalReceiptStorePort } from '../src/delivery/final-receipt-store.js';
+import { PgPlatformStore } from '../src/pg/pg-platform-store.js';
 import { createFinalReceiptProductionSystem } from '../src/delivery/final-receipt-production.js';
 import { createConsumerGrantService } from '../src/delivery/consumer-grant-service.js';
 import { PlatformError } from '../src/registry.js';
@@ -47,6 +47,8 @@ const GRANTS = SQL_OF('el-03-consumer-grants.sql');
 const EL04 = SQL_OF('el-04-collaboration.sql');
 
 let conn: PgConnection | undefined;
+/** 生产装配只认真实构造器绑定的受控写入器（EL03B5）：store 必须是 PgPlatformStore 本体，且 db 同一连接。 */
+let platformStore: PgPlatformStore | undefined;
 const pg = (t: TestContext): PgConnection => {
   if (conn !== undefined) return conn;
   try {
@@ -59,6 +61,7 @@ const pg = (t: TestContext): PgConnection => {
     c.exec("ALTER TABLE formations ADD COLUMN IF NOT EXISTS plan_id TEXT NOT NULL DEFAULT ''");
     c.exec('ALTER TABLE formations ADD COLUMN IF NOT EXISTS plan_version BIGINT NOT NULL DEFAULT 1');
     conn = c;
+    platformStore = new PgPlatformStore(url);
   } catch (error) {
     t.skip(`隔离 PG 不可用，跳过 AP4 PG 集成：${(error as Error).message.slice(0, 200)}`);
   }
@@ -131,17 +134,6 @@ const seed = (c: PgConnection): void => {
         VALUES('elg-1','${ORG}','${PROJECT}','${ARTIFACT}',${AUDITED_REVISION},'${ATTEMPT}','ELIGIBLE','${NOW}','${SNAP}','${NOW}')`);
 };
 
-const storeOf = (c: PgConnection): DeliveryFinalReceiptStorePort => ({
-  deliveryRevisionAllocateMax: (identity) => deliveryRevisionAllocateMax(c, identity),
-  deliveryFinalReceiptIssue: (input) => deliveryFinalReceiptIssueAtomic(c, input),
-  deliveryFinalReceiptGet: (receiptId) => deliveryFinalReceiptGet(c, receiptId),
-  deliveryFinalReceiptGetByIdempotencyKey: (key) => deliveryFinalReceiptGetByIdempotencyKey(c, key),
-  deliveryFinalReceiptLatestByArtifact: (identity) => deliveryFinalReceiptLatestByArtifact(c, identity),
-  deliveryFinalReceiptTransition: (receiptId, change) => deliveryFinalReceiptTransition(c, receiptId, change),
-  deliveryEligibilityAppend: (row) => deliveryEligibilityAppend(c, row),
-  deliveryOutboxAppend: (row) => deliveryOutboxAppend(c, row),
-});
-
 const PRINCIPAL = { actorId: 'operator1', kind: 'operator' as const, orgId: ORG, region: 'CN' };
 const GRANT_INPUT = {
   projectId: PROJECT, artifactId: ARTIFACT, revision: AUDITED_REVISION, artifactSha256: SHA,
@@ -162,7 +154,8 @@ test('PG 正向：同版 ACTIVE QC + 审定 revision grant → AP 签发 → 消
   const c = pg(t);
   seed(c);
   const grants = createConsumerGrantService({
-    db: c, authorize: () => undefined, now: () => NOW, uuid: () => 'g1',
+    // 同用例多次授予（撤旧授新）：每次授予必须铸新 grantId，否则第二张授权撞主键（cgr-g1 重复）。
+    db: c, authorize: () => undefined, now: () => NOW, uuid: (() => { let n = 0; return () => `g${++n}`; })(),
   });
   const granted = grants.grant(PRINCIPAL, GRANT_INPUT);
   assert.equal(granted.grant.revision, AUDITED_REVISION);
@@ -171,7 +164,11 @@ test('PG 正向：同版 ACTIVE QC + 审定 revision grant → AP 签发 → 消
   assert.equal(auditRows().length, 1);
   assert.equal(auditRows()[0].action, 'DELIVERY_CONSUMER_GRANT_ISSUED');
 
-  const { service } = createFinalReceiptProductionSystem({ store: storeOf(c), db: c, now: () => NOW });
+  const { service } = createFinalReceiptProductionSystem({
+    store: platformStore as PgPlatformStore,
+    db: (platformStore as PgPlatformStore).db,
+    now: () => NOW,
+  });
   const issued = service.issueFinalReceipt(ISSUE_REQUEST);
   // 外部/审定 revision = R=5；存储回执序号与审定版解耦：5/6 已占号，终稿回执事务串行取下一序号 7。
   assert.equal(issued.revision, AUDITED_REVISION);

@@ -3,6 +3,7 @@
  *  scheduler semantics. */
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { captureSyntheticSeed } from './synthetic-seed.js';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -88,7 +89,7 @@ const setup = async (config: Config = {}, executor?: RunExecutor): Promise<Ctx> 
   });
   const activate = async (id: string, orgId: string, region: string) => {
     const context = { pluginId: 'kn-p', orgId, region };
-    const captured = knowledge.capture(context, safeSeed(id));
+    const captured = captureSyntheticSeed(knowledge, context, safeSeed(id));
     // SafeSeed capture always derives at least the validationStrategy claim; the record type
     // keeps it optional for historical rows, so narrow here instead of spreading `undefined`.
     assert.ok(captured.claims?.length, 'capture must expose the abstraction claim');

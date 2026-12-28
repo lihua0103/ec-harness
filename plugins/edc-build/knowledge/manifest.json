@@ -1,10 +1,12 @@
 {
-  "schemaVersion": 2,
+  "schemaVersion": 3,
   "pluginId": "edc-build",
   "clinicalRoleRequirements": [
-    {"id": "clinical.edc-builder", "version": "2.0.0"}
+    {
+      "id": "clinical.edc-builder",
+      "version": "2.0.0"
+    }
   ],
-
   "owner": "edc-build 维护者",
   "source": "src/knowledge-seeds.ts",
   "taxonomy": {
@@ -367,5 +369,76 @@
   },
   "scope": {
     "projects": "all"
-  }
+  },
+  "topicMap": {
+    "edc-build": "edc-build-spec",
+    "database-design": "edc-build-spec",
+    "convention": "edc-convention-check",
+    "parsing": "edc-convention-check",
+    "als": "edc-build-spec",
+    "standards": "data-standards"
+  },
+  "decisionPoints": [
+    {
+      "id": "edc.build.compile-design",
+      "scenario": "edc.build",
+      "stage": "建库编译与数据库设计",
+      "retrievalRequirement": "CONDITIONAL",
+      "topics": [
+        "edc-build",
+        "database-design",
+        "standards"
+      ],
+      "failurePolicy": "CONTINUE_WITH_ANNOTATION"
+    },
+    {
+      "id": "edc.build.als-alignment",
+      "scenario": "edc.build",
+      "stage": "ALS 对齐与差异",
+      "retrievalRequirement": "CONDITIONAL",
+      "topics": [
+        "als"
+      ],
+      "failurePolicy": "ANNOTATE_EDC_UNSUPPORTED"
+    },
+    {
+      "id": "edc.build.convention-check",
+      "scenario": "edc.build",
+      "stage": "约定核对",
+      "retrievalRequirement": "REQUIRED",
+      "topics": [
+        "convention"
+      ],
+      "failurePolicy": "DRAFT_FOR_HUMAN"
+    },
+    {
+      "id": "edc.build.parsing-evidence",
+      "scenario": "edc.build",
+      "stage": "ALS 规范化与证据",
+      "retrievalRequirement": "CONDITIONAL",
+      "topics": [
+        "parsing"
+      ],
+      "failurePolicy": "CONTINUE_WITH_ANNOTATION"
+    },
+    {
+      "id": "edc.distill.extract-edc-norms",
+      "scenario": "edc.distill",
+      "stage": "抽取规范",
+      "retrievalRequirement": "CONDITIONAL",
+      "topics": [
+        "convention",
+        "edc-build"
+      ],
+      "failurePolicy": "CONTINUE_WITH_ANNOTATION"
+    }
+  ],
+  "applicabilityDimensions": [
+    "edcFamilies",
+    "scenarioFamilies",
+    "pageSets",
+    "studyDesigns",
+    "analysisApproaches",
+    "dataStandardVersions"
+  ]
 }

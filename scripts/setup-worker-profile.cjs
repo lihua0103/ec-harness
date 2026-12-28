@@ -64,6 +64,40 @@ for (const entry of readdirSync(path.join(root, 'plugins')).sort()) {
   approved.set(pkg.name, { pluginId, directory, version: pkg.version });
 }
 
+// 语义检索配置（部署数据，可选）：--retrieval-config <knowledge-retrieval.json> 把混合检索开关、embedding
+// 端点、相似度下限与评测基线注入 ec-platform-knowledge 的 config。端点由知识包自己的隐私门禁把关
+// （默认仅 loopback/私网；外部端点须 allowExternal + privacyApprovalRef）。未传 = 不写任何检索键（纯词法）。
+function retrievalRows() {
+  const file = option('--retrieval-config');
+  if (file === undefined) return [];
+  const resolvedPath = path.resolve(file);
+  const raw = JSON.parse(readFileSync(resolvedPath, 'utf8'));
+  const passthrough = ['hybridSearch', 'embedding', 'rerank', 'semanticMinScore'];
+  for (const key of Object.keys(raw)) {
+    if (!passthrough.includes(key) && key !== 'evalBaselineFile') throw new Error('--retrieval-config unknown key: ' + key);
+  }
+  const rows = ['    # 语义检索：部署数据（--retrieval-config 注入），基线文件路径按该配置文件所在目录解析为绝对路径。'];
+  // 子集 YAML 解析器不支持流式映射/单引号，对象值按块样式写出（embedding/rerank）。
+  const isPlainObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
+  for (const key of passthrough) {
+    const value = raw[key];
+    if (value === undefined) continue;
+    if (isPlainObject(value)) {
+      rows.push(`    ${key}:`);
+      for (const [innerKey, innerValue] of Object.entries(value)) {
+        rows.push(`      ${innerKey}: ${innerValue !== null && typeof innerValue === 'object' ? JSON.stringify(innerValue).replaceAll("'", '') : JSON.stringify(innerValue)}`);
+      }
+    } else {
+      rows.push(`    ${key}: ${typeof value === 'string' && !value.startsWith('env:') && !value.startsWith('http') ? JSON.stringify(value) : JSON.stringify(value)}`);
+    }
+  }
+  if (raw.evalBaselineFile !== undefined) {
+    if (typeof raw.evalBaselineFile !== 'string' || !raw.evalBaselineFile.trim()) throw new Error('--retrieval-config evalBaselineFile must be a path');
+    rows.push(`    evalBaselineFile: ${JSON.stringify(path.resolve(path.dirname(resolvedPath), raw.evalBaselineFile).replaceAll('\\', '/'))}`);
+  }
+  return rows;
+}
+
 function governancePatch(bundles, knowledgeStorePath) {
   const grantsFile = option('--knowledge-scopes');
   if (args.includes('--knowledge-scopes') && !grantsFile) throw new Error('--knowledge-scopes requires a JSON file');
@@ -90,28 +124,17 @@ function governancePatch(bundles, knowledgeStorePath) {
         .some(id => typeof id !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._:-]*$/.test(id)))
       throw new Error('Missing or invalid project grant for ' + pluginId);
     for (const key of ['orgId', 'region']) rows.push(`        ${key}: ${grant[key] === undefined ? 'default' : JSON.stringify(grant[key])}`);
-    rows.push(`        projectIds: ${JSON.stringify([...new Set(grant.projectIds)].sort())}`);
+    rows.push('        projectIds:');
+    for (const id of [...new Set(grant.projectIds)].sort()) rows.push(`          - ${JSON.stringify(id)}`);
   }
   return [
-  '# Worker governance: runtime plugin installation, native schedule auto-resume and goal tools',
-  '# are disabled. The model/provider route and credentials are deployment inputs; add the llm',
+  '# Worker governance: Harness native capabilities (goal, schedule, tool-plugin-manager, hmr) are',
+  '# not overridden here. Upstream bundles own their defaults: sdk-app enables tool-plugin-manager',
+  '# and disables hmr itself. A deployment that must tighten a native row declares it in its own',
+  '# cordis.patch.yml user layer (worker.patches), which is deployment policy, not hard-coded here.',
+  '# The model/provider route and credentials are deployment inputs; add the llm',
   '# patch used by the worker environment here. Do not commit credentials.',
   '# The knowledge approved catalogue is deployment data; its path varies per deployment.',
-  '- id: tool-plugin-manager',
-  '  disabled: true',
-  '- id: schedule',
-  '  disabled: true',
-  '- id: tool-schedule',
-  '  disabled: true',
-  // P0-6：goal 三行必须写入生成器——base 里 goal/command-goal/tool-goal 默认无 disabled。
-  '- id: goal',
-  '  disabled: true',
-  '- id: command-goal',
-  '  disabled: true',
-  '- id: tool-goal',
-  '  disabled: true',
-  '- id: hmr',
-  '  disabled: true',
   // 批准目录（部署数据，路径随部署变化）：给目录 bundle 写 config.path。
   '- id: ec-platform-knowledge-catalogue',
   '  config:',
@@ -123,11 +146,15 @@ function governancePatch(bundles, knowledgeStorePath) {
   // 缺 --knowledge-scopes 时不写 allProjects，知识工具保持不可用（fail-closed），由装配方显式授权。
   '- id: ec-platform-knowledge',
   '  config:',
-  "    corpusDocPrefixes: ['docs/']",
+  "    corpusDocPrefixes: [\"docs/\"]",
   '    storePath: "' + knowledgeStorePath.replaceAll('\\', '\\\\') + '"',
   // 生成面边界：worker 默认不暴露复盘枚举工具（learning_cases/candidates/dispose）。
   // 复盘走操作者控制面（reviewer principal）；生成任务只保留 capture_safe 与 ACTIVE 检索。
   '    reviewTools: false',
+  // 部署装配方显式打开（默认严格拒绝，S-07）：本地非生产 deployment 由控制面随单投递 service 绑定
+  // （knowledge-binding.json，带中心身份），worker 本地无中心登记 → 需本地完整性校验后按快照投影读取。
+  ...(args.includes('--trust-delivered-service-binding') ? ['    trustDeliveredServiceBinding: true'] : []),
+  ...retrievalRows(),
   // worker 不消费控制面随单投递的 service 绑定文件：默认严格拒绝（S-07 收紧）；确需随单
   // 投递的部署由装配方显式打开，不经本生成器默认放行。
   rows.length ? '    scopes:' : '    scopes: []',

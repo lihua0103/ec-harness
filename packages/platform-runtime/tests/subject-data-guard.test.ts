@@ -82,6 +82,19 @@ test('ARCH-09 误报收敛：方案/文档编号前缀（PROTO/SOP/CRF/SAP/DVP�
   samples.forEach((text) => expectClean(text));
 });
 
+test('ARCH-09 误报收敛：DVP 质疑项/受试者状态 UAT 用例/选项编号（QC/SS/OPT/UAT）放行，受试者语境仍拦截', () => {
+  expectClean('QC-01 跨表单引用已修复；状态终值以 SS-01~SS-06 UAT 实测为准；OPT-05 选项已核对。');
+  expectClean('本轮 UAT-01 用例复核通过，UAT-02 待补证据。');
+  expectQuarantined('受试者编号 QC-01 已登记', ['QC-01']);
+  expectQuarantined('受试者编号 UAT-01 已登记', ['UAT-01']);
+});
+
+test('ARCH-09 误报收敛：工簿行号/合并区范围（rows 88-101、405-452）放行，受试者语境仍拦截', () => {
+  expectClean('dm_dvp_read_workbook(sheet-7) rows 88-101、405-452：确认合并区 rows 405-452；ADA 四行 410-413 未合并。');
+  expectClean('写后实物复核：最终 xlsx sheet-7 rows 440-452 读取记录；合并区 447-449 已核对。');
+  expectQuarantined('受试者编号 08-113，另见 88-101。', ['08-113', '88-101']);
+});
+
 test('方案/文档编号前缀不越过受试者语境：带受试者标签或未知前缀仍拦截（fail-closed）', () => {
   expectQuarantined('受试者编号 PROTO-01', ['PROTO-01']);
   expectQuarantined('受试者 SUBJ-1042', ['SUBJ-1042']);

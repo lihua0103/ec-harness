@@ -20,6 +20,14 @@ import { HttpKnowledgeAccess, type HttpKnowledgeAccessOptions } from '@ec-clinic
 import type { KnowledgeService } from '@ec-clinical/platform-knowledge/service';
 import type { KnowledgePrincipal } from '@ec-clinical/platform-knowledge/identity-scope';
 import { dirname, join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import {
+  createAutonomousLearningLoopRunner,
+  type AutonomousLearningLoopConfig,
+  type LearningLoopScorerPort,
+  type LearningLoopWorkPort,
+} from './learning/autonomous-learning-loop.js';
+import { createLoopActivator } from './learning/autonomous-loop-activator.js';
 import { DEFAULT_DECISION_SWITCHES, resolveControlHome, resolveControlPgUrl, resolveStorePath, validateConfig, type Config } from './config.js';
 import { PlatformError } from './registry.js';
 import { currentCorrelation, logger } from './observability.js';
@@ -42,7 +50,6 @@ import { createPgWriteLedger } from './integration/pg-write-ledger.js';
 import { createOutboundThrottle } from './integration/outbound-throttle.js';
 import { ChildProcessWorkerExecutor, staticEnvCredentialSource } from './child-worker.js';
 import { spotCheckHoldFindActive } from './autonomy/spot-check-store.js';
-import { trustedCaseBindingOfRun } from './learning/trusted-case-binding.js';
 import {
   classifyReconcileError,
   isKnownLaunchJob,
@@ -52,7 +59,7 @@ import {
   type RecoveryRunView,
 } from './scheduling/progress-reconciliation.js';
 import type { SchedulerScope } from './pg/store/scheduler-progress.js';
-import { DshProfileExecutor } from './worker.js';
+import { DshProfileExecutor, type WorkerPracticeBrief } from './worker.js';
 import { RunScheduler } from './scheduler.js';
 import { createAuditIntegrityPump, type AuditIntegrityPump } from './autonomy/audit-integrity-pump.js';
 import { createRoutingSource } from './autonomy/routing-source.js';
@@ -68,32 +75,16 @@ import { resetResumableRun } from './recovery/run-resume.js';
 import { seedFaultCatalog } from './fault/fault-catalog.js';
 import { PlatformStore, type AppRecord, type PlatformStorePort, type RunRecord } from './store.js';
 import type { KnowledgeTenantScope } from './policy.js';
-import { createKnowledgeReviewJob, reviewLaunchIdsOf, type KnowledgeReviewJob, type ReviewCaseContextFile, type ReviewCaseRef, type ReviewRestoredRun } from './learning/review-job.js';
-import { createKnowledgeReviewDispatch, ensureReviewRunnerAdmission } from './learning/review-dispatch.js';
-import {
-  createKnowledgeCurationJob,
-  curationLaunchIdsOf,
-  type CurationCaseContextFile,
-  type CurationCaseRef,
-  type CurationRestoredRun,
-  type KnowledgeCurationJob,
-} from './learning/knowledge-curation-job.js';
-import { createKnowledgeCurationDispatch, ensureCurationRunnerAdmission } from './learning/knowledge-curation-dispatch.js';
-import { toLearningCaseSourceEvent } from './learning/case-source-event.js';
-import { planFromScenario } from './scenarios/plan-from-scenario.js';
-import { createBuiltinScenarioRegistry } from './scenarios/scenario-registry.js';
-import { KNOWLEDGE_REVIEW_PLAN_ID, KNOWLEDGE_REVIEW_SCENARIO_ID } from './scenarios/knowledge-review.js';
-import {
-  KNOWLEDGE_CURATION_PLAN_ID,
-  KNOWLEDGE_CURATION_SCENARIO_ID,
-  KNOWLEDGE_ENGINEER_ROLE_ID,
-  KNOWLEDGE_ENGINEER_ROLE_VERSION,
-} from './scenarios/knowledge-curation.js';
-import type { OrchestrationPlan } from '@ec-clinical/platform-runtime';
-import type { KnowledgeContext } from '@ec-clinical/platform-knowledge/schema';
 
 /** 控制存储装配（M5）：控制 PG URL 存在时构造 PgPlatformStore 并注入 service；未配置时
  *  SQLite 已删除：所有模式缺 PG 连接一律拒绝启动，不允许静默回落。 */
+
+/** 生产判定同义口径（原 openControlStore 内判定抽出复用）：显式 env 与进程环境任一为 production 即生产。
+ *  双入口注入派步核卡共用本判定（CR02：实际链两调用方均未传 env，双源坍缩同值，无行为变化）。 */
+export function isProductionProcess(env: NodeJS.ProcessEnv = process.env): boolean {
+  return process.env.NODE_ENV === 'production' || env.NODE_ENV === 'production';
+}
+
 export interface ControlStoreWiring {
   store?: PlatformStoreLike;
   /** 封印产物根；与既有默认 `join(dirname(storePath),'artifacts')` 同口径。 */
@@ -114,7 +105,7 @@ export function openControlStore(
     );
   }
   // 正式进程独占固定机构的受限连接。只读取受信部署，绝不通过请求、目录快照或首条业务记录认领。
-  const production = process.env.NODE_ENV === 'production' || env.NODE_ENV === 'production';
+  const production = isProductionProcess(env);
   const deploymentOrgId = production
     ? requireDeploymentOrgId(config.knowledgeScope?.mode === 'enterprise' ? config.knowledgeScope.orgId : undefined)
     : undefined;
@@ -374,212 +365,6 @@ function withDatabaseName(connectionString: string, database: string): string {
 /** 已装配的 PG 知识 store（模块级引用，供进程收尾/测试释放同步桥；service 无知识源 close 钩子）。 */
 const knowledgePgStores: PgKnowledgeStore[] = [];
 
-/** WP-C：学习个案自动复盘编排器（部署显式开启且预检通过才构造）。configureControlService 装配，
- *  startControlRuntime 把 poll 挂进调度拍。按 service 实例关联（WeakMap）：重复 configure 只
- *  重置本实例的装配态，不串扰其他实例；无参读取仅供旧测试兼容，运行时一律按实例查询。 */
-const knowledgeReviewJobs = new WeakMap<PlatformControlService, KnowledgeReviewJob>();
-/** 复盘编排器装配时对应的 runner 应用 id（与 job 同生命周期）：启动重建按它分页扫复盘 Run。 */
-const knowledgeReviewRunnerApps = new WeakMap<PlatformControlService, string>();
-let lastKnowledgeReviewJob: KnowledgeReviewJob | undefined;
-
-/** 已装配复盘编排器的只读引用（诊断与回归测试用）：传 service 按实例查询（运行时口径）；
- *  无参返回最近一次 configure 的装配态（旧测试兼容）。默认关闭、显式开启但预检未过时均为
- *  undefined——「开启但未配好」与「默认关闭」经预检日志区分，编排器缺席时两态都不领取个案。 */
-export function currentKnowledgeReviewJob(service?: PlatformControlService): KnowledgeReviewJob | undefined {
-  return service === undefined ? lastKnowledgeReviewJob : knowledgeReviewJobs.get(service);
-}
-
-/** 已装配复盘编排器 runner 应用 id 的只读引用（启动重建按它取复盘 Run 的 appId 分页）：
- *  口径同 currentKnowledgeReviewJob（按实例查询），无实例/未装配返回 undefined。 */
-export function currentKnowledgeReviewRunnerApp(service: PlatformControlService): string | undefined {
-  return knowledgeReviewRunnerApps.get(service);
-}
-
-/** 启动重建候选收集：按 appId 分页扫 runList（updated_at DESC），逐页经 reviewLaunchIdsOf
- *  过滤出在飞复盘 Run 的派发标记并去重。终止条件防 total 变化导致的死循环（offset 单调前进，
- *  空页即停）。 */
-export function collectReviewLaunchIds(store: PlatformStoreLike, appId: string, pageSize = 200): string[] {
-  const launchIds = new Set<string>();
-  let offset = 0;
-  for (;;) {
-    const page = store.runList(appId, offset, pageSize);
-    for (const launchId of reviewLaunchIdsOf(page.items)) launchIds.add(launchId);
-    if (page.items.length === 0 || offset + pageSize >= page.total) break;
-    offset += pageSize;
-  }
-  return [...launchIds];
-}
-
-/** 启动重建的权威回查（restoredRun 端口实现）：按派发标记经幂等键查权威 Run，只在确认该
- *  Run 是本编排派出的 knowledge-review Run（封闭输入合同，字段口径同 review-dispatch 的
- *  幂等复用核实与 validateDispatchRequest 校验）且 case 输入能完整解析为 ReviewCaseRef 时
- *  返回真实 runId/caseRef——编排器据此把占位升级为 watching，poll 按权威终态结算。其余
- *  （查无 Run / kind 或 schemaVersion 或 launchId 不符 / case 字段残缺）一律 undefined，
- *  编排器维持 failed 占位（只防重派），绝不猜输入结构。 */
-export function reviewRestoredRunOf(store: PlatformStoreLike, appId: string, launchId: string): ReviewRestoredRun | undefined {
-  const run = store.runByIdempotencyKey(appId, launchId);
-  if (run === undefined) return undefined;
-  const input = run.input as { kind?: unknown; schemaVersion?: unknown; launchId?: unknown; case?: unknown } | undefined;
-  if (input?.kind !== 'knowledge-review' || input.schemaVersion !== 1 || input.launchId !== launchId) return undefined;
-  const file = input.case as ReviewCaseContextFile | undefined;
-  if (file?.schemaVersion !== 1) return undefined;
-  for (const key of ['caseId', 'pluginId', 'orgId'] as const) {
-    if (typeof file[key] !== 'string' || !file[key].trim()) return undefined;
-  }
-  if ((file.region !== undefined && typeof file.region !== 'string')
-    || (file.projectId !== undefined && typeof file.projectId !== 'string')) {
-    return undefined;
-  }
-  const source = file.sourceEvent;
-  if (source !== undefined
-    && (typeof source.eventId !== 'string' || typeof source.kind !== 'string' || typeof source.runId !== 'string')) {
-    return undefined;
-  }
-  return {
-    runId: run.runId,
-    caseRef: {
-      caseId: file.caseId,
-      pluginId: file.pluginId,
-      orgId: file.orgId,
-      ...(file.region !== undefined ? { region: file.region } : {}),
-      ...(file.projectId !== undefined ? { projectId: file.projectId } : {}),
-      ...(source !== undefined
-        ? { sourceEvent: { eventId: source.eventId, kind: source.kind, runId: source.runId } }
-        : {}),
-    },
-  };
-}
-
-/** WP-C：复盘运行装配计划（按登记的 knowledge-review 场景经 planFromScenario 生成）。与编排器
- *  同生命周期（configure 重建），供部署核对复盘应用的队形口径与回归测试断言。 */
-const knowledgeReviewPlans = new WeakMap<PlatformControlService, OrchestrationPlan>();
-let lastKnowledgeReviewPlan: OrchestrationPlan | undefined;
-
-/** 已装配复盘运行装配计划的只读引用：口径同 currentKnowledgeReviewJob（按实例查询）。 */
-export function currentKnowledgeReviewPlan(service?: PlatformControlService): OrchestrationPlan | undefined {
-  return service === undefined ? lastKnowledgeReviewPlan : knowledgeReviewPlans.get(service);
-}
-
-/** WP-C 派发护栏（fail-closed）：本实例的编排器装配态缺席（默认关闭、重新 configure 关闭、
- *  或预检未过——runner/scopes/派发环/场景登记缺一）时，任何复盘派发意图一律按显式错误码拒绝，
- *  绝不绕过装配直连运行通道；编排器侧按重试→死信处置。 */
-export function ensureKnowledgeReviewDispatchAdmission(service?: PlatformControlService): void {
-  if (currentKnowledgeReviewJob(service) === undefined) {
-    throw new PlatformError('KNOWLEDGE_REVIEW_RUNNER_UNCONFIGURED', 'knowledge-review 编排器未装配（disabled 或预检未过/场景未登记）');
-  }
-}
-
-/** WP-C：复盘运行的真实装配——登记的 knowledge-review 场景经 planFromScenario 生成规范计划。
- *  场景未登记或资产畸形 → undefined（预检按 scenario_unregistered fail-closed，编排器缺席）。 */
-const knowledgeReviewPlanAsset = (): OrchestrationPlan | undefined => {
-  try {
-    const registry = createBuiltinScenarioRegistry();
-    if (!registry.has(KNOWLEDGE_REVIEW_SCENARIO_ID)) return undefined;
-    return planFromScenario({ scenario: registry.get(KNOWLEDGE_REVIEW_SCENARIO_ID), planId: KNOWLEDGE_REVIEW_PLAN_ID, version: 1 });
-  } catch {
-    return undefined;
-  }
-};
-
-/** 系统知识沉淀（knowledge.curate）编排器：与复盘编排器同构按 service 实例关联。 */
-const knowledgeCurationJobs = new WeakMap<PlatformControlService, KnowledgeCurationJob>();
-const knowledgeCurationRunnerApps = new WeakMap<PlatformControlService, string>();
-let lastKnowledgeCurationJob: KnowledgeCurationJob | undefined;
-
-/** 已装配 curation 编排器的只读引用（诊断与回归测试用）：按实例查询，无参返回最近一次 configure。 */
-export function currentKnowledgeCurationJob(service?: PlatformControlService): KnowledgeCurationJob | undefined {
-  return service === undefined ? lastKnowledgeCurationJob : knowledgeCurationJobs.get(service);
-}
-
-/** 已装配 curation 编排器 runner 应用 id 的只读引用（启动重建按它分页）。 */
-export function currentKnowledgeCurationRunnerApp(service: PlatformControlService): string | undefined {
-  return knowledgeCurationRunnerApps.get(service);
-}
-
-/** curation 启动重建候选收集：按 appId 分页扫 runList，逐页经 curationLaunchIdsOf 过滤在飞标记并去重。 */
-export function collectCurationLaunchIds(store: PlatformStoreLike, appId: string, pageSize = 200): string[] {
-  const launchIds = new Set<string>();
-  let offset = 0;
-  for (;;) {
-    const page = store.runList(appId, offset, pageSize);
-    for (const launchId of curationLaunchIdsOf(page.items)) launchIds.add(launchId);
-    if (page.items.length === 0 || offset + pageSize >= page.total) break;
-    offset += pageSize;
-  }
-  return [...launchIds];
-}
-
-/** curation 启动重建的权威回查：按幂等键查权威 Run，只在确认封闭输入合同（kind/schemaVersion/
- *  launchId/case/冻结的 clinicalRoleSelection）一致且 case 可解析为 CurationCaseRef 时返回，
- *  其余一律 undefined（不猜输入结构）。 */
-export function curationRestoredRunOf(store: PlatformStoreLike, appId: string, launchId: string): CurationRestoredRun | undefined {
-  const run = store.runByIdempotencyKey(appId, launchId);
-  if (run === undefined) return undefined;
-  const input = run.input as {
-    kind?: unknown; schemaVersion?: unknown; launchId?: unknown; case?: unknown; clinicalRoleSelection?: unknown;
-  } | undefined;
-  if (input?.kind !== 'knowledge-curation' || input.schemaVersion !== 1 || input.launchId !== launchId) return undefined;
-  const roles = (input.clinicalRoleSelection as { roles?: unknown } | undefined)?.roles;
-  if (!Array.isArray(roles) || roles.length !== 1) return undefined;
-  const role = roles[0] as { id?: unknown; version?: unknown } | null;
-  if (role === null || typeof role !== 'object'
-    || role.id !== KNOWLEDGE_ENGINEER_ROLE_ID
-    || role.version !== KNOWLEDGE_ENGINEER_ROLE_VERSION) return undefined;
-  const file = input.case as CurationCaseContextFile | undefined;
-  if (file?.schemaVersion !== 1) return undefined;
-  for (const key of ['caseId', 'pluginId', 'orgId'] as const) {
-    if (typeof file[key] !== 'string' || !file[key].trim()) return undefined;
-  }
-  if ((file.region !== undefined && typeof file.region !== 'string')
-    || (file.projectId !== undefined && typeof file.projectId !== 'string')) {
-    return undefined;
-  }
-  const source = file.sourceEvent;
-  if (source !== undefined
-    && (typeof source.eventId !== 'string' || typeof source.kind !== 'string' || typeof source.runId !== 'string')) {
-    return undefined;
-  }
-  return {
-    runId: run.runId,
-    caseRef: {
-      caseId: file.caseId,
-      pluginId: file.pluginId,
-      orgId: file.orgId,
-      ...(file.region !== undefined ? { region: file.region } : {}),
-      ...(file.projectId !== undefined ? { projectId: file.projectId } : {}),
-      ...(source !== undefined
-        ? { sourceEvent: { eventId: source.eventId, kind: source.kind, runId: source.runId } }
-        : {}),
-    },
-  };
-}
-
-/** curation 运行装配计划（登记场景经 planFromScenario 生成）按实例关联（与编排器同生命周期）。 */
-const knowledgeCurationPlans = new WeakMap<PlatformControlService, OrchestrationPlan>();
-let lastKnowledgeCurationPlan: OrchestrationPlan | undefined;
-
-export function currentKnowledgeCurationPlan(service?: PlatformControlService): OrchestrationPlan | undefined {
-  return service === undefined ? lastKnowledgeCurationPlan : knowledgeCurationPlans.get(service);
-}
-
-/** curation 派发护栏（fail-closed）：本实例编排器装配态缺席时任何派发意图一律按显式错误码拒绝。 */
-export function ensureKnowledgeCurationDispatchAdmission(service?: PlatformControlService): void {
-  if (currentKnowledgeCurationJob(service) === undefined) {
-    throw new PlatformError('KNOWLEDGE_CURATION_RUNNER_UNCONFIGURED', 'knowledge.curate 编排器未装配（disabled 或预检未过/场景未登记）');
-  }
-}
-
-/** curation 运行的真实装配——登记的 knowledge.curate 场景经 planFromScenario 生成规范计划。 */
-const knowledgeCurationPlanAsset = (): OrchestrationPlan | undefined => {
-  try {
-    const registry = createBuiltinScenarioRegistry();
-    if (!registry.has(KNOWLEDGE_CURATION_SCENARIO_ID)) return undefined;
-    return planFromScenario({ scenario: registry.get(KNOWLEDGE_CURATION_SCENARIO_ID), planId: KNOWLEDGE_CURATION_PLAN_ID, version: 1 });
-  } catch {
-    return undefined;
-  }
-};
-
 /** 释放 configureControlService 装配的 PG 知识连接（幂等，可重复调用）。 */
 export function closeKnowledgeSnapshotSources(): void {
   for (const store of knowledgePgStores.splice(0)) store.close();
@@ -673,7 +458,6 @@ export function attachRoleEvaluationGateRuntime(deps: {
  *  freshly constructed service. Both entry points call this instead of duplicating the wiring. */
 export function configureControlService(
   service: PlatformControlService, config: Config,
-  installed: Pick<HttpKnowledgeAccessOptions, 'reviewDelegation'> = {},
 ): void {
   // Validate before mutating the service, including callers that bypass deployment/Cordis parsing.
   config = validateConfig(config);
@@ -687,14 +471,32 @@ export function configureControlService(
   const knowledgePgUrl = resolveKnowledgePgUrl(config);
   // 队形执行（首批、显式入口、默认关闭）：开关只随部署配置装配一次。
   service.setFormationEnabled(config.formation?.enabled === true);
-  // 生成类 Run 知识检索门禁：装配部署配置值（缺省 observe 已由 validateConfig 归一）。
-  service.setKnowledgeRetrievalGate(config.knowledgeRetrievalGate ?? 'observe');
-  // 学习类供稿 Run 知识沉淀回执门禁：装配部署配置值（缺省 off 已由 validateConfig 归一）。
-  service.setKnowledgeCaptureGate(config.knowledgeCaptureGate ?? 'off');
   // WP-03 决策开关：部署级取值只装配一次；未配置时沿用缺省（七个全 off，关闭语义）。
   service.setDecisionSwitches(config.decisionSwitches ?? DEFAULT_DECISION_SWITCHES);
   // EL-06 M4：生产注入（真实控制存储 PG 连接 + 部署真实 scope）；开关关闭返回 undefined。
   const schedulerProgressWiring = resolveBootstrapProgressWiring(service);
+  // L1/L2/L3：配置 knowledgeServiceUrl 时控制面经认证 HTTP 访问同一权威服务实例（§3）。
+  const remoteKnowledge = config.knowledgeServiceUrl
+    ? new HttpKnowledgeAccess(config.knowledgeServiceUrl, {
+      ...(config.knowledgeServiceToken !== undefined ? { token: config.knowledgeServiceToken } : {}),
+      ...(config.knowledgeServiceRouteToken !== undefined ? { serviceToken: config.knowledgeServiceRouteToken } : {}),
+      ...(config.knowledgeServiceValidatorToken !== undefined ? { validatorToken: config.knowledgeServiceValidatorToken } : {}),
+      correlationId: () => currentCorrelation()?.correlationId,
+    })
+    : undefined;
+  // M5：按生效岗位从统一知识库取实践简报注入 Worker 提示段（失败降级为不注入）。
+  const practiceBriefFor = remoteKnowledge
+    ? async (roleIds: string[]) => {
+        const briefs: Record<string, WorkerPracticeBrief> = {};
+        for (const roleId of roleIds) {
+          try {
+            const brief = await remoteKnowledge.unifiedPracticeBrief?.({ roleId, limit: 8 });
+            if (brief) briefs[roleId] = brief as unknown as WorkerPracticeBrief;
+          } catch { /* 简报缺失/不可用不阻断派发 */ }
+        }
+        return briefs;
+      }
+    : undefined;
   if (config.worker) {
     // Persist exit evidence in launch_attempts so it survives control-process restarts.
     const evidence = {
@@ -732,24 +534,17 @@ export function configureControlService(
     service.setDevelopmentDouble(developmentDouble);
     service.setExecutor(
       launchConfig.mode === 'child-process'
-        ? new ChildProcessWorkerExecutor(launchConfig, evidence)
-        : new DshProfileExecutor(launchConfig, undefined, evidence),
+        ? new ChildProcessWorkerExecutor(launchConfig, evidence, practiceBriefFor ? { practiceBriefFor } : {})
+        : new DshProfileExecutor(launchConfig, undefined, evidence, practiceBriefFor ? { practiceBriefFor } : {}),
     );
   }
   service.setKnowledgeScope(config.knowledgeScope);
   // L1/L2/L3：配置 knowledgeServiceUrl 时控制面经认证 HTTP 访问同一权威服务实例（§3）；
   // 未配置且运行在 DSH bundle 同进程时，由 cordis 装配注入 InProcessKnowledgeAccess。
-  if (config.knowledgeServiceUrl) {
+  if (remoteKnowledge) {
     // DSH-006/007：员工通道与服务间路由分凭据。配置了专用凭据后，服务路由（绑定/发布写/回执）
     // 只用对应凭据且不携带主体转发头；未配置时回落通道 token（D05 §4 显式开发态）。
-    const remote = new HttpKnowledgeAccess(config.knowledgeServiceUrl, {
-      // 审核签发器只交给权威服务，学习投递专用地址不持有此能力。
-      reviewDelegation: installed.reviewDelegation,
-      ...(config.knowledgeServiceToken !== undefined ? { token: config.knowledgeServiceToken } : {}),
-      ...(config.knowledgeServiceRouteToken !== undefined ? { serviceToken: config.knowledgeServiceRouteToken } : {}),
-      ...(config.knowledgeServiceValidatorToken !== undefined ? { validatorToken: config.knowledgeServiceValidatorToken } : {}),
-      correlationId: () => currentCorrelation()?.correlationId,
-    });
+    const remote = remoteKnowledge;
     service.setKnowledgeAccess(remote);
     service.setKnowledgeBinder(null);
     service.setKnowledgeCommandBinder(async request => {
@@ -779,334 +574,6 @@ export function configureControlService(
         correlationId: () => currentCorrelation()?.correlationId,
       }),
     );
-  }
-  // api-cli 独立进程入口没有 cordis bundle，不会跑 cordis apply 里的 sink 装配——这里按已装配
-  // 的访问面装配投递 sink（学习个案 → 权威服务 /learning/cases/open，幂等开案）。DSH bundle 入口
-  // 随后在 cordis apply 用三级 sink（进程内优先）覆盖本装配。没有访问面时不装配：泵如实返回
-  // 零投递，绝不静默吞事件。
-  const captureAccess = service.getKnowledgeAccess();
-  // WP-C：学习个案自动复盘（默认关闭，部署配置显式开启）。编排器只做轮询/去重/重试退避/
-  // 死信/组织预算/递归护栏，派发经注入端口。派发适配器 fail-closed：复盘 worker profile 的
-  // plan 是部署资产（经 service.dispatch 派发需要复盘 app），未装配 runner 前派发按重试→
-  // 死信处置并留日志，绝不静默丢弃个案。轮询 scope 来自部署配置 scopes（learningCases 按
-  // 插件过滤）；个案开启事件另经下面的 sink 实时喂入，两路共用同一去重 registry。
-  const reviewConfig = config.knowledgeReview;
-  const curationConfig = config.knowledgeCuration;
-  knowledgeReviewJobs.delete(service);
-  knowledgeReviewRunnerApps.delete(service);
-  lastKnowledgeReviewJob = undefined;
-  knowledgeReviewPlans.delete(service);
-  lastKnowledgeReviewPlan = undefined;
-  knowledgeCurationJobs.delete(service);
-  knowledgeCurationRunnerApps.delete(service);
-  lastKnowledgeCurationJob = undefined;
-  knowledgeCurationPlans.delete(service);
-  lastKnowledgeCurationPlan = undefined;
-  // 两类自动编排互斥（validateConfig 已拒绝同时 enabled；此处防御性保证 curation 优先、旧任务不启动）。
-  if (reviewConfig?.enabled === true && captureAccess && curationConfig?.enabled !== true) {
-    // 预检（fail-closed，不领取个案）：runner 配置与非空 scopes 是开启的硬前提；受管派发依赖
-    // 调度拍的 outbox 泵（dispatchOutbox → dispatchRun），worker/调度未装配时同样拒绝；复盘
-    // 运行的真实装配依赖登记的 knowledge-review 场景（装配计划经 planFromScenario 生成）。
-    // 预检失败只记显式错误并保持编排器缺席——与「默认关闭」（无日志、不领取）可区分。
-    const runner = reviewConfig.runner;
-    const scopeCount = (reviewConfig.scopes ?? []).length;
-    const dispatchLoopReady = config.worker !== undefined && config.scheduler?.enabled !== false;
-    const reviewPlan = knowledgeReviewPlanAsset();
-    const preflightFailure = runner === undefined
-      ? 'runner_missing'
-      : scopeCount === 0
-        ? 'scopes_missing'
-        : reviewPlan === undefined
-          ? 'scenario_unregistered'
-          : dispatchLoopReady
-            ? undefined
-            : 'dispatch_loop_missing';
-    if (preflightFailure !== undefined || runner === undefined || reviewPlan === undefined) {
-      logger.error('knowledge_review.preflight_failed', { reason: preflightFailure ?? 'runner_missing' });
-    } else {
-      // 主体坐标与 curation 同源取自已配置 scope 的 orgId/region（不新增权限、不自授）：装了项目
-      // 授权（authorizeLearningProject）的知识面按 [actorId, orgId, region, pluginId, projectId] 校验。
-      const reviewPrincipalFor = (tenant: { orgId?: string; region?: string }): KnowledgePrincipal => ({
-        actorId: 'service:platform-control',
-        kind: 'service',
-        ...(tenant.orgId !== undefined ? { orgId: tenant.orgId } : {}),
-        ...(tenant.region !== undefined ? { region: tenant.region } : {}),
-      });
-      const reviewScopes: KnowledgeContext[] = (reviewConfig.scopes ?? []).map((scope) => ({
-        pluginId: scope.pluginId,
-        ...(scope.projectId !== undefined ? { projectId: scope.projectId } : {}),
-        ...(scope.orgId !== undefined ? { orgId: scope.orgId } : {}),
-        ...(scope.region !== undefined ? { region: scope.region } : {}),
-      }));
-      const reviewRunner = runner;
-      const runnerAdmission = {
-        appId: reviewRunner.appId,
-        appVersion: reviewRunner.appVersion,
-        principal: reviewRunner.principal,
-      };
-      // 个案终态查询（知识端）：SUCCEEDED 后还须查到个案已离开 PENDING 才承认完成；
-      // 查询不到确切状态一律按未完成结算（派发回执不替代知识事实）。
-      // 同一权威 getter 同时接给派发适配器与编排器（重建结算同口径），不另建请求。
-      const reviewCaseStatus = async (caseId: string, caseRef: ReviewCaseRef) => {
-        const context: KnowledgeContext = {
-          pluginId: caseRef.pluginId,
-          ...(caseRef.projectId !== undefined ? { projectId: caseRef.projectId } : {}),
-          ...(caseRef.orgId !== undefined ? { orgId: caseRef.orgId } : {}),
-          ...(caseRef.region !== undefined ? { region: caseRef.region } : {}),
-        };
-        // 精确取案：知识端 learningCases 支持 caseId 过滤（旧类型兼容，局部变量传入）；
-        // 返回仍按 caseId 复核，作用域固定在个案自身的租户/项目上下文。
-        const lookup = { caseId, limit: 1 };
-        const records = await captureAccess!.learningCases(reviewPrincipalFor(caseRef), context, lookup);
-        return records.find((record) => record.caseId === caseId)?.status;
-      };
-      // M11：受信个案来源=部署配置 reviewScopes + captureAccess.learningCases 返回记录（请求自报值仅被校验）。
-      const reviewTrustedCases = async (ref: { caseId: string; pluginId: string; orgId: string; projectId?: string; region?: string; sourceEvent?: { eventId: string; kind: string; runId: string } }) => {
-        for (const scope of reviewScopes) {
-          if (scope.pluginId !== ref.pluginId) continue;
-          const records = await captureAccess!.learningCases(reviewPrincipalFor(scope), scope, { ...({ caseId: ref.caseId, limit: 5 } as object) } as never);
-          const hit = records.find((record) => record.caseId === ref.caseId);
-          if (hit !== undefined) return hit as unknown as { caseId: string; pluginId: string; orgId: string; projectId?: string; region?: string; sourceEvent: { eventId: string; kind: string; runId: string } };
-        }
-        return undefined;
-      };
-      const reviewDispatch = createKnowledgeReviewDispatch(service, {
-        appId: reviewRunner.appId,
-        appVersion: reviewRunner.appVersion,
-        principal: reviewRunner.principal,
-        caseStatus: reviewCaseStatus,
-        trustedCases: reviewTrustedCases,
-      });
-      const reviewJob = createKnowledgeReviewJob({
-      access: {
-        async pendingCases(limit) {
-          // 拉取前 runner 准入（与派发前复查同一实现）：未登记/非 ACTIVE/非专用复盘应用时
-          // 上抛，编排器按 poll_failed 如实记录，本拍不取案不占重试——应用注册完成后自愈。
-          ensureReviewRunnerAdmission(service, runnerAdmission);
-          const refs: ReviewCaseRef[] = [];
-          for (const scope of reviewScopes) {
-            const cases = await captureAccess.learningCases(reviewPrincipalFor(scope), scope, { status: 'PENDING', limit });
-            for (const record of cases) {
-              refs.push({
-                caseId: record.caseId,
-                pluginId: record.pluginId,
-                orgId: record.orgId,
-                ...(record.region !== undefined ? { region: record.region } : {}),
-                ...(record.projectId !== undefined ? { projectId: record.projectId } : {}),
-                sourceEvent: {
-                  eventId: record.sourceEvent.eventId,
-                  kind: record.sourceEvent.kind,
-                  runId: record.sourceEvent.runId,
-                },
-              });
-            }
-          }
-          return refs.slice(0, limit);
-        },
-      },
-      dispatchRun: async (request) => {
-        // 派发护栏（fail-closed）：本实例装配态被重新 configure 重置（关闭/预检未过）后，
-        // 在途派发意图一律拒绝，编排器按重试→死信处置，绝不绕过装配继续建 Run。
-        ensureKnowledgeReviewDispatchAdmission(service);
-        return reviewDispatch(request);
-      },
-      // 启动重建的权威接线：回查按派发标记经幂等键取真实 Run（占位升级 watching），状态经
-      // 权威 store runGet 只读读取（缺席/读不到一律保守等待）。接线缺席时重建永远停在
-      // failed 占位——恢复 Run 无从 settle/重试，这是本接线要消除的缺口。
-      restoredRun: (launchId) => reviewRestoredRunOf(service.getStorePort(), reviewRunner.appId, launchId),
-      runState: (runId) => service.getStorePort().runGet(runId)?.snapshot.state,
-      // 重建占位结算的知识端个案终态：与派发适配器同一权威 getter（见上）——缺席/查询失败/
-      // PENDING 一律按未确认结算，接线补齐后 SUCCEEDED + 个案已处置才能 restore_completed。
-      caseStatus: reviewCaseStatus,
-      ...(schedulerProgressWiring !== undefined ? { schedulerProgress: schedulerProgressWiring.bridge } : {}),
-      config: {
-        enabled: true,
-        ...(reviewConfig.maxAttemptsPerCase !== undefined ? { maxAttemptsPerCase: reviewConfig.maxAttemptsPerCase } : {}),
-        ...(reviewConfig.maxConcurrentPerOrg !== undefined ? { maxConcurrentPerOrg: reviewConfig.maxConcurrentPerOrg } : {}),
-        ...(reviewConfig.retryBaseMs !== undefined ? { retryBaseMs: reviewConfig.retryBaseMs } : {}),
-        ...(reviewConfig.pollLimit !== undefined ? { pollLimit: reviewConfig.pollLimit } : {}),
-        ...(reviewConfig.contextDirectory !== undefined ? { contextDirectory: reviewConfig.contextDirectory } : {}),
-      },
-    });
-    knowledgeReviewJobs.set(service, reviewJob);
-    knowledgeReviewRunnerApps.set(service, reviewRunner.appId);
-    knowledgeReviewPlans.set(service, reviewPlan);
-    lastKnowledgeReviewJob = reviewJob;
-    lastKnowledgeReviewPlan = reviewPlan;
-    logger.info('knowledge_review.enabled', {
-      runner: `${reviewRunner.appId}@${reviewRunner.appVersion}`,
-      principal: reviewRunner.principal.actorId,
-      scopes: reviewScopes.length,
-      plan: reviewPlan.planId,
-    });
-    }
-  }
-  // 系统 AI 知识库经验自动沉淀（knowledge.curate）：与复盘编排同构的预检/派发/编排装配。
-  // 与 knowledgeReview 互斥（配置校验拒绝同时 enabled；防御性保证 curation 优先、旧任务不启动）。
-  if (curationConfig?.enabled === true && captureAccess) {
-    const runner = curationConfig.runner;
-    const scopeCount = (curationConfig.scopes ?? []).length;
-    const dispatchLoopReady = config.worker !== undefined && config.scheduler?.enabled !== false;
-    const curationPlan = knowledgeCurationPlanAsset();
-    const preflightFailure = runner === undefined
-      ? 'runner_missing'
-      : scopeCount === 0
-        ? 'scopes_missing'
-        : curationPlan === undefined
-          ? 'scenario_unregistered'
-          : dispatchLoopReady
-            ? undefined
-            : 'dispatch_loop_missing';
-    if (preflightFailure !== undefined || runner === undefined || curationPlan === undefined) {
-      logger.error('knowledge_curation.preflight_failed', { reason: preflightFailure ?? 'runner_missing' });
-    } else {
-      // 知识面主体随租户坐标构造：装了项目授权（authorizeLearningProject）的知识 HTTP 面按
-      // [actorId, orgId, region, pluginId, projectId] 逐项校验，主体缺 org/region 或 scope 缺
-      // projectId 一律 LEARNING_PROJECT_FORBIDDEN（fail-closed，属预期）；进程内访问面忽略主体，
-      // 行为不变。坐标取自 scope / 个案引用（与部署配置 scopes 的 orgId/region 同源）。
-      const curationPrincipalFor = (tenant: { orgId?: string; region?: string }): KnowledgePrincipal => ({
-        actorId: 'service:platform-control',
-        kind: 'service',
-        ...(tenant.orgId !== undefined ? { orgId: tenant.orgId } : {}),
-        ...(tenant.region !== undefined ? { region: tenant.region } : {}),
-      });
-      const curationScopes: KnowledgeContext[] = (curationConfig.scopes ?? []).map((scope) => ({
-        pluginId: scope.pluginId,
-        ...(scope.projectId !== undefined ? { projectId: scope.projectId } : {}),
-        ...(scope.orgId !== undefined ? { orgId: scope.orgId } : {}),
-        ...(scope.region !== undefined ? { region: scope.region } : {}),
-      }));
-      const curationRunner = runner;
-      const runnerAdmission = {
-        appId: curationRunner.appId,
-        appVersion: curationRunner.appVersion,
-        principal: curationRunner.principal,
-      };
-      // 个案终态查询（知识端）：SUCCEEDED 后还须查到个案已离开 PENDING 才承认完成。
-      const curationCaseStatus = async (caseId: string, caseRef: CurationCaseRef) => {
-        const context: KnowledgeContext = {
-          pluginId: caseRef.pluginId,
-          ...(caseRef.projectId !== undefined ? { projectId: caseRef.projectId } : {}),
-          ...(caseRef.orgId !== undefined ? { orgId: caseRef.orgId } : {}),
-          ...(caseRef.region !== undefined ? { region: caseRef.region } : {}),
-        };
-        const lookup = { caseId, limit: 1 };
-        const records = await captureAccess!.learningCases(curationPrincipalFor(caseRef), context, lookup);
-        return records.find((record) => record.caseId === caseId)?.status;
-      };
-      const curationTrustedCases = async (ref: { caseId: string; pluginId: string; orgId: string; projectId?: string; region?: string; sourceEvent?: { eventId: string; kind: string; runId: string } }) => {
-        for (const scope of curationScopes) {
-          if (scope.pluginId !== ref.pluginId) continue;
-          const records = await captureAccess!.learningCases(curationPrincipalFor(scope), scope, { ...({ caseId: ref.caseId, limit: 5 } as object) } as never);
-          const hit = records.find((record) => record.caseId === ref.caseId);
-          if (hit !== undefined) return hit as unknown as { caseId: string; pluginId: string; orgId: string; projectId?: string; region?: string; sourceEvent: { eventId: string; kind: string; runId: string } };
-        }
-        return undefined;
-      };
-      const curationDispatch = createKnowledgeCurationDispatch(service, {
-        trustedCases: curationTrustedCases,
-        appId: curationRunner.appId,
-        appVersion: curationRunner.appVersion,
-        principal: curationRunner.principal,
-        caseStatus: curationCaseStatus,
-      });
-      const curationJob = createKnowledgeCurationJob({
-        access: {
-          async pendingCases(limit) {
-            // 拉取前 runner 准入（与派发前复查同一实现）：未登记/非 ACTIVE/非专用 curation
-            // 应用时上抛，编排器按 poll_failed 如实记录，本拍不取案不占重试。
-            ensureCurationRunnerAdmission(service, runnerAdmission);
-            const refs: CurationCaseRef[] = [];
-            for (const scope of curationScopes) {
-              const cases = await captureAccess!.learningCases(curationPrincipalFor(scope), scope, { status: 'PENDING', limit });
-              for (const record of cases) {
-                refs.push({
-                  caseId: record.caseId,
-                  pluginId: record.pluginId,
-                  orgId: record.orgId,
-                  ...(record.region !== undefined ? { region: record.region } : {}),
-                  ...(record.projectId !== undefined ? { projectId: record.projectId } : {}),
-                  sourceEvent: {
-                    eventId: record.sourceEvent.eventId,
-                    kind: record.sourceEvent.kind,
-                    runId: record.sourceEvent.runId,
-                  },
-                });
-              }
-            }
-            return refs.slice(0, limit);
-          },
-        },
-        dispatchRun: async (request) => {
-          ensureKnowledgeCurationDispatchAdmission(service);
-          return curationDispatch(request);
-        },
-        restoredRun: (launchId) => curationRestoredRunOf(service.getStorePort(), curationRunner.appId, launchId),
-        runState: (runId) => service.getStorePort().runGet(runId)?.snapshot.state,
-        caseStatus: curationCaseStatus,
-        ...(schedulerProgressWiring !== undefined ? { schedulerProgress: schedulerProgressWiring.bridge } : {}),
-        config: {
-          enabled: true,
-          ...(curationConfig.maxAttemptsPerCase !== undefined ? { maxAttemptsPerCase: curationConfig.maxAttemptsPerCase } : {}),
-          ...(curationConfig.maxConcurrentPerOrg !== undefined ? { maxConcurrentPerOrg: curationConfig.maxConcurrentPerOrg } : {}),
-          ...(curationConfig.retryBaseMs !== undefined ? { retryBaseMs: curationConfig.retryBaseMs } : {}),
-          ...(curationConfig.pollLimit !== undefined ? { pollLimit: curationConfig.pollLimit } : {}),
-          ...(curationConfig.contextDirectory !== undefined ? { contextDirectory: curationConfig.contextDirectory } : {}),
-        },
-      });
-      knowledgeCurationJobs.set(service, curationJob);
-      knowledgeCurationRunnerApps.set(service, curationRunner.appId);
-      knowledgeCurationPlans.set(service, curationPlan);
-      lastKnowledgeCurationJob = curationJob;
-      lastKnowledgeCurationPlan = curationPlan;
-      logger.info('knowledge_curation.enabled', {
-        runner: `${curationRunner.appId}@${curationRunner.appVersion}`,
-        principal: curationRunner.principal.actorId,
-        scopes: curationScopes.length,
-        plan: curationPlan.planId,
-      });
-    }
-  } else if (curationConfig?.enabled === true) {
-    // 预检区分：curation 配置开启而知识采集访问口缺席（captureAccess undefined）时显式报错，
-    // 不与「默认关闭」（无日志、不领取）混淆；仅补诊断日志，不改装配逻辑。
-    logger.error('knowledge_curation.preflight_failed', { reason: 'capture_access_missing' });
-  }
-  if (captureAccess) {
-    service.setKnowledgeCaptureSink(({ event, context }) => {
-      return captureAccess.learningCaseOpen(
-        {
-          actorId: 'service:platform-control', kind: 'service',
-          ...(context.orgId !== undefined ? { orgId: context.orgId } : {}),
-          ...(context.region !== undefined ? { region: context.region } : {}),
-          ...(event.semantics?.clinical ? { pluginIds: [context.pluginId] } : {}),
-        },
-        context,
-        {
-          sourceEvent: toLearningCaseSourceEvent(event),
-          hypothesisKey: 'PENDING_ANALYSIS',
-        },
-      ).then((opened) => {
-        // 个案开启成功即喂自动编排：curation 优先（两者互斥，配置校验拒绝同时 enabled），
-        // 未开启时编排器缺席如实跳过。
-        const active = knowledgeCurationJobs.get(service) ?? knowledgeReviewJobs.get(service);
-        if (active !== undefined) {
-          const record = opened.case;
-          void active.handleCaseOpened({
-            caseId: record.caseId,
-            pluginId: record.pluginId,
-            orgId: record.orgId,
-            ...(record.region !== undefined ? { region: record.region } : {}),
-            ...(record.projectId !== undefined ? { projectId: record.projectId } : {}),
-            sourceEvent: {
-              eventId: record.sourceEvent.eventId,
-              kind: record.sourceEvent.kind,
-              runId: record.sourceEvent.runId,
-            },
-          });
-        }
-        return { outcome: 'PENDING_ANALYSIS' as const, caseId: opened.case.caseId, duplicate: opened.duplicate };
-      });
-    });
   }
   // 生产和远程模式不直连 PG。非生产测试可在构造后显式选替身，直到首次读取才开连接。
   service.setKnowledgeSnapshotSource(null);
@@ -1313,9 +780,7 @@ function findRecoveredRun(storePort: PlatformStoreLike, jobId: string): Recovery
       const launchId = (run.input as { launchId?: unknown } | undefined)?.launchId;
       if (run.idempotencyKey === jobId || (typeof launchId === 'string' && launchId === jobId)
         || run.snapshot.launchId === jobId) {
-        // M11：恢复读同源受信绑定（持久内部字段），不依赖可能为空的 knowledge/workspace。
-        const binding = trustedCaseBindingOfRun(run);
-        return binding === undefined ? run : { ...run, internalTrustedCaseBinding: binding } as unknown as RecoveryRunView;
+        return run;
       }
     }
     if (page.items.length === 0 || offset + pageSize >= page.total) break;
@@ -1444,36 +909,7 @@ export function startControlRuntime(service: PlatformControlService, config: Con
     }
     service.reconcileOrphans({ actorId: 'service:startup', kind: 'service' });
   }
-  // WP-C 启动重建：对账已按库内事实结算之后（reconcileOnStartup 分支），把本编排派出、仍未
-  // 到终态的复盘 Run 的派发标记回灌去重 registry——重启后同一 caseId 不再重复 admit / 重复
-  // 结局追踪。装配态缺席（默认关闭/预检未过）如实跳过；收集或回灌失败只记日志，不阻断启动。
-  const knowledgeReviewRestoreJob = currentKnowledgeReviewJob(service);
-  const knowledgeReviewRestoreApp = currentKnowledgeReviewRunnerApp(service);
-  if (knowledgeReviewRestoreJob !== undefined && knowledgeReviewRestoreApp !== undefined) {
-    try {
-      const launchIds = collectReviewLaunchIds(service.getStorePort(), knowledgeReviewRestoreApp);
-      knowledgeReviewRestoreJob.restoreLaunches(launchIds);
-      if (launchIds.length > 0) {
-        console.info(`[control] knowledge review restore: launches=${String(launchIds.length)}`);
-      }
-    } catch (error) {
-      console.error('[control] knowledge review restore failed (continuing):', error);
-    }
-  }
-  // 系统知识沉淀启动重建：与复盘同口径按在飞派发标记回灌去重 registry。
-  const knowledgeCurationRestoreJob = currentKnowledgeCurationJob(service);
-  const knowledgeCurationRestoreApp = currentKnowledgeCurationRunnerApp(service);
-  if (knowledgeCurationRestoreJob !== undefined && knowledgeCurationRestoreApp !== undefined) {
-    try {
-      const launchIds = collectCurationLaunchIds(service.getStorePort(), knowledgeCurationRestoreApp);
-      knowledgeCurationRestoreJob.restoreLaunches(launchIds);
-      if (launchIds.length > 0) {
-        console.info(`[control] knowledge curation restore: launches=${String(launchIds.length)}`);
-      }
-    } catch (error) {
-      console.error('[control] knowledge curation restore failed (continuing):', error);
-    }
-  }
+  const runtimeRuns = new RunRepository(service.getStorePort());
   let scheduler: RunScheduler | undefined;
   let auditIntegrityPump: AuditIntegrityPump | undefined;
   if (config.worker && config.scheduler?.enabled !== false) {
@@ -1512,33 +948,90 @@ export function startControlRuntime(service: PlatformControlService, config: Con
           now: () => new Date().toISOString(),
           audit: (actor, action, target, details) => store.audit(actor, action, target, details),
         });
-    const knowledgeReviewJob = currentKnowledgeReviewJob(service);
-    const knowledgeCurationJob = currentKnowledgeCurationJob(service);
-    // 调度拍的自动编排泵：review 与 curation 共用既有 knowledgeReview 拍钩子（两者互斥）；
-    // 各自 poll 的计数汇总返回，未装配者如实零计数。
-    const knowledgePoll = knowledgeReviewJob === undefined && knowledgeCurationJob === undefined
-      ? undefined
-      : {
-          async poll() {
-            const review = knowledgeReviewJob === undefined
-              ? { scanned: 0, dispatched: 0 }
-              : await knowledgeReviewJob.poll();
-            const curation = knowledgeCurationJob === undefined
-              ? { scanned: 0, dispatched: 0 }
-              : await knowledgeCurationJob.poll();
-            return {
-              scanned: review.scanned + curation.scanned,
-              dispatched: review.dispatched + curation.dispatched,
-            };
-          },
-        };
+    // 平台级自主编排学习闭环：按部署配置 autonomousLearningLoops 构造运行器，由调度拍自动推进。
+    const autonomousLearningLoopConfigs = config.autonomousLearningLoops ?? [];
+    let autonomousLearningLoop: { tick(): Promise<{ loops: number; advanced: number; errors: number }> } | undefined;
+    if (autonomousLearningLoopConfigs.length > 0) {
+      const loopOperatorPrincipal = (cfg: AutonomousLearningLoopConfig) =>
+        cfg.principal === undefined
+          ? { actorId: 'operator:local-workbench', kind: 'operator' as const }
+          : { actorId: cfg.principal.actorId, kind: cfg.principal.kind };
+      const viewOf = (view: ReturnType<PlatformControlService['getWorkFormation']>) => ({
+        ...(view.formationId === undefined ? {} : { formationId: view.formationId }),
+        steps: view.steps.map((step) => ({ stepId: step.stepId, roleId: step.roleId, state: step.state, runId: step.runId })),
+      });
+      const workPort: LearningLoopWorkPort = {
+        async createWork(draft, idempotencyKey, cfg) {
+          const work = service.createWork(draft, loopOperatorPrincipal(cfg), idempotencyKey);
+          return { workId: work.workId };
+        },
+        async startFormation(workId, scenarioId, cfg) {
+          const view = await service.startWorkFormationResolved(workId, { scenarioId }, loopOperatorPrincipal(cfg));
+          return viewOf(view);
+        },
+        async getFormation(workId, cfg) {
+          try {
+            return viewOf(service.getWorkFormation(workId, loopOperatorPrincipal(cfg)));
+          } catch (error) {
+            if (error instanceof PlatformError && error.code === 'FORMATION_NOT_FOUND') return undefined;
+            throw error;
+          }
+        },
+      };
+      const scorerCache = new Map<string, LearningLoopScorerPort>();
+      const scorerFor = (cfg: AutonomousLearningLoopConfig): LearningLoopScorerPort | undefined => {
+        if (!cfg.scorerModule) return undefined;
+        const resolvedPath = resolve(cfg.scorerModule);
+        const cached = scorerCache.get(resolvedPath);
+        if (cached) return cached;
+        // 动态加载部署配置的评分模块（接口：导出 default 或 scoreRound 函数）；同步 require 不支持 ESM，使用异步缓存。
+        const holder: { port?: LearningLoopScorerPort; error?: unknown } = {};
+        const load = import(pathToFileURL(resolvedPath).href).then((mod) => {
+          const fn = mod.default ?? mod.scoreRound;
+          if (typeof fn !== 'function') throw new PlatformError('LEARNING_LOOP_SCORER_INVALID', resolvedPath);
+          holder.port = { score: (input) => Promise.resolve(fn(input)) };
+          scorerCache.set(resolvedPath, holder.port);
+        }).catch((error) => { holder.error = error; });
+        // 首次调用返回等待加载完成的端口；后续命中缓存。
+        return { score: async (input) => { await load; if (holder.port) return holder.port.score(input); throw holder.error ?? new PlatformError('LEARNING_LOOP_SCORER_INVALID', resolvedPath); } };
+      };
+      const activatorFor = (cfg: AutonomousLearningLoopConfig) => {
+        if (cfg.activator === undefined) return undefined;
+        return createLoopActivator({
+          knowledgeBaseUrl: cfg.activator.knowledgeBaseUrl ?? config.knowledgeCaptureServiceUrl ?? config.knowledgeServiceUrl ?? 'http://127.0.0.1:3098',
+        });
+      };
+      const loopAudit = (actorId: string, action: string, target: string, details: Record<string, unknown>) => {
+        service.getStorePort().audit(actorId, action, target, details);
+      };
+      const runner = createAutonomousLearningLoopRunner({
+        db: service.getStorePort().db,
+        loops: autonomousLearningLoopConfigs,
+        principal: { actorId: 'service:scheduler' },
+        work: workPort,
+        scorerFor,
+        activatorFor,
+        reviewJudgmentOf: (runId) => service.clinicalRoleJudgments(runId, { actorId: 'operator:local-workbench', kind: 'operator' }),
+        audit: loopAudit,
+      });
+      autonomousLearningLoop = { tick: () => runner.tick() };
+    }
     scheduler = new RunScheduler(
       service,
       config.scheduler?.intervalMs ?? 5000,
       { actorId: 'service:scheduler', kind: 'service' },
       {
         ...(spotCheck === undefined ? {} : { spotCheck }),
-        ...(knowledgePoll === undefined ? {} : { knowledgeReview: knowledgePoll }),
+        ...(autonomousLearningLoop === undefined ? {} : { autonomousLearningLoop }),
+        ...(typeof service.getKnowledgeAccess()?.unifiedMaintenance !== 'function' ? {} : {
+          knowledgeMaintenance: {
+            intervalMs: 300_000,
+            run: () => service.runUnifiedKnowledgeMaintenance(
+              { actorId: 'service:scheduler', kind: 'service', role: 'admin' },
+              { executeDeprojectize: true, limit: 10 },
+            ),
+          },
+        }),
         ...(auditIntegrityPump === undefined ? {} : { auditIntegrity: auditIntegrityPump }),
         ...(schedulerProgressWiring === undefined ? {} : {
           schedulerProgress: schedulerProgressWiring.bridge,
@@ -1557,7 +1050,6 @@ export function startControlRuntime(service: PlatformControlService, config: Con
     scheduler?.stop();
     auditIntegrityPump?.suspend();
   };
-  const runtimeRuns = new RunRepository(service.getStorePort());
   const runtime: ControlRuntime = {
     schedulerStarted: scheduler !== undefined,
     stop: () => {

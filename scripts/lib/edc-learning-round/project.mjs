@@ -276,7 +276,12 @@ async function runRealProject({ ctx, project, roundId, buildRound, title, log })
       onPoll: (view) => log(`[${project.dir}] 队形：${formatStepStates(view)}`),
     });
     if (formationResult.timedOut) failureCodes.push('FORMATION_TIMEOUT');
-    else if (formationResult.failed) {
+    else if (formationResult.queryFailed) {
+      // AC3：查询连续失败受控失败，早于评审/激活短路，不回显底层错误。
+      failureCodes.push('FORMATION_QUERY_FAILED');
+      formationFailureReason = 'FORMATION_QUERY_FAILED';
+      log(`[${project.dir}] 队形查询连续失败，受控失败（FORMATION_QUERY_FAILED），不进入评审/激活`);
+    } else if (formationResult.failed) {
       failureCodes.push('FORMATION_FAILED');
       formationFailureReason = summarizeFormationFailure(formationResult.failedSteps);
       log(`[${project.dir}] 队形失败：${formationFailureReason}`);

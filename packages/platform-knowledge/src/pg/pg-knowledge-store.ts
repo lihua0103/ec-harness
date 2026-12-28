@@ -20,9 +20,6 @@ import type { KnowledgeDraft, KnowledgeRecord, State } from '../schema.js';
 import type { CorpusChunk } from '../corpus.js';
 import type { FeedbackKind, FeedbackRecord } from '../feedback.js';
 import type {
-  LearningCaseProposal,
-  LearningCaseRecord,
-  LearningCaseStatus,
   KnowledgeReleaseEntry,
   KnowledgeReleasePointer,
   KnowledgeReleaseRecord,
@@ -44,15 +41,12 @@ import type { ListTermsQuery, ResolveTermQuery, TaxonomyTermInput, TaxonomyTermV
 import type { RegionWatermarkState } from '../revocation/watermark.js';
 import type { RetrievalCallRow } from '../retrieval/retrieval-call-ledger.js';
 import type { UsageFact } from '../usage/usage-facts.js';
-import type { LearningBudgetGate } from '../learning/learning-budget-schema.js';
 import type {
   AuditAnchorSink,
   CitationRecord,
   ImpactChangeKind,
   ImpactIndexRow,
   ImpactIndexStatus,
-  ProjectionOutcome,
-  ProjectionRecord,
   ReceiptPermissionRow,
   ReceiptRecord,
   ReleaseTombstoneRow,
@@ -62,7 +56,6 @@ import type {
   RunUsageSummary,
   TemplateRegistryRecord,
   TemplateRegistrySummary,
-  TriageDecisionRow,
   ValidationOutcomeRow,
   ValidationRequestRow,
   ValidationTaskRow,
@@ -79,8 +72,6 @@ import { applySchemaIfMissing, assertExistingCoreStructure } from './bootstrap.j
 import { resolveInstanceOrg } from './store/instance-org.js';
 import { hasPrevHashIndex } from './store/audit-meta.js';
 import * as auditChain from './store/audit-chain.js';
-import { inventoryFacts as inventoryFactsQuery } from './store/inventory.js';
-import type { InventoryFacts } from '../read-facts/inventory-facts.js';
 import * as coreCrud from './store/core-crud.js';
 import * as validation from './store/validation.js';
 import * as release from './store/release.js';
@@ -90,9 +81,7 @@ import * as citations from './store/citations.js';
 import * as corpus from './store/corpus.js';
 import * as events from './store/events.js';
 import * as flags from './store/flags.js';
-import * as learning from './store/learning.js';
 import * as misc from './store/misc.js';
-import * as projections from './store/projections.js';
 import * as search from './store/search.js';
 import * as liveSearch from './store/live-search.js';
 import * as seeds from './store/seeds.js';
@@ -118,7 +107,6 @@ import * as taxonomy from './store/taxonomy.js';
 import * as profileCorrection from './store/profile-correction.js';
 import * as revocationWatermark from './store/revocation-watermark.js';
 import * as retrievalCalls from './store/retrieval-calls.js';
-import * as triage from './store/triage.js';
 import * as changeImpact from './store/change-impact.js';
 import * as businessOwners from './store/business-owners.js';
 import * as listStates from './store/list-states.js';
@@ -1082,88 +1070,6 @@ export class PgKnowledgeStore {
     return flags.flagEvents(this.conn, key, limit);
   }
 
-  /** 转发到 learning.learningCaseGet；合同说明见该文件同名函数。 */
-  learningCaseGet(caseId: string): LearningCaseRecord | undefined {
-    return learning.learningCaseGet(this.conn, caseId);
-  }
-
-  /** 转发到 learning.learningCaseInsert；合同说明见该文件同名函数。 */
-  learningCaseInsert(record: LearningCaseRecord): void {
-    return learning.learningCaseInsert(this.conn, record);
-  }
-
-  /** 转发到 learning.learningCaseByEventKey；合同说明见该文件同名函数。 */
-  learningCaseByEventKey(
-    tenant: { orgId?: string; region?: string },
-    pluginId: string,
-    eventId: string,
-    hypothesisKey: string,
-  ): LearningCaseRecord | undefined {
-    return learning.learningCaseByEventKey(this.conn, tenant, pluginId, eventId, hypothesisKey);
-  }
-
-  /** 转发到 learning.learningCaseByCorrectionEvent；合同说明见该文件同名函数。 */
-  learningCaseByCorrectionEvent(
-    tenant: { orgId?: string; region?: string },
-    pluginId: string,
-    runId: string,
-    correctionId: string,
-  ): LearningCaseRecord | undefined {
-    return learning.learningCaseByCorrectionEvent(this.conn, tenant, pluginId, runId, correctionId);
-  }
-
-  /** 转发到 learning.learningCaseUpdateStatus；合同说明见该文件同名函数。 */
-  learningCaseUpdateStatus(caseId: string, status: LearningCaseStatus, proposal?: LearningCaseProposal,
-      decision?: import('../learning.js').LearningDisposition): LearningCaseRecord {
-    return learning.learningCaseUpdateStatus(this.conn, caseId, status, proposal, decision);
-  }
-
-  /** 转发到 learning.learningCaseProjectStats；合同说明见该文件同名函数。 */
-  learningCaseProjectStats(
-    tenant: { orgId?: string; region?: string },
-    pluginId: string,
-    status?: LearningCaseStatus,
-    projectId?: string,
-  ): Array<{ projectId: string; total: number; pending: number }> {
-    return learning.learningCaseProjectStats(this.conn, tenant, pluginId, status, projectId);
-  }
-
-  /** 转发到 learning.learningCasesList；合同说明见该文件同名函数。 */
-  learningCasesList(
-    tenant: { orgId?: string; region?: string; projectId?: string },
-    pluginId: string,
-    options: { status?: LearningCaseStatus; limit?: number } = {},
-  ): LearningCaseRecord[] {
-    return learning.learningCasesList(this.conn, tenant, pluginId, options);
-  }
-
-  /** 转发到 learning.learningCasesByRun；合同说明见该文件同名函数。 */
-  learningCasesByRun(
-    tenant: { orgId?: string; region?: string },
-    pluginId: string,
-    runId: string,
-    options?: { status?: LearningCaseStatus; projectId?: string },
-  ): LearningCaseRecord[] {
-    return learning.learningCasesByRun(this.conn, tenant, pluginId, runId, options);
-  }
-
-  /** 转发到 learning.learningProposalGet；合同说明见该文件同名函数。 */
-  learningProposalGet(
-    tenant: { orgId?: string; region?: string },
-    idempotencyKey: string,
-  ): { caseId: string; knowledgeId: string; revision: number; contentDigest: string; draftDigest: string } | undefined {
-    return learning.learningProposalGet(this.conn, tenant, idempotencyKey);
-  }
-
-  /** 转发到 learning.learningProposalInsert；合同说明见该文件同名函数。 */
-  learningProposalInsert(input: {
-    orgId?: string; region?: string; idempotencyKey: string; caseId: string; knowledgeId: string;
-    revision: number; contentDigest: string; draftDigest: string;
-    roleId?: string; scenario?: string; roleVersion?: string;
-  }): void {
-    return learning.learningProposalInsert(this.conn, input);
-  }
-
   /** 转发到 misc.nextBindingEpoch；合同说明见该文件同名函数。 */
   nextBindingEpoch(releaseVersion: number): number {
     return misc.nextBindingEpoch(this.conn, releaseVersion);
@@ -1225,13 +1131,6 @@ export class PgKnowledgeStore {
     tenant?: { orgId?: string; region?: string },
   ): Array<{ pluginId: string; knowledgeId: string; revision: number; state: State; cardMeta: unknown }> {
     return listStates.listStatesLean(this.conn, states, tenant);
-  }
-
-  /** 转发到 store/inventory.inventoryFacts：KG5 r1 AC2 精确租户脱敏清点（只读计数，不回 ID/正文，
-   *  不分页不设上限；历史≠失效、元数据不完整≠无效、非卡≠不可解析）。租户缺失抛
-   *  KNOWLEDGE_INVENTORY_TENANT_REQUIRED，库不可用原样抛错，不静默按 0 计。 */
-  inventoryFacts(tenant: { orgId?: string; region?: string }): InventoryFacts {
-    return inventoryFactsQuery(this.conn, tenant);
   }
 
   /** 转发到 search.ftsPage；合同说明见该文件同名函数。
@@ -1325,44 +1224,11 @@ export class PgKnowledgeStore {
     return backup.backup(this.conn, targetPath, this.connectionString);
   }
 
-  /** 转发到 projections.projection；合同说明见该文件同名函数。 */
-  projection(key: string): ProjectionRecord | undefined {
-    return projections.projection(this.conn, key);
-  }
-
-  /** 转发到 projections.projectionsFor；合同说明见该文件同名函数。 */
-  projectionsFor(pluginId: string, limit: number, outcome?: ProjectionOutcome, scope?: string): ProjectionRecord[] {
-    return projections.projectionsFor(this.conn, pluginId, limit, outcome, scope);
-  }
-
-  /** 转发到 projections.recordProjection；合同说明见该文件同名函数。 */
-  recordProjection(value: ProjectionRecord): void {
-    return projections.recordProjection(this.conn, value);
-  }
-
-  /** 转发到 projections.claimProjection；合同说明见该文件同名函数。 */
-  claimProjection(projectionKey: string, claimant: string, claimedAt: string, scope?: string): boolean {
-    return projections.claimProjection(this.conn, projectionKey, claimant, claimedAt, scope);
-  }
-
-  /** 转发到 projections.projectionMetrics；合同说明见该文件同名函数。 */
-  projectionMetrics(
-    pluginId: string,
-    scope?: string,
-  ): { delivered: number; pendingAnalysis: number; claimed: number; candidate: number; noReusable: number } {
-    return projections.projectionMetrics(this.conn, pluginId, scope);
-  }
-
   // ---------- 服务面补齐（WP-A）：SQLite 口 KnowledgeStore 其余被服务依赖的成员 ----------
 
   /** 转发到 usageFacts.usageFactRecord；合同说明见该文件同名函数（KNW-13）。 */
   usageFactRecord(fact: UsageFact): boolean {
     return usageFacts.usageFactRecord(this.conn, fact);
-  }
-
-  /** 转发到 usageFacts.learningBudgetGate；SQLite 口签名是 (scopeId, totalCases, capPct=20)，此处保持同形。 */
-  learningBudgetGate(scopeId: string, totalCases: number, capPct = 20): LearningBudgetGate {
-    return usageFacts.learningBudgetGate(this.conn, { scopeId, totalCases, capPct });
   }
 
   /** 转发到 retrievalCalls.retrievalCallRecord；合同说明见该文件同名函数（KNW-23）。 */
@@ -1373,16 +1239,6 @@ export class PgKnowledgeStore {
   /** 转发到 retrievalCalls.retrievalCallsFor；合同说明见该文件同名函数（KNW-23）。 */
   retrievalCallsFor(runId: string, tenant?: { orgId?: string; region?: string }): RetrievalCallRow[] {
     return retrievalCalls.retrievalCallsFor(this.conn, runId, tenant);
-  }
-
-  /** 转发到 triage.triageDecisionUpsert；合同说明见该文件同名函数（KNW-30）。 */
-  triageDecisionUpsert(record: TriageDecisionRow): void {
-    return triage.triageDecisionUpsert(this.conn, record);
-  }
-
-  /** 转发到 triage.triageDecisionGet；合同说明见该文件同名函数（KNW-30）。 */
-  triageDecisionGet(caseId: string): TriageDecisionRow | undefined {
-    return triage.triageDecisionGet(this.conn, caseId);
   }
 
   /** 转发到 revocationWatermark.regionRevocationState；合同说明见该文件同名函数（FAL-10）。 */
@@ -1462,11 +1318,6 @@ export class PgKnowledgeStore {
   /** 转发到 coreCrud.feedbackList；合同说明见该文件同名函数（反馈台账分页）。 */
   feedbackList(knowledgeId: string, options: { revision?: number; offset?: number; limit?: number; namespace?: { orgId: string; region: string } } = {}): { items: FeedbackRecord[]; total: number } {
     return coreCrud.feedbackList(this.conn, knowledgeId, options);
-  }
-
-  /** 转发到 learning.learningCaseByKnowledgeId；合同说明见该文件同名函数（review 旧案回看）。 */
-  learningCaseByKnowledgeId(knowledgeId: string, tenant?: { orgId: string; region: string }): LearningCaseRecord | undefined {
-    return learning.learningCaseByKnowledgeId(this.conn, knowledgeId, tenant);
   }
 
   /** 转发到 misc.revalidationClose；合同说明见该文件同名函数（台账关闭 CAS 语义）。 */

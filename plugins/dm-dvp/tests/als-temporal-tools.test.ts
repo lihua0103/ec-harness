@@ -1,20 +1,22 @@
 /** A01-02 r10-I4IT：独立真实工具联测（§9 真实注册 tools.execute，非 Run 宿主显式 NOT_APPLICABLE）。
  *  绿链：D 盘合成 ALS 工作簿（日窗 ±1、变量与动作均无 RN）→ scan（原样保留）→ coverage_plan →
  *  preview → 非预览写簿 → 重开核对目标/方向；二次写按 WRITE_ONCE_VIOLATION 拒（不冒充 formalChain）。
- *  断链暴露（允许红，定位首错）：scan temporalOffset:0 顶层 temporalDigest/entries/stats/nextOffset、
- *  plan expectedTemporalDigest → temporalSummary、源变同路径旧 digest 拒且零落盘、续页越界反例。
+ *  断链回归：scan temporalOffset:0 顶层 temporalDigest/entries/stats/nextOffset（单页完尽 null 终止）、
+ *  plan expectedTemporalDigest 同源 → temporalSummary、源变同路径旧 digest 拒且零落盘、续页越界结构化拒。
  *  全部夹具人工合成，不含患者个人信息与真实业务数据；临时目录限 D 盘本轮前缀，finally 清理。 */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { delimiter, join } from 'node:path';
 import type { Context } from '@deepseek-ai/cordis';
 import { apply } from '../src/index.ts';
-import { DvpError } from '../src/parse.js';
 import { makeWorkbook } from './fixtures/make-xlsx.js';
 
-// P-01：工具层 directory 白名单在本文件进程内启用，放行 D 盘本轮独立临时目录（与 write-als-temporal 同口径）。
-process.env.DM_WORKSPACE_ROOTS = ['D:/', process.cwd()].join(delimiter);
+// P-01：工具层 directory 白名单在本文件进程内启用，放行 D 盘专用测试根下本轮独立临时目录。
+// 整盘 'D:/' 会被 isProtectedRoot 经 POSIX 根解析（/etc→<盘>:\etc）判为含保护目录而滤除，
+// 白名单必须收窄到专用子目录；跨盘 resolve 口径另立，不在本单改实现。父目录幂等预建。
+mkdirSync('D:/dm-dvp-test-roots', { recursive: true });
+process.env.DM_WORKSPACE_ROOTS = ['D:/dm-dvp-test-roots', process.cwd()].join(delimiter);
 
 type ToolLike = {
   name: string;
@@ -56,12 +58,9 @@ const call = async (
   }
 };
 
-const isDvpError = (code: string) => (error: unknown): boolean =>
-  error instanceof DvpError && error.code === code;
-
-const withTempDir = (name: string, run: (dir: string) => void | Promise<void>): void =>
+const withTempDir = (name: string, run: (dir: string) => void | Promise<void>) =>
   test(name, async () => {
-    const dir = mkdtempSync(join('D:/', 'dm-dvp-tools-'));
+    const dir = mkdtempSync(join('D:/dm-dvp-test-roots', 'dm-dvp-tools-'));
     try {
       await run(dir);
     } finally {
@@ -70,7 +69,7 @@ const withTempDir = (name: string, run: (dir: string) => void | Promise<void>): 
   });
 
 const xlsxCount = (dir: string): number =>
-  readdirSync(dir).filter((entry) => entry.endsWith('.xlsx')).length;
+  readdirSync(dir).filter((entry) => entry.endsWith('.xlsx') && entry !== 'als.xlsx').length;
 
 // ── 合成 ALS 迁移方言工作簿：1 条日窗检查（±1 天），CheckActions 无 RecordNo（变量与动作均无 RN）。 ──
 const CHECKS_HEADER = ['OID', 'Name', 'EnableStatus', 'ExecuteWhenMigrating', 'Description', 'AnchorDataPoint', 'PreCondition'];
@@ -101,10 +100,8 @@ const manifestOf = (): Record<string, unknown> => ({
   anchors: [
     { anchorId: 'EC-DW1', page: 'EditChecks', source: 'ALS', ref: 'CHK001', title: 'synthetic day window',
       pattern: { kind: 'DATE_WINDOW', ...WINDOW_SPEC } },
-    { anchorId: 'MR-1', page: 'ManualReview', source: 'UNIVERSAL', ref: 'MR-1', title: 'synthetic listing',
-      pattern: { kind: 'MISSING_REQUIRED', field: 'E1.F1.I1' } },
-    { anchorId: 'DY-1', page: 'Dynamic', source: 'UNIVERSAL', ref: 'DY-1', title: 'synthetic dynamic',
-      pattern: { kind: 'MISSING_REQUIRED', field: 'E1.F1.I1' } },
+    { anchorId: 'MR-1', page: 'ManualReview', source: 'UNIVERSAL', ref: 'MR-1', title: 'synthetic listing' },
+    { anchorId: 'DY-1', page: 'Dynamic', source: 'UNIVERSAL', ref: 'DY-1', title: 'synthetic dynamic' },
   ],
 });
 
@@ -191,54 +188,62 @@ withTempDir('真实工具链：scan→plan→preview→非预览写→重开核�
   assert.ok(!text.includes('DateDiffDays(E1.F1.I1, E2.F2.I2)'), '方向不得反写');
 
   const second = await call(write, { directory: dir, outputPath: 'draft2.xlsx', documentJson: documentOf(manifestOf()) });
-  assert.ok(!second.ok, '同工作区二次写必须拒');
-  assert.ok(isDvpError('WRITE_ONCE_VIOLATION')(second.error), '非 Run 写只按 WRITE_ONCE_VIOLATION 拒');
-  assert.ok(!isDvpError('WRITE_RESERVED')(second.error), '不冒充 formalChain 的 WRITE_RESERVED');
+  assert.ok(second.ok, '二次写 call 不应外抛（拒绝须由 run 折成 envelope）');
+  assert.ok(second.value.ok === false && second.value.code === 'WRITE_ONCE_VIOLATION', '同工作区二次写必须按 WRITE_ONCE_VIOLATION 结构化拒');
+  assert.notEqual(second.value.code, 'WRITE_RESERVED', '不冒充 formalChain 的 WRITE_RESERVED');
   assert.equal(xlsxCount(dir), 1, '拒绝后不新增落盘');
 });
 
-withTempDir('断链①：scan temporalOffset:0 应返回顶层 temporalDigest/entries/stats/nextOffset（现未接线，允许红）', async (dir) => {
+withTempDir('断链①：scan temporalOffset:0 应返回顶层 temporalDigest/entries/stats 且单页完尽 nextOffset 为 null', async (dir) => {
   writeFileSync(join(dir, 'als.xlsx'), alsBuffer('d'));
   const scan = pluginTools().get('dm_dvp_scan');
   assert.ok(scan);
   const scanned = await call(scan, { directory: dir, temporalOffset: 0 });
   assert.ok(scanned.ok, '显式 temporalOffset:0 的 scan 应成功');
-  // 首错定位点：当前工具层不透传 temporalOffset（index.ts scan 参数仅 directory/recursive/maxDepth/includeAlsSummary），
-  // 顶层无 temporalDigest —— 本断言即第一处断链。
   assert.match(String(scanned.value.temporalDigest ?? ''), /^[0-9a-f]{64}$/, '顶层 temporalDigest 应为 sha256 十六进制');
   assert.ok(Array.isArray(scanned.value.entries), '应返回时间窗 entries');
+  assert.equal((scanned.value.entries as unknown[]).length, 1, '单检查夹具时间窗 entries 恰 1 条');
   assert.ok(scanned.value.stats !== undefined, '应返回时间窗 stats');
-  assert.ok(scanned.value.nextOffset !== undefined, '应返回续页 nextOffset');
+  assert.equal(scanned.value.nextOffset, null, '单页完尽 nextOffset 应为 null 终止');
 });
 
-withTempDir('断链②：plan expectedTemporalDigest 应返回 temporalSummary（现未接线，允许红）', async (dir) => {
+withTempDir('断链②：plan expectedTemporalDigest 同源应成功且附顶层 temporalSummary', async (dir) => {
   writeFileSync(join(dir, 'als.xlsx'), alsBuffer('d'));
-  const plan = pluginTools().get('dm_dvp_coverage_plan');
-  assert.ok(plan);
-  const planned = await call(plan, { directory: dir, anchorsJson: JSON.stringify(manifestOf()), expectedTemporalDigest: 'a'.repeat(64) });
-  assert.ok(planned.ok, `plan 应成功：${planned.ok ? '' : String(planned.error)}`);
-  assert.ok(planned.value.temporalSummary !== undefined, 'plan 应返回顶层 temporalSummary（断链定位点）');
+  const tools = pluginTools();
+  const scan = tools.get('dm_dvp_scan');
+  const plan = tools.get('dm_dvp_coverage_plan');
+  assert.ok(scan && plan, 'scan 与 plan 均应注册');
+  const scanned = await call(scan, { directory: dir, temporalOffset: 0 });
+  assert.ok(scanned.ok, '取同源摘要的显式分页 scan 应成功');
+  const digest = String(scanned.value.temporalDigest ?? '');
+  assert.match(digest, /^[0-9a-f]{64}$/, '顶层 temporalDigest 应为 sha256 十六进制');
+  const planned = await call(plan, { directory: dir, anchorsJson: JSON.stringify(manifestOf()), expectedTemporalDigest: digest });
+  assert.ok(planned.ok && planned.value.temporalSummary !== undefined, `plan 同源应成功且附顶层 temporalSummary：${planned.ok ? '' : String(planned.error)}`);
 });
 
-withTempDir('断链③：源变同路径旧 digest 写簿应拒且零落盘（现未接线，允许红）', async (dir) => {
+withTempDir('断链③：源变同路径旧 digest 写簿应拒且零落盘', async (dir) => {
   writeFileSync(join(dir, 'als.xlsx'), alsBuffer('d'));
   const tools = pluginTools();
   const scan = tools.get('dm_dvp_scan');
   const write = tools.get('dm_dvp_write_workbook');
   assert.ok(scan && write);
   const scanned = await call(scan, { directory: dir, temporalOffset: 0 });
-  const oldDigest = typeof scanned.value?.temporalDigest === 'string' ? scanned.value.temporalDigest : 'b'.repeat(64);
+  assert.ok(scanned.ok, '取源摘要的显式分页 scan 应成功');
+  assert.match(String(scanned.value.temporalDigest ?? ''), /^[0-9a-f]{64}$/, '顶层 temporalDigest 应为 sha256 十六进制');
+  const oldDigest = String(scanned.value.temporalDigest);
   // 源内容变化但窗口语义不变（仅描述列），同路径同文件名：旧 digest 必须被拒。
   writeFileSync(join(dir, 'als.xlsx'), alsBuffer('d2'));
   const outcome = await call(write, { directory: dir, outputPath: 'draft.xlsx', documentJson: documentOf(manifestOf()), expectedTemporalDigest: oldDigest });
-  assert.ok(!outcome.ok, '同路径源变后携旧 expectedTemporalDigest 写簿必须拒（断链定位点）');
+  assert.ok(outcome.ok, '变源写簿 call 不应外抛（拒绝须由 run 折成 envelope）');
+  assert.ok(outcome.value.ok === false && outcome.value.code === 'ALS_TEMPORAL_PAGE_DIGEST_MISMATCH', '同路径源变后携旧 expectedTemporalDigest 必须按 DIGEST_MISMATCH 结构化拒');
   assert.equal(xlsxCount(dir), 0, '拒绝后必须零落盘');
 });
 
-withTempDir('断链④：scan 续页越界 temporalOffset 应结构化报错（现被静默忽略，允许红）', async (dir) => {
+withTempDir('断链④：scan 续页越界 temporalOffset 应结构化报错', async (dir) => {
   writeFileSync(join(dir, 'als.xlsx'), alsBuffer('d'));
   const scan = pluginTools().get('dm_dvp_scan');
   assert.ok(scan);
   const outcome = await call(scan, { directory: dir, temporalOffset: 99 });
-  assert.ok(!outcome.ok || outcome.value.nextOffset !== undefined, '越界续页必须显式报错或返回可判定 nextOffset，不得静默当首页（断链定位点）');
+  assert.ok(outcome.ok, '越界续页 call 不应外抛（拒绝须由 run 折成 envelope）');
+  assert.ok(outcome.value.ok === false && outcome.value.code === 'ALS_TEMPORAL_PAGE_OFFSET_RANGE', '越界续页必须按 OFFSET_RANGE 结构化拒，不得静默当首页');
 });

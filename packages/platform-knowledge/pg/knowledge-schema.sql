@@ -36,20 +36,6 @@ CREATE TABLE IF NOT EXISTS knowledge_seed_states(plugin_id TEXT NOT NULL,knowled
 
 CREATE TABLE IF NOT EXISTS knowledge_snapshots(id TEXT PRIMARY KEY,body TEXT NOT NULL);
 
-CREATE TABLE IF NOT EXISTS knowledge_projections(
-        projection_key TEXT PRIMARY KEY,
-        plugin_id TEXT NOT NULL,
-        event_id TEXT NOT NULL,
-        contributor TEXT NOT NULL,
-        projection_version TEXT NOT NULL,
-        outcome TEXT NOT NULL,
-        knowledge_id TEXT,
-        detail TEXT NOT NULL,
-        created_at TEXT NOT NULL
-      );
-
-CREATE UNIQUE INDEX IF NOT EXISTS kp_event ON knowledge_projections(plugin_id,event_id,contributor,projection_version);
-
 CREATE TABLE IF NOT EXISTS knowledge_receipts(
         receipt_digest TEXT PRIMARY KEY,
         request_id TEXT NOT NULL,
@@ -191,10 +177,6 @@ CREATE UNIQUE INDEX IF NOT EXISTS kr_namespace ON knowledge_revisions(org_id,reg
 
 CREATE INDEX IF NOT EXISTS kr_applicability ON knowledge_revisions(edc_family,phase,study_type);
 
-ALTER TABLE knowledge_projections ADD COLUMN IF NOT EXISTS claimed_at TEXT;
-
-ALTER TABLE knowledge_projections ADD COLUMN IF NOT EXISTS claimant TEXT;
-
 CREATE UNIQUE INDEX IF NOT EXISTS knowledge_events_prev_hash ON knowledge_events(prev_hash);
 
 CREATE TABLE IF NOT EXISTS personal_settings(
@@ -232,72 +214,6 @@ CREATE INDEX IF NOT EXISTS ps_owner ON personal_settings(org_id,region,owner);
 
 CREATE INDEX IF NOT EXISTS pd_owner ON personal_drafts(org_id,region,owner,state);
 
--- 学习个案：同 (tenant, pluginId, eventId, hypothesisKey) 唯一；来源事件与投影台账同标识。
-      CREATE TABLE IF NOT EXISTS learning_cases(
-        case_id TEXT PRIMARY KEY,
-        org_id TEXT NOT NULL DEFAULT '',
-        region TEXT NOT NULL DEFAULT '',
-        plugin_id TEXT NOT NULL,
-        project_id TEXT,
-        event_id TEXT NOT NULL,
-        source_event TEXT NOT NULL,
-        hypothesis_key TEXT NOT NULL,
-        category TEXT,
-        role_id TEXT,
-        scenario TEXT,
-        role_version TEXT,
-        status TEXT NOT NULL,
-        proposal TEXT,
-        created_at TEXT NOT NULL,
-        updated_at TEXT NOT NULL,
-        CHECK(status IN ('PENDING','NO_REUSABLE','PROPOSED','CONFLICT'))
-      );
-
--- 处置正文仅留在项目内受限账，普通个案清单和候选提案均不返回。另有 RLS 和只追加授权。
-CREATE TABLE IF NOT EXISTS learning_case_decisions(
-  decision_id TEXT PRIMARY KEY,
-  org_id TEXT NOT NULL,
-  region TEXT NOT NULL,
-  plugin_id TEXT NOT NULL,
-  project_id TEXT,
-  case_id TEXT NOT NULL REFERENCES learning_cases(case_id),
-  previous_status TEXT NOT NULL,
-  next_status TEXT NOT NULL,
-  expected_updated_at TEXT NOT NULL,
-  decided_at TEXT NOT NULL,
-  actor_id TEXT NOT NULL,
-  actor_kind TEXT NOT NULL,
-  source_digest TEXT NOT NULL,
-  reason_code TEXT NOT NULL,
-  decision_reason TEXT,
-  UNIQUE(case_id,expected_updated_at)
-);
-
-CREATE UNIQUE INDEX IF NOT EXISTS lc_event ON learning_cases(org_id,region,plugin_id,event_id,hypothesis_key);
-
--- v22 岗位维度：个案/提案按岗位可查（可空列，旧行 NULL = 未声明）。
-CREATE INDEX IF NOT EXISTS lc_role ON learning_cases(org_id,region,role_id);
-
--- 学习提案幂等台账（§5：同幂等键同内容→原回执；不同内容→冲突，不用最后写入覆盖）。
-      CREATE TABLE IF NOT EXISTS learning_proposals(
-        org_id TEXT NOT NULL DEFAULT '',
-        region TEXT NOT NULL DEFAULT '',
-        idempotency_key TEXT NOT NULL,
-        case_id TEXT NOT NULL,
-        knowledge_id TEXT NOT NULL,
-        revision BIGINT NOT NULL,
-        content_digest TEXT NOT NULL,
-        draft_digest TEXT NOT NULL,
-        role_id TEXT,
-        scenario TEXT,
-        role_version TEXT,
-        created_at TEXT NOT NULL,
-        PRIMARY KEY(org_id,region,idempotency_key)
-      );
-
-CREATE INDEX IF NOT EXISTS lp_role ON learning_proposals(org_id,region,role_id);
-
--- 不可变发布清单：行内容一经写入不可改（manifest 内容寻址）。
       CREATE TABLE IF NOT EXISTS knowledge_releases(
         release_id TEXT PRIMARY KEY,
         plugin_id TEXT NOT NULL,
@@ -327,27 +243,6 @@ CREATE INDEX IF NOT EXISTS krl_plugin ON knowledge_releases(plugin_id,org_id,reg
         updated_at TEXT NOT NULL,
         PRIMARY KEY(plugin_id,org_id,region)
       );
-
--- KG5 r1 AC3 候选修订可逆隔离标记：只作用于明确租户内当前 CANDIDATE 修订；隔离/恢复不改
---   knowledge_revisions 原状态/来源/快照，历史冻结不受影响。幂等 CAS：version 单调递增，
---   expectedVersion 不符一律拒绝（防 ABA/陈旧重放）；审计同事务写 knowledge_events 哈希链。
-CREATE TABLE IF NOT EXISTS knowledge_revision_holds(
-  org_id TEXT NOT NULL DEFAULT '',
-  region TEXT NOT NULL DEFAULT '',
-  knowledge_id TEXT NOT NULL,
-  revision BIGINT NOT NULL,
-  held BOOLEAN NOT NULL DEFAULT FALSE,
-  version BIGINT NOT NULL DEFAULT 0,
-  reason_code TEXT NOT NULL DEFAULT '',
-  evidence_ref TEXT NOT NULL DEFAULT '',
-  held_by TEXT NOT NULL DEFAULT '',
-  held_at TEXT NOT NULL DEFAULT '',
-  released_by TEXT,
-  released_at TEXT,
-  PRIMARY KEY(org_id,region,knowledge_id,revision)
-);
-
-CREATE INDEX IF NOT EXISTS krh_knowledge ON knowledge_revision_holds(knowledge_id,revision);
 
 -- 撤回台账：撤回是逐 (release, knowledgeId, revision) 的显式失效；回滚切换指针也不复活这些条目。
       CREATE TABLE IF NOT EXISTS knowledge_release_withdrawals(
@@ -474,23 +369,6 @@ CREATE UNIQUE INDEX IF NOT EXISTS krt_natural ON knowledge_release_tombstones(re
 
 CREATE INDEX IF NOT EXISTS krt_release ON knowledge_release_tombstones(release_id);
 
--- v20（KNW-30）：分诊决定持久化——个案分诊类别、分诊主体与独立性、批准计划、依据，
-      -- 以及采用四项前提（缺省 0=未满足）。case_id 唯一：重复登记覆盖最新决定，created_at 保留首次。
-      CREATE TABLE IF NOT EXISTS knowledge_triage_decisions(
-        case_id TEXT PRIMARY KEY,
-        category TEXT NOT NULL,
-        decided_by_subject TEXT NOT NULL,
-        decided_by_independent BIGINT NOT NULL,
-        plan_id TEXT NOT NULL,
-        reasons_json TEXT NOT NULL,
-        deprojected BIGINT NOT NULL DEFAULT 0,
-        deduplicated BIGINT NOT NULL DEFAULT 0,
-        independently_verified BIGINT NOT NULL DEFAULT 0,
-        audience_published BIGINT NOT NULL DEFAULT 0,
-        decided_at TEXT NOT NULL,
-        created_at TEXT NOT NULL
-      );
-
 -- KNW-26：文控源↔知识记录映射——导入/发布路径登记引用，来源换版时据此反查受影响 knowledge@revision。
       -- 与 knowledge_source_links（分片回链）分表：本表按知识修订挂来源，主键天然幂等。
       CREATE TABLE IF NOT EXISTS knowledge_source_record_links(
@@ -594,14 +472,6 @@ CREATE TABLE IF NOT EXISTS knowledge_usage_fact_scope(
     scenario_id TEXT NOT NULL DEFAULT '',
     edc_family TEXT NOT NULL DEFAULT '',
     purpose TEXT NOT NULL DEFAULT ''
-  );
-
-CREATE TABLE IF NOT EXISTS learning_budget(
-    scope_id TEXT PRIMARY KEY,
-    total_cases BIGINT NOT NULL CHECK(total_cases >= 0),
-    succeeded_cases BIGINT NOT NULL CHECK(succeeded_cases >= 0),
-    cap_pct BIGINT NOT NULL CHECK(cap_pct > 0 AND cap_pct <= 20),
-    updated_at TEXT NOT NULL
   );
 
 ALTER TABLE knowledge_release_withdrawals ADD COLUMN IF NOT EXISTS code TEXT;

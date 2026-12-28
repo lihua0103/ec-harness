@@ -4,16 +4,16 @@
 import { createHash } from 'node:crypto';
 import { readFileSync, realpathSync, statSync } from 'node:fs';
 import { resolve, sep } from 'node:path';
-import { Workbook, type AlsSheetContent } from '@ec-clinical/platform-workbook';
+import { type AlsSheetContent } from '@ec-clinical/platform-workbook';
+import { openAnyWorkbook } from './spreadsheet-ml.js';
 import {
   parseChangeMark, parseBool, splitList, validateCrossFieldRule, validateDynamic, validateFieldLevel, withLogicParse,
   type CrossFieldRule, type DvpDocument, type DynamicSpec,
   type FieldLevelSpec, type ManualReviewProgramming, type ManualReviewRule, type VersionRow,
 } from './rules.js';
 
-export class DvpError extends Error {
-  constructor(readonly code: string, message?: string) { super(message ?? code); }
-}
+export { DvpError } from './errors.js';
+import { DvpError } from './errors.js';
 
 export function presenceNotices(): string[] {
   return ['UNRECOGNIZED_SHEETS_PRESENCE_ONLY：未识别 sheet 在 dm_dvp_parse_workbook 仅记录存在（可经 dm_dvp_read_workbook 读取）。'];
@@ -73,10 +73,8 @@ export function locateInsideDirectory(directory: string, workbookPath: string): 
   }
   const stat = statSync(real);
   if (!stat.isFile()) throw new DvpError('WORKBOOK_NOT_FILE');
-  if (!/\.(xlsx|xlsm)$/i.test(real)) {
-    throw new DvpError('WORKBOOK_NOT_XLSX', /\.xls$/i.test(real)
-      ? '旧版 .xls（二进制 BIFF）不能直接读取；请在 Excel 中另存为 .xlsx 后重试'
-      : '仅支持 .xlsx / .xlsm（OOXML）工作簿');
+  if (!/\.(xlsx|xlsm|xls)$/i.test(real)) {
+    throw new DvpError('WORKBOOK_NOT_XLSX', '仅支持 .xlsx / .xlsm（OOXML）或 SpreadsheetML 2003 .xls 工作簿');
   }
   return real;
 }
@@ -371,7 +369,7 @@ export interface OverviewResult { workbookPath: string; sha256: string; sheets: 
 export async function overviewDvpWorkbook(directory: string, workbookPath: string, signal?: AbortSignal): Promise<OverviewResult> {
   const real = locateInsideDirectory(directory, workbookPath);
   const buffer = readFileSync(real);
-  const workbook = await Workbook.open(buffer);
+  const workbook = await openAnyWorkbook(buffer);
   try {
     signal?.throwIfAborted();
     const sheets = await workbook.listSheets();
@@ -421,7 +419,7 @@ export async function parseDvpWorkbook(directory: string, workbookPath: string, 
   }
   const real = locateInsideDirectory(directory, workbookPath);
   const buffer = readFileSync(real);
-  const workbook = await Workbook.open(buffer);
+  const workbook = await openAnyWorkbook(buffer);
   try {
     signal?.throwIfAborted();
     const sheets = await workbook.listSheets();

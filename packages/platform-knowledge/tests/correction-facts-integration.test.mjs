@@ -79,7 +79,7 @@ test('L3/L4 集成：落账+同事务+重投确认核实+无事实重复拒+冲�
     assert.deepEqual(ack, {
       eventId: 'correx-de:corr-int-1', idempotencyKey: 'idem-int-1', accepted: true, effect: 'NOT_PROVEN',
     });
-    const rows = rawsql.query("SELECT * FROM knowledge_correction_facts WHERE correction_message_id = 'correx-de:corr-int-1'");
+    const rows = await rawsql.query("SELECT * FROM knowledge_correction_facts WHERE correction_message_id = 'correx-de:corr-int-1'");
     assert.equal(rows.rows.length, 1);
     assert.equal(rows.rows[0].effect, 'NOT_PROVEN');
 
@@ -88,7 +88,7 @@ test('L3/L4 集成：落账+同事务+重投确认核实+无事实重复拒+冲�
     assert.deepEqual(replay, {
       eventId: 'correx-de:corr-int-1', idempotencyKey: 'idem-int-1', accepted: true, effect: 'NOT_PROVEN', duplicate: true,
     });
-    assert.equal(rawsql.query("SELECT 1 FROM knowledge_correction_facts WHERE correction_message_id = 'correx-de:corr-int-1'").rows.length, 1);
+    assert.equal((await rawsql.query("SELECT 1 FROM knowledge_correction_facts WHERE correction_message_id = 'correx-de:corr-int-1'")).rows.length, 1);
 
     // 3) 无事实重复拒（L5）：删除事实行后重投，收件箱行仍 APPLIED 但事实不存在 →
     //    只读核实 MISSING 拒绝确认；连续两次重试都拒绝，绝不写回修补（事实表保持 0 行）。
@@ -97,26 +97,28 @@ test('L3/L4 集成：落账+同事务+重投确认核实+无事实重复拒+冲�
       new RegExp(CORRECTION_FACT_NOT_PERSISTED));
     assert.throws(() => deliverCorrectionInbox(portOfStore(), servicePrincipal, deliveryOf(), { resolveRun: registeredRun }),
       new RegExp(CORRECTION_FACT_NOT_PERSISTED));
-    assert.equal(rawsql.query("SELECT 1 FROM knowledge_correction_facts WHERE correction_message_id = 'correx-de:corr-int-1'").rows.length, 0);
-    assert.equal(rawsql.query("SELECT state FROM feedback_inbox WHERE event_id = 'correx-de:corr-int-1'").rows[0].state, 'APPLIED');
+    assert.equal((await rawsql.query("SELECT 1 FROM knowledge_correction_facts WHERE correction_message_id = 'correx-de:corr-int-1'")).rows.length, 0);
+    assert.equal((await rawsql.query("SELECT state FROM feedback_inbox WHERE event_id = 'correx-de:corr-int-1'")).rows[0].state, 'APPLIED');
 
-    // 4) 同键异内容冲突：同幂等键不同证据摘要直达 store → CORRECTION_FACT_CONFLICT，既有行不被覆盖。
+    // 4) 同键异内容冲突：先重落原事实（上一步为验证重投拒已删行），再以同幂等键不同证据摘要直达 store
+    //    → CORRECTION_FACT_CONFLICT，既有行不被覆盖。
+    store.recordCorrectionFact(normalizeCorrectionFact(factPayload()));
     const changed = normalizeCorrectionFact(factPayload({ evidenceDigest: 'c'.repeat(64) }));
     assert.throws(() => store.recordCorrectionFact(changed), new RegExp(CORRECTION_FACT_CONFLICT));
-    assert.equal(rawsql.query("SELECT evidence_digest FROM knowledge_correction_facts WHERE correction_message_id = 'correx-de:corr-int-1'").rows[0].evidence_digest, 'b'.repeat(64));
+    assert.equal((await rawsql.query("SELECT evidence_digest FROM knowledge_correction_facts WHERE correction_message_id = 'correx-de:corr-int-1'")).rows[0].evidence_digest, 'b'.repeat(64));
 
     // 5) 瞬时失败原样上抛并回滚（收件箱+事实同事务）：apply 抛非业务冲突异常不得永久 REJECTED，重投可重试成功。
     const failing = deliveryOf(factPayload({ outboxMessageId: 'correx-de:corr-fail', idempotencyKey: 'idem-fail' }));
     assert.throws(() => store.feedbackInboxApply(failing, () => { throw new Error('FACT_WRITE_FAILED'); }), /FACT_WRITE_FAILED/);
-    assert.equal(rawsql.query("SELECT 1 FROM feedback_inbox WHERE event_id = 'correx-de:corr-fail'").rows.length, 0);
-    assert.equal(rawsql.query("SELECT 1 FROM knowledge_correction_facts WHERE correction_message_id = 'correx-de:corr-fail'").rows.length, 0);
+    assert.equal((await rawsql.query("SELECT 1 FROM feedback_inbox WHERE event_id = 'correx-de:corr-fail'")).rows.length, 0);
+    assert.equal((await rawsql.query("SELECT 1 FROM knowledge_correction_facts WHERE correction_message_id = 'correx-de:corr-fail'")).rows.length, 0);
     const retried = store.feedbackInboxApply(failing, (payload) => {
       store.recordCorrectionFact(normalizeCorrectionFact(payload));
     });
     assert.equal(retried.state, 'APPLIED');
     assert.equal(retried.applied, true);
-    assert.equal(rawsql.query("SELECT 1 FROM knowledge_correction_facts WHERE correction_message_id = 'correx-de:corr-fail'").rows.length, 1);
-    assert.equal(rawsql.query("SELECT state FROM feedback_inbox WHERE event_id = 'correx-de:corr-fail'").rows[0].state, 'APPLIED');
+    assert.equal((await rawsql.query("SELECT 1 FROM knowledge_correction_facts WHERE correction_message_id = 'correx-de:corr-fail'")).rows.length, 1);
+    assert.equal((await rawsql.query("SELECT state FROM feedback_inbox WHERE event_id = 'correx-de:corr-fail'")).rows[0].state, 'APPLIED');
 
     // 5b) 受控确定性业务冲突可持久拒绝：apply 抛 CorrectionDeterministicRejection(CORRECTION_FACT_CONFLICT) → REJECTED+错误码，重投不重放。
     const conflictDelivery = deliveryOf(factPayload({ outboxMessageId: 'correx-de:corr-conflict', idempotencyKey: 'idem-conflict' }));
@@ -131,26 +133,26 @@ test('L3/L4 集成：落账+同事务+重投确认核实+无事实重复拒+冲�
     assert.equal(conflictAgain.state, 'REJECTED');
     assert.equal(conflictAgain.errorCode, CORRECTION_FACT_CONFLICT);
     assert.equal(conflictApplies, 1);
-    assert.equal(rawsql.query("SELECT 1 FROM knowledge_correction_facts WHERE correction_message_id = 'correx-de:corr-conflict'").rows.length, 0);
-    assert.equal(rawsql.query("SELECT state, error_code FROM feedback_inbox WHERE event_id = 'correx-de:corr-conflict'").rows[0].state, 'REJECTED');
+    assert.equal((await rawsql.query("SELECT 1 FROM knowledge_correction_facts WHERE correction_message_id = 'correx-de:corr-conflict'")).rows.length, 0);
+    assert.equal((await rawsql.query("SELECT state, error_code FROM feedback_inbox WHERE event_id = 'correx-de:corr-conflict'")).rows[0].state, 'REJECTED');
 
     // 5c) 同名普通异常（非受控类型，模拟存储异常 message 偶然同名）→ 不得持久拒绝：原样上抛回滚，重投可完成。
     const sameNameDelivery = deliveryOf(factPayload({ outboxMessageId: 'correx-de:corr-samename', idempotencyKey: 'idem-samename' }));
     assert.throws(() => store.feedbackInboxApply(sameNameDelivery, () => { throw new Error(CORRECTION_FACT_CONFLICT); }),
       new RegExp(CORRECTION_FACT_CONFLICT));
-    assert.equal(rawsql.query("SELECT 1 FROM feedback_inbox WHERE event_id = 'correx-de:corr-samename'").rows.length, 0);
+    assert.equal((await rawsql.query("SELECT 1 FROM feedback_inbox WHERE event_id = 'correx-de:corr-samename'")).rows.length, 0);
     const sameNameRetried = store.feedbackInboxApply(sameNameDelivery, (payload) => {
       store.recordCorrectionFact(normalizeCorrectionFact(payload));
     });
     assert.equal(sameNameRetried.state, 'APPLIED');
-    assert.equal(rawsql.query("SELECT 1 FROM knowledge_correction_facts WHERE correction_message_id = 'correx-de:corr-samename'").rows.length, 1);
+    assert.equal((await rawsql.query("SELECT 1 FROM knowledge_correction_facts WHERE correction_message_id = 'correx-de:corr-samename'")).rows.length, 1);
 
     // 6) 跨域拒：权威登记租户不符 → FORBIDDEN，不写收件箱、不落事实。
     const foreign = deliveryOf(factPayload({ outboxMessageId: 'correx-de:corr-foreign', idempotencyKey: 'idem-foreign' }));
     assert.throws(() => deliverCorrectionInbox(portOfStore(), servicePrincipal, foreign, {
       resolveRun: () => ({ context: { orgId: 'other', region: 'eu', projectId: 'p-int' } }),
     }), new RegExp(CORRECTION_DELIVERY_FORBIDDEN));
-    assert.equal(rawsql.query("SELECT 1 FROM feedback_inbox WHERE event_id = 'correx-de:corr-foreign'").rows.length, 0);
+    assert.equal((await rawsql.query("SELECT 1 FROM feedback_inbox WHERE event_id = 'correx-de:corr-foreign'")).rows.length, 0);
   } finally {
     await rawsql.end().catch(() => undefined);
     store?.close?.();

@@ -4,9 +4,11 @@ import type { Context } from '@deepseek-ai/cordis';
 import { defineTool, type ToolExecution } from '@deepseek-ai/dsh-tools';
 import { join } from 'node:path';
 import { PlatformControlService, type ControlStatus } from './service.js';
+import { createRoleCardAuthority } from './identity/role-card-authority.js';
+import { createPlannerFromDeploymentConfig } from './scenarios/planner-config.js';
+import { isProductionProcess } from './bootstrap.js';
 import { PlatformError } from './registry.js';
 import { stripInternalRunFields } from './runs.js';
-import { toLearningCaseSourceEvent } from './learning/case-source-event.js';
 import { AuthorizationError, LocalOperatorPolicy, type Principal } from './policy.js';
 import { devPrincipal } from './dev-accounts.js';
 import { RunError } from '@ec-clinical/platform-runtime';
@@ -75,7 +77,9 @@ export const publicRun = <T extends {
   return {
     ...stripInternalRunFields(rest),
     anchor,
-    sessionId: anchor?.sessionId ?? record.result?.sessionId ?? null,
+    // 运行对话的同一数据源：优先本次运行实际产生的原生会话（result.sessionId），
+    // 只有缺失时才回落到锚定会话（工作绑定会话）。
+    sessionId: record.result?.sessionId ?? anchor?.sessionId ?? null,
     roundId,
   };
 };
@@ -270,6 +274,9 @@ export function apply(ctx: Context, config: Config = {}): void {
   // 在此直接抛错拒绝启动（bundle 装配失败），只有 dev/test 允许回落 SQLite。
   const controlStore = openControlStore(validated);
   const policy = new LocalOperatorPolicy(validated.allowedApps ? { allowedApps: validated.allowedApps } : {});
+  // CR01-05 r2：实例闭包权威（默认部署包 loader，全 pending 生产恒拒，不代签）；授权侧经 configureRunAuthorizationWiring 同 loader 同解析器。
+  const roleCardAuthority = createRoleCardAuthority();
+  const autonomousPlanner = createPlannerFromDeploymentConfig(validated.autonomousPlanning, process.env);
   const service = new PlatformControlService(
     resolveStorePath(validated),
     null,
@@ -279,8 +286,12 @@ export function apply(ctx: Context, config: Config = {}): void {
       requireReleaseApproval: validated.requireReleaseApproval,
       requireModelHealth: validated.requireModelHealth,
       requireModelApproval: validated.requireModelApproval,
+      ...(autonomousPlanner === undefined ? {} : { autonomousPlanner }),
       // REL-01：应用登记必须声明 requiredRoles；部署入口默认开启，显式 off 才兼容旧描述符。
       requireAppRequiredRoles: process.env.EC_CLINICAL_REQUIRE_APP_REQUIRED_ROLES !== 'off',
+      // CR01-05 r2：生产入口注入派步逐次核卡实例读口（与 Run 授权同 loader 同解析器）；共用 bootstrap isProductionProcess。
+      // 演练（非 production）不伪装生产：不注入，评测路径行为不变。
+      ...(isProductionProcess() ? { roleCardVerified: roleCardAuthority.verified } : {}),
       ...(controlStore.store !== undefined ? { store: controlStore.store } : {}),
       artifactRoot: controlStore.artifactRoot,
       // ENT-04：部署级资产准入（region/allowedProviders）；缺省不启用，既有部署行为不变。
@@ -344,49 +355,6 @@ export function apply(ctx: Context, config: Config = {}): void {
   // 同进程知识服务在未配置 runBindingFile 的 profile（如 web）也要按 Run 查控制面登记；
   // 通过 ctx 端口交给知识插件装配的 resolver 闭包，不依赖插件装配先后或文件口。
   ctx.provide('clinicalKnowledgeRunResolver', resolveBinding);
-  // ADR-0005 D2：把学习个案事件（只有标识与摘要）投影为知识服务的“待分析”结局——不是候选，
-  // 也不改写 Run 状态。知识智能体随后按同一 eventId 的个案提炼候选（captureSafeAbstract + sourceCaseId）；
-  // 重复投递由知识服务按 (eventId, contributor, projectionVersion) 去重。
-  // T04：控制面已把事件持久入队（knowledge_capture_outbox），本 sink 在泵投递时执行；
-  // 返回 outcome 让泵区分交付成功 / RETRY_REQUIRED / 已记录的显式冲突结局。
-  // 投递分三级：DSH bundle 同进程（clinicalKnowledge）走 captureFromProjection（带投影台账）；
-  // 分进程部署走装配好的 knowledgeAccess（HttpKnowledgeAccess）经 /learning/cases/open 开案
-  // （个案开案自带 (tenant, pluginId, eventId, hypothesisKey) 幂等）；两者都缺 = 部署缺口，
-  // 必须显式失败让泵按退避重试→死信→审计留痕，绝不静默吞事件（否则消息会被标 DONE 而个案永远不开）。
-  service.setKnowledgeCaptureSink(({ event, context }) => {
-    const knowledge = ctx.get('clinicalKnowledge') as
-      | {
-          captureFromProjection: (
-            context: { pluginId: string; projectId?: string; orgId?: string; region?: string },
-            input: unknown,
-          ) => { outcome?: string } | void;
-        }
-      | undefined;
-    // 知识事件合同只认 run.failed / program.revised / qc.completed / business.clarified；
-    // 学习个案现产出 6 类信号（另含 run.unknown / decision.approved / revision.manual_edited /
-    // review.commented）：run.unknown 仍投影为 run.failed（同一去重键与处置），其余 5 类原样透传，
-    // 不折叠；复核决定仍投影为 qc.completed，program.revised / business.clarified 由既有入口产生。
-    const sourceEvent = toLearningCaseSourceEvent(event);
-    if (typeof knowledge?.captureFromProjection === 'function') {
-      return knowledge.captureFromProjection(context, {
-        event: sourceEvent,
-        disposition: 'PENDING_ANALYSIS',
-      });
-    }
-    const access = service.getKnowledgeAccess();
-    if (!access) throw new PlatformError('KNOWLEDGE_CAPTURE_SINK_UNAVAILABLE',
-      '未装配知识服务（同进程 clinicalKnowledge 或 knowledgeCaptureServiceUrl 均缺失），学习个案无法投递');
-    return access.learningCaseOpen(
-      {
-        actorId: 'service:platform-control', kind: 'service',
-        ...(context.orgId !== undefined ? { orgId: context.orgId } : {}),
-        ...(context.region !== undefined ? { region: context.region } : {}),
-        ...(event.semantics?.clinical ? { pluginIds: [context.pluginId] } : {}),
-      },
-      context,
-      { sourceEvent, hypothesisKey: 'PENDING_ANALYSIS' },
-    ).then((opened) => ({ outcome: 'PENDING_ANALYSIS', caseId: opened.case.caseId, duplicate: opened.duplicate }));
-  });
   ctx.provide('platformControl', service);
   // TRN-02：台账装配时把训练接线交出去（与 arm 查询同一实例）；未装配就不提供，
   // 启动 HTTP 的宿主按「缺省即 503」处理，训练路径不会静默 404。

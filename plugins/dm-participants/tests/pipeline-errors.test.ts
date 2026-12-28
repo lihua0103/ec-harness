@@ -23,9 +23,9 @@ async function withHost(
     registerContribution: () => () => {},
     registerAgentManifest: () => () => {},
     importSeeds: () => ({ imported: 0, revised: 0, conflicts: [], digest: 'synthetic-seed-fixture' }),
-    // H02-05/REG-06：受管消费必须 runId——方法工具只走 Run 固定快照，故障注入点随之改为 searchPinnedForRun。
-    searchPinnedForRun: search,
-  } satisfies Pick<Context['clinicalKnowledge'], 'registerContribution' | 'registerAgentManifest' | 'importSeeds' | 'searchPinnedForRun'>;
+    // H02-05/REG-06：受管消费必须 runId——方法工具只走 Run 固定快照，故障注入点随之改为 unifiedPluginSearch。
+    unifiedPluginSearch: search,
+  } satisfies Pick<Context['clinicalKnowledge'], 'registerContribution' | 'registerAgentManifest' | 'importSeeds' | 'unifiedPluginSearch'>;
   try {
     ctx.provide('systemPrompt', prompt);
     await ctx.plugin(Tools);

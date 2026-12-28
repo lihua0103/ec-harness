@@ -134,27 +134,3 @@ test('企业目录拒绝区域、组织、时间、身份、岗位及项目歧�
     denied(() => policy.clinicalGrant(writer, 'x'));
   }
 });
-
-test('多个项目顺序加载期间撤销首项目岗位，清单不泄露先前取得的候选', async () => {
-  const { ClinicalReviewBridge } = await import('../src/learning/clinical-review-authority.js');
-  const { policy } = context();
-  const before = snapshot();
-  before.projects[1]!.members = [member('user:b', 'clinical.qc')];
-  policy.sync(before);
-  const asked: string[] = [];
-  const access = {
-    async reviewCandidates(_user: unknown, ctx: { projectId: string }) {
-      asked.push(ctx.projectId);
-      if (ctx.projectId === 'y') {
-        const after = structuredClone(before);
-        after.capturedAt = at(0);
-        after.projects[0]!.members = [member('user:b', 'clinical.dm')];
-        policy.sync(after);
-      }
-      return [{ candidateId: 'k', projectId: ctx.projectId, revision: 1 }];
-    },
-  } as unknown as import('@ec-clinical/platform-knowledge/access').KnowledgeAccess;
-  const bridge = new ClinicalReviewBridge();
-  await assert.rejects(bridge.candidates(policy, user('b', 'reviewer'), access), AuthorizationError);
-  assert.deepEqual(asked, ['x', 'y']);
-});

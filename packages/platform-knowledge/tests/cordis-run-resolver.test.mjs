@@ -37,6 +37,9 @@ async function prepareStore(t) {
     });
     const receipt = await source.validate(context, 'resolver.k1', captured.revision, 'suite-resolver', validator);
     assert.equal(receipt.state, 'ACTIVE');
+    source.publishRelease(manager, {
+      pluginId, audience: 'org:acme', entries: [{ knowledgeId: 'resolver.k1', revision: captured.revision }], expectedVersion: 0,
+    });
     const bind = source.bindKnowledge(manager, {
       pluginId, projectId, appId: 'app-demo', appVersion: '1.0.0',
       releaseDigest: 'release-digest-1', idempotencyKey: 'bind:run-1:1',

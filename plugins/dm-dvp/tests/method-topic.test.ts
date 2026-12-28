@@ -37,7 +37,36 @@ test('没给或归不进去：检索全部主题并如实标记', () => {
     assert.equal(r.matched, 'all');
     assert.deepEqual(r.topics, ALL_METHOD_TOPICS);
   }
-  assert.deepEqual(ALL_METHOD_TOPICS, ['template', 'writer', 'firewhen', 'render', 'protocol', 'extraction', 'uat', 'boundary', 'cases', 'design']);
+  // 2026-12-27：主题全集以插件知识清单（manifest taxonomy.topics）为准，不在代码里写死；
+  // 此前写死的 5 组并集漏掉 standards 与 change-mark，属于真实检索缺口。
+  const manifest = JSON.parse(readFileSync(new URL('../knowledge/manifest.json', import.meta.url), 'utf8')) as { taxonomy: { topics: string[] } };
+  assert.deepEqual(ALL_METHOD_TOPICS, manifest.taxonomy.topics, '全部主题 = 清单声明');
+  for (const topic of ['standards', 'change-mark']) assert.ok(ALL_METHOD_TOPICS.includes(topic), `清单主题 ${topic} 必须在全部主题里`);
+});
+
+test('清单声明但不在 5 个方法主题组里的知识主题按精确值命中（声明多少认多少）', () => {
+  for (const topic of ['standards', 'change-mark', 'design', 'writer']) {
+    assert.deepEqual(resolveMethodTopic(topic), { topic, matched: 'exact', topics: [topic] });
+  }
+  // 方法主题组名保持原口径：组名精确值展开为组内全部知识主题。
+  assert.deepEqual(resolveMethodTopic('template'), { topic: 'template', matched: 'exact', topics: METHOD_TOPIC_MAP.template });
+});
+
+test('方法主题组来自 manifest taxonomy.topicGroups（数据驱动，不在代码写死常量）', () => {
+  const manifest = JSON.parse(readFileSync(new URL('../knowledge/manifest.json', import.meta.url), 'utf8')) as {
+    taxonomy: { topics: string[]; topicGroups: Record<string, string[]> };
+  };
+  assert.deepEqual([...METHOD_TOPICS], Object.keys(manifest.taxonomy.topicGroups), '组名顺序与清单一致');
+  assert.deepEqual(METHOD_TOPIC_MAP, manifest.taxonomy.topicGroups, '组内容与清单一致');
+  for (const topics of Object.values(manifest.taxonomy.topicGroups)) {
+    assert.ok(topics.length > 0);
+    for (const topic of topics) {
+      assert.ok(manifest.taxonomy.topics.includes(topic), `组内主题 ${topic} 必须在 taxonomy.topics 声明`);
+    }
+  }
+  const source = readFileSync(new URL('../src/knowledge-seeds.ts', import.meta.url), 'utf8');
+  assert.equal(source.includes("['template', 'firewhen', 'protocol', 'uat', 'cases']"), false, '不再硬编码 5 组常量');
+  assert.ok(source.includes('taxonomy?.topicGroups'), '组定义改读 manifest');
 });
 
 test('工具参数不再用 enum/required 把校验挡在执行之前', () => {

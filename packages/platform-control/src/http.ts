@@ -168,15 +168,6 @@ export interface WorkbenchApiOptions {
 const MAX_BODY = 1024 * 1024;
 /** REG-03①：模板母本经 base64 上行，沿用知识服务同一上限（base64 字符上限 + JSON 包装余量）。 */
 const TEMPLATE_BODY_MAX = TEMPLATE_MAX_BASE64_CHARS + 2_000_000;
-/** KG5 AC3：候选隔离理由封闭枚举——与权威服务 revision-hold 的 REVISION_HOLD_REASON_CODES 同域。
- *  权威服务仍是语义裁决方；控制面网关仅做同域先行校验（CR-02 fail-closed，非法 400 不转发）。 */
-const REVIEW_HOLD_REASON_CODES: ReadonlySet<string> = new Set([
-  'TEST_ARTIFACT',
-  'EMPTY_PAYLOAD',
-  'VERIFIED_DUPLICATE',
-  'DISPROVED',
-  'RELEASE_HOLD',
-]);
 const MIME: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
@@ -220,7 +211,8 @@ export const publicRun = (record: RunRecord) => {
   const roundId = typeof contextObject?.roundId === 'string' ? contextObject.roundId : null;
   // M12（CR03）：输出去除全部内部键（含嵌套）——不靠入参白名单；roundId 保留。
   const safe = stripInternalRunFields(rest);
-  return { ...safe, anchor, sessionId: anchor?.sessionId ?? record.result?.sessionId ?? null, roundId };
+  // 与 cordis publicRun 同口径：优先本次运行实际产生的原生会话（result.sessionId）。
+  return { ...safe, anchor, sessionId: record.result?.sessionId ?? anchor?.sessionId ?? null, roundId };
 };
 /** D26: identity-shaped fields a request body must never carry. The authorization re-review
  *  context (role/actor/org) is derived from the authenticated Principal by the gateway; a body
@@ -267,16 +259,6 @@ export const publicArtifact = (artifact: ArtifactRecord) => {
   const { sealedPath: _sealedPath, ...rest } = artifact;
   return rest;
 };
-
-/** U-05 审核面回执转出：知识服务候选视图的可选回执字段（控制面只读投影）。 */
-interface ReviewReceiptRow {
-  candidateId: string;
-  receipts?: Array<{ receiptDigest: string; revision: number; outcome: string; appliedAt: string }>;
-  acceptedEvents?: Array<{ acceptedBy: string; receiptDigests: string[]; at: string }>;
-}
-
-/** CSV 单元格转义（逗号/引号/换行；值只来自标识与摘要）。 */
-const csvCell = (value: string): string => (/[",\r\n]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value);
 
 const json = (res: ServerResponse, status: number, body: unknown): void => {
   const text = JSON.stringify(body);
@@ -345,9 +327,8 @@ const knowledgeCodeOf = (error: unknown): string | null => {
 };
 const knowledgeErrorStatus = (code: string): number => {
   if (['KNOWLEDGE_SERVICE_PRESENTATION_DENIED', 'KNOWLEDGE_REVIEW_NOT_ALLOWED', 'KNOWLEDGE_VALIDATION_FORBIDDEN',
-    // KG5：持有中的修订拒绝处置（FORBIDDEN_CODES）、清点主体缺租户授权（/inventory-facts 路由闸）
     // ——治理面显式拒绝与权威服务同按 403 传递，不得静默折成 400。
-    'KNOWLEDGE_REVIEW_CANDIDATE_HELD', 'KNOWLEDGE_INVENTORY_TENANT_REQUIRED'].includes(code)) return 403;
+    'KNOWLEDGE_REVIEW_NOT_ALLOWED'].includes(code)) return 403;
   if (/TEMPLATE_FORBIDDEN|TEMPLATE_TENANT_MISMATCH/.test(code)) return 403;
   if (code === 'TEMPLATE_ASSET_TOO_LARGE') return 413;
   if (/_NOT_FOUND$|_UNAVAILABLE$/.test(code) && code !== 'KNOWLEDGE_SERVICE_UNAVAILABLE') return 404;
@@ -1259,58 +1240,27 @@ export function createWorkbenchServer(options: WorkbenchApiOptions): Server {
         return;
       }
     }
-    // ── L3 学习个案与提案（§5 learning.proposeFromCase 行为合同） ──
-    if (segments[1] === 'learning') {
-      if (segments.length === 3 && segments[2] === 'cases' && method === 'GET') {
-        const pluginId = url.searchParams.get('pluginId') ?? '';
-        if (!pluginId) throw new PlatformError('REQUEST_JSON_INVALID', 'pluginId');
-        json(res, 200, {
-          items: await service.learningCasesList(principal, {
-            pluginId,
-            ...(url.searchParams.get('projectId') ? { projectId: url.searchParams.get('projectId')! } : {}),
-            ...(url.searchParams.get('status')
-              ? { status: url.searchParams.get('status') as 'PENDING' | 'NO_REUSABLE' | 'PROPOSED' | 'CONFLICT' }
-              : {}),
-          }),
-        });
+    if (segments[1] === 'learning-loops') {
+      if (segments.length === 2 && method === 'GET') {
+        json(res, 200, { items: service.autonomousLearningLoops(principal) });
         return;
       }
-      if (segments.length === 4 && segments[2] === 'cases' && segments[3] === 'open' && method === 'POST') {
+      if (segments.length === 4 && segments[3] === 'stop' && method === 'POST') {
         const body = objectBody(await readBody(req));
-        json(res, 201, await service.learningCaseOpen(principal, {
-          pluginId: String(body.pluginId ?? ''),
-          ...(typeof body.projectId === 'string' ? { projectId: body.projectId } : {}),
-          sourceEvent: body.sourceEvent as Parameters<typeof service.learningCaseOpen>[1]['sourceEvent'],
-          hypothesisKey: String(body.hypothesisKey ?? ''),
-          ...(typeof body.category === 'string' ? { category: body.category } : {}),
-        }));
+        const stopped = service.stopAutonomousLearningLoop(segments[2], typeof body.reason === 'string' ? body.reason : '', principal);
+        if (stopped === undefined) throw new PlatformError('LEARNING_LOOP_NOT_FOUND', segments[2]);
+        json(res, 200, { item: stopped });
         return;
       }
-      if (segments.length === 5 && segments[2] === 'cases' && segments[4] === 'disposition' && method === 'POST') {
+      if (segments.length === 4 && segments[3] === 'resume' && method === 'POST') {
         const body = objectBody(await readBody(req));
-        json(res, 200, await service.learningCaseDispose(principal, {
-          pluginId: String(body.pluginId ?? ''),
-          ...(typeof body.projectId === 'string' ? { projectId: body.projectId } : {}),
-          caseId: decodeURIComponent(segments[3]),
-          disposition: body.disposition as 'NO_REUSABLE' | 'PENDING' | 'CONFLICT',
-          expectedUpdatedAt: body.expectedUpdatedAt as string | undefined,
-          ...(typeof body.reason === 'string' ? { reason: body.reason } : {}),
-        }));
-        return;
-      }
-      if (segments.length === 5 && segments[2] === 'cases' && segments[4] === 'propose' && method === 'POST') {
-        const body = objectBody(await readBody(req));
-        json(res, 201, await service.learningProposeFromCase(principal, {
-          pluginId: String(body.pluginId ?? ''),
-          ...(typeof body.projectId === 'string' ? { projectId: body.projectId } : {}),
-          caseId: decodeURIComponent(segments[3]),
-          contributionConfirmed: body.contributionConfirmed === true,
-          idempotencyKey: String(body.idempotencyKey ?? ''),
-          draft: (body.draft ?? {}) as Record<string, unknown>,
-        }));
+        const resumed = service.resumeAutonomousLearningLoop(segments[2], typeof body.reason === 'string' ? body.reason : '', principal);
+        if (resumed === undefined) throw new PlatformError('LEARNING_LOOP_NOT_FOUND', segments[2]);
+        json(res, 200, { item: resumed });
         return;
       }
     }
+    // V2.1：学习沉淀统一走统一知识库通道（旧学习个案 API 已删除）。
     // KNW-17 知识引用四要素展示：按 runId 读引用（来源/适用性/反例/验证范围），缺要素由映射
     // 置 null 并标 unknown。知识权威服务未装配是部署缺口，按 503 如实降级，不伪造空引用。
     if (segments[1] === 'knowledge' && segments[2] === 'citations' && segments.length === 3 && method === 'GET') {
@@ -1323,6 +1273,19 @@ export function createWorkbenchServer(options: WorkbenchApiOptions): Server {
       return;
     }
     // ── L3 知识发布清单（不可变清单 + expectedVersion 指针 + 撤回台账） ──
+    if (segments[1] === 'knowledge' && segments[2] === 'conflicts' && segments.length === 3 && method === 'GET') {
+      json(res, 200, { items: await service.unifiedKnowledgeConflicts(principal) });
+      return;
+    }
+    if (segments[1] === 'knowledge' && segments[2] === 'conflicts' && segments[3] === 'resolve' && segments.length === 4 && method === 'POST') {
+      const body = objectBody(await readBody(req));
+      json(res, 200, await service.resolveUnifiedKnowledgeConflict(principal, body));
+      return;
+    }
+    if (segments[1] === 'knowledge' && segments[2] === 'maintenance' && segments.length === 3 && method === 'GET') {
+      json(res, 200, await service.runUnifiedKnowledgeMaintenance(principal, { executeDeprojectize: false }));
+      return;
+    }
     if (segments[1] === 'knowledge' && segments[2] === 'releases') {
       if (segments.length === 3 && method === 'GET') {
         const pluginId = url.searchParams.get('pluginId') ?? '';
@@ -1401,136 +1364,6 @@ export function createWorkbenchServer(options: WorkbenchApiOptions): Server {
         }));
         return;
       }
-    }
-    // ── H03-04 审核面：候选只读清单 + 操作者验收（仅 operator；业务 Run 视图不可达） ──
-    if (segments[1] === 'knowledge' && segments[2] === 'review' && segments[3] === 'candidates') {
-      if (segments.length === 4 && method === 'GET') {
-        json(res, 200, { items: await service.knowledgeReviewCandidates(principal) });
-        return;
-      }
-      if (segments.length === 5 && segments[4] === 'accept' && method === 'POST') {
-        const body = objectBody(await readBody(req));
-        json(res, 200, await service.acceptKnowledgeCandidate(
-          principal,
-          String(body.candidateId ?? ''),
-          typeof body.expectedRevision === 'number' ? body.expectedRevision : 0,
-        ));
-        return;
-      }
-      // 知识候选状态处置（撤回/替代/冲突标记）：与 accept 同一审核面写口径；state/reason 校验
-      // 与审计事件都在权威服务内，这里只做非空防呆后转发，拒绝码原样透传不静默。
-      if (segments.length === 5 && segments[4] === 'state' && method === 'POST') {
-        const body = objectBody(await readBody(req));
-        const candidateId = String(body.candidateId ?? '');
-        const state = String(body.state ?? '');
-        const reason = String(body.reason ?? '');
-        if (!candidateId) throw new PlatformError('REQUEST_JSON_INVALID', 'candidateId');
-        if (!state) throw new PlatformError('REQUEST_JSON_INVALID', 'state');
-        if (!reason) throw new PlatformError('REQUEST_JSON_INVALID', 'reason');
-        json(res, 200, await service.setKnowledgeReviewCandidateState(principal, {
-          candidateId,
-          expectedRevision: typeof body.expectedRevision === 'number' ? body.expectedRevision : 0,
-          state,
-          reason,
-          ...(typeof body.code === 'string' && body.code !== '' ? { code: body.code } : {}),
-        }));
-        return;
-      }
-    }
-    // ── KG5 r1：审核面只读清点（脱敏聚合，GET）与候选隔离处置（写口径同 accept/state，POST）。
-    //  租户不来自请求体：清点 body 恒空，隔离命令只带命令字段；鉴权/审计在 service 内完成，
-    //  拒绝码原样透传不静默。 ──
-    if (segments[1] === 'knowledge' && segments[2] === 'review' && segments[3] === 'inventory') {
-      if (segments.length === 4 && method === 'GET') {
-        json(res, 200, await service.knowledgeReviewInventory(principal));
-        return;
-      }
-    }
-    if (segments[1] === 'knowledge' && segments[2] === 'review' && segments[3] === 'hold') {
-      if (segments.length === 4 && method === 'POST') {
-        const body = objectBody(await readBody(req));
-        const knowledgeId = String(body.knowledgeId ?? '');
-        // CR-02（KG5 r2 UI 审查）：全部命令字段在网关先行失败关闭，非法一律 400，禁静默补值——
-        // revision 正安全整数（须等于当前修订）、expectedVersion 非负安全整数（无隔离行为 0）、
-        // held 必须 JSON 布尔（缺省强转 false 会把误发隔离静默变「恢复」）、reasonCode 封闭枚举
-        //（与权威服务 revision-hold REVISION_HOLD_REASON_CODES 同域，语义裁决仍在权威服务）、
-        // evidenceRef 必填且封闭格式（拒绝路径/网址/邮箱/空白）。
-        if (!knowledgeId) throw new PlatformError('REQUEST_JSON_INVALID', 'knowledgeId');
-        // typeof 先收窄再校验：body 字段是 unknown，Number.isSafeInteger 不缩窄类型，直接透传给
-        // number 形参会带出 any/unknown（r2 类型审查）。revision 正安全整数、expectedVersion 非负。
-        const revision = body.revision;
-        if (typeof revision !== 'number' || !Number.isSafeInteger(revision) || revision < 1) {
-          throw new PlatformError('REQUEST_JSON_INVALID', 'revision');
-        }
-        const expectedVersion = body.expectedVersion;
-        if (typeof expectedVersion !== 'number' || !Number.isSafeInteger(expectedVersion) || expectedVersion < 0) {
-          throw new PlatformError('REQUEST_JSON_INVALID', 'expectedVersion');
-        }
-        const held = body.held;
-        if (typeof held !== 'boolean') throw new PlatformError('REQUEST_JSON_INVALID', 'held');
-        const reasonCode = body.reasonCode;
-        if (typeof reasonCode !== 'string' || !REVIEW_HOLD_REASON_CODES.has(reasonCode)) {
-          throw new PlatformError('REQUEST_JSON_INVALID', 'reasonCode');
-        }
-        const evidenceRef = body.evidenceRef;
-        if (typeof evidenceRef !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,95}$/.test(evidenceRef)) {
-          throw new PlatformError('REQUEST_JSON_INVALID', 'evidenceRef');
-        }
-        json(res, 200, await service.setKnowledgeReviewCandidateHold(principal, {
-          knowledgeId,
-          revision,
-          expectedVersion,
-          held,
-          reasonCode,
-          evidenceRef,
-        }));
-        return;
-      }
-    }
-    // ── U-05 审核面回执：读取验收回执台账与 CSV 导出（鉴权沿用审核面 candidates） ──
-    if (segments[1] === 'knowledge' && segments[2] === 'review' && segments[3] === 'receipts') {
-      if ((segments.length === 4 || (segments.length === 5 && segments[4] === 'export')) && method === 'GET') {
-        const candidateId = url.searchParams.get('candidateId') ?? '';
-        if (!candidateId) throw new PlatformError('REQUEST_JSON_INVALID', 'candidateId');
-        const rows: ReviewReceiptRow[] = await service.knowledgeReviewCandidates(principal);
-        const row = rows.find((item) => item.candidateId === candidateId);
-        if (!row) throw new PlatformError('KNOWLEDGE_NOT_FOUND', candidateId);
-        const receipts = row.receipts ?? [];
-        const acceptedEvents = row.acceptedEvents ?? [];
-        if (segments.length === 5) {
-          const acceptedBy = new Map<string, string>();
-          for (const event of acceptedEvents) for (const digest of event.receiptDigests) acceptedBy.set(digest, event.acceptedBy);
-          const lines = ['candidateId,revision,acceptedBy,receiptDigest,at'];
-          for (const receipt of receipts)
-            lines.push(
-              [candidateId, String(receipt.revision), acceptedBy.get(receipt.receiptDigest) ?? '', receipt.receiptDigest, receipt.appliedAt]
-                .map(csvCell)
-                .join(','),
-            );
-          const text = `${lines.join('\n')}\n`;
-          res.writeHead(200, {
-            'Content-Type': 'text/csv; charset=utf-8',
-            'Content-Length': Buffer.byteLength(text),
-            'Content-Disposition': `attachment; filename="review-receipts-${candidateId.replace(/[^A-Za-z0-9._-]/g, '_')}.csv"`,
-            'Cache-Control': 'no-store',
-            'X-Content-Type-Options': 'nosniff',
-          });
-          res.end(text);
-          return;
-        }
-        json(res, 200, { receipts, acceptedEvents });
-        return;
-      }
-    }
-    // ── 验证镜头读取代理：工作台经控制面转发到知识权威服务（KNW-10，operator 专用路由） ──
-    if (segments[1] === 'knowledge' && segments[2] === 'lens' && segments[3] === 'read' && segments.length === 4 && method === 'POST') {
-      const body = objectBody(await readBody(req));
-      json(res, 200, await service.knowledgeLensRead(
-        principal,
-        String(body.knowledgeId ?? ''),
-        typeof body.revision === 'number' ? body.revision : undefined,
-      ));
-      return;
     }
     // ── T04：知识捕获 outbox 状态与死信重放（运维观测面，不记录私有正文） ──
     if (segments[1] === 'learning' && segments[2] === 'capture-outbox' && method === 'POST' && segments.length === 3) {
@@ -2305,10 +2138,15 @@ export function createWorkbenchServer(options: WorkbenchApiOptions): Server {
         json(res, 200, service.getWorkFormation(segments[2], principal));
         return;
       }
+      // A2/B r3：受信供稿证据最小投影（只读；复用 GET formation 的鉴权与绑定，不改其同步入口）。
+      if (segments.length === 5 && segments[3] === 'formation' && segments[4] === 'contribution-evidence' && method === 'GET') {
+        json(res, 200, await service.getWorkContributionEvidence(segments[2], principal));
+        return;
+      }
       if (segments.length === 4 && segments[3] === 'formation' && method === 'POST') {
         const body = objectBody(await readBody(req));
         assertNoIdentityInBody(body);
-        json(res, 201, service.startWorkFormation(segments[2], body as FormationStartInput, principal));
+        json(res, 201, await service.startWorkFormationResolved(segments[2], body as FormationStartInput, principal));
         return;
       }
       // ORC-03：编排者建议入口——控制面裁决后仅返回 accepted/拒绝码，不替编排者执行操作。

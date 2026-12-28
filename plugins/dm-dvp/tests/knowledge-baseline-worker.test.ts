@@ -32,7 +32,7 @@ const VALID_CAPTURE = {
   syntheticCases: [{ input: 'a > b', expected: 'fire when a > b' }],
   version: '1.0.0',
   title: '字段级必填与未来日期列位映射',
-  topics: ['field-level-column-mapping'],
+  topics: ['firewhen'],
 };
 
 interface Tool { execute: (args: unknown, exec: unknown) => Promise<Record<string, unknown>> }
@@ -119,6 +119,8 @@ function workerFixture(t: { after: (fn: () => void) => void }, options: { hideTe
 
 function captureWorkspace() {
   const dir = mkdtempSync(join(tmpdir(), 'dvp-baseline-ws-'));
+  const previousRoots = process.env.DM_WORKSPACE_ROOTS;
+  process.env.DM_WORKSPACE_ROOTS = dir;
   mkdirSync(join(dir, 'diff'), { recursive: true });
   const generatedBytes = Buffer.from('synthetic generated workbook for baseline worker test');
   writeFileSync(join(dir, 'diff', 'generated.bin'), generatedBytes);
@@ -136,7 +138,11 @@ function captureWorkspace() {
     pages: [{ page: 'EditChecks', baselineRows: 10, generatedRows: 10, matched: 8, differing: 2 }],
     attribution: { t1: 0, t2: 2, t3: 0, templateDrift: 0, pluginDefect: 0, unclassified: 0 },
   }));
-  return { dir, relPath: 'diff/round-diff.json', cleanup: () => rmSync(dir, { recursive: true, force: true }) };
+  return { dir, relPath: 'diff/round-diff.json', cleanup: () => {
+    if (previousRoots === undefined) delete process.env.DM_WORKSPACE_ROOTS;
+    else process.env.DM_WORKSPACE_ROOTS = previousRoots;
+    rmSync(dir, { recursive: true, force: true });
+  } };
 }
 
 const registerBaseline = (service: any, orgId: string, region: string) => {
@@ -151,35 +157,16 @@ const registerBaseline = (service: any, orgId: string, region: string) => {
   );
 };
 
-const openPendingCase = (service: any): string => {
-  const opened = service.learningCaseOpen(
-    { pluginId: DVP_PLUGIN_ID, projectId: PROJECT },
-    {
-      sourceEvent: {
-        eventId: 'evt-worker-baseline',
-        contributor: 'platform-control',
-        projectionVersion: '1',
-        kind: 'run.failed',
-        runId: RUN,
-      },
-      hypothesisKey: 'PENDING_ANALYSIS',
-    },
-  );
-  return opened.case.caseId as string;
-};
-
 test('worker 装配下基线模板登记在 (dm-dvp, default, default) 时 capture 基线校验通过', { skip: PG_SKIP_REASON }, async (t) => {
   setRoleReasoningValidatorForTests(() => ({ ok: true, issues: [] }));
   const fixture = workerFixture(t);
   const workspace = captureWorkspace();
   t.after(() => { setRoleReasoningValidatorForTests(undefined); workspace.cleanup(); });
   registerBaseline(fixture.service, 'default', 'default');
-  const caseId = openPendingCase(fixture.service);
   const capture = fixture.tools.get('dm_dvp_knowledge_capture');
   assert.ok(capture, 'capture 工具必须注册（非 consume 模式）');
   const result = await capture.execute({
     ...VALID_CAPTURE,
-    sourceCaseId: caseId,
     projectId: PROJECT,
     directory: workspace.dir,
     diffManifestPath: workspace.relPath,
@@ -198,7 +185,6 @@ test('worker 装配下模板只登记在别的租户时 capture 报 DIFF_BASELIN
   assert.ok(capture);
   const result = await capture.execute({
     ...VALID_CAPTURE,
-    sourceCaseId: 'case-not-needed',
     projectId: PROJECT,
     directory: workspace.dir,
     diffManifestPath: workspace.relPath,
@@ -216,7 +202,6 @@ test('worker 装配出的知识对象没有 templateBySha 时 capture 报 DIFF_B
   assert.ok(capture);
   const result = await capture.execute({
     ...VALID_CAPTURE,
-    sourceCaseId: 'case-not-needed',
     projectId: PROJECT,
     directory: workspace.dir,
     diffManifestPath: workspace.relPath,

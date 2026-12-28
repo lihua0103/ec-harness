@@ -124,9 +124,7 @@ const validateIdentity = (identity: ReleaseIdentity): void => {
   if (identity.clinicalRoles !== undefined) {
     const snapshot = identity.clinicalRoles;
     if (snapshot.version !== '1') throw new PlanError('PLAN_IDENTITY_INVALID', 'clinicalRoles version');
-    const recomputed = createHash('sha256')
-      .update(JSON.stringify({ version: snapshot.version, roles: snapshot.roles, requirements: snapshot.requirements }))
-      .digest('hex');
+    const recomputed = digestOf({ version: snapshot.version, roles: snapshot.roles, requirements: snapshot.requirements });
     if (recomputed !== snapshot.digest) throw new PlanError('PLAN_IDENTITY_INVALID', 'clinicalRoles digest');
   }
 };

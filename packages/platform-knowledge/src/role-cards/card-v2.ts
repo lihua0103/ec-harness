@@ -68,6 +68,8 @@ export interface ClinicalRoleCardV2 {
   readonly experienceLevels?: readonly RoleExperienceLevel[];
   /** 该岗位适用的临床标准 id；缺省表示未声明，非空时每项必须在 CLINICAL_STANDARDS 中。 */
   readonly standards?: readonly string[];
+  /** 岗位特质（如 authoring / independent-review / arbitration / platform）：规划与复核独立性校验按特质判定。 */
+  readonly traits?: readonly string[];
 }
 
 function fail(detail: string): never { throw new Error(`ROLE_CARD_INVALID:${detail}`); }
@@ -101,7 +103,7 @@ const priorityOf = (value: unknown): number => {
 
 const CARD_KEYS = ['id', 'version', 'names', 'mission', 'responsibilities', 'deliverables', 'definitionOfDone',
   'checklists', 'knowledgeLens', 'capabilities', 'dataVisibility', 'handoff', 'decisionRights', 'independence',
-  'guidance', 'priority', 'provider', 'verification', 'experienceLevels', 'standards'];
+  'guidance', 'priority', 'provider', 'verification', 'experienceLevels', 'standards', 'traits'];
 
 const namesOf = (value: unknown) => {
   if (!isPlainObject(value)) fail('names');
@@ -169,6 +171,13 @@ const experienceLevelsOf = (value: unknown): readonly RoleExperienceLevel[] => {
     return level as RoleExperienceLevel;
   }));
 };
+const traitsOf = (value: unknown): readonly string[] => {
+  if (!Array.isArray(value) || value.length > 32) fail('traits');
+  return Object.freeze(value.map((entry: unknown) => {
+    if (typeof entry !== 'string' || !entry.trim() || entry.length > 64) fail('traits');
+    return entry;
+  }));
+};
 const CLINICAL_STANDARD_IDS = new Set(CLINICAL_STANDARDS.map((standard) => standard.id));
 const standardsOf = (value: unknown): readonly string[] => {
   if (!Array.isArray(value) || value.length > 64) fail('standards');
@@ -221,6 +230,7 @@ export function normalizeCardV2(value: unknown): ClinicalRoleCardV2 {
     ...(value.standards === undefined
       ? {}
       : { standards: standardsOf(value.standards) }),
+    ...(value.traits === undefined ? {} : { traits: traitsOf(value.traits) }),
   });
 }
 

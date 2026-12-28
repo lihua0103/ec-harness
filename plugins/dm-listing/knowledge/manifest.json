@@ -1,13 +1,24 @@
 {
-  "schemaVersion": 2,
+  "schemaVersion": 3,
   "pluginId": "dm-listing",
   "clinicalRoleRequirements": [
-    {"id": "clinical.dbd", "version": "2.0.0"},
-    {"id": "clinical.dm", "version": "2.0.0"},
-    {"id": "clinical.medical", "version": "2.0.0"},
-    {"id": "clinical.stats", "version": "2.0.0"}
+    {
+      "id": "clinical.dbd",
+      "version": "2.0.0"
+    },
+    {
+      "id": "clinical.dm",
+      "version": "2.0.0"
+    },
+    {
+      "id": "clinical.medical",
+      "version": "2.0.0"
+    },
+    {
+      "id": "clinical.stats",
+      "version": "2.0.0"
+    }
   ],
-
   "owner": "dm-listing 维护者",
   "source": "src/knowledge-seeds.ts",
   "taxonomy": {
@@ -40,6 +51,14 @@
       "sad-mad": [
         "pk-common"
       ]
+    },
+    "topicGroups": {
+      "intake": ["intake"],
+      "manual": ["manual", "row-logic", "output-qc"],
+      "medical": ["medical"],
+      "pk": ["pk"],
+      "pk-be": ["pk-be"],
+      "pk-sad-mad": ["pk-sad-mad"]
     }
   },
   "seeds": [
@@ -383,5 +402,107 @@
   },
   "scope": {
     "projects": "all"
-  }
+  },
+  "artifactSpec": {
+    "specId": "dm-listing.delivery",
+    "version": "1.0.0",
+    "requirements": [
+      { "id": "row-logic", "description": "行筛选逻辑（关键要求）", "key": true, "kind": "content" },
+      { "id": "output-columns", "description": "输出列定义", "required": true, "kind": "content" },
+      { "id": "manual-review-notes", "description": "人工核查说明", "required": false, "kind": "content" }
+    ],
+    "validatorRefs": [
+      { "id": "dm-listing.intake-suite", "version": "1.1.0", "kind": "suite" }
+    ]
+  },
+  "topicMap": {
+    "manual": "manual-listing-methods",
+    "medical": "manual-listing-methods",
+    "row-logic": "manual-listing-methods",
+    "output-qc": "pre-delivery-check",
+    "intake": "source-data-pipeline",
+    "als": "source-data-pipeline",
+    "sas": "program-execution",
+    "runtime": "program-execution",
+    "pk": "pk-listing-methods",
+    "pk-be": "pk-listing-methods",
+    "pk-sad-mad": "pk-listing-methods"
+  },
+  "decisionPoints": [
+    {
+      "id": "listing.produce.read-requirements-methods",
+      "scenario": "listing.produce",
+      "stage": "需求读取与手工清单方法",
+      "retrievalRequirement": "CONDITIONAL",
+      "topics": [
+        "manual",
+        "medical",
+        "row-logic"
+      ],
+      "failurePolicy": "CONTINUE_WITH_ANNOTATION"
+    },
+    {
+      "id": "listing.produce.pk-method-selection",
+      "scenario": "listing.produce",
+      "stage": "药代类清单方法选择",
+      "retrievalRequirement": "REQUIRED",
+      "topics": [
+        "pk",
+        "pk-be",
+        "pk-sad-mad"
+      ],
+      "failurePolicy": "STOP_AUTO_OUTPUT_HUMAN_CONFIRM"
+    },
+    {
+      "id": "listing.produce.project-scan-als",
+      "scenario": "listing.produce",
+      "stage": "项目扫描与 ALS 定位",
+      "retrievalRequirement": "CONDITIONAL",
+      "topics": [
+        "intake",
+        "als"
+      ],
+      "failurePolicy": "DO_NOT_GENERATE_REPORT_MISSING"
+    },
+    {
+      "id": "listing.produce.program-run",
+      "scenario": "listing.produce",
+      "stage": "程序与运行",
+      "retrievalRequirement": "CONDITIONAL",
+      "topics": [
+        "sas",
+        "runtime"
+      ],
+      "failurePolicy": "CONTINUE_WITH_ANNOTATION"
+    },
+    {
+      "id": "listing.produce.pre-delivery-check",
+      "scenario": "listing.produce",
+      "stage": "交付前检查",
+      "retrievalRequirement": "CONDITIONAL",
+      "topics": [
+        "output-qc"
+      ],
+      "failurePolicy": "CONTINUE_WITH_ANNOTATION"
+    },
+    {
+      "id": "listing.rerun-batch.reuse-adoptions",
+      "scenario": "listing.rerun-batch",
+      "stage": "复跑前复用上次发布的采用记录",
+      "retrievalRequirement": "CONDITIONAL",
+      "topics": [
+        "runtime",
+        "output-qc"
+      ],
+      "failurePolicy": "REENABLE_AS_PRODUCE_ON_FINGERPRINT_CHANGE"
+    }
+  ],
+  "applicabilityDimensions": [
+    "edcFamilies",
+    "scenarioFamilies",
+    "pageSets",
+    "studyDesigns",
+    "analysisApproaches",
+    "dataStandardVersions"
+  ]
 }

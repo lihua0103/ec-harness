@@ -7,6 +7,9 @@ var CARD_SCENARIO_FAMILIES = [
   "field-design",
   "rule-design"
 ];
+function isCardScenarioFamily(value) {
+  return typeof value === "string" && /^[a-z][a-z0-9._:-]{0,63}$/.test(value);
+}
 var CARD_PAGES = ["EC", "FEC", "MR", "Dynamic", "FORMAT"];
 var CARD_CONFLICT_RELATIONS = ["conflicts", "refines", "variant-of"];
 var CARD_SLOT_MISSING_BEHAVIORS = ["leave_blank_and_flag", "exclude_rule_from_this_card_scope"];
@@ -44,7 +47,7 @@ function parseCardMeta(value) {
   };
   if (!exact(value, CARD_META_KEYS)) return invalid();
   const meta = value;
-  if (!CARD_SCENARIO_FAMILIES.includes(meta.scenarioFamily)) invalid();
+  if (!isCardScenarioFamily(meta.scenarioFamily)) invalid();
   const appliesTo = meta.appliesTo;
   if (!exact(appliesTo, ["pageSet", "edcFamilies"])) invalid();
   const applies = appliesTo;
@@ -225,6 +228,7 @@ export {
   SAFE_SEED_TOPIC_LIMIT,
   checkSafeAbstraction,
   createApprovedAbstractionChecker,
+  isCardScenarioFamily,
   parseCardMeta,
   parseSafeCapture,
   parseSafeSeed

@@ -33,17 +33,14 @@ const stopped = (out: ClinicalIntentResult, expected: 'HOLD' | 'CLARIFY' | 'OUT_
   assert.equal(!!out.question, expected === 'CLARIFY');
 };
 
+// 策略型场景不写死角色：候选岗位由岗位目录（authoring 特质）派生，独立复核取 independent-review 岗位。
+const AUTHOR_ROLES = ['clinical.dbd', 'clinical.dm', 'clinical.dm-lead', 'clinical.dm-programmer', 'clinical.edc-builder', 'clinical.medical', 'clinical.pm', 'clinical.stats'];
 const cases = [
-  ['dvp.produce', 'ec.dvp', 'check_rule_sheet', '从零编制数据核查计划',
-    ['clinical.dm-programmer', 'clinical.dm', 'clinical.dbd', 'clinical.stats', 'clinical.medical']],
-  ['dvp.revise', 'ec.dvp', 'dvp_check_sheet', '不新建 DVP，只修订已有规则',
-    ['clinical.dm', 'clinical.dbd', 'clinical.stats']],
-  ['listing.produce', 'ec.listing', 'protocol_schedule_table', '开发 Listing 程序',
-    ['clinical.dm', 'clinical.dbd', 'clinical.medical', 'clinical.stats']],
-  ['listing.rerun-batch', 'ec.listing', 'listing_output', '不要改程序，只换数据复跑 Listing',
-    ['clinical.dm', 'clinical.dbd', 'clinical.medical', 'clinical.stats']],
-  ['participants.produce', 'ec.participants', 'participant_listing', '制作受试者档案时间线',
-    ['clinical.pm', 'clinical.dm', 'clinical.stats']],
+  ['dvp.produce', 'ec.dvp', 'check_rule_sheet', '从零编制数据核查计划', AUTHOR_ROLES],
+  ['dvp.revise', 'ec.dvp', 'dvp_check_sheet', '不新建 DVP，只修订已有规则', AUTHOR_ROLES],
+  ['listing.produce', 'ec.listing', 'protocol_schedule_table', '开发 Listing 程序', AUTHOR_ROLES],
+  ['listing.rerun-batch', 'ec.listing', 'listing_output', '不要改程序，只换数据复跑 Listing', AUTHOR_ROLES],
+  ['participants.produce', 'ec.participants', 'participant_listing', '制作受试者档案时间线', AUTHOR_ROLES],
   ['viz.denominator', 'ec.viz', 'viz_trend_data', '核对图表分母去重口径', ['clinical.dm', 'clinical.stats']],
   ['build.field', 'ec.build', 'crf_matrix_build', '配置表单字段显隐', ['clinical.edc-builder']],
 ] as const;
@@ -66,7 +63,7 @@ for (const [label, appId, type, text, roles] of cases) {
     const knowledgeOnly = label === 'viz.denominator' || label === 'build.field';
     assert.equal(out.verification, knowledgeOnly ? 'knowledge-only' : 'pending');
     assert.deepEqual(out.independentReview, {
-      roleId: 'clinical.qc', mustDifferFromAuthors: true, inScenario: !knowledgeOnly && label !== 'listing.rerun-batch',
+      roleId: 'clinical.qc', mustDifferFromAuthors: true, inScenario: !knowledgeOnly,
     });
     if (knowledgeOnly) {
       const viz = label === 'viz.denominator';

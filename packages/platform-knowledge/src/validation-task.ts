@@ -122,19 +122,8 @@ export interface ValidationTaskEnqueueInput {
 function queueValidationTask(store: KnowledgeStore, input: ValidationTaskEnqueueInput, idempotencyKey: string): boolean {
   const now = (input.now ?? new Date()).toISOString();
   if (input.approvedValidatorIds !== undefined && !input.approvedValidatorIds.includes(input.validatorId)) {
-    store.triageDecisionUpsert({
-      caseId: `validation:${input.record.knowledgeId}@${input.record.revision}`,
-      category: 'tool-template-defect',
-      decidedBy: { subject: 'system:knowledge-auto-validation', independent: true },
-      planId: 'auto-validation-approved-catalogue',
-      reasons: [`validator:${input.validatorId || 'none'}`, 'NOT_IN_APPROVED_CATALOGUE'],
-      deprojected: false,
-      deduplicated: false,
-      independentlyVerified: false,
-      audiencePublished: false,
-      at: now,
-      createdAt: now,
-    });
+    // V2.1：旧分诊台账已删除；未匹配批准目录的候选不入队（保持 CANDIDATE）。
+    void now;
     return false;
   }
   return store.validationTaskInsert({
@@ -159,7 +148,7 @@ function queueValidationTask(store: KnowledgeStore, input: ValidationTaskEnqueue
 
 /** 入队（幂等）。返回 true 表示本次确实新建；已存在同键任务返回 false。
  *  KNW-07：给出 approvedValidatorIds（已装插件工厂清单）时按批准目录匹配；匹配不到不入队，
- *  改按 KNW-30 的 knowledge_triage_decisions 落一条分诊记录（category=tool-template-defect），
+ *  V2.1：旧分诊台账已删除，未匹配批准目录时只返回 false（不入队）。
  *  不再让任务在调度阶段直接 DEAD。 */
 export function enqueueValidationTask(store: KnowledgeStore, input: ValidationTaskEnqueueInput): boolean {
   return queueValidationTask(store, input, validationTaskKey({

@@ -11,12 +11,12 @@ export const FROZEN_ROLE_CONTEXT_ERROR_CODE = 'FROZEN_ROLE_CONTEXT_INVALID';
 
 /** 新版 runtime 冻结件的最小结构合同（只声明形状，校验与摘要规则全部留在 runtime）。 */
 export interface FrozenRoleContextLike {
-  schema: string;
+  schema: 'dsh.frozen-role-context/1';
   scenarioId: string;
   scenarioDigest: string;
   supplierRoles: readonly string[];
   executionRoles: readonly string[];
-  roleSource: string;
+  roleSource: 'plan-steps';
   bindingDigest: string;
 }
 

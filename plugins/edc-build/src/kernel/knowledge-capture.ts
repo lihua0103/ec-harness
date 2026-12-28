@@ -1,18 +1,20 @@
 /** edc_build_knowledge_capture 处理函数与差异集证据校验（口径照 dm-dvp 的沉淀合同）：
  *  沉淀唯一合法输入是本轮 AI/人工 ALS 对照差异集 manifest；基线必须是已注册的 edc-build 模板，
- *  仅接受逐条归因为 T2 的非空差异集，逐条差异文本交平台角色推理校验器判定是否照抄；通过后提交安全捕获（CANDIDATE，不激活）。 */
+ *  仅接受逐条归因为 T2 的非空差异集，逐条差异文本交平台角色推理校验器判定是否照抄；
+ *  通过后提交统一知识库安全捕获（shared、AUTO_INGEST），返回 {status:'DELIVERED',...} 回执。 */
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import type { SafeCaptureInput } from '@ec-clinical/platform-knowledge/safety';
 import { EdcBuildError } from '../errors.js';
 import { EDC_BUILD_PLUGIN_ID } from '../knowledge-seeds.js';
-import {
-  buildFreshCaseRequest,
-  openFreshCase,
-  type CaptureRuntime,
-  type LearningCaseOpener,
-} from './learning-case-open.js';
 import { resolveWithinDirectory, resolveWorkspaceDirectory } from './tools/input-source.js';
+
+/** 本次 Run 读取器带出的运行上下文（只含字符串字段）。 */
+export interface CaptureRuntime {
+  runId?: string;
+  roleId?: string;
+  roleVersion?: string;
+}
 
 export interface RoleReasoningInputLike {
   applicability: string[];
@@ -41,18 +43,17 @@ export interface TemplateByShaTemplate {
 export interface CaptureKnowledge {
   templateBySha?: (input: { pluginId: string; sha256: string; includeAsset?: boolean }) =>
     Promise<{ template: TemplateByShaTemplate | null } | null> | { template: TemplateByShaTemplate | null } | null;
-  captureSafeAbstract?: (
+  unifiedCaptureSafeAbstract?: (
     context: { pluginId: string; projectId: string; roleId?: string; scenario?: string; roleVersion?: string },
     input: SafeCaptureInput,
     proposedBy?: string,
     expectedSourceRunId?: string,
   ) => unknown;
-  learningCaseOpen?: (request: unknown, input: unknown) => unknown;
 }
 
 const SAFE_CAPTURE_KEYS = new Set([
   'schemaVersion', 'idempotencyKey', 'applicability', 'method', 'validationStrategy', 'limitations', 'syntheticCases', 'version',
-  'sourceCaseId', 'projectId', 'directory', 'diffManifestPath', 'topics', 'cardMeta', 'title', 'roleId', 'scenario',
+  'projectId', 'directory', 'diffManifestPath', 'topics', 'cardMeta', 'title', 'roleId', 'scenario',
 ]);
 
 const DIFF_MANIFEST_KEYS = new Set([
@@ -74,7 +75,6 @@ interface SafeCaptureArgsChecked {
   limitations: string[];
   syntheticCases: Array<{ input: string; expected: string }>;
   version: string;
-  sourceCaseId?: string;
   projectId: string;
   directory: string;
   diffManifestPath: string;
@@ -142,9 +142,8 @@ function parseSyntheticCases(value: unknown): Array<{ input: string; expected: s
 function parseSafeCaptureArgs(raw: unknown): SafeCaptureArgsChecked {
   if (!isRecord(raw)) shapeInvalid('参数必须是对象');
   if (raw.schemaVersion !== 1 || Object.keys(raw).some((key) => !SAFE_CAPTURE_KEYS.has(key))) {
-    shapeInvalid('只接受安全抽象六字段、idempotencyKey、sourceCaseId/projectId、directory/diffManifestPath 与 topics/cardMeta/title');
+    shapeInvalid('只接受安全抽象六字段、idempotencyKey、projectId、directory/diffManifestPath 与 topics/cardMeta/title');
   }
-  const sourceCaseId = raw.sourceCaseId === undefined ? undefined : requireNonEmptyText(raw.sourceCaseId, 'sourceCaseId');
   const projectId = requireNonEmptyText(raw.projectId, 'projectId');
   const directory = requireNonEmptyText(raw.directory, 'directory');
   const diffManifestPath = requireNonEmptyText(raw.diffManifestPath, 'diffManifestPath');
@@ -175,7 +174,6 @@ function parseSafeCaptureArgs(raw: unknown): SafeCaptureArgsChecked {
     limitations,
     syntheticCases,
     version: raw.version,
-    ...(sourceCaseId !== undefined ? { sourceCaseId } : {}),
     projectId,
     directory,
     diffManifestPath,
@@ -421,27 +419,11 @@ function buildSafeCaptureInput(args: SafeCaptureArgsChecked): SafeCaptureInput {
 function mapCaptureError(error: unknown): unknown {
   if (error instanceof EdcBuildError) return error;
   if (error instanceof Error) {
-    if (error.message === 'LEARNING_CASE_NOT_FOUND') {
-      return new EdcBuildError(
-        'LEARNING_CASE_NOT_FOUND',
-        '个案不存在或不可见。请核对当前授权项目 UUID 和本轮 PENDING 个案引用。尚无个案时请通过受控 /learning/cases/open 入口申请。',
-      );
-    }
     const coded = /^(KNOWLEDGE_[A-Z0-9_]+)/.exec(error.message);
     if (coded) return new EdcBuildError(coded[1]!, error.message);
     if (/^[A-Z][A-Z0-9_]+$/.test(error.message)) return new EdcBuildError(error.message, error.message);
   }
   return error;
-}
-
-function pickOpener(runtime: CaptureRuntime, knowledge: CaptureKnowledge): LearningCaseOpener {
-  const opener = typeof runtime.learningCaseOpen === 'function'
-    ? runtime
-    : typeof knowledge.learningCaseOpen === 'function' ? knowledge : undefined;
-  if (!opener) {
-    throw new EdcBuildError('KNOWLEDGE_LEARNING_CASE_UNAVAILABLE', '知识通道未提供 learningCaseOpen，无法新开学习个案。');
-  }
-  return opener as LearningCaseOpener;
 }
 
 function captureContextOf(
@@ -459,7 +441,7 @@ function captureContextOf(
   };
 }
 
-/** 工具处理函数：校验差异集与角色推理后提交平台安全捕获（候选，不激活），返回捕获回执。 */
+/** 工具处理函数：校验差异集与角色推理后提交统一知识库安全捕获（shared、AUTO_INGEST），返回捕获回执。 */
 export async function executeKnowledgeCaptureTool(
   args: unknown,
   knowledge: CaptureKnowledge,
@@ -469,7 +451,7 @@ export async function executeKnowledgeCaptureTool(
     return {
       ok: false,
       code: 'KNOWLEDGE_SAFE_CAPTURE_NOT_ALLOWED',
-      detail: '请通过企业网关认证并授权后提交 POST /learning/capture-safe。',
+      detail: '请通过企业网关授权后由平台受信知识服务通道提交统一知识库（POST /unified/ingest）。',
     };
   }
   if (!isRecord(args)) shapeInvalid('参数必须是对象');
@@ -493,37 +475,14 @@ export async function executeKnowledgeCaptureTool(
   const input = buildSafeCaptureInput(captureArgs);
   const roleId = runtime.roleId ?? captureArgs.roleId;
   const roleVersion = runtime.roleVersion;
-  let sourceCaseId = captureArgs.sourceCaseId;
-  const opener = sourceCaseId ? undefined : pickOpener(runtime, knowledge);
-  const captureSafeAbstract = knowledge.captureSafeAbstract;
-  if (typeof captureSafeAbstract !== 'function') {
-    throw new EdcBuildError('KNOWLEDGE_CAPTURE_UNAVAILABLE', '知识通道未提供 captureSafeAbstract，无法沉淀候选。');
+  const unifiedCapture = knowledge.unifiedCaptureSafeAbstract;
+  if (typeof unifiedCapture !== 'function') {
+    throw new EdcBuildError('KNOWLEDGE_CAPTURE_UNAVAILABLE', '知识通道未提供 unifiedCaptureSafeAbstract，无法沉淀经验。');
   }
-  let caseOpened = false;
-  let scenario = captureArgs.scenario;
-  if (!sourceCaseId && opener) {
-    scenario = captureArgs.scenario ?? 'edc.distill';
-    const request = buildFreshCaseRequest({
-      projectId: captureArgs.projectId,
-      roleId: roleId ?? 'clinical.edc-builder',
-      scenario,
-      ...(roleVersion ? { roleVersion } : {}),
-      witnessRunId: diff.runId,
-      captureRunId: runtime.runId ?? diff.runId,
-      contributor: EDC_BUILD_PLUGIN_ID,
-    });
-    sourceCaseId = await openFreshCase(request, opener);
-    caseOpened = true;
-  }
-  const captureContext = captureContextOf(captureArgs, roleId, roleVersion, scenario);
+  const captureContext = captureContextOf(captureArgs, roleId, roleVersion, captureArgs.scenario);
   let receipt: unknown;
   try {
-    receipt = await Promise.resolve(captureSafeAbstract(
-      captureContext,
-      { ...input, sourceCaseId: sourceCaseId as string },
-      undefined,
-      diff.runId,
-    ));
+    receipt = await Promise.resolve(unifiedCapture(captureContext, input, undefined, diff.runId));
   } catch (error) {
     throw mapCaptureError(error);
   }
@@ -532,8 +491,6 @@ export async function executeKnowledgeCaptureTool(
     ok: true,
     code: 'OK',
     ...receiptRecord,
-    caseId: sourceCaseId,
-    caseOpened,
     diffEvidence: {
       roundId: diff.roundId,
       runId: diff.runId,

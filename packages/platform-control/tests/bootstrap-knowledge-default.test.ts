@@ -4,6 +4,7 @@
  *  与同进程 KnowledgeService(同路径) 命中同一门面库，快照源如实绑定 ACTIVE 知识；全程不落 SQLite 文件。 */
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { captureSyntheticSeed } from './synthetic-seed.js';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -70,7 +71,7 @@ test('默认配置经规范路径派生知识门面库：快照源与知识服�
   const service = new PlatformControlService(join(root, 'control.sqlite'), new IdleExecutor());
   try {
     const context = { pluginId: 'kn-p', orgId: 'acme', region: 'eu' };
-    const captured = knowledge.capture(context, safeSeed('acme.method'));
+    const captured = captureSyntheticSeed(knowledge, context, safeSeed('acme.method'));
     assert.ok(captured.claims?.length, 'capture must expose the abstraction claim');
     knowledge.registerValidator('kn-p', {
       id: 'suite-acme', version: '1', knowledgeIds: ['acme.method'],

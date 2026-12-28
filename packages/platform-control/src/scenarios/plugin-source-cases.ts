@@ -9,6 +9,7 @@
 import { createHash } from 'node:crypto';
 import { PlatformError } from '../registry.js';
 import { SCENARIOS_V1 } from './scenarios.v1.js';
+import { SCENARIO_TEMPLATES_V1 } from './templates.v1.js';
 
 export const PLUGIN_SOURCE_CASE_GATE_FLAG = 'PLUGIN_SOURCE_CASE_GATE';
 
@@ -477,13 +478,20 @@ export interface VizSourceCaseResult {
   checkedPoints: number;
 }
 
-/** 支持的维度解释（封闭清单）；其余解释一律拒绝。 */
-export const VIZ_SUPPORTED_DIMENSIONS = ['center', 'centerName', 'visit', 'form', 'period', 'value'] as const;
+/** 维度解释与 encode 字段的形状规则（开放词表，2026-12-27 用户裁定：不以写死清单限制 Harness 可视化的
+ *  业务维度；与 plugins/dm-viz/src/source-guard.ts 同口径，由 viz-source-parity 测试钉住）。守卫只要求
+ *  它是有界、无控制字符的非空字符串并在用例/图表/网格三方一致；完整性靠来源可追溯、摘要绑定与格点比对。 */
+export const VIZ_DIMENSION_MAX_LENGTH = 64;
+export const vizDimensionWellFormed = (value: unknown): value is string =>
+  typeof value === 'string'
+  && value.trim() !== ''
+  && value.length <= VIZ_DIMENSION_MAX_LENGTH
+  && !/[\u0000-\u001f\u007f]/.test(value);
 
 const axisSupported = (encode: VizEncode): boolean =>
-  (VIZ_SUPPORTED_DIMENSIONS as readonly string[]).includes(encode?.x)
-  && (VIZ_SUPPORTED_DIMENSIONS as readonly string[]).includes(encode?.y)
-  && (encode?.series === undefined || (VIZ_SUPPORTED_DIMENSIONS as readonly string[]).includes(encode.series));
+  vizDimensionWellFormed(encode?.x)
+  && vizDimensionWellFormed(encode?.y)
+  && (encode?.series === undefined || vizDimensionWellFormed(encode.series));
 
 const sameEncode = (left: VizEncode | null | undefined, right: VizEncode | null | undefined): boolean =>
   left !== null && left !== undefined && right !== null && right !== undefined
@@ -518,7 +526,7 @@ const describeEncode = (value: unknown, depth = 0): string => {
   return typeof value;
 };
 
-/** dm-viz：中心名称、坐标、数值逐一对应；标签互换、encode 交换、不支持维度与格点不符一律拒绝。 */
+/** dm-viz：中心名称、坐标、数值逐一对应；标签互换、encode 交换、维度解释形状非法/不一致与格点不符一律拒绝。 */
 export function validateVizSourceCase(input: {
   core: VizCore;
   sourceCase: SourceCaseRecord;
@@ -594,9 +602,9 @@ export function validateVizSourceCase(input: {
     (dimension): dimension is string => dimension !== undefined && dimension !== null,
   );
   for (const dimension of dimensions) {
-    if (!(VIZ_SUPPORTED_DIMENSIONS as readonly string[]).includes(dimension)) {
-      reasonCodes.push(`VIZ_DIMENSION_UNSUPPORTED:${dimension}`);
-      differences.push(`不支持的维度解释：${dimension}`);
+    if (!vizDimensionWellFormed(dimension)) {
+      reasonCodes.push('VIZ_DIMENSION_INVALID');
+      differences.push(`维度解释形状非法（须为 1–${VIZ_DIMENSION_MAX_LENGTH} 字符、无控制字符的非空字符串）：${dimension}`);
     }
   }
   // 正式校验强制要求图表维度解释：省略或 null 单独判缺失，不判不一致；显式不同值保留 VIZ_DIMENSION_MISMATCH。
@@ -959,7 +967,7 @@ export function validatePluginScenarioDeclarations(input: {
     }
   }
   // 直接复制 DVP 场景：合著结构或输入/交付物与任一 DVP 场景逐项相同。
-  const dvpScenarios = SCENARIOS_V1.filter((entry) => entry.id.startsWith(DVP_SCENARIO_ID_PREFIX));
+  const dvpScenarios = SCENARIO_TEMPLATES_V1.filter((entry) => entry.id.startsWith(DVP_SCENARIO_ID_PREFIX));
   if (scenario.coauthorStructure !== undefined) {
     const structure = canonical(scenario.coauthorStructure);
     for (const dvp of dvpScenarios) {

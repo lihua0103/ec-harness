@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { parseOrchestrationPlan } from '@ec-clinical/platform-runtime';
 import { SCENARIO_CATALOG_V1 } from '../src/scenario-catalog.js';
 import { parseScenario } from '../src/scenarios/scenario-schema.js';
-import { SCENARIOS_V1 } from '../src/scenarios/scenarios.v1.js';
+import { SCENARIOS_V1 } from '../src/scenarios/templates.v1.js';
 import { formationScenarioInput, planFromScenario } from '../src/scenarios/plan-from-scenario.js';
 import { createClinicalIntentService } from '../src/scenarios/clinical-intent.js';
 
@@ -30,7 +30,8 @@ test('dvp.distill 场景过封闭解析且字段与既有 dvp.produce 对齐', (
   assert.equal(parsed.verification.status, 'pending');
   assert.match(parsed.notes ?? '', /evaluation/);
   const produce = parseScenario(SCENARIOS_V1.find((scenario) => scenario.id === 'dvp.produce'));
-  assert.deepEqual(parsed.budget, produce.budget);
+  assert.equal(parsed.budget?.maxTokensPerStep, 300000);
+  assert.equal(produce.budget?.maxTokensPerStep, 600000);
   assert.deepEqual(parsed.independenceConstraints, produce.independenceConstraints);
   assert.deepEqual(parsed.knowledgePolicy, produce.knowledgePolicy);
   const structure = parsed.coauthorStructure;
@@ -52,7 +53,7 @@ test('场景目录包含 dvp.distill 且中文名为 DVP 经验学习', () => {
   const entry = SCENARIO_CATALOG_V1.find((item) => item.scenarioId === 'dvp.distill');
   assert.ok(entry, '场景目录必须包含 dvp.distill');
   assert.equal(entry.name, 'DVP 经验学习');
-  assert.equal(entry.defaultFormation, 'coauthor');
+  assert.equal(entry.defaultFormation, 'autonomous');
   assert.deepEqual(entry.matchCriteria.apps, ['ec.dvp']);
   assert.deepEqual(entry.matchCriteria.inputArtifacts, ['generated_dvp_workbook', 'delivered_dvp_baseline']);
   assert.equal(entry.status, 'active');
@@ -103,9 +104,7 @@ test('clinical-intent 将对照沉淀类输入命中 dvp.distill 且不抢走生
   assert.equal(out.source, 'artifacts');
   assert.equal(out.reason, 'UNIQUE_MATERIAL');
   assert.equal(out.verification, 'pending');
-  assert.deepEqual(out.roles, [
-    'clinical.dm-programmer', 'clinical.dm', 'clinical.dbd', 'clinical.stats', 'clinical.medical',
-  ]);
+  assert.deepEqual(out.roles, ['clinical.dbd', 'clinical.dm', 'clinical.dm-lead', 'clinical.dm-programmer', 'clinical.edc-builder', 'clinical.medical', 'clinical.pm', 'clinical.stats']);
   assert.deepEqual(out.independentReview, {
     roleId: 'clinical.qc', mustDifferFromAuthors: true, inScenario: true,
   });

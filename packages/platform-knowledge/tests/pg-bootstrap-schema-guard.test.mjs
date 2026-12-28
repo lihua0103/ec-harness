@@ -216,10 +216,10 @@ test('④ store_identity 在场：高于当前版本/非数字拒，低于当前
     psqlSqlFile(database, knowledgeSchemaSql(), `${database}-schema`);
     psqlSqlFile(database, IDENTITY_TABLE_SQL(version, column), `${database}-identity`);
   };
-  provision('ecpknw_guard_identity_v24', 24);
-  const future = runChild('guard-v24', CHILD_ENSURE_ONCE(PATH_MIXED, mappingFor(PATH_MIXED, 'ecpknw_guard_identity_v24'), 'KNOWLEDGE_PG_IDENTITY_INCOMPATIBLE'), {}, 'ENSUREONCE');
-  assert.equal(future.status, 0, `v24 子进程失败：${future.stderr}`);
-  assert.equal(JSON.parse(future.marker).rejected, 'KNOWLEDGE_PG_IDENTITY_INCOMPATIBLE', '高于当前版本（schema-ladder v23）的库拒绝接手');
+  provision('ecpknw_guard_identity_v25', 25);
+  const future = runChild('guard-v25', CHILD_ENSURE_ONCE(PATH_MIXED, mappingFor(PATH_MIXED, 'ecpknw_guard_identity_v25'), 'KNOWLEDGE_PG_IDENTITY_INCOMPATIBLE'), {}, 'ENSUREONCE');
+  assert.equal(future.status, 0, `v25 子进程失败：${future.stderr}`);
+  assert.equal(JSON.parse(future.marker).rejected, 'KNOWLEDGE_PG_IDENTITY_INCOMPATIBLE', '高于当前版本（schema-ladder v24）的库拒绝接手');
 
   provision('ecpknw_guard_identity_text', 'not-a-number', 'text');
   const garbage = runChild('guard-text', CHILD_ENSURE_ONCE(PATH_MIXED, mappingFor(PATH_MIXED, 'ecpknw_guard_identity_text'), 'KNOWLEDGE_PG_IDENTITY_INCOMPATIBLE'), {}, 'ENSUREONCE');

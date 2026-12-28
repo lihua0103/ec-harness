@@ -380,15 +380,17 @@ test('W3/R6: a missing artifact is visible, never starts, never spends attempts 
     assert.equal(service.getRun(run.runId, operator).snapshot.state, 'QUEUED', 'Run 保持 QUEUED 未启动');
     assert.equal(byDvp.received.length, 0, '任何执行器都未收到该 Run');
 
-    // A repeated tick must neither spend budget nor start the run.
-    const again = await service.dispatchOutbox(supervisor, { limit: 5 });
+    // A repeated tick must neither spend budget nor start the run. 无执行器停放会按退避把
+    // next_attempt_at 后移（到期才重新认领），故用到期时刻的时钟重拍，验证仍不扣 attempts。
+    const dueLater = new Date(Date.now() + 60_000);
+    const again = await service.dispatchOutbox(supervisor, { limit: 5, now: dueLater });
     assert.equal(again.noExecutor, 1);
     assert.equal(service.outboxForRun(run.runId, operator)?.attempts, 0);
 
     // Registering the exact artifact resumes the drain under the original lock.
     const byListing = new RecordingExecutor();
     service.registerExecutor(LISTING_BUNDLE, byListing);
-    const resumed = await service.dispatchOutbox(supervisor, { limit: 5 });
+    const resumed = await service.dispatchOutbox(supervisor, { limit: 5, now: new Date(Date.now() + 120_000) });
     assert.equal(resumed.dispatched, 1);
     assert.equal(byListing.received.length, 1);
     assert.equal(byListing.received[0].plan.runtimeBundleDigest, LISTING_BUNDLE);

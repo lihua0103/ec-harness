@@ -47,12 +47,18 @@ const isPlainRecord = (value) => Boolean(value) && typeof value === "object" && 
 const hash256 = (value) => typeof value === "string" && /^[a-f0-9]{64}$/i.test(value);
 
 /** 重评纯校验：只用 lib/feedback/withdrawal-public.js 公开导出，不自写影子规则。
- *  缺文件/缺导出/旧版（仍带已淘汰 sameVersion 契约或不支持三轴+verifiedArtifact）一律明确拒绝。 */
-export function reEvaluationPathOf(input) {
-  const blockers = WITHDRAWAL_PUBLIC?.REVOCATION_BLOCKERS;
-  const oldVersion = blockers !== undefined && Object.prototype.hasOwnProperty.call(blockers, "sameVersion");
-  if (WITHDRAWAL_PUBLIC === null || typeof WITHDRAWAL_PUBLIC.reEvaluationPathOf !== "function"
-    || blockers === undefined || oldVersion) {
+ *  缺文件/缺导出/旧版（仍带已淘汰 sameVersion 契约或不支持三轴+verifiedArtifact）一律明确拒绝。
+ *  revocationValidator 为显式依赖注入（仅供测试稳定覆盖）：undefined=未注入走产物默认，
+ *  null=显式不可用；其余非合同值一律 BLOCKED（fail-closed），绝不回退 TS 直读或全局态。 */
+const resolveRevocationValidator = (injected) => injected === undefined ? WITHDRAWAL_PUBLIC : injected;
+
+export function reEvaluationPathOf(input, { revocationValidator } = {}) {
+  const validator = resolveRevocationValidator(revocationValidator);
+  const blockers = validator?.REVOCATION_BLOCKERS;
+  const oldVersion = isPlainRecord(blockers) && Object.prototype.hasOwnProperty.call(blockers, "sameVersion");
+  if (validator === null || !isPlainRecord(validator)
+    || typeof validator.reEvaluationPathOf !== "function"
+    || !isPlainRecord(blockers) || oldVersion) {
     return {
       ok: false,
       path: "BLOCKED",
@@ -61,7 +67,7 @@ export function reEvaluationPathOf(input) {
       reVerification: null,
     };
   }
-  return WITHDRAWAL_PUBLIC.reEvaluationPathOf(input);
+  return validator.reEvaluationPathOf(input);
 }
 
 /** EL-10/D9：只加载平台知识包正式构建产物 lib/experience/pattern-public.js（package.json
@@ -241,7 +247,7 @@ const isSha256 = (value) => typeof value === 'string' && /^[a-f0-9]{64}$/.test(v
  *  - 低修订旧撤回只认真实撤回审计事实（auditSequence+withdrawnAt），不再要求不存在的旧
  *    receiptId；新修订须有权威重验证回执（同作用域/同知识/新版本/摘要一致/先后正确/ACTIVE），
  *    缺源、同版、错版、再撤回一律拒绝。绝不接受自证或借验证回执作撤回。返回 blocker 数组，不抛错。 */
-export function revocationBlockers({ candidateContent, revision, revokedHistory = [], formalInput = null } = {}) {
+export function revocationBlockers({ candidateContent, revision, revokedHistory = [], formalInput = null, revocationValidator } = {}) {
   const blockers = [];
   const liveState = typeof candidateContent?.state === 'string' ? candidateContent.state.toUpperCase() : null;
   if (liveState !== null && REVOKED_STATES.includes(liveState)) blockers.push('ACCEPTANCE_RECORD_REVOKED');
@@ -251,7 +257,7 @@ export function revocationBlockers({ candidateContent, revision, revokedHistory 
     candidateContent,
     revokedHistory,
     formalInput,
-  });
+  }, { revocationValidator });
   blockers.push(...decision.blockers);
   return [...new Set(blockers)];
 }
@@ -311,6 +317,7 @@ export function verifyAcceptanceEvidence({
   corrections = [],
   revokedHistory = [],
   activePatterns = [],
+  revocationValidator,
   trustedEvidencePort = null,
 } = {}) {
   const blockers = [];
@@ -446,7 +453,7 @@ export function verifyAcceptanceEvidence({
   }
   if (blockers.length === 0 || !blockers.includes("ACCEPTANCE_FORMAL_INPUT_MISSING")) {
     // 仅在四类证据齐备时做双绑与撤回复核，避免用缺证结果掩盖撤回事实。
-    blockers.push(...revocationBlockers({ candidateContent, revision: candidateContent?.revision ?? candidate?.revision ?? null, revokedHistory, formalInput }));
+    blockers.push(...revocationBlockers({ candidateContent, revision: candidateContent?.revision ?? candidate?.revision ?? null, revokedHistory, formalInput, revocationValidator }));
   }
   if (blockers.length > 0) {
     const code = blockers.includes('ACCEPTANCE_RECORD_REVOKED') ? 'ACCEPTANCE_RECORD_REVOKED'

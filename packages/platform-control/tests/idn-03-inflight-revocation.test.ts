@@ -19,8 +19,9 @@ import { dispatchStepRuns, type FormationExecutorPorts } from '../src/formation-
 import type { FormationRecord, FormationStepRecord } from '../src/formation-store.js';
 import type { FormationStepAttemptRecord } from '../src/formation-attempt-store.js';
 import {
-  createScenarioRegistry, loadBuiltinScenarios, type ScenarioRegistry,
+  createScenarioRegistry, type ScenarioRegistry,
 } from '../src/scenarios/scenario-registry.js';
+import { templateScenario } from '../src/scenarios/templates.v1.js';
 import { draft, withDescriptor } from './helpers.js';
 import { closeFixtureDb, openFixtureDb } from './pg-fixture.js';
 
@@ -38,7 +39,11 @@ const roleExists = (roleId: string) => KNOWN_ROLES.includes(roleId);
 
 const scenarioRegistry = (): ScenarioRegistry => {
   const registry = createScenarioRegistry({ roleExists });
-  loadBuiltinScenarios(registry);
+  // 同步模板启动入口（startWorkFormation）配模板场景声明：内置 dvp.produce 已转自主规划，
+  // 模板声明保留合著结构（lead/contribute/integrate/review），本组用例按模板步骤 id 断言。
+  const template = templateScenario('dvp.produce');
+  if (template === undefined) throw new Error('templateScenario(dvp.produce) missing');
+  registry.register(template, { purpose: 'evaluation' });
   return registry;
 };
 

@@ -3,12 +3,17 @@ import assert from 'node:assert/strict';
 import { knowledgeAuthArgsForEntry } from './project.mjs';
 import { activateCandidates } from './acceptance.mjs';
 import { KNOWLEDGE_TOKEN_ENV, knowledgeOperatorToken } from '../learning-acceptance/authority-context.mjs';
-import { gateEndorseActivation } from '../learning-acceptance/verify-evidence.mjs';
+import { gateEndorseActivation, reEvaluationPathOf, verifyAcceptanceEvidence } from '../learning-acceptance/verify-evidence.mjs';
 
 const CONTROL = 'synthetic-control-token';
 const EXPLICIT = 'synthetic-explicit-knowledge-token';
 const ENV_TOKEN = 'synthetic-env-knowledge-token';
 const BASE = 'http://knowledge.invalid';
+// I-005 AC-04：健康重评校验器 stub（显式依赖注入），不依赖产物存在，两态结果一致。
+const HEALTHY_REVOCATION_VALIDATOR = Object.freeze({
+  REVOCATION_BLOCKERS: Object.freeze({}),
+  reEvaluationPathOf: () => ({ ok: true, blockers: [] }),
+});
 
 function headerValues(headers) {
   if (!headers) return [];
@@ -170,7 +175,7 @@ test('无凭据反例：本地拒绝且零请求', async () => {
   assert.ok(result.rejected[0].blockers.includes('ACTIVATION_CONTEXT_UNAVAILABLE'));
 });
 
-async function runActivation({ ctx = {}, env = { DSH_KNOWLEDGE_BASE: BASE } } = {}) {
+async function runActivation({ ctx = {}, env = { DSH_KNOWLEDGE_BASE: BASE }, revocationValidator } = {}) {
   const calls = [];
   const counters = { reads: 0, accepts: 0 };
   const authArgs = knowledgeAuthArgsForEntry({ ctx, env });
@@ -189,13 +194,14 @@ async function runActivation({ ctx = {}, env = { DSH_KNOWLEDGE_BASE: BASE } } = 
     },
     ...authArgs,
     env,
+    revocationValidator,
   });
   return { calls, counters, results };
 }
 
 test('activateCandidates 真实路径：显式知识凭据压过环境与控制 token', async () => {
   const env = { DSH_KNOWLEDGE_BASE: BASE, [KNOWLEDGE_TOKEN_ENV]: ENV_TOKEN };
-  const { calls, counters, results } = await runActivation({ ctx: { token: CONTROL, knowledgeToken: EXPLICIT }, env });
+  const { calls, counters, results } = await runActivation({ ctx: { token: CONTROL, knowledgeToken: EXPLICIT }, env, revocationValidator: HEALTHY_REVOCATION_VALIDATOR });
   assert.equal(calls.length, 1);
   const values = headerValues(calls[0].init.headers).map(String);
   assert.ok(values.some((value) => value.includes(EXPLICIT)));
@@ -204,32 +210,32 @@ test('activateCandidates 真实路径：显式知识凭据压过环境与控制 
   assert.equal(counters.reads, 0);
   assert.equal(counters.accepts, 0);
   assert.equal(results[0].outcome, 'NOT_ACTIVATED');
-  assert.equal(results[0].code, 'ACCEPTANCE_RECORD_REVOKED');
-  assert.ok(results[0].evidence.blockers.includes('REEVALUATION_VALIDATOR_UNAVAILABLE'));
+  assert.equal(results[0].code, 'SCORING_RECEIPT_AUTHORITY_DISABLED');
+  assert.deepEqual(results[0].evidence.blockers, ['SCORING_RECEIPT_AUTHORITY_DISABLED']);
 });
 
 test('activateCandidates 真实路径：环境专用凭据压过通用控制 token', async () => {
   const env = { DSH_KNOWLEDGE_BASE: BASE, [KNOWLEDGE_TOKEN_ENV]: ENV_TOKEN };
-  const { calls, counters, results } = await runActivation({ ctx: { token: CONTROL }, env });
+  const { calls, counters, results } = await runActivation({ ctx: { token: CONTROL }, env, revocationValidator: HEALTHY_REVOCATION_VALIDATOR });
   assert.equal(calls.length, 1);
   const values = headerValues(calls[0].init.headers).map(String);
   assert.ok(values.some((value) => value.includes(ENV_TOKEN)));
   assert.ok(!values.some((value) => value.includes(CONTROL)));
   assert.equal(counters.reads, 0);
   assert.equal(counters.accepts, 0);
-  assert.equal(results[0].code, 'ACCEPTANCE_RECORD_REVOKED');
-  assert.ok(results[0].evidence.blockers.includes('REEVALUATION_VALIDATOR_UNAVAILABLE'));
+  assert.equal(results[0].code, 'SCORING_RECEIPT_AUTHORITY_DISABLED');
+  assert.deepEqual(results[0].evidence.blockers, ['SCORING_RECEIPT_AUTHORITY_DISABLED']);
 });
 
 test('activateCandidates 真实路径：仅通用控制 token 时兼容兜底', async () => {
-  const { calls, counters, results } = await runActivation({ ctx: { token: CONTROL } });
+  const { calls, counters, results } = await runActivation({ ctx: { token: CONTROL }, revocationValidator: HEALTHY_REVOCATION_VALIDATOR });
   assert.equal(calls.length, 1);
   const values = headerValues(calls[0].init.headers).map(String);
   assert.ok(values.some((value) => value.includes(CONTROL)));
   assert.equal(counters.reads, 0);
   assert.equal(counters.accepts, 0);
-  assert.equal(results[0].code, 'ACCEPTANCE_RECORD_REVOKED');
-  assert.ok(results[0].evidence.blockers.includes('REEVALUATION_VALIDATOR_UNAVAILABLE'));
+  assert.equal(results[0].code, 'SCORING_RECEIPT_AUTHORITY_DISABLED');
+  assert.deepEqual(results[0].evidence.blockers, ['SCORING_RECEIPT_AUTHORITY_DISABLED']);
 });
 
 test('activateCandidates 真实路径：无知识凭据本地拒绝且零请求零读取', async () => {
@@ -240,4 +246,97 @@ test('activateCandidates 真实路径：无知识凭据本地拒绝且零请求�
   assert.equal(results[0].outcome, 'NOT_ACTIVATED');
   assert.equal(results[0].code, 'ACCEPTANCE_CONTEXT_UNAVAILABLE');
   assert.ok(results[0].evidence.blockers.includes('ACTIVATION_CONTEXT_UNAVAILABLE'));
+});
+
+// ---- I-005：revocationValidator 显式依赖注入（undefined=产物默认，null=显式不可用，非法值 fail-closed）----
+
+const BLOCKED_UNAVAILABLE = { ok: false, path: 'BLOCKED', blockers: ['REEVALUATION_VALIDATOR_UNAVAILABLE'], withdrawalHistory: [], reVerification: null };
+
+test('revocationValidator 注入四态逐一 BLOCKED：null/空对象/无校验器记录/旧版 sameVersion', () => {
+  const cases = [
+    ['null', null],
+    ['empty', {}],
+    ['no-validator-fn', { REVOCATION_BLOCKERS: {} }],
+    ['old-version', { REVOCATION_BLOCKERS: { sameVersion: 'x' }, reEvaluationPathOf: () => ({ ok: true, blockers: [] }) }],
+  ];
+  for (const [label, validator] of cases) {
+    assert.deepEqual(reEvaluationPathOf({}, { revocationValidator: validator }), BLOCKED_UNAVAILABLE, label);
+  }
+});
+
+test('revocationValidator 非法注入 fail-closed 不抛错且旧契约校验器不被调用', () => {
+  let calls = 0;
+  // CR-01：function 形 validator（带 REVOCATION_BLOCKERS/reEvaluationPathOf 两成员）也须 BLOCKED 且不被调用。
+  const fnValidator = () => { calls += 1; return { ok: true, blockers: [] }; };
+  fnValidator.REVOCATION_BLOCKERS = {};
+  fnValidator.reEvaluationPathOf = () => { calls += 1; return { ok: true, blockers: [] }; };
+  const invalidValidators = [
+    'x', 42, [],
+    fnValidator,
+    { REVOCATION_BLOCKERS: null },
+    { REVOCATION_BLOCKERS: null, reEvaluationPathOf: () => { calls += 1; return { ok: true, blockers: [] }; } },
+  ];
+  for (const validator of invalidValidators) {
+    assert.deepEqual(reEvaluationPathOf({}, { revocationValidator: validator }), BLOCKED_UNAVAILABLE);
+  }
+  assert.equal(calls, 0);
+});
+
+test('revocationValidator spy 经 activateCandidates 到达 reEvaluationPathOf', async () => {
+  let spyCalls = 0;
+  const spy = {
+    REVOCATION_BLOCKERS: Object.freeze({}),
+    reEvaluationPathOf: () => { spyCalls += 1; return { ok: true, blockers: [] }; },
+  };
+  const { counters, results } = await runActivation({ ctx: { token: CONTROL }, revocationValidator: spy });
+  assert.equal(spyCalls, 1);
+  assert.equal(counters.reads, 0);
+  assert.equal(counters.accepts, 0);
+  assert.equal(results[0].code, 'SCORING_RECEIPT_AUTHORITY_DISABLED');
+});
+
+test('revocationValidator 注入 null 端到端：activateCandidates 撤回拒绝且零读取零激活', async () => {
+  const { counters, results } = await runActivation({ ctx: { token: CONTROL }, revocationValidator: null });
+  assert.equal(results[0].outcome, 'NOT_ACTIVATED');
+  assert.equal(results[0].code, 'ACCEPTANCE_RECORD_REVOKED');
+  assert.ok(results[0].evidence.blockers.includes('REEVALUATION_VALIDATOR_UNAVAILABLE'));
+  assert.equal(counters.reads, 0);
+  assert.equal(counters.accepts, 0);
+});
+
+test('revocationValidator 注入 null 端到端：verifyAcceptanceEvidence 拒绝并含 UNAVAILABLE', () => {
+  const verdict = verifyAcceptanceEvidence({
+    formalInput: { mode: 'authoritative' },
+    reviewRun: { runId: 'synthetic-run' },
+    candidate: { knowledgeId: 'synthetic-knowledge', revision: 1 },
+    candidateContent: { knowledgeId: 'synthetic-knowledge', revision: 1 },
+    revocationValidator: null,
+  });
+  assert.equal(verdict.ok, false);
+  assert.ok(verdict.blockers.includes('REEVALUATION_VALIDATOR_UNAVAILABLE'));
+});
+
+test('revocationValidator 注入不污染全局：同进程注入与默认调用两序结果一致', () => {
+  const beforeKeys = Object.keys(globalThis).join(',');
+  const revoked = {
+    candidateKnowledgeId: 'synthetic-knowledge',
+    candidateRevision: 2,
+    revokedHistory: [{ knowledgeId: 'synthetic-knowledge', revision: 2, state: 'REVOKED', auditSequence: 1, withdrawnAt: '2026-01-01T00:00:00.000Z' }],
+  };
+  const blockedFirst = reEvaluationPathOf(revoked, { revocationValidator: null });
+  const realFirst = reEvaluationPathOf(revoked);
+  const realSecond = reEvaluationPathOf(revoked);
+  const blockedSecond = reEvaluationPathOf(revoked, { revocationValidator: null });
+  assert.deepEqual(blockedFirst, BLOCKED_UNAVAILABLE);
+  assert.deepEqual(blockedSecond, BLOCKED_UNAVAILABLE);
+  if (realFirst.blockers.includes('REEVALUATION_VALIDATOR_UNAVAILABLE')) {
+    // 产物缺失环境：默认路径 fail-closed 返回同一 BLOCKED 形状（不崩、不旁路）。
+    assert.deepEqual(realFirst, BLOCKED_UNAVAILABLE);
+  } else {
+    // 产物在：默认路径返回真实校验器撤回 blocker 码（同知识同版撤回命中），非 UNAVAILABLE。
+    assert.ok(realFirst.blockers.includes('ACCEPTANCE_RECORD_REVOKED'));
+    assert.ok(!realFirst.blockers.includes('REEVALUATION_VALIDATOR_UNAVAILABLE'));
+  }
+  assert.deepEqual(realSecond, realFirst);
+  assert.equal(Object.keys(globalThis).join(','), beforeKeys);
 });

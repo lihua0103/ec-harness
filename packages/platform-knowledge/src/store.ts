@@ -1,5 +1,4 @@
 import { canonical, type KnowledgeDraft, type KnowledgeRecord } from './schema.js';
-import type { TriageCategory } from './triage/learning-triage.js';
 import type { PersonalDraftRecord, PersonalSettingRecord } from './preferences.js';
 import type {
   KnowledgeReleaseEntry,
@@ -178,21 +177,6 @@ function insertTags(write: TagWriter, id: string, revision: number, body: Knowle
 function translationIdentity(value: KnowledgeDraft): string {
   return value.i18n?.translation === undefined ? '' : canonical(value.i18n.translation);
 }
-export type ProjectionOutcome = 'PENDING_ANALYSIS' | 'CANDIDATE' | 'NO_REUSABLE_CONCLUSION' | 'CONFLICT' | 'RETRY_REQUIRED';
-export interface ProjectionRecord {
-  projectionKey: string;
-  pluginId: string;
-  eventId: string;
-  contributor: string;
-  projectionVersion: string;
-  outcome: ProjectionOutcome;
-  knowledgeId?: string;
-  detail: unknown;
-  createdAt: string;
-  /** R5：认领时间/主体；NULL = 待认领。老化与产出率按 created_at 计算。 */
-  claimedAt?: string;
-  claimant?: string;
-}
 export type RevalidationState = 'OPEN' | 'DONE';
 /** KNW-26：影响索引的变更类型与待验证状态。变更事件先落索引，再触发有范围的重评。 */
 export type ImpactChangeKind =
@@ -243,21 +227,6 @@ export interface ReleaseTombstoneRow {
   cacheInvalidated: boolean;
   reason: string;
   code: RevocationCode;
-  createdAt: string;
-}
-/** KNW-30：分诊决定持久记录——个案分诊结果与采用四项前提（缺项按未满足计）。
- *  caseId 唯一：同一案个重复登记覆盖为最新决定，created_at 保留首次落库时刻。 */
-export interface TriageDecisionRow {
-  caseId: string;
-  category: TriageCategory;
-  decidedBy: { subject: string; independent: boolean };
-  planId: string;
-  reasons: string[];
-  deprojected: boolean;
-  deduplicated: boolean;
-  independentlyVerified: boolean;
-  audiencePublished: boolean;
-  at: string;
   createdAt: string;
 }
 export type RunKnowledgeOutcome = 'SUCCEEDED' | 'FAILED' | 'CANCELLED' | 'UNKNOWN';
@@ -407,21 +376,6 @@ export interface CitationRecord {
   citedBy: string;
   citedAt: string;
 }
-function decodeProjection(row: Record<string, unknown>): ProjectionRecord {
-  return {
-    projectionKey: String(row.projection_key),
-    pluginId: String(row.plugin_id),
-    eventId: String(row.event_id),
-    contributor: String(row.contributor),
-    projectionVersion: String(row.projection_version),
-    outcome: String(row.outcome) as ProjectionOutcome,
-    ...(row.knowledge_id === null ? {} : { knowledgeId: String(row.knowledge_id) }),
-    detail: JSON.parse(String(row.detail)),
-    createdAt: String(row.created_at),
-    ...(row.claimed_at !== null && row.claimed_at !== undefined ? { claimedAt: String(row.claimed_at) } : {}),
-    ...(row.claimant !== null && row.claimant !== undefined ? { claimant: String(row.claimant) } : {}),
-  };
-}
 function decodeReceipt(row: Record<string, unknown>): ReceiptRecord {
   return {
     receiptDigest: String(row.receipt_digest),
@@ -496,21 +450,6 @@ function decodeReleaseTombstone(row: Record<string, unknown>): ReleaseTombstoneR
     cacheInvalidated: Number(row.cache_invalidated) === 1,
     reason: String(row.reason),
     code: String(row.code) as RevocationCode,
-    createdAt: String(row.created_at),
-  };
-}
-function decodeTriageDecision(row: Record<string, unknown>): TriageDecisionRow {
-  return {
-    caseId: String(row.case_id),
-    category: String(row.category) as TriageCategory,
-    decidedBy: { subject: String(row.decided_by_subject), independent: Number(row.decided_by_independent) === 1 },
-    planId: String(row.plan_id),
-    reasons: JSON.parse(String(row.reasons_json)) as string[],
-    deprojected: Number(row.deprojected) === 1,
-    deduplicated: Number(row.deduplicated) === 1,
-    independentlyVerified: Number(row.independently_verified) === 1,
-    audiencePublished: Number(row.audience_published) === 1,
-    at: String(row.decided_at),
     createdAt: String(row.created_at),
   };
 }

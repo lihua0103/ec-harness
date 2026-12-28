@@ -1,18 +1,15 @@
-/** 场景队形（架构 §4.6）：七种队形的封闭清单、队形判定与角色上下限校验。
- *  岗位是否存在一律通过注入的 roleExists 查询，本模块不依赖岗位字典的实现。 */
+/** 场景队形（架构 §4.6）：队形目录、按计划图推导队形种类与角色上下限校验。
+ *  队形种类不再是封闭枚举：内置七种队形作为目录条目，Harness 规划的计划可按依赖图形态
+ *  推导出任意合法队形标签（标识形状校验），角色是否存在一律经注入的 roleExists 查询。 */
+import { isIndependentReviewRole } from '@ec-clinical/platform-knowledge/role-cards';
+import type { OrchestrationPlan } from '@ec-clinical/platform-runtime';
 import { PlatformError } from '../registry.js';
 import type { Scenario } from './scenario-schema.js';
 
-export type FormationId =
-  | 'coauthor'
-  | 'single-direct'
-  | 'production-qc'
-  | 'review-board'
-  | 'relay'
-  | 'consult'
-  | 'sparring';
+/** 内置队形 ID（目录条目；不是封闭上限，规划计划可产生其他合法标识）。 */
+export type FormationId = string;
 
-/** 七种队形（中英名），封闭清单：新队形必须改这里，声明方不得自造字符串。 */
+/** 内置七种队形（中英名），只作目录与展示；声明方仍不得使用畸形标识。 */
 export const FORMATION_IDS: ReadonlyArray<{ id: FormationId; nameZh: string; nameEn: string }> = [
   { id: 'coauthor', nameZh: '合著', nameEn: 'co-authoring' },
   { id: 'single-direct', nameZh: '单人直达', nameEn: 'single-direct' },
@@ -21,26 +18,50 @@ export const FORMATION_IDS: ReadonlyArray<{ id: FormationId; nameZh: string; nam
   { id: 'relay', nameZh: '接力', nameEn: 'relay' },
   { id: 'consult', nameZh: '会诊', nameEn: 'consult' },
   { id: 'sparring', nameZh: '对练', nameEn: 'sparring' },
+  { id: 'autonomous', nameZh: '自主编排', nameEn: 'autonomous' },
 ];
 
-/** 判定一个值是否为合法队形 ID（封闭枚举）。 */
-export const isFormationId = (value: unknown): value is FormationId =>
-  typeof value === 'string' && FORMATION_IDS.some((formation) => formation.id === value);
+const FORMATION_LABEL = /^[a-z][a-z0-9-]{1,47}$/;
 
-/** 队形判定：合著结构供稿岗位数大于零 → 'coauthor'（合著结构决定队形，v0.3 修订）；
- *  否则取场景声明的默认队形。 */
-export const formationForScenario = (scenario: Scenario): FormationId =>
-  scenario.coauthorStructure && scenario.coauthorStructure.contributions.length > 0
-    ? 'coauthor'
-    : scenario.defaultFormation;
+/** 判定一个值是否为合法队形标识（形状校验；内置名称与规划器推导标签均合法）。 */
+export const isFormationId = (value: unknown): value is FormationId =>
+  typeof value === 'string' && FORMATION_LABEL.test(value);
+
+/** 按编排计划依赖图推导队形种类（数据驱动，不依赖固定场景或固定角色清单）：
+ *  单步=单人直达；两步=生产—QC；含独立复核岗位且存在多上游汇聚=合著；链式依赖=接力；其余=自主编排。 */
+export function formationKindOfPlan(plan: Pick<OrchestrationPlan, 'steps'>): FormationId {
+  const steps = plan.steps;
+  if (steps.length <= 1) return 'single-direct';
+  if (steps.length === 2) return 'production-qc';
+  const hasIndependentReview = steps.some((step) => isIndependentReviewRole(step.roleId));
+  const maxFanIn = steps.reduce((max, step) => Math.max(max, step.dependsOn.length), 0);
+  if (hasIndependentReview && maxFanIn >= 2) return 'coauthor';
+  const chain = steps.every((step, index) => index === 0 || step.dependsOn.length === 1);
+  if (chain) return 'relay';
+  if (steps.every((step) => step.dependsOn.length === 0)) return 'review-board';
+  return 'autonomous';
+}
+
+/** 队形判定：显式计划优先按计划图推导；模板场景按合著结构或声明的默认队形；自主场景未给计划时
+ *  标记为 autonomous（真正队形种类在计划冻结时由 formationKindOfPlan 决定）。 */
+export const formationForScenario = (
+  scenario: Scenario,
+  plan?: Pick<OrchestrationPlan, 'steps'>,
+): FormationId => {
+  if (scenario.coauthorStructure && scenario.coauthorStructure.contributions.length > 0) return 'coauthor';
+  // 显式模板场景按声明模板种类（relay/production-qc 等语义由场景模板决定）；
+  // 策略型场景（autonomous）的队形种类由计划依赖图推导。
+  if (scenario.planningMode !== 'autonomous' && scenario.defaultFormation !== undefined) return scenario.defaultFormation;
+  if (plan !== undefined) return formationKindOfPlan(plan);
+  return scenario.defaultFormation ?? 'autonomous';
+};
 
 function fail(code: string, detail: string): never {
   throw new PlatformError(code, detail);
 }
 
-/** 角色上下限校验：roleIds 是本次运行实际在场的岗位。字典查无 → SCENARIO_ROLE_UNKNOWN；
- *  超出允许角色上限 → SCENARIO_ROLE_NOT_ALLOWED；缺必备角色 → SCENARIO_REQUIRED_ROLE_MISSING；
- *  合著场景在场岗位没有任何供稿岗位（只剩主笔，等于贴帽队形）→ SCENARIO_COAUTHOR_DEGRADED。 */
+/** 角色上下限校验：场景声明了 allowedRoles（上限）或 requiredRoles（下限）时按其校验；
+ *  自主场景不声明固定角色清单，由规划器/计划校验按岗位目录与独立性政策把关。 */
 export function assertRoleBounds(
   scenario: Scenario,
   roleIds: readonly string[],
@@ -49,15 +70,16 @@ export function assertRoleBounds(
   for (const roleId of roleIds) {
     if (!roleExists(roleId)) fail('SCENARIO_ROLE_UNKNOWN', roleId);
   }
-  if (scenario.allowedRoles !== undefined && scenario.allowedRoles.length > 0) {
+  const allowedRoles = scenario.allowedRoles ?? [];
+  if (allowedRoles.length > 0) {
     for (const roleId of roleIds) {
-      if (!scenario.allowedRoles.includes(roleId)) fail('SCENARIO_ROLE_NOT_ALLOWED', roleId);
+      if (!allowedRoles.includes(roleId)) fail('SCENARIO_ROLE_NOT_ALLOWED', roleId);
     }
   }
-  for (const roleId of scenario.requiredRoles) {
+  for (const roleId of scenario.requiredRoles ?? []) {
     if (!roleIds.includes(roleId)) fail('SCENARIO_REQUIRED_ROLE_MISSING', roleId);
   }
-  if (formationForScenario(scenario) === 'coauthor' && scenario.coauthorStructure) {
+  if (scenario.coauthorStructure && scenario.coauthorStructure.contributions.length > 0) {
     const contributors = scenario.coauthorStructure.contributions.flatMap((row) => row.contributorRoles);
     if (!contributors.some((roleId) => roleIds.includes(roleId))) {
       fail('SCENARIO_COAUTHOR_DEGRADED', `${scenario.id}:${scenario.coauthorStructure.leadAuthor.roleId}`);

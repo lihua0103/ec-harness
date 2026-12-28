@@ -681,129 +681,13 @@ export interface ReviewItem {
   updatedAt: string;
 }
 
-/** H03-04 审核面候选（只读）：candidateId、revision、生命周期与技术验证回执结局。前端只做只读
- *  展示与发送操作者验收命令，不提供模型可自批的激活入口。 */
-export interface KnowledgeReviewCandidate {
-  candidateId: string;
+/** 统一知识库开放冲突（工作台冲突治理）。 */
+export interface KnowledgeConflictRow {
+  knowledgeId: string;
   revision: number;
-  lifecycle: 'CANDIDATE' | 'VALIDATED' | 'ACTIVE';
-  /** 服务端记录的创建时间；用于区分既有条目与本轮新增候选。 */
+  otherId: string;
+  otherRevision: number;
   createdAt?: string;
-  /** 来源插件 / 项目；历史记录可能未携带。 */
-  pluginId?: string;
-  projectId?: string;
-  clinicalRoleId?: string;
-  contentDigest?: string;
-  runId?: string;
-  validation?: {
-    outcome: 'PASSED' | 'FAILED' | 'UNKNOWN' | 'STALE';
-    requestId?: string;
-    receiptDigest?: string;
-    candidateDigest?: string;
-    expiresAt?: string;
-  };
-  /** U-05：来源学习个案（候选经 captureSafeAbstract 落库时携带）。 */
-  sourceCaseId?: string;
-  /** U-05：合成用例（提案 JSON 持久化；历史记录可能未携带）。 */
-  syntheticCases?: Array<{ input: string; expected: string }>;
-  /** U-05：卫生检查类别计数（不含命中原文）。 */
-  hygiene?: Partial<Record<'LOCAL_PATH' | 'UNC_PATH' | 'EMAIL' | 'PHONE' | 'ID_NUMBER' | 'PROJECT_CODE', number>>;
-  /** U-05：候选所在发布清单状态与指针版本；未发布时缺省。 */
-  release?: {
-    releaseId: string;
-    pointerVersion: number;
-    state: 'CURRENT' | 'WITHDRAWN';
-    withdrawnReason?: string;
-  };
-  /** U-05：已应用验证回执（验收回执可读/可导出）。 */
-  receipts?: KnowledgeReviewReceipt[];
-  /** U-05：操作者验收事件。 */
-  acceptedEvents?: KnowledgeReviewAcceptedEvent[];
-  /** KG5 r1：暂隔记录版本（CAS 用）；缺省 = 该行不可暂隔/恢复操作（不猜）。 */
-  holdVersion?: number;
-  /** KG5 r1：当前是否处于暂隔（隔离）态；与 holdVersion 同时明确返回才可操作。 */
-  held?: boolean;
-}
-
-/** KG5 r1 候选暂隔/恢复理由枚举：暂隔四类证据理由；恢复固定 RELEASE_HOLD。 */
-export type KnowledgeReviewHoldReasonCode =
-  | 'TEST_ARTIFACT'
-  | 'EMPTY_PAYLOAD'
-  | 'VERIFIED_DUPLICATE'
-  | 'DISPROVED'
-  | 'RELEASE_HOLD';
-
-/** KG5 r1 暂隔/恢复命令回执：held = 服务端确认后的暂隔态；version = 写入后的记录版本；
- *  changed = false 表示幂等防重复（无实际变更），不是失败。 */
-export interface KnowledgeReviewHoldResult {
-  held: boolean;
-  version: number;
-  changed: boolean;
-}
-
-/** KG5 r1 审核页独立盘点摘要：全部为服务端计算的非负整数统计。三类修订计数
- *  （nonCard / incompleteCard / unparseable）各自独立列出、均不代表无效，不得合并为无效。 */
-export interface KnowledgeReviewInventorySummary {
-  totalRevisions: number;
-  distinctItems: number;
-  latestRevisions: number;
-  historyRevisions: number;
-  byState: { ACTIVE: number; CANDIDATE: number; REVOKED: number; SUPERSEDED: number; CONFLICT: number };
-  /** 非卡修订（与不完整卡、不可解析修订三类独立，不代表无效）。 */
-  nonCardRevisions: number;
-  /** 适用信息不完整卡修订（独立类别，不代表无效）。 */
-  incompleteCardRevisions: number;
-  /** 不可解析修订（独立类别，不代表无效）。 */
-  unparseableRevisions: number;
-  heldCandidates: number;
-}
-
-/** U-05 一条已应用验证回执（只含标识与结局，不含受限正文）。 */
-export interface KnowledgeReviewReceipt {
-  receiptDigest: string;
-  requestId: string;
-  pluginId: string;
-  revision: number;
-  outcome: string;
-  appliedAt: string;
-}
-
-/** U-05 一次操作者验收事件（验收人 + 回执摘要）。 */
-export interface KnowledgeReviewAcceptedEvent {
-  acceptedBy: string;
-  receiptDigests: string[];
-  at: string;
-}
-
-/** KNW-10 验证镜头回流的结构化发现（与知识包 LensFinding 镜像）：只含公开定位与描述，
- *  绝不携带受限细节与主体归属。字段名与可选性以知识包为准。 */
-export interface KnowledgeLensFinding {
-  knowledgeId: string;
-  revision: number;
-  locator: string;
-  description: string;
-}
-
-/** KNW-10 一次验证镜头读取的留痕证据（与知识包 LensReadEvidence 镜像）：谁在何时经哪个
- *  通道读哪条修订、结果与拒绝码。 */
-export interface KnowledgeLensEvidence {
-  knowledgeId: string;
-  revision: number;
-  viewerSubject: string;
-  viewerRole: string;
-  channel: 'validation-lens' | 'production-search' | 'production-prompt' | 'export' | 'derived-summary';
-  allowed: boolean;
-  code?: string;
-  at: string;
-}
-
-/** KNW-10 具名证据验收的一次读取结果（控制面合同 `POST /api/knowledge/lens/read`）：
- *  成功 200 时总是带 evidence；allowed=false 时镜头拒绝码记在 evidence.code，界面只按
- *  evidence 渲染。临床方法仅在具名复核获准后返回。 */
-export interface KnowledgeLensReadResult {
-  reviewDetail?: { method: string; contentDigest: string };
-  finding: KnowledgeLensFinding;
-  evidence: KnowledgeLensEvidence;
 }
 
 /** One creatable release in a project's approved catalog (W2/R2): a bounded summary the control
@@ -2069,109 +1953,21 @@ export class WorkbenchApi {
     }, signal) as Promise<ReviewItem>;
   }
 
-  /** Knowledge review (H03-04): list candidates visible to the review face (read-only).
-   *  Returns { items: KnowledgeReviewCandidate[] }; the review face renders them without
-   *  any activation entry and never leaks candidate counts to business Run views. */
-  knowledgeReviewCandidates(signal?: AbortSignal): Promise<{ items: KnowledgeReviewCandidate[] }> {
-    return this.call('GET', '/api/knowledge/review/candidates', undefined, signal) as Promise<{
-      items: KnowledgeReviewCandidate[];
+  /** 统一知识库开放冲突（工作台冲突治理，只读列表）。 */
+  knowledgeConflicts(signal?: AbortSignal): Promise<{ items: KnowledgeConflictRow[] }> {
+    return this.call('GET', '/api/knowledge/conflicts', undefined, signal) as Promise<{ items: KnowledgeConflictRow[] }>;
+  }
+
+  /** 统一知识库冲突人工裁决（保留方胜出、淘汰方撤回）。 */
+  resolveKnowledgeConflict(
+    winner: { knowledgeId: string; revision: number },
+    loser: { knowledgeId: string; revision: number },
+    rationale: string,
+    signal?: AbortSignal,
+  ): Promise<{ resolved: boolean; loserRevoked: boolean }> {
+    return this.call('POST', '/api/knowledge/conflicts/resolve', { winner, loser, rationale }, signal) as Promise<{
+      resolved: boolean; loserRevoked: boolean;
     }>;
-  }
-
-  /** Knowledge review (H03-04): operator acceptance command for one candidate.
-   *  Frontend only sends the command; the actual activation decision goes through the backend
-   *  standard transaction (no client-side bypass, no model self-approval). */
-  acceptKnowledgeCandidate(candidateId: string, expectedRevision: number, signal?: AbortSignal): Promise<KnowledgeReviewCandidate> {
-    return this.call('POST', '/api/knowledge/review/candidates/accept', { candidateId, expectedRevision }, signal) as Promise<
-      KnowledgeReviewCandidate
-    >;
-  }
-
-  /** Knowledge review (Phase 0 激活审计/撤回视图): operator state disposition command.
-   *  Sends the command to the backend standard transaction; the state transition, reason
-   *  validation and audit event are all server-owned. `state` is the retired-state vocabulary
-   *  shared with platform-knowledge (REVOKED / SUPERSEDED / CONFLICT); `reason` is required by
-   *  the authoritative service and `code` stays optional. Failures surface as PlatformApiError —
-   *  never swallowed. */
-  setKnowledgeReviewCandidateState(
-    candidateId: string,
-    expectedRevision: number,
-    state: 'REVOKED' | 'SUPERSEDED' | 'CONFLICT',
-    reason: string,
-    code?: string,
-    signal?: AbortSignal,
-  ): Promise<KnowledgeReviewCandidate> {
-    return this.call('POST', '/api/knowledge/review/candidates/state', {
-      candidateId,
-      expectedRevision,
-      state,
-      reason,
-      ...(code === undefined ? {} : { code }),
-    }, signal) as Promise<KnowledgeReviewCandidate>;
-  }
-
-  /** KG5 r1 审核页独立盘点摘要（只读）：GET /api/knowledge/review/inventory。
-   *  统计由服务端计算（签发器不可用不影响独立统计）；授权拒绝与数据异常由调用方显式呈现，
-   *  不得伪装为 0 或空。盘点是只读统计，不代表审核授权。 */
-  knowledgeReviewInventory(signal?: AbortSignal): Promise<KnowledgeReviewInventorySummary> {
-    return this.call('GET', '/api/knowledge/review/inventory', undefined, signal) as Promise<KnowledgeReviewInventorySummary>;
-  }
-
-  /** KG5 r1 候选暂隔/恢复（可逆、证据留痕）：仅对服务端返回明确 holdVersion:number + held:boolean
-   *  的行可操作；expectedVersion 用该行 holdVersion（CAS）。证据编号仅限不含正文的系统引用；
-   *  reasonCode 属暂隔理由枚举（恢复固定 RELEASE_HOLD）。状态迁移、防重复与审计事件都在
-   *  服务端标准事务内；失败以 PlatformApiError 显式上抛，不静默、前端不自动改任何状态。 */
-  setKnowledgeReviewCandidateHold(
-    input: {
-      knowledgeId: string;
-      revision: number;
-      expectedVersion: number;
-      held: boolean;
-      reasonCode: KnowledgeReviewHoldReasonCode;
-      evidenceRef: string;
-    },
-    signal?: AbortSignal,
-  ): Promise<KnowledgeReviewHoldResult> {
-    return this.call('POST', '/api/knowledge/review/hold', { ...input }, signal) as Promise<KnowledgeReviewHoldResult>;
-  }
-
-  /** U-05 审核面验收回执（只读）：回执台账与验收事件，供评审面展示与导出。 */
-  knowledgeReviewReceipts(
-    candidateId: string,
-    signal?: AbortSignal,
-  ): Promise<{ receipts: KnowledgeReviewReceipt[]; acceptedEvents: KnowledgeReviewAcceptedEvent[] }> {
-    return this.call('GET', `/api/knowledge/review/receipts?candidateId=${encodeURIComponent(candidateId)}`, undefined, signal) as Promise<{
-      receipts: KnowledgeReviewReceipt[];
-      acceptedEvents: KnowledgeReviewAcceptedEvent[];
-    }>;
-  }
-
-  /** U-05 审核面回执导出（只读）：控制面返回 text/csv 附件正文，由调用方落盘。 */
-  async exportKnowledgeReviewReceipts(candidateId: string, signal?: AbortSignal): Promise<string> {
-    const response = await this.fetchImpl(
-      `${this.baseUrl}/api/knowledge/review/receipts/export?candidateId=${encodeURIComponent(candidateId)}`,
-      { headers: { accept: 'text/csv' }, ...(signal ? { signal } : {}) },
-    );
-    const text = await response.text();
-    if (!response.ok) {
-      // 非 JSON 错误正文退回通用错误码，不抛裸 SyntaxError（W-15）。
-      let payload: { code?: string; detail?: string } | null = null;
-      try { payload = text ? (JSON.parse(text) as { code?: string; detail?: string }) : null; } catch { payload = null; }
-      throw new PlatformApiError(payload?.code ?? 'PLATFORM_OPERATION_FAILED', response.status, payload?.detail);
-    }
-    return text;
-  }
-
-  /** KNW-10 named evidence acceptance: read one knowledge revision through the validation lens.
-   *  The control plane resolves the viewer (subject / role / case authorization) server-side and
-   *  returns the structured finding with audit evidence; identity, role and authorization denials
-   *  arrive as control-plane error codes, lens denials as evidence.allowed=false with evidence.code.
-   *  `revision` is optional: omitted means the record's current revision. */
-  knowledgeLensRead(knowledgeId: string, revision?: number, signal?: AbortSignal): Promise<KnowledgeLensReadResult> {
-    return this.call('POST', '/api/knowledge/lens/read', {
-      knowledgeId,
-      ...(revision === undefined ? {} : { revision }),
-    }, signal) as Promise<KnowledgeLensReadResult>;
   }
 
   /** Answer one native question. A late, duplicate or post-terminal answer is rejected by the server. */

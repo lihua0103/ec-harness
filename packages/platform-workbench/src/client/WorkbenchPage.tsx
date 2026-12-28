@@ -79,7 +79,7 @@ import {
 } from '../api.js'
 import { homePriority, latestHomeRuns } from '../home-priority.js'
 import { artifactDownloadPath, formatBytes, monogram, pageWindow, relativeTime, runTone, summarizeArtifacts, type WorkRow } from '../reports.js'
-import { buildAnswers, chosenModel, modelChoices, runInput, type NativeQuestion } from '../forms.js'
+import { buildAnswers, chosenModel, runInput, type NativeQuestion } from '../forms.js'
 import type { WorkContext } from '../work-context.js'
 import { bindingDraft, selectBindingDomain } from '../work-context.js'
 import type { SubmissionWatchOptions } from './submission-observer.js'
@@ -157,8 +157,7 @@ import { PlanReassignPanel } from './plan-reassign-panel.js'
 import { IssuesPanel } from './issues-panel.js'
 import { WorkCollabPanel } from './work-collab-panel.js'
 import { WorkReceiptPanel } from './collaboration/receipt-panel.js'
-import { KnowledgeReviewPanel } from './knowledge-review.js'
-import type { KnowledgeReviewRow } from './knowledge-states.js'
+import { KnowledgeConflictsPanel } from './knowledge-conflicts.js'
 import { RUN_EVENT_LABELS, WorkBrief } from './work-brief.js'
 import { WorkIndex, type WorkIndexChip } from './work-index.js'
 import { DeskPanel, DeskToolsMenu } from './work-desk-frame.js'
@@ -179,6 +178,7 @@ import {
   type CopyKey,
   type Locale,
 } from './i18n.js'
+import { activityKindLabel, defaultModelLabel, Field, Glyph, GLYPH_CHECK, GLYPH_DENSITY, GLYPH_REFRESH, GLYPH_SEARCH_TOP, inputStateLabel, ModelSelect, Pager, SEARCH_PATHS, StateBadge } from './workbench-primitives.js'
 
 export type { SubmissionWatchOptions } from './submission-observer.js'
 export type { WorkbenchView } from './view-state.js'
@@ -488,24 +488,6 @@ const BASELINE_PAGE = 10
 const COMPACT_KEY = 'emerald.workbench.compact'
 const EXPERT_KEY = 'emerald.workbench.expert'
 
-/** Control-plane label for one activity kind; unknown kinds render as themselves, never dropped. */
-const activityKindLabel = (kind: RunActivity['kind']): string => {
-  switch (kind) {
-    case 'text': return '回复'
-    case 'reasoning': return '思考'
-    case 'tool-call': return '工具调用'
-    case 'tool-result': return '工具结果'
-    case 'status': return '状态'
-    default: return kind
-  }
-}
-
-/** Human label for a run-input commit state; an unknown value renders as itself, never dropped. */
-const INPUT_STATE_LABELS: Record<string, string> = {
-  PENDING: '待消费', CONSUMED: '已消费', UNKNOWN: '未知', NOT_SENT: '未发送', DEFERRED: '已推迟',
-}
-const inputStateLabel = (state: string): string => INPUT_STATE_LABELS[state] ?? state
-
 /** The run transcript: what the model actually did while this run executed, as the control plane
  *  observed it through public SDK notifications. This is the run's history — a selected run shows
  *  this, not the (possibly blank) bound session. Activities are projections of the current
@@ -636,34 +618,7 @@ const writeExpert = (value: boolean): void => {
   }
 }
 
-/** One inline stroke icon, drawn on the 24 grid with round joins — the shell's own pictogram set,
- *  kept in-tree so the page carries no icon-font or webfont dependency. */
-const Glyph = ({ children, size = 16 }: { children: ReactNode; size?: number }) => (
-  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor"
-    strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">
-    {children}
-  </svg>
-)
-
-const GLYPH_REFRESH = <Glyph><path d="M21 12a9 9 0 1 1-2.64-6.36" /><polyline points="21 3 21 9 15 9" /></Glyph>
-const GLYPH_DENSITY = <Glyph><line x1="4" y1="7" x2="20" y2="7" /><line x1="4" y1="12" x2="20" y2="12" /><line x1="4" y1="17" x2="20" y2="17" /></Glyph>
-const SEARCH_PATHS = (
-  <>
-    <circle cx="11" cy="11" r="6.5" />
-    <line x1="16" y1="16" x2="21" y2="21" />
-  </>
-)
-const GLYPH_CHECK = <Glyph size={11}><polyline points="4 12.5 9 17.5 20 6.5" /></Glyph>
-const GLYPH_SEARCH_TOP = <Glyph size={16}><circle cx="11" cy="11" r="7" /><line x1="21" y1="21" x2="16.2" y2="16.2" /></Glyph>
-const GLYPH_SPARK = <Glyph size={19}><path d="M12 3.5 14.6 9.4 20.5 12 14.6 14.6 12 20.5 9.4 14.6 3.5 12 9.4 9.4Z" /></Glyph>
-
 /** Today's date as the home eyebrow; the platform records no "business day", so this is local time. */
-/** Display name of the model a new run would use, or '' when the platform registered none. */
-function defaultModelLabel(models: WorkbenchBootstrap['models']): string {
-  const selected = chosenModel(models?.catalog, models?.preference)
-  return modelChoices(models?.catalog, models?.preference).find((choice) => choice.selectionId === selected)?.label ?? ''
-}
-
 /** Newest activity first; Works without a recorded time keep the control plane's own order last. */
 function byRecent(works: readonly WorkbenchItem[]): WorkbenchItem[] {
   return [...works].sort((left, right) => {
@@ -674,26 +629,6 @@ function byRecent(works: readonly WorkbenchItem[]): WorkbenchItem[] {
     if (Number.isFinite(b)) return 1
     return 0
   })
-}
-
-function Pager({ total, offset, limit, busy, onOffset }: {
-  total: number
-  offset: number
-  limit: number
-  busy: boolean
-  onOffset(offset: number): void
-}) {
-  const range = pageWindow(total, offset, limit)
-  if (range.total <= range.limit) return null
-  return (
-    <nav className="ec-wb-pager" aria-label="分页">
-      <button type="button" className="ec-wb-button" disabled={!range.hasPrevious || busy}
-        onClick={() => onOffset(Math.max(0, range.offset - range.limit))}>{t('pager.previous')}</button>
-      <span>第 {range.first}–{range.last} 项，共 {range.total} 项（第 {range.page}/{range.pages} 页）</span>
-      <button type="button" className="ec-wb-button" disabled={!range.hasNext || busy}
-        onClick={() => onOffset(range.offset + range.limit)}>{t('pager.next')}</button>
-    </nav>
-  )
 }
 
 function ErrorBox({ message, onRetry, technical }: { message: string; onRetry?(): void; technical?: string }) {
@@ -714,10 +649,6 @@ function ErrorBox({ message, onRetry, technical }: { message: string; onRetry?()
       {onRetry ? <button type="button" className="ec-wb-button" onClick={onRetry}>重试</button> : null}
     </div>
   )
-}
-
-function StateBadge({ state }: { state: unknown }) {
-  return <span className="ec-wb-badge" data-tone={runTone(state)}>{runStateText(state)}</span>
 }
 
 /** D28：技术成功、业务复核、已撤回、不可用是四个不同的服务端事实，另有候选/未产出/未记录三个
@@ -782,42 +713,6 @@ function Freshness({ at, busy, onRefresh }: { at: number | null; busy?: boolean;
     </span>
   )
 }
-
-function Field({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
-  return (
-    <label className="ec-wb-field">
-      <span className="ec-wb-field-label">{label}</span>
-      {children}
-      {hint ? <small className="ec-wb-muted">{hint}</small> : null}
-    </label>
-  )
-}
-
-function ModelSelect({ catalog, preference, value, onChange, disabled }: {
-  catalog: ModelCatalog | null | undefined
-  preference: ModelPreference | null | undefined
-  value: string
-  onChange(value: string): void
-  disabled?: boolean
-}) {
-  const choices = modelChoices(catalog, preference)
-  if (choices.length === 0) {
-    return <p className="ec-wb-empty">平台尚未登记模型目录；创建运行前需要部署登记模型，工作台不会编造模型。</p>
-  }
-  return (
-    <select className="ec-wb-select" aria-label="模型" value={value} disabled={disabled} onChange={(event) => onChange(event.target.value)}>
-      {!choices.some((choice) => choice.selectionId === value && choice.available)
-        ? <option value="">请选择可用模型</option>
-        : null}
-      {choices.map((choice) => (
-        <option key={choice.selectionId} value={choice.selectionId} disabled={!choice.available}>
-          {choice.label}{choice.available ? '' : `（不可用${choice.unavailableReason ? `：${choice.unavailableReason}` : ''}）`}
-        </option>
-      ))}
-    </select>
-  )
-}
-
 // ── Shared data blocks ───────────────────────────────────────────────────────
 
 function ModelDefaultPanel({ api, catalog, preference, onReload }: {
@@ -1613,11 +1508,12 @@ function RunLauncher({ api, workId, catalog, preference, hasWorkspace, listingTy
         ? (
           <label className="ec-wb-field">
             <span className="ec-wb-field-label">业务场景</span>
-            <select className="ec-wb-select" aria-label="业务场景" value={listingType} disabled={busy}
-              onChange={(event) => setListingType(event.target.value)}>
+            <input className="ec-wb-input" aria-label="业务场景" list="ec-wb-listing-types" value={listingType} maxLength={64} disabled={busy}
+              onChange={(event) => setListingType(event.target.value)} />
+            <datalist id="ec-wb-listing-types">
               {listingTypes.map((type) => <option key={type} value={type}>{type}</option>)}
-            </select>
-            <small className="ec-wb-muted">场景来自已发布应用的类型声明，随本次运行输入一起交给 Worker。</small>
+            </datalist>
+            <small className="ec-wb-muted">已发布应用声明的类型是预设，可直接选择，也可以填写预设之外的业务场景，随本次运行输入一起交给 Worker。</small>
           </label>
         )
         : null}
@@ -3507,7 +3403,7 @@ interface RunConversationMode {
   anchor: RunAnchor | null
 }
 
-function WorkConsole({ api, workId, title, modelLabel, models, onReload, initialRunId, initialRunExplicit, onFocusRun, SessionProvider, sessionSlot, workSessionId, isHostHomeSession, retainSessionById, retainWorkSession, adoptWorkReference, workEpoch, releaseRunReference, railPanelOpen, onRailPanelToggle, children }: {
+function WorkConsole({ api, workId, title, modelLabel, models, onReload, initialRunId, initialRunExplicit, onFocusRun, SessionProvider, sessionSlot, workSessionId, sessionList, isHostHomeSession, retainSessionById, retainWorkSession, adoptWorkReference, workEpoch, releaseRunReference, railPanelOpen, onRailPanelToggle, children }: {
   api: WorkbenchApi
   workId: string
   title: string
@@ -3530,6 +3426,8 @@ function WorkConsole({ api, workId, title, modelLabel, models, onReload, initial
   sessionSlot: ReactNode
   /** The Work's own bound session id — the center returns here when the selection is 会话对话. */
   workSessionId: string
+  /** Host session catalog: detects a blank bound session and host-local run sessions. */
+  sessionList: SessionListSource
   /** Whether a session id belongs to the CURRENT host home: only such an anchor may be retained;
    *  an anchor from another home is shown as the run projection instead of a failed cross-home retain. */
   isHostHomeSession(sessionId: string): boolean
@@ -3594,6 +3492,9 @@ function WorkConsole({ api, workId, title, modelLabel, models, onReload, initial
   const [viewError, setViewError] = useState('')
   const [viewErrorTechnical, setViewErrorTechnical] = useState('')
   const [viewBusy, setViewBusy] = useState(false)
+  const sessionSnapshot = useSyncExternalStore(sessionList.subscribe, sessionList.getSnapshot)
+  const workSessionBlank = sessionSnapshot.byId[workSessionId as never]?.blank === true
+  const blankRunFallbackRef = useRef<string | null>(null)
   const [artifacts, setArtifacts] = useState<ArtifactItem[]>([])
   const [error, setError] = useState('')
   const [artifactsError, setArtifactsError] = useState('')
@@ -3689,19 +3590,22 @@ function WorkConsole({ api, workId, title, modelLabel, models, onReload, initial
         return
       }
       if (association.status === 'projected') {
-        setRunMode({ runId: run.runId, readOnly: false, projected: true, anchor: association.anchor })
         if (!association.retainable) {
           // Cross-home / unknown home: never retain; the run projection is the whole view.
+          setRunMode({ runId: run.runId, readOnly: false, projected: true, anchor: association.anchor })
           setViewBusy(false)
           return
         }
         try {
           const reference = await retainSessionById(association.sessionId)
           if (swapSeqRef.current !== seq) { releaseRunReference(reference); return }
+          // 宿主 home 内的真实原生会话优先：运行页面与会话 chat 使用同一数据源。
+          setRunMode(null)
           setRunView({ runId: run.runId, epoch: workEpochRef.current, reference })
         } catch (reason) {
           if (swapSeqRef.current !== seq) return
           // Same-home retain failed: keep the projected conversation and surface the stable reason.
+          setRunMode({ runId: run.runId, readOnly: false, projected: true, anchor: association.anchor })
           setViewError(classifyRunSessionFailure(errorDetail(reason)).reason)
         }
         setViewBusy(false)
@@ -3862,6 +3766,25 @@ function WorkConsole({ api, workId, title, modelLabel, models, onReload, initial
     autoLinkedWorkRef.current = workId
     setSelectedRunId(pick)
   }, [selectionRuns, selectedRunId, workId, workSessionId])
+  // 2026-12-27（UI 数据流修复）：工作绑定的专属会话若仍是空白（从未产生消息），进入工作会话时
+  // 自动挂载该工作主运行的真实原生会话（与运行页面同一数据源），不再停在空会话。
+  useEffect(() => {
+    if (!runsLoaded || !workSessionBlank) return
+    if (openRunIdRef.current !== null) return
+    if (blankRunFallbackRef.current === workId) return
+    const candidate = [...selectionRuns]
+      .filter((run) => typeof run.sessionId === 'string' && run.sessionId.length > 0
+        && run.sessionId !== workSessionId && isHostHomeSession(run.sessionId))
+      .sort((left, right) => {
+        const leadLeft = String(left.context?.formation?.stepId ?? '').toLowerCase() === 'lead'
+        const leadRight = String(right.context?.formation?.stepId ?? '').toLowerCase() === 'lead'
+        if (leadLeft !== leadRight) return leadLeft ? -1 : 1
+        return Date.parse(String(right.createdAt ?? '')) - Date.parse(String(left.createdAt ?? ''))
+      })[0]
+    if (!candidate) return
+    blankRunFallbackRef.current = workId
+    void openRunView({ runId: candidate.runId }, { explicit: false })
+  }, [runsLoaded, workSessionBlank, selectionRuns, workId, workSessionId, isHostHomeSession, openRunView])
   // 模型目录对齐：desk 视图（工作台三列）挂载时刷新一次 shell bootstrap，让发起运行的下拉
   // 读当前平台模型目录（设置页重登记路由后旧页仍持旧 displayName 的对齐缺口）。mount-only。
   const reloadedModelsRef = useRef(false)
@@ -4129,25 +4052,25 @@ function WorkConsole({ api, workId, title, modelLabel, models, onReload, initial
             )
             : null}
           <div className="ec-wb-console-thread" data-run-view={runViewLive && runView ? runView.runId : undefined} data-conversation-target={conversationTargetKey(conversationTarget)} ref={threadRef}>
-            {runTargetReady && runMode && selectedRunId
+            {runViewLive && runView
               ? (
-                <RunConversationView
-                  api={api}
-                  workId={workId}
-                  runId={selectedRunId}
-                  readOnly={runMode.readOnly}
-                  projected={runMode.projected}
-                  modelSelectionId={runConversationModel}
-                  token={token}
-                  onContinued={(runId) => { enterRunConversation(runId) }}
-                  onRetry={state === 'FAILED' ? () => void control.act('retry') : undefined}
-                />
+                <SessionProvider key={`run:${runView.runId}`} session={runView.reference}>
+                  {sessionSlot}
+                </SessionProvider>
               )
-              : runViewLive && runView
+              : runTargetReady && runMode && selectedRunId
                 ? (
-                  <SessionProvider key={`run:${runView.runId}`} session={runView.reference}>
-                    {sessionSlot}
-                  </SessionProvider>
+                  <RunConversationView
+                    api={api}
+                    workId={workId}
+                    runId={selectedRunId}
+                    readOnly={runMode.readOnly}
+                    projected={runMode.projected}
+                    modelSelectionId={runConversationModel}
+                    token={token}
+                    onContinued={(runId) => { enterRunConversation(runId) }}
+                    onRetry={state === 'FAILED' ? () => void control.act('retry') : undefined}
+                  />
                 )
                 : children}
           </div>
@@ -5058,34 +4981,11 @@ function SettingsPage({ api, data, onReload }: {
   // means "never granted" — it does not mean "not required".
   const approvals = new Map((data.models?.approvals ?? []).map((item) => [item.selectionId, item]))
   const quota = data.quotas
-  // QA-02（2026-12-22）：评审失败不再弹原生对话框报原始错误——内联 role="alert"，用户语言
-  // 为主，原始 message 收进默认关闭的「技术详情」，不阻塞页面。
-  const [reviewError, setReviewError] = useState('')
-  const acceptReviewCandidate = async (row: KnowledgeReviewRow) => {
-    try {
-      await api.acceptKnowledgeCandidate(row.candidateId, row.revision)
-      setReviewError('')
-      await onReload()
-    } catch (reason) {
-      setReviewError(reason instanceof Error ? reason.message : String(reason))
-    }
-  }
   return (
     <div className="ec-wb-page">
       <header className="ec-wb-page-head">
         <div><h1>{t('settings.title')}</h1><p className="ec-wb-muted">{t('settings.subtitle')}</p></div>
       </header>
-      {reviewError
-        ? (
-          <div role="alert" className="ec-wb-error-text" data-testid="settings-review-error">
-            <p>{t('settings.reviewFailed')}</p>
-            <details>
-              <summary>{t('runConversation.technicalDetails')}</summary>
-              <pre>{reviewError}</pre>
-            </details>
-          </div>
-        )
-        : null}
       <div className="ec-wb-home-grid">
         <div className="ec-wb-stack">
           <section className="ec-wb-card" aria-labelledby="ec-wb-identity">
@@ -5111,10 +5011,7 @@ function SettingsPage({ api, data, onReload }: {
           <RegionResidencyCard api={api} pluginId={data.apps[0]?.appId} />
           <PreferencesCard />
           <MyHabitsCard api={api} />
-          {/* H03-04 审核面（W 泳道）：知识候选 / 回执 / 运行证据只读评审。候选存在性计数只在本
-              评审面出现；普通业务 Run 视图零候选命中、零计数泄露。操作者验收只发命令（后端标准
-              事务），不提供模型可自批的激活入口。 */}
-          <KnowledgeReviewPanel api={api} onAccept={acceptReviewCandidate} />
+          <KnowledgeConflictsPanel api={api} />
           <ModelDefaultPanel api={api} catalog={catalog} preference={data.models?.preference} onReload={onReload} />
           <ModelRouteEditor api={api} onSaved={onReload} />
           <section className="ec-wb-card" aria-labelledby="ec-wb-model-catalog">
@@ -5656,11 +5553,22 @@ export function WorkbenchPage({ SessionProvider, retainSession, releaseSession, 
       // Surface NEEDS_DOMAIN so the UI can ask the operator to explicitly register one.
       return { needsDomain: true }
     }
-    const sessionId = await createSession({ cwd: context.workspace.directory })
+    // 2026-12-27：已有运行产出宿主可读的原生会话时，工作直接绑定到主运行的原生会话
+    // （与运行页面/历史会话同一数据源），不再新建空会话；否则才新建专属对话。
+    let sessionId: string | undefined
+    try {
+      const workRuns = await api.workRuns(context.work.workId, { offset: 0, limit: 100 })
+      const mainRunId = pickMainRunId(workRuns.items, { preferredSessionId: null })
+      const mainRun = mainRunId === null ? undefined : workRuns.items.find((run) => run.runId === mainRunId)
+      if (mainRun && typeof mainRun.sessionId === 'string' && mainRun.sessionId.length > 0 && isHostHomeSession(mainRun.sessionId)) {
+        sessionId = mainRun.sessionId
+      }
+    } catch { /* run lookup unavailable: fall back to a fresh session */ }
+    if (sessionId === undefined) sessionId = await createSession({ cwd: context.workspace.directory })
     await api.bindWorkSession(context.work.workId, bindingDraft(context, domain.domainId, sessionId))
     await load()
     return { sessionId, domainId: domain.domainId }
-  }, [api, createSession, load])
+  }, [api, createSession, load, isHostHomeSession])
 
   const closeSessionView = useCallback(() => { setSessionWork(null) }, [])
 
@@ -6239,6 +6147,7 @@ export function WorkbenchPage({ SessionProvider, retainSession, releaseSession, 
         SessionProvider={SessionProvider}
         sessionSlot={renderSlot('workbench.session', {})}
         workSessionId={sessionWork.sessionId}
+        sessionList={sessionList}
         isHostHomeSession={isHostHomeSession}
         retainSessionById={retainKnownSession}
         retainWorkSession={retainSession}

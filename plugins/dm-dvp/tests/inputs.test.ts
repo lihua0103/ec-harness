@@ -48,10 +48,10 @@ test('scan lists protocols and workbooks recursively, counts the rest, and repor
     'noext': '',
   });
   const scan = await scanInputs(directory);
-  assert.equal(scan.files.map((file) => file.path).join('|'), '1-Protocal/study.pdf|2-ALS/als.xlsx|2-ALS/legacy.xls|3-DVP/dvp.xlsm', 'sorted by relative path with / separators');
-  assert.equal(scan.files.map((file) => file.kind).join(','), 'protocol,workbook,unsupportedWorkbook,workbook');
-  assert.equal(JSON.stringify(scan.summary), JSON.stringify({ protocol: 1, workbook: 2, unsupportedWorkbook: 1 }));
-  assert.equal(JSON.stringify(scan.other), JSON.stringify({ '(none)': 1, csv: 1, docx: 1, md: 1 }), 'other types are counted per extension in key order, not listed');
+  assert.equal(scan.files.map((file) => file.path).join('|'), '1-Protocal/study.pdf|2-ALS/als.xlsx|2-ALS/legacy.xls|3-DVP/dvp.xlsm|notes/requirements.docx', 'sorted by relative path with / separators');
+  assert.equal(scan.files.map((file) => file.kind).join(','), 'protocol,workbook,unsupportedWorkbook,workbook,protocol');
+  assert.equal(JSON.stringify(scan.summary), JSON.stringify({ protocol: 2, workbook: 2, unsupportedWorkbook: 1 }));
+  assert.equal(JSON.stringify(scan.other), JSON.stringify({ '(none)': 1, csv: 1, md: 1 }), 'other types are counted per extension in key order, not listed');
   assert.equal(JSON.stringify(scan.scanned), JSON.stringify({ files: 8, directories: 4, truncated: false }));
   assert.equal(scan.files[1]?.bytes, als.length, 'size is the real file size');
   assert.ok(scan.files.every((file) => Number.isSafeInteger(file.bytes) && !Number.isNaN(Date.parse(file.modifiedAt))), 'size and ISO modified time for every listed file');

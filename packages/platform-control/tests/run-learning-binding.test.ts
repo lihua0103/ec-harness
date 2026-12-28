@@ -2,6 +2,7 @@
  *  永不携带偏好正文）；服务不可用/无指针时如实缺省不伪造；发布撤回影响面可查（T06/T07）。 */
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { captureSyntheticSeed } from './synthetic-seed.js';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -49,7 +50,7 @@ const safeSeed = (id: string): SafeSeed => ({
 
 const activate = (knowledge: KnowledgeService, id: string) => {
   const context = { pluginId: 'kn-p', orgId: 'acme', region: 'eu' };
-  const captured = knowledge.capture(context, safeSeed(id));
+  const captured = captureSyntheticSeed(knowledge, context, safeSeed(id));
   assert.ok(captured.claims?.length, 'capture must expose the abstraction claim');
   knowledge.registerValidator('kn-p', {
     id: `suite-${id}`, version: '1', knowledgeIds: [id],

@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { parseOrchestrationPlan } from '@ec-clinical/platform-runtime';
 import { SCENARIO_CATALOG_V1 } from '../src/scenario-catalog.js';
 import { parseScenario } from '../src/scenarios/scenario-schema.js';
-import { SCENARIOS_V1 } from '../src/scenarios/scenarios.v1.js';
+import { SCENARIOS_V1 } from '../src/scenarios/templates.v1.js';
 import { formationScenarioInput, planFromScenario } from '../src/scenarios/plan-from-scenario.js';
 import { createClinicalIntentService } from '../src/scenarios/clinical-intent.js';
 
@@ -53,7 +53,7 @@ test('场景目录包含 edc.distill 且中文名为 EDC 构建经验学习', ()
   const entry = SCENARIO_CATALOG_V1.find((item) => item.scenarioId === 'edc.distill');
   assert.ok(entry, '场景目录必须包含 edc.distill');
   assert.equal(entry.name, 'EDC 构建经验学习');
-  assert.equal(entry.defaultFormation, 'coauthor');
+  assert.equal(entry.defaultFormation, 'autonomous');
   assert.deepEqual(entry.matchCriteria.apps, ['ec.build']);
   assert.deepEqual(entry.matchCriteria.inputArtifacts, ['generated_als_draft', 'delivered_als_workbook']);
   assert.equal(entry.status, 'active');
@@ -106,7 +106,7 @@ test('clinical-intent 将库设计经验/ALS 对照/表单字段经验沉淀命�
     assert.equal(out.source, 'artifacts', text);
     assert.equal(out.reason, 'UNIQUE_MATERIAL', text);
     assert.equal(out.verification, 'pending', text);
-    assert.deepEqual(out.roles, ['clinical.dbd', 'clinical.dm', 'clinical.stats', 'clinical.medical'], text);
+    assert.deepEqual(out.roles, ['clinical.dbd', 'clinical.dm', 'clinical.dm-lead', 'clinical.dm-programmer', 'clinical.edc-builder', 'clinical.medical', 'clinical.pm', 'clinical.stats'], text);
     assert.deepEqual(out.independentReview, {
       roleId: 'clinical.qc', mustDifferFromAuthors: true, inScenario: true,
     }, text);

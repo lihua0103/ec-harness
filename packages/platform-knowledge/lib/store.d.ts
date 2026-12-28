@@ -1,7 +1,7 @@
 import { type KnowledgeDraft, type KnowledgeRecord } from './schema.js';
-import type { TriageCategory } from './triage/learning-triage.js';
 import type { CorrectionCode, RevocationCode } from './feedback.js';
 import { PgKnowledgeStore } from './pg/pg-knowledge-store.js';
+import type { NextRoundAuthorityLookup } from './feedback/next-round-authority.js';
 export { AUDIT_GENESIS, auditEventHash } from './pg/audit-hash.js';
 /** H02-01 / REG-07：独立受控锚点——库外只增锚点写入面。
  *
@@ -60,21 +60,6 @@ export interface AuditChainExternalReport {
 }
 /** FTS 正文：覆盖 canonical 记录的全部字段值（不含 JSON 键名）；与查询侧同样做 NFKC + 小写折叠。 */
 export declare function searchText(record: KnowledgeRecord | KnowledgeDraft): string;
-export type ProjectionOutcome = 'PENDING_ANALYSIS' | 'CANDIDATE' | 'NO_REUSABLE_CONCLUSION' | 'CONFLICT' | 'RETRY_REQUIRED';
-export interface ProjectionRecord {
-    projectionKey: string;
-    pluginId: string;
-    eventId: string;
-    contributor: string;
-    projectionVersion: string;
-    outcome: ProjectionOutcome;
-    knowledgeId?: string;
-    detail: unknown;
-    createdAt: string;
-    /** R5：认领时间/主体；NULL = 待认领。老化与产出率按 created_at 计算。 */
-    claimedAt?: string;
-    claimant?: string;
-}
 export type RevalidationState = 'OPEN' | 'DONE';
 /** KNW-26：影响索引的变更类型与待验证状态。变更事件先落索引，再触发有范围的重评。 */
 export type ImpactChangeKind = 'RELEASE_WITHDRAWN' | 'RELEASE_PUBLISHED' | 'SOURCE_CHANGED' | 'SUITE_CHANGED' | 'ROUTE_CHANGED' | 'INPUT_PROTOCOL_CHANGED' | 'RIGHTS_EXPIRED' | 'TRANSLATION_CHANGED';
@@ -124,24 +109,6 @@ export interface ReleaseTombstoneRow {
     cacheInvalidated: boolean;
     reason: string;
     code: RevocationCode;
-    createdAt: string;
-}
-/** KNW-30：分诊决定持久记录——个案分诊结果与采用四项前提（缺项按未满足计）。
- *  caseId 唯一：同一案个重复登记覆盖为最新决定，created_at 保留首次落库时刻。 */
-export interface TriageDecisionRow {
-    caseId: string;
-    category: TriageCategory;
-    decidedBy: {
-        subject: string;
-        independent: boolean;
-    };
-    planId: string;
-    reasons: string[];
-    deprojected: boolean;
-    deduplicated: boolean;
-    independentlyVerified: boolean;
-    audiencePublished: boolean;
-    at: string;
     createdAt: string;
 }
 export type RunKnowledgeOutcome = 'SUCCEEDED' | 'FAILED' | 'CANCELLED' | 'UNKNOWN';
@@ -299,7 +266,7 @@ export type TemplateRegistrySummary = Omit<TemplateRegistryRecord, 'asset' | 'or
 export declare class KnowledgeStore extends PgKnowledgeStore {
     /** 构造时收到的原始路径（store.path 合同不变：原样读回）。 */
     private readonly namespacePath;
-    constructor(path: string);
+    constructor(path: string, nextRoundAuthority?: NextRoundAuthorityLookup);
     /** 库标识：返回构造时的原始路径字符串；派生的 PG 库名是内部实现细节。 */
     get path(): string;
 }

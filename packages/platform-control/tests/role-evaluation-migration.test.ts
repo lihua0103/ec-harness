@@ -10,6 +10,8 @@ import { closeFixtureDb, openFixtureDb } from './pg-fixture.js';
 
 const readMigration = (file: string): string =>
   readFileSync(new URL(`../pg/migrations/${file}`, import.meta.url), 'utf8');
+const readControlSchema = (): string =>
+  readFileSync(new URL('../pg/control-schema.sql', import.meta.url), 'utf8');
 
 test('B7 迁移注册：store.ts 注册 EL-16/EL-04/EL-06 迁移与 replay 哨兵，EL-06 顺序正确', () => {
   const storeText = readFileSync(new URL('../src/store.ts', import.meta.url), 'utf8');
@@ -55,6 +57,8 @@ test('PG-ONLY 新旧库 EL-16 expand 迁移（只写不跑，待 QA 隔离库执
   const migration = readMigration('el-16-role-evaluation.sql');
   const db = openFixtureDb(t, 'b7_el16_mig');
   try {
+    // 旧库基线＝仅 control-schema（预登记表在场、尚无绑定列）：夹具事务内先铺基线再重放增量迁移。
+    db.exec(readControlSchema());
     const columnsOf = (): string[] => db.prepare(
       "SELECT column_name AS c FROM information_schema.columns WHERE table_schema=current_schema() AND table_name='role_evaluation_preregistrations' ORDER BY column_name",
     ).all().map((row) => String((row as { c: unknown }).c));

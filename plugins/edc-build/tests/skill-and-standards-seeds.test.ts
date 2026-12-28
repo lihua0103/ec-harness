@@ -217,5 +217,5 @@ test('manifest parses with platform parser and matches seeds topics and families
 test('plugin assembly still works when the host context exposes no skills service', () => {
   const { skills, toolNames } = makePlugin({ withSkills: false });
   assert.equal(skills.length, 0);
-  assert.equal(toolNames.length, 8);
+  assert.equal(toolNames.length, 10);
 });

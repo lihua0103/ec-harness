@@ -4,30 +4,35 @@
  *  合成数据，无真实业务数据；不连 PG。 */
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { PlatformError } from '../src/registry.js';
-import { InMemoryRevisionAllocator } from '../src/delivery/revision-allocator.js';
-import {
+import { installFinalReceiptPgMock, createMockPgPlatformStore } from './final-receipt-pg-fixture.js';
+import { receiptStoreSelect, receiptStoreCommand, seedRevisionAllocations } from './final-receipt-memory-sql.js';
+import type { RevisionProductionStore } from '../src/collaboration/revision-production.js';
+import type {
+  RevisionPersistenceEvent,
+  RevisionPlanInput,
+  RevisionPlanRepository,
+  ReviewAttemptRecord,
+  TrustedRoleClaim,
+} from '../src/collaboration/revision-service.js';
+import type { FinalReceiptIssueRequest } from '../src/delivery/final-receipt-service.js';
+
+// EL03B5：生产签发入口只认真实 PgPlatformStore 绑定的受控写入器（同连接事务围栏）。
+// 受控连接桩必须先于任何 src 模块加载注册，故 src 模块一律在此之后动态导入。
+await installFinalReceiptPgMock();
+const { PlatformError } = await import('../src/registry.js');
+const { InMemoryRevisionAllocator } = await import('../src/delivery/revision-allocator.js');
+const {
   createProductionRevisionService,
   deserializeRevisionPlan,
   serializeRevisionPlan,
-  type RevisionProductionStore,
-} from '../src/collaboration/revision-production.js';
-import {
-  type RevisionPersistenceEvent,
-  type RevisionPlanInput,
-  type RevisionPlanRepository,
-  type ReviewAttemptRecord,
-  type TrustedRoleClaim,
-} from '../src/collaboration/revision-service.js';
-import { InMemoryDeliveryFinalReceiptStore } from '../src/delivery/final-receipt-store.js';
-import {
+} = await import('../src/collaboration/revision-production.js');
+const {
   createFinalReceiptProductionSystem,
   currentSnapshotDigestOf,
   qcSealOf,
-} from '../src/delivery/final-receipt-production.js';
-import { createConsumerGrantService } from '../src/delivery/consumer-grant-service.js';
-import { resolveCurrentEligibilityRow } from '../src/delivery/consumer-grant-store.js';
-import type { FinalReceiptIssueRequest } from '../src/delivery/final-receipt-service.js';
+} = await import('../src/delivery/final-receipt-production.js');
+const { createConsumerGrantService } = await import('../src/delivery/consumer-grant-service.js');
+const { resolveCurrentEligibilityRow } = await import('../src/delivery/consumer-grant-store.js');
 
 const ORG = 'ORG1';
 const PROJECT = 'P1';
@@ -180,6 +185,8 @@ const GRANT_COLUMNS = [
 
 function makeDb(state: DbState) {
   const rowsOf = (sql: string, params: readonly unknown[]): Record<string, unknown>[] => {
+    const storeRows = receiptStoreSelect(sql, params, state);
+    if (storeRows !== undefined) return storeRows;
     if (sql.includes('INSERT INTO delivery_consumer_grants')) return [];
     if (sql.includes('FROM delivery_consumer_grants')) {
       if (sql.includes('WHERE grant_id=?')) return state.grants.filter((row) => row.grant_id === params[0]);
@@ -290,72 +297,69 @@ function makeDb(state: DbState) {
     if (sql.includes('FROM delivery_final_receipts')) return [];
     return [];
   };
+  const getRow = (sql: string, params: readonly unknown[]): Record<string, unknown> | undefined => {
+    if (sql.includes('INSERT INTO audit_events')) {
+      const [actor, action, target, details, createdAt, correlationId] = params;
+      state.audits.push({ actor: String(actor), action: String(action), target: String(target), details: { raw: String(details), createdAt, correlationId } });
+      return undefined;
+    }
+    if (sql.includes('INSERT INTO delivery_consumer_grants')) {
+      const row: Record<string, unknown> = {};
+      GRANT_COLUMNS.forEach((column, index) => { row[column] = params[index]; });
+      if (state.grants.some((item) => item.tenant_id === row.tenant_id && item.idempotency_key === row.idempotency_key)) {
+        throw Object.assign(new Error('duplicate key value violates unique constraint'), { code: '23505' });
+      }
+      state.grants.push(row);
+      return undefined;
+    }
+    if (sql.includes('UPDATE delivery_consumer_grants')) {
+      const [revokedBy, revokedAt, reason, updatedAt, grantId] = params;
+      const row = state.grants.find((item) => item.grant_id === grantId && item.state === 'ACTIVE');
+      if (row !== undefined) Object.assign(row, { state: 'REVOKED', revoked_by: revokedBy, revoked_at: revokedAt, revoke_reason: reason, updated_at: updatedAt });
+      return undefined;
+    }
+    return rowsOf(sql, params)[0];
+  };
+  const runRow = (sql: string, params: readonly unknown[]): unknown => {
+    const cmd = receiptStoreCommand(sql, params, state);
+    if (cmd !== undefined) return cmd;
+    return getRow(sql, params);
+  };
+  let transactionDepth = 0;
   return {
+    get transactionDepth() { return transactionDepth; },
+    exec(): void {},
+    close(): void {},
     prepare(sql: string) {
-      const runRow = (params: readonly unknown[]): Record<string, unknown> | undefined => {
-        if (sql.includes('INSERT INTO audit_events')) {
-          const [actor, action, target, details, createdAt, correlationId] = params;
-          state.audits.push({ actor: String(actor), action: String(action), target: String(target), details: { raw: String(details), createdAt, correlationId } });
-          return undefined;
-        }
-        if (sql.includes('INSERT INTO delivery_consumer_grants')) {
-          const row: Record<string, unknown> = {};
-          GRANT_COLUMNS.forEach((column, index) => { row[column] = params[index]; });
-          if (state.grants.some((item) => item.tenant_id === row.tenant_id && item.idempotency_key === row.idempotency_key)) {
-            throw Object.assign(new Error('duplicate key value violates unique constraint'), { code: '23505' });
-          }
-          state.grants.push(row);
-          return undefined;
-        }
-        if (sql.includes('UPDATE delivery_consumer_grants')) {
-          const [revokedBy, revokedAt, reason, updatedAt, grantId] = params;
-          const row = state.grants.find((item) => item.grant_id === grantId && item.state === 'ACTIVE');
-          if (row !== undefined) Object.assign(row, { state: 'REVOKED', revoked_by: revokedBy, revoked_at: revokedAt, revoke_reason: reason, updated_at: updatedAt });
-          return undefined;
-        }
-        return rowsOf(sql, params)[0];
-      };
-      const allRows = (params: readonly unknown[]): Record<string, unknown>[] => rowsOf(sql, params);
       return {
-        get: (...params: unknown[]) => runRow(params),
-        all: (...params: unknown[]) => allRows(params),
-        run: (...params: unknown[]) => { runRow(params); return { changes: 1 }; },
+        get: (...params: unknown[]) => {
+          const cmd = receiptStoreCommand(sql, params, state);
+          if (cmd !== undefined) return cmd;
+          return getRow(sql, params);
+        },
+        all: (...params: unknown[]) => rowsOf(sql, params),
+        run: (...params: unknown[]) => {
+          const result = runRow(sql, params);
+          return result !== undefined && result !== null && typeof result === 'object' && 'changes' in result ? result : { changes: 1, rowCount: 1 };
+        },
       };
     },
     transaction<T>(action: () => T): T {
+      if (transactionDepth > 0) return action();
       const grantsSnapshot = state.grants.map((row) => ({ ...row }));
       const auditLength = state.audits.length;
+      transactionDepth += 1;
       try {
         return action();
       } catch (error) {
         state.grants.splice(0, state.grants.length, ...grantsSnapshot);
         state.audits.length = auditLength;
         throw error;
+      } finally {
+        transactionDepth -= 1;
       }
     },
   };
-}
-
-function seedStore(events: EventRow[]): InMemoryDeliveryFinalReceiptStore {
-  const store = new InMemoryDeliveryFinalReceiptStore();
-  for (const { event } of events) {
-    const receipt = event.receipt;
-    if (receipt.state !== 'ACTIVE') continue;
-    store.deliveryFinalReceiptIssue({
-      allocation: {
-        tenantId: receipt.identity.tenantId, projectId: receipt.identity.projectId, artifactId: receipt.identity.artifactId,
-        revision: receipt.identity.revision, idempotencyKey: receipt.idempotencyKey, issuanceKey: receipt.issuance.key,
-        receiptId: receipt.receiptId, contentSha256: receipt.artifact.sha256, allocatedAt: event.createdAt, fenceToken: receipt.fenceToken,
-      },
-      receipt,
-      outbox: {
-        outboxEventId: receipt.outboxEventId, aggregateId: receipt.identity.artifactId,
-        eventType: `delivery.revision-receipt.${event.receiptType}.issued.v1`, idempotencyKey: receipt.idempotencyKey,
-        payload: JSON.stringify(receipt), state: 'PENDING', createdAt: event.createdAt, deliveredAt: null,
-      },
-    });
-  }
-  return store;
 }
 
 const issueRequestOf = (path: string, sha: string, consumerRunId = CONSUMER_RUN, authorized = true): FinalReceiptIssueRequest => ({
@@ -380,7 +384,7 @@ const throwsPlatform = (code: string, detail?: RegExp) => (error: unknown): bool
   return true;
 };
 
-test('AP6 正例：真实协作物化(R=3)→独立QC批准(流水4)→grant→issue(存储序号5/外部R=3)→consume；跨租户/缺revision/歧义拒', () => {
+test('AP6 正例：真实协作物化(R=3)→独立QC批准(流水4)→grant→issue(存储序号5/外部R=3)→consume；跨租户/缺revision/歧义拒', async () => {
   const flow = createFlow('plan-1');
   const { mat, decision } = flow.approvedFlow();
   assert.equal(decision.state, 'APPROVED');
@@ -388,9 +392,14 @@ test('AP6 正例：真实协作物化(R=3)→独立QC批准(流水4)→grant→i
   assert.equal(flow.events.length, 4); // draft/integrated/revision/qc，已占存储序号 1..4
   const state = baseDbState(flow.events);
   const db = makeDb(state);
-  const store = seedStore(flow.events);
-  const grants = createConsumerGrantService({ db: db as never, authorize: () => undefined, now: () => NOW });
-  const { service } = createFinalReceiptProductionSystem({ store, db: db as never, now: () => NOW });
+  // 已占存储序号 1..4 预置进分配账：签发走真实 PgPlatformStore 受控写入器（EL03B5），序号取 max+1=5。
+  seedRevisionAllocations(state, flow.events.map(({ event }) => ({
+    tenantId: event.receipt.identity.tenantId, projectId: event.receipt.identity.projectId,
+    artifactId: event.receipt.identity.artifactId, revision: event.receipt.identity.revision,
+  })));
+  const { store, db: connDb } = await createMockPgPlatformStore(db);
+  const grants = createConsumerGrantService({ db: connDb as never, authorize: () => undefined, now: () => NOW });
+  const { service } = createFinalReceiptProductionSystem({ store: store as never, db: connDb as never, now: () => NOW });
 
   const granted = grants.grant(PRINCIPAL, grantInputOf(mat.revision, SHA1, 'grant-1'));
   assert.equal(granted.grant.revision, 3);
@@ -438,7 +447,7 @@ test('AP6 正例：真实协作物化(R=3)→独立QC批准(流水4)→grant→i
   state.attemptRows.pop();
 });
 
-test('AP6 退回覆盖旧批：旧 R 被最新退回/新批准覆盖后不得再授权/签发/消费；新 R 正常放行', () => {
+test('AP6 退回覆盖旧批：旧 R 被最新退回/新批准覆盖后不得再授权/签发/消费；新 R 正常放行', async () => {
   const flow = createFlow('plan-2');
   flow.integrate('int-1', SHA1, 'final.json');
   const mat1 = flow.materialize('mat-1', SHA1, 'final.json');
@@ -450,9 +459,13 @@ test('AP6 退回覆盖旧批：旧 R 被最新退回/新批准覆盖后不得再
   assert.ok(mat2.revision > mat1.revision);
   const state = baseDbState(flow.events, 'plan-2');
   const db = makeDb(state);
-  const store = seedStore(flow.events);
-  const grants = createConsumerGrantService({ db: db as never, authorize: () => undefined, now: () => NOW });
-  const { service } = createFinalReceiptProductionSystem({ store, db: db as never, now: () => NOW });
+  seedRevisionAllocations(state, flow.events.map(({ event }) => ({
+    tenantId: event.receipt.identity.tenantId, projectId: event.receipt.identity.projectId,
+    artifactId: event.receipt.identity.artifactId, revision: event.receipt.identity.revision,
+  })));
+  const { store, db: connDb } = await createMockPgPlatformStore(db);
+  const grants = createConsumerGrantService({ db: connDb as never, authorize: () => undefined, now: () => NOW });
+  const { service } = createFinalReceiptProductionSystem({ store: store as never, db: connDb as never, now: () => NOW });
 
   // 旧批 R1 已被退回/新批准覆盖（最新 qc 行只批准 R2/SHA2）：授权/签发一律拒，旧批准不得复活。
   assert.throws(() => grants.grant(PRINCIPAL, grantInputOf(mat1.revision, SHA1, 'grant-old')),

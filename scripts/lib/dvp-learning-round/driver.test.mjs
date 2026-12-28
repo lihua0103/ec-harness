@@ -121,7 +121,15 @@ function decisionEvidenceOf({ knowledgeId = "k-1", revision = 2, evidenceId = "d
     ...overrides,
   };
 }
-function makeTrustedPort({ receiptId = FINAL_RECEIPT_FIXTURE.receiptId, records = TEST_RECORDS, receipts = {}, retracted = {}, knowledge = {}, links = {}, overrides = {} } = {}) {
+// KENG-01 r1：知识权威独立当前版表——当前有效版只由本表显式给定，不按候选构造，
+// 绝不回显决策记录自报；历史精确可读不等于当前有效，空读/摘要缺/错版/scope 不符由 binder 判 MISMATCH 拒绝。
+const KNOWLEDGE_AUTHORITY = new Map([
+  ['k-1', { revision: 2, contentDigest: AUTHORITY_SHA, scope: 'plugin' }],
+  ['k-2', { revision: 1, contentDigest: AUTHORITY_SHA, scope: 'plugin' }],
+  ['k-3', { revision: 1, contentDigest: AUTHORITY_SHA, scope: 'plugin' }],
+  ['k-4', { revision: 1, contentDigest: AUTHORITY_SHA, scope: 'plugin' }],
+]);
+function makeTrustedPort({ receiptId = FINAL_RECEIPT_FIXTURE.receiptId, records = TEST_RECORDS, receipts = {}, retracted = {}, knowledge = KNOWLEDGE_AUTHORITY, links = {}, overrides = {} } = {}) {
   const get = (id) => (records instanceof Map ? records.get(id) : records?.[id]);
   const port = {
     decisionEvidenceGet: (id) => get(id),
@@ -133,11 +141,9 @@ function makeTrustedPort({ receiptId = FINAL_RECEIPT_FIXTURE.receiptId, records 
       return [{ evidenceId: id, plannedRoundId: rec.nextRoundCheck.plannedRoundId, criterionId: rec.nextRoundCheck.criterionId, outcome: "IMPROVED", receiptId: "next-rcpt:" + id, observedAt: "2026-12-22T03:00:00.000Z" }];
     },
     knowledgeRevisionGet: (entryId) => {
-      if (Object.prototype.hasOwnProperty.call(knowledge, entryId)) return knowledge[entryId];
-      for (const rec of (records instanceof Map ? records.values() : Object.values(records ?? {}))) {
-        if (rec?.knowledgeRef?.entryId === entryId) return { revision: rec.knowledgeRef.revision, contentDigest: rec.knowledgeRef.contentDigest, scope: rec.knowledgeRef.scope };
-      }
-      return undefined;
+      // KENG-01 r1：只读显式独立权威当前版表，空读返回 undefined 由 binder 拒绝，绝不回显决策记录自报。
+      if (knowledge instanceof Map) return knowledge.get(entryId);
+      return Object.prototype.hasOwnProperty.call(knowledge, entryId) ? knowledge[entryId] : undefined;
     },
     evidenceReceiptLinkGet: (id) => (Object.prototype.hasOwnProperty.call(links, id) ? links[id] : { evidenceId: id, receiptId }),
     ...overrides,
@@ -530,6 +536,59 @@ test('AP17i：dvp 驱动共享覆盖不足扣留受控码，真冲突/高风险�
   assert.equal(autoRun.accepts.length, 1);
 });
 
+test('KENG-01 r1：知识权威独立表为当前版唯一来源——空读/摘要缺/错版/scope不符/自报/异常全拒且零激活', async () => {
+  const runWith = async ({ knowledge = KNOWLEDGE_AUTHORITY, content = null } = {}) => {
+    const accepts = [];
+    const candidate = content ?? contentOf({ knowledgeId: 'k-1', revision: 2, claims: ['候选 claim 逐字'] });
+    const results = await activateCandidates({
+      client: {
+        readKnowledge: async () => ({ status: 200, json: candidate }),
+        acceptOperator: async (input) => { accepts.push(input); return { status: 200, json: { result: { outcome: 'ACTIVATED' } } }; },
+      },
+      endorse: [{ knowledgeId: candidate.knowledgeId, revision: candidate.revision, marker: 'ENDORSE', verdict: 'endorse' }],
+      manifestItems: [{ knowledgeId: candidate.knowledgeId, revision: candidate.revision, title: '经验一', roleId: 'clinical.dm' }],
+      reviewRun: { runId: 'run-qc', workId: 'work-1', roleId: 'clinical.qc', state: 'SUCCEEDED' },
+      artifacts: { roundId: 'R3', projectId: 'proj-1' },
+      formalInput: { ...formalInputFixture(), trustedEvidencePort: makeTrustedPort({ receiptId: FINAL_RECEIPT_FIXTURE.receiptId, knowledge }) },
+      fetchImpl: authorityFetchImpl(),
+      token: 'unit-fixture-credential',
+      env: authorityEnv(),
+    });
+    return { results, accepts };
+  };
+  const rejectedBlockers = async (label, authority, content = contentOf({ knowledgeId: 'k-1', revision: 2, claims: ['候选 claim 逐字'] })) => {
+    const bad = await runWith({ knowledge: authority, content });
+    assert.equal(bad.results[0].outcome, 'NOT_ACTIVATED', label);
+    assert.equal(bad.accepts.length, 0, label);
+    assert.ok(Array.isArray(bad.results[0].evidence?.blockers), label);
+    return bad.results[0].evidence.blockers;
+  };
+  // 同链正例对照：独立权威表给出当前版（k-1@2 同摘要同 scope）时原链放行激活。
+  const control = await runWith();
+  assert.equal(control.results[0].outcome, 'ACTIVATED');
+  assert.equal(control.accepts.length, 1);
+  // 反例只换权威侧一项，决策记录与正例逐字段相同：
+  assert.ok((await rejectedBlockers('空读', new Map())).includes('DECISION_EVIDENCE_KNOWLEDGE_MISMATCH'), '空读');
+  assert.ok((await rejectedBlockers('摘要缺', new Map([['k-1', { revision: 2, scope: 'plugin' }]]))).includes('DECISION_EVIDENCE_KNOWLEDGE_MISMATCH'), '摘要缺');
+  assert.ok((await rejectedBlockers('错版', new Map([['k-1', { revision: 3, contentDigest: AUTHORITY_SHA, scope: 'plugin' }]]))).includes('DECISION_EVIDENCE_KNOWLEDGE_MISMATCH'), '错版');
+  assert.ok((await rejectedBlockers('scope不符', new Map([['k-1', { revision: 2, contentDigest: AUTHORITY_SHA, scope: 'workflow' }]]))).includes('DECISION_EVIDENCE_KNOWLEDGE_MISMATCH'), 'scope不符');
+  // 权威查询异常：TRUSTED_PORT_ERROR 直拒，不重试不 park、零正式接受。
+  assert.ok((await rejectedBlockers('异常', { get 'k-1'() { throw new Error('AUTHORITY_TRANSIENT'); } })).includes('ACCEPTANCE_TRUSTED_PORT_ERROR'), '异常');
+  // 自报不得激活：决策记录伪造摘要、权威表仍持真实当前版 → 拒（旧回显替身会按自报放行）。
+  const forgedContent = contentOf({ knowledgeId: 'k-1', revision: 2, claims: ['候选 claim 逐字'] });
+  const forgedIds = contentRefsOf({ knowledgeId: 'k-1', revision: 2 }).map((ref) => ref.evidenceId);
+  const savedRecords = forgedIds.map((id) => [id, TEST_RECORDS.get(id)]);
+  for (const [id, rec] of savedRecords) {
+    TEST_RECORDS.set(id, { ...rec, knowledgeRef: { ...rec.knowledgeRef, contentDigest: 'f'.repeat(64) } });
+  }
+  try {
+    const blockers = await rejectedBlockers('自报', KNOWLEDGE_AUTHORITY, forgedContent);
+    assert.ok(blockers.includes('DECISION_EVIDENCE_KNOWLEDGE_MISMATCH'), '自报');
+  } finally {
+    for (const [id, rec] of savedRecords) TEST_RECORDS.set(id, rec);
+  }
+});
+
 test('A8R1 回合级共同材料逐件缺失/非法阻断激活，三件齐全时原候选零差异透传', async () => {
   await withTempDir(async (dir) => {
     const { activateWithRoundMaterials } = await import('./project.mjs');
@@ -893,9 +952,16 @@ function seedLearningProject(dir, {
 
 function makeLearningClient({
   runState = 'SUCCEEDED', document, claims = ['候选 claim'], acceptOutcome = 'ACTIVATED', reviewResponse,
+  contributionEvidence, startFormationResponse,
+  formationId = 'formation-1', viewFormationId, planId = 'plan-round', planVersion = 7,
 } = {}) {
-  const calls = { read: 0, accept: 0, acceptInputs: [], review: 0, reviewInputs: [] };
+  const calls = { read: 0, accept: 0, acceptInputs: [], review: 0, reviewInputs: [], evidence: 0, start: 0 };
+  // KENG-01/F1→F2：正例 fixture 补权威 HTTP 形状（受理/视图/证据同源 formationId、计划标识键）。
   const view = {
+    formationId: viewFormationId ?? formationId,
+    scenarioId: 'scenario-dvp-learning',
+    planId,
+    planVersion,
     steps: [
       { stepId: 'lead', roleId: 'clinical.dm-programmer', state: 'DONE', runId: 'run-lead' },
       { stepId: 'review', roleId: 'clinical.qc', state: 'DONE', runId: 'run-qc' },
@@ -905,8 +971,31 @@ function makeLearningClient({
     templateBySha: async () => ({ status: 200, json: { ok: true, result: { template: { sha256: 'x' } } } }),
     registerTemplate: async () => { throw new Error('不应注册'); },
     createWork: async () => ({ status: 201, json: { workId: 'work-1' } }),
-    startFormation: async () => ({ status: 201, json: { ok: true } }),
+    startFormation: async () => {
+      calls.start += 1;
+      return startFormationResponse ?? { status: 201, json: { ok: true, formationId } };
+    },
     getFormation: async () => ({ status: 200, json: view }),
+    getContributionEvidence: async () => {
+      calls.evidence += 1;
+      if (typeof contributionEvidence === 'function') return contributionEvidence();
+      return contributionEvidence ?? {
+        status: 200,
+        json: {
+          workId: 'work-1',
+          formationId: 'formation-1',
+          scenarioId: 'scenario-dvp-learning',
+          planId: 'plan-round',
+          planVersion: 7,
+          ok: true,
+          code: 'CONTRIBUTION_EVIDENCE_OK',
+          roles: [
+            { roleId: 'clinical.medical', verdict: 'CONTRIBUTED', code: null },
+            { roleId: 'clinical.stats', verdict: 'CONTRIBUTED', code: null },
+          ],
+        },
+      };
+    },
     getRun: async () => ({ status: 200, json: { snapshot: { state: runState } } }),
     getClinicalJudgments: async () => ({ status: 200, json: { document } }),
     readKnowledge: async (input) => {
@@ -954,7 +1043,7 @@ function writeCandidates(outputDir, roundId, items) {
   writeFileSync(join(outputDir, `round-${roundId}-candidates.json`), JSON.stringify(items));
 }
 
-async function runLearningRound({ project, client, roundId = 'R3' }) {
+async function runLearningRound({ project, client, roundId = 'R3', log = () => {} }) {
   return runProject({
     ctx: {
       root: project.projectDir,
@@ -968,7 +1057,7 @@ async function runLearningRound({ project, client, roundId = 'R3' }) {
       fetchImpl: authorityFetchImpl(),
       // 测试替身：生产未注入端口时证据门明确 BLOCKED，不以测试替身替代真实接线。
       trustedEvidencePort: makeTrustedPort({ receiptId: FINAL_RECEIPT_FIXTURE.receiptId }),
-      log: () => {},
+      log,
     },
     project,
   });
@@ -1088,6 +1177,7 @@ test('队形步骤 FAILED 时立即结束等待并记 FORMATION_FAILED，不再�
     const { client } = makeLearningClient({ document: endorseDocument() });
     let polls = 0;
     const failedView = {
+      formationId: 'formation-1',
       steps: [
         { stepId: 'lead', roleId: 'clinical.dm-programmer', state: 'FAILED', runId: 'run-lead', lastReason: '生成脚本异常' },
         { stepId: 'review', roleId: 'clinical.qc', state: 'PENDING', runId: null, lastReason: null },
@@ -1445,5 +1535,198 @@ test('A8R4 直调 summarizeCompareManifest 复用校验：空/零/缺列区分�
       assert.equal(result.error, 'COMPARE_MANIFEST_INVALID');
       assert.equal(result.metrics, null);
     }
+  });
+});
+
+test('KENG-01：供稿证据门——权威正例放行；缺回执/错轮/未知重复角色/端口失败在 AP12 开时仍零激活', async () => {
+  await withTempDir(async (dir) => {
+    const seed = (shortName) => {
+      const seeded = seedLearningProject(dir, { shortName });
+      writeCandidates(seeded.outputDir, 'R3', [{ knowledgeId: 'k-1', revision: 2, title: '经验一', roleId: 'clinical.dm' }]);
+      return seeded;
+    };
+
+    const okSeeded = seed('E1');
+    const okClient = makeLearningClient({ document: endorseDocument() });
+    const okSummary = await runLearningRound({ project: okSeeded.project, client: okClient.client });
+    // KENG-01 CR-02：证据门 PASS 且激活成功端到端正例——不再因陈旧 lib 降级断言（lib 与 src 已同源）。
+    assert.equal(okClient.calls.evidence, 1);
+    assert.equal(okSummary.evidence.verdict, 'PASS');
+    assert.deepEqual(okSummary.evidence.candidates, []);
+    assert.ok(!okSummary.failureCodes.some((code) => String(code).startsWith('CONTRIBUTION_EVIDENCE_')));
+    assert.equal(okClient.calls.read, 1);
+    assert.equal(okClient.calls.accept, 1);
+    assert.equal(okSummary.activation.attempted, 1);
+    assert.equal(okSummary.activation.activated, 1);
+    assert.equal(okSummary.status, 'SUCCEEDED');
+    assert.deepEqual(okSummary.failureCodes, []);
+
+    const noReceiptSeeded = seed('E2');
+    const noReceiptClient = makeLearningClient({
+      document: endorseDocument(),
+      contributionEvidence: { status: 200, json: {
+        workId: 'work-1', formationId: 'formation-1', scenarioId: 'scenario-dvp-learning',
+        planId: 'plan-round', planVersion: 7, ok: false,
+        code: 'CONTRIBUTION_EVIDENCE_NO_VALID_CANDIDATE',
+        roles: [
+          { roleId: 'clinical.medical', verdict: 'BLOCKED', code: 'CONTRIBUTION_EVIDENCE_NO_VALID_CANDIDATE' },
+          { roleId: 'clinical.stats', verdict: 'CONTRIBUTED', code: null },
+        ],
+      } },
+    });
+    const noReceiptSummary = await runLearningRound({ project: noReceiptSeeded.project, client: noReceiptClient.client });
+    assert.equal(noReceiptClient.calls.accept, 0);
+    assert.ok(noReceiptSummary.failureCodes.includes('CONTRIBUTION_EVIDENCE_NO_VALID_CANDIDATE'));
+    assert.equal(noReceiptSummary.evidence.verdict, 'BLOCKED');
+    assert.equal(noReceiptSummary.evidence.candidates.length, 1);
+    assert.equal(noReceiptSummary.evidence.candidates[0].outcome, 'NOT_ACTIVATED');
+    assert.equal(noReceiptSummary.evidence.candidates[0].code, 'CONTRIBUTION_EVIDENCE_NO_VALID_CANDIDATE');
+    assert.deepEqual(noReceiptSummary.evidence.candidates[0].missingRoles, ['clinical.medical']);
+
+    const wrongRoundSeeded = seed('E3');
+    const wrongRoundClient = makeLearningClient({
+      document: endorseDocument(),
+      contributionEvidence: { status: 200, json: {
+        workId: 'work-1', formationId: 'formation-1', scenarioId: 'scenario-dvp-learning',
+        planId: 'plan-round', planVersion: 8, ok: true, code: 'CONTRIBUTION_EVIDENCE_OK',
+        roles: [
+          { roleId: 'clinical.medical', verdict: 'CONTRIBUTED', code: null },
+          { roleId: 'clinical.stats', verdict: 'CONTRIBUTED', code: null },
+        ],
+      } },
+    });
+    const wrongRoundSummary = await runLearningRound({ project: wrongRoundSeeded.project, client: wrongRoundClient.client });
+    assert.equal(wrongRoundClient.calls.accept, 0);
+    assert.ok(wrongRoundSummary.failureCodes.includes('CONTRIBUTION_EVIDENCE_MISMATCH'));
+    assert.equal(wrongRoundSummary.evidence.verdict, 'INDETERMINATE');
+
+    const unknownRoleSeeded = seed('E4');
+    const unknownRoleClient = makeLearningClient({
+      document: endorseDocument(),
+      contributionEvidence: { status: 200, json: {
+        workId: 'work-1', formationId: 'formation-1', scenarioId: 'scenario-dvp-learning',
+        planId: 'plan-round', planVersion: 7, ok: true, code: 'CONTRIBUTION_EVIDENCE_OK',
+        roles: [
+          { roleId: 'clinical.medical', verdict: 'CONTRIBUTED', code: null },
+          { roleId: 'clinical.medical', verdict: 'CONTRIBUTED', code: null },
+          { roleId: 'clinical.other', verdict: 'CONTRIBUTED', code: null },
+        ],
+      } },
+    });
+    const unknownRoleSummary = await runLearningRound({ project: unknownRoleSeeded.project, client: unknownRoleClient.client });
+    assert.equal(unknownRoleClient.calls.accept, 0);
+    assert.ok(unknownRoleSummary.failureCodes.includes('CONTRIBUTION_EVIDENCE_MISMATCH'));
+
+    const portFailSeeded = seed('E5');
+    const portFailClient = makeLearningClient({
+      document: endorseDocument(),
+      contributionEvidence: async () => { throw new Error('端点端口失败原始文本不得回显'); },
+    });
+    const portFailSummary = await runLearningRound({ project: portFailSeeded.project, client: portFailClient.client });
+    assert.equal(portFailClient.calls.accept, 0);
+    assert.ok(portFailSummary.failureCodes.includes('CONTRIBUTION_EVIDENCE_UNAVAILABLE'));
+    assert.equal(portFailSummary.evidence.code, 'CONTRIBUTION_EVIDENCE_UNAVAILABLE');
+    assert.ok(!JSON.stringify(portFailSummary).includes('端口失败原始文本'));
+    assert.equal(portFailSummary.evidence.candidates.length, 1);
+    assert.equal(portFailSummary.evidence.candidates[0].outcome, 'NOT_ACTIVATED');
+    assert.equal(portFailSummary.evidence.candidates[0].code, 'CONTRIBUTION_EVIDENCE_UNAVAILABLE');
+  });
+});
+
+test('F1→F2：受理id锁定——POST缺id/GET换id立即受控PARTIAL；异证据id拒；同id合法修订过门；未知错码不透传', async () => {
+  await withTempDir(async (dir) => {
+    const seed = (shortName) => {
+      const seeded = seedLearningProject(dir, { shortName });
+      writeCandidates(seeded.outputDir, 'R3', [{ knowledgeId: 'k-1', revision: 2, title: '经验一', roleId: 'clinical.dm' }]);
+      return seeded;
+    };
+
+    const missingAcceptSeeded = seed('F1');
+    const missingAcceptClient = makeLearningClient({
+      document: endorseDocument(),
+      startFormationResponse: { status: 201, json: { ok: true } },
+    });
+    const missingAcceptLogs = [];
+    const missingAcceptSummary = await runLearningRound({
+      project: missingAcceptSeeded.project,
+      client: missingAcceptClient.client,
+      log: (line) => missingAcceptLogs.push(line),
+    });
+    assert.equal(missingAcceptClient.calls.start, 1);
+    assert.equal(missingAcceptClient.calls.evidence, 0);
+    assert.ok(missingAcceptSummary.failureCodes.includes('FORMATION_ID_MISSING'));
+    assert.equal(missingAcceptSummary.failureCodes.filter((code) => code === 'FORMATION_ID_MISSING').length, 1);
+    assert.equal(missingAcceptLogs.filter((line) => line.includes('FORMATION_ID_MISSING')).length, 1, '缺受理 id 只记一次受控失败，不得与 formationIdFault 分支重复');
+    assert.equal(missingAcceptSummary.status, 'PARTIAL');
+    assert.equal(missingAcceptSummary.formation, null);
+    assert.equal(missingAcceptSummary.evidence.verdict, 'SKIPPED');
+
+    const changedSeeded = seed('F2');
+    const changedClient = makeLearningClient({ document: endorseDocument(), viewFormationId: 'formation-2' });
+    const changedSummary = await runLearningRound({ project: changedSeeded.project, client: changedClient.client });
+    assert.equal(changedClient.calls.start, 1);
+    assert.equal(changedClient.calls.evidence, 0);
+    assert.ok(changedSummary.failureCodes.includes('FORMATION_ID_CHANGED'));
+    assert.equal(changedSummary.formation, null);
+    assert.equal(changedSummary.evidence.verdict, 'SKIPPED');
+
+    const foreignEvidenceSeeded = seed('F3');
+    const foreignEvidenceClient = makeLearningClient({
+      document: endorseDocument(),
+      contributionEvidence: { status: 200, json: {
+        workId: 'work-1', formationId: 'formation-9', scenarioId: 'scenario-dvp-learning',
+        planId: 'plan-round', planVersion: 7, ok: true, code: 'CONTRIBUTION_EVIDENCE_OK',
+        roles: [
+          { roleId: 'clinical.medical', verdict: 'CONTRIBUTED', code: null },
+          { roleId: 'clinical.stats', verdict: 'CONTRIBUTED', code: null },
+        ],
+      } },
+    });
+    const foreignEvidenceSummary = await runLearningRound({ project: foreignEvidenceSeeded.project, client: foreignEvidenceClient.client });
+    assert.equal(foreignEvidenceClient.calls.accept, 0);
+    assert.ok(foreignEvidenceSummary.failureCodes.includes('CONTRIBUTION_EVIDENCE_MISMATCH'));
+    assert.equal(foreignEvidenceSummary.evidence.candidates.length, 1);
+    assert.equal(foreignEvidenceSummary.evidence.candidates[0].outcome, 'NOT_ACTIVATED');
+
+    // 合法计划修订：以末次已接受计划为准（视图即权威口径），同一 formationId、计划标识前进、
+    // 证据与视图一致即过门；CR-02：恢复对激活下游（accept/activated/status）的完整断言。
+    const revisionSeeded = seed('F4');
+    const revisionClient = makeLearningClient({
+      document: endorseDocument(),
+      planId: 'plan-round-next', planVersion: 9,
+      contributionEvidence: { status: 200, json: {
+        workId: 'work-1', formationId: 'formation-1', scenarioId: 'scenario-dvp-learning',
+        planId: 'plan-round-next', planVersion: 9, ok: true, code: 'CONTRIBUTION_EVIDENCE_OK',
+        roles: [
+          { roleId: 'clinical.medical', verdict: 'CONTRIBUTED', code: null },
+          { roleId: 'clinical.stats', verdict: 'CONTRIBUTED', code: null },
+        ],
+      } },
+    });
+    const revisionSummary = await runLearningRound({ project: revisionSeeded.project, client: revisionClient.client });
+    assert.equal(revisionClient.calls.evidence, 1);
+    assert.equal(revisionSummary.evidence.verdict, 'PASS');
+    assert.ok(!revisionSummary.failureCodes.some((code) => String(code).startsWith('CONTRIBUTION_EVIDENCE_')));
+    assert.equal(revisionClient.calls.read, 1);
+    assert.equal(revisionClient.calls.accept, 1);
+    assert.equal(revisionSummary.activation.attempted, 1);
+    assert.equal(revisionSummary.activation.activated, 1);
+    assert.equal(revisionSummary.status, 'SUCCEEDED');
+
+    const unknownCodeSeeded = seed('F5');
+    const unknownCodeClient = makeLearningClient({
+      document: endorseDocument(),
+      contributionEvidence: { status: 200, json: {
+        workId: 'work-1', formationId: 'formation-1', scenarioId: 'scenario-dvp-learning',
+        planId: 'plan-round', planVersion: 7, ok: false, code: 'TOTALLY_UNKNOWN_CODE',
+        roles: [{ roleId: 'clinical.medical', verdict: 'BLOCKED', code: 'TOTALLY_UNKNOWN_CODE' }],
+      } },
+    });
+    const unknownCodeSummary = await runLearningRound({ project: unknownCodeSeeded.project, client: unknownCodeClient.client });
+    assert.equal(unknownCodeClient.calls.accept, 0);
+    assert.ok(unknownCodeSummary.failureCodes.includes('CONTRIBUTION_EVIDENCE_MISMATCH'));
+    assert.ok(!unknownCodeSummary.failureCodes.includes('TOTALLY_UNKNOWN_CODE'));
+    assert.ok(!JSON.stringify(unknownCodeSummary).includes('TOTALLY_UNKNOWN_CODE'));
+    assert.equal(unknownCodeSummary.evidence.code, 'CONTRIBUTION_EVIDENCE_MISMATCH');
   });
 });

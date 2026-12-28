@@ -12,7 +12,7 @@ test('生产 dm_dvp_knowledge_capture 挡住模型自报租户与项目，引导
   apply({
     clinicalKnowledge: {
       registerContribution() {}, registerValidator() {}, registerAgentManifest() {}, importSeeds() {},
-      captureSafeAbstract() { calls++; }, templateLatest() { calls++; },
+      unifiedCaptureSafeAbstract() { calls++; }, templateLatest() { calls++; },
     },
     effect() {}, inject() {}, skills: { register() {} },
     tools: { register(tool: Tool) { tools.set(tool.name, tool); } },
@@ -20,11 +20,11 @@ test('生产 dm_dvp_knowledge_capture 挡住模型自报租户与项目，引导
   const capture = tools.get('dm_dvp_knowledge_capture');
   assert.ok(capture);
   const result = await capture.execute({
-    directory: '.', diffManifestPath: 'diff/round-diff.json', title: 'Synthetic', topics: ['synthetic'],
+    directory: '.', diffManifestPath: 'diff/round-diff.json', title: 'Synthetic', topics: ['firewhen'],
     schemaVersion: 1, idempotencyKey: '11111111-1111-4111-8111-111111111111',
     applicability: ['Synthetic only'], method: 'Synthetic method', validationStrategy: 'Synthetic test',
     limitations: ['Synthetic only'], syntheticCases: [{ input: 'a', expected: 'a' }], version: '1.0.0',
-    actorId: 'admin', orgId: 'spoof', region: 'spoof', projectId: 'other', sourceCaseId: 'spoof',
+    actorId: 'admin', orgId: 'spoof', region: 'spoof', projectId: 'other',
   }, { signal: new AbortController().signal });
   assert.equal(result.code, 'KNOWLEDGE_SAFE_CAPTURE_NOT_ALLOWED');
   assert.match(result.detail, /\/learning\/capture-safe/);

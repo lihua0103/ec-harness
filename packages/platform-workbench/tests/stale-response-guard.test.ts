@@ -154,14 +154,6 @@ test('auditExport 控制面挂起时按慢请求超时中止，不无限等待�
   )
 })
 
-test('审核面回执导出对非 JSON 错误正文退回通用错误码（W-15）', async () => {
-  const api = new Api('', rawFetch(() => ({ status: 500, body: 'boom' })))
-  await assert.rejects(
-    () => api.exportKnowledgeReviewReceipts('cand-1'),
-    (error: unknown) => error instanceof PlatformApiError && error.code === 'PLATFORM_OPERATION_FAILED' && error.status === 500,
-  )
-})
-
 const factsOf = (packageId: string, detail: string) => ({
   packageId,
   facts: { knowledgeState: 'ACTIVE' },

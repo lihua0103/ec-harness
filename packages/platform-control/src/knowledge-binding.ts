@@ -19,6 +19,22 @@ import { clinicalRoleContextOf, type KnowledgeBindingRunSource } from './clinica
 export type { KnowledgeBindingRunSource };
 import { runBindingIdentity, type RunBindingIdentity, type RunBindingResolution, type KnowledgeBindingRecord } from '@ec-clinical/platform-knowledge/binding';
 import { parseRunBindingFile, resolveRunBindingFile as resolveWorkerBinding } from '@ec-clinical/platform-knowledge/run-binding-file';
+import { roleKnowledgeTopics } from '@ec-clinical/platform-knowledge/role-cards';
+
+/** 本 Run 生效岗位的知识镜头主题并集：计划选角结果（plan.clinicalRoles.matches）+ 队形步骤岗位
+ *  （context.formation.roleId）。岗位经验不只有角色卡的静态派生——已学习并激活的经验按本岗镜头主题
+ *  优先进入派发摘要（2026-12-27）；只影响排序，不扩大来源集合（仍只在固定绑定内、仍经卫生过滤）。 */
+export function runRoleKnowledgeTopics(record: { plan?: unknown; context?: unknown }): string[] {
+  const plan = record.plan as { clinicalRoles?: { matches?: Array<{ id?: unknown }> } } | undefined;
+  const context = record.context as { formation?: { roleId?: unknown } } | undefined;
+  const roleIds = new Set<string>();
+  for (const match of plan?.clinicalRoles?.matches ?? []) {
+    if (match && typeof match.id === 'string' && match.id) roleIds.add(match.id);
+  }
+  const formationRole = context?.formation?.roleId;
+  if (typeof formationRole === 'string' && formationRole) roleIds.add(formationRole);
+  return [...new Set([...roleIds].flatMap((roleId) => [...roleKnowledgeTopics(roleId)]))];
+}
 
 /** worker profile 中实际存在、且承载 Run 快照解析器的知识 bundle id。
  *  per-run patch 必须指向真实存在的实体——历史上写死 `ec-platform-control`，但 worker profile
@@ -219,7 +235,7 @@ export interface KnowledgeExcerptBuildInput {
   /** Run 固定绑定冻结的修订集合（唯一允许进入摘要的来源集合）。 */
   boundRecords: readonly KnowledgeExcerptBoundRef[];
   /** 当前上下文（只用于排序与展示泛化适用信息，不用于过滤丢弃适用经验）。 */
-  context: { pluginId: string; projectId?: string; scenario?: string; edc?: string };
+  context: { pluginId: string; projectId?: string; scenario?: string; edc?: string; roleTopics?: readonly string[] };
 }
 
 export interface KnowledgeExcerptRejection {
@@ -406,6 +422,16 @@ const excerptMatchScore = (
     if (recordScenarios.includes(scenario)) score += 3;
   }
   if (projectId !== '' && typeof raw.projectId === 'string' && raw.projectId.trim() === projectId) score += 2;
+  // 岗位镜头主题命中（与场景命中同权重）：本岗已学习的 ACTIVE 经验优先进入摘要。
+  const roleTopics = Array.isArray(context.roleTopics)
+    ? context.roleTopics.filter((v): v is string => typeof v === 'string').map((v) => v.trim().toLowerCase())
+    : [];
+  if (roleTopics.length > 0) {
+    const recordTopics = Array.isArray(raw.topics)
+      ? raw.topics.filter((v): v is string => typeof v === 'string').map((v) => v.trim().toLowerCase())
+      : [];
+    if (recordTopics.some((topic) => roleTopics.includes(topic))) score += 3;
+  }
   return score;
 };
 

@@ -41,7 +41,10 @@ test('a snapshot bound to one tenant or project cannot be replayed under another
   const root = mkdtempSync(join(tmpdir(), 'pk-pinned-ctx-'));
   const service = new KnowledgeService(join(root, 'knowledge.sqlite'), { safetyChecker: safeChecker });
   try {
-    await activate(service, 'pin.ctx', 'generic');
+    const record = await activate(service, 'pin.ctx', 'generic');
+    service.publishRelease({ actorId: 'release:manager', kind: 'operator', orgId: 'org-a' }, {
+      pluginId: 'p', audience: 'org:org-a', entries: [{ knowledgeId: 'pin.ctx', revision: record.revision }], expectedVersion: 0,
+    });
     const snapshot = service.snapshot(ctx, 'run-ctx');
     assert.throws(
       () => service.searchPinned({ pluginId: 'p', projectId: 'proj-a' }, snapshot),

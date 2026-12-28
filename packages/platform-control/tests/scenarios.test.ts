@@ -10,6 +10,7 @@ import type { Principal } from '../src/policy.js';
 import { draft } from './helpers.js';
 import { parseScenario, type Scenario } from '../src/scenarios/scenario-schema.js';
 import { SCENARIOS_V1 } from '../src/scenarios/scenarios.v1.js';
+import { templateScenario } from '../src/scenarios/templates.v1.js';
 import { createScenarioRegistry, createBuiltinScenarioRegistry, loadBuiltinScenarios, type ScenarioRegistry } from '../src/scenarios/scenario-registry.js';
 import { assertRoleBounds, formationForScenario, FORMATION_IDS } from '../src/scenarios/formations.js';
 import { matchScenario, runScenarioOf } from '../src/scenarios/scenario-match.js';
@@ -78,22 +79,24 @@ test('scenario parsing rejects missing fields, unknown keys and illegal enums', 
   assert.throws(() => parseScenario({ ...minimalScenario, apps: undefined }), errorCode('SCENARIO_INVALID'));
   assert.throws(() => parseScenario({ ...minimalScenario, verification: undefined }), errorCode('SCENARIO_INVALID'));
   assert.throws(() => parseScenario({ ...minimalScenario, surprise: 1 }), errorCode('SCENARIO_INVALID'));
-  assert.throws(() => parseScenario({ ...minimalScenario, defaultFormation: 'huddle' }), errorCode('SCENARIO_INVALID'));
+  assert.throws(() => parseScenario({ ...minimalScenario, defaultFormation: 'Not A Formation' }), errorCode('SCENARIO_INVALID'));
   assert.throws(() => parseScenario({ ...minimalScenario, verification: { status: 'verified' } }), errorCode('SCENARIO_INVALID'));
   const parsed = parseScenario(minimalScenario);
   assert.equal(parsed.id, 'unit.produce');
   assert.equal(parsed.verification.status, 'pending');
 });
 
-test('seven formations are declared; coauthor structure decides the formation', () => {
-  assert.equal(FORMATION_IDS.length, 7);
-  assert.equal(formationForScenario(scenarioById('dvp.produce')), 'coauthor');
-  assert.equal(formationForScenario(scenarioById('dvp.revise')), 'production-qc');
-  assert.equal(formationForScenario(scenarioById('listing.rerun-batch')), 'single-direct');
+test('formation catalogue is data-driven; policy scenarios use autonomous synthesis, explicit templates keep their shape', () => {
+  assert.ok(FORMATION_IDS.length >= 7);
+  assert.ok(FORMATION_IDS.some((item) => item.id === 'autonomous'));
+  assert.equal(formationForScenario(scenarioById('dvp.produce')), 'autonomous');
+  assert.equal(formationForScenario(templateScenario('dvp.produce')!), 'coauthor');
+  assert.equal(formationForScenario(templateScenario('dvp.revise')!), 'production-qc');
+  assert.equal(formationForScenario(templateScenario('listing.rerun-batch')!), 'single-direct');
 });
 
 test('role bounds: unknown, not-allowed, missing-required and degraded-to-lead-only are all refused', () => {
-  const dvpProduce = scenarioById('dvp.produce');
+  const dvpProduce = templateScenario('dvp.produce')!;
   const present = ['clinical.dm-programmer', 'clinical.qc', 'clinical.dm'];
   assert.doesNotThrow(() => assertRoleBounds(dvpProduce, present, roleExists));
   assert.throws(() => assertRoleBounds(dvpProduce, ['clinical.ghost'], roleExists), errorCode('SCENARIO_ROLE_UNKNOWN'));
@@ -156,7 +159,7 @@ test('registration: duplicate ids, unverified production and unknown dictionary 
     roleExists: (roleId) => roleId !== 'clinical.qc',
   });
   assert.throws(
-    () => noQcDictionary.register(scenarioById('dvp.produce'), { purpose: 'evaluation' }),
+    () => noQcDictionary.register(templateScenario('dvp.produce')!, { purpose: 'evaluation' }),
     errorCode('SCENARIO_ROLE_UNKNOWN'),
   );
 });
@@ -193,7 +196,7 @@ test('matching: declared wins, then app+artifact, then app default, then honest 
   const matched = matchScenario(registry, { appId: 'ec.listing', inputArtifactTypes: ['protocol_schedule_table'] });
   assert.equal(matched.scenario?.id, 'listing.produce');
   assert.equal(matched.match, 'matched');
-  assert.equal(matched.formation, 'production-qc');
+  assert.equal(matched.formation, 'autonomous');
   const fallbackDefault = matchScenario(registry, {
     appId: 'ec.dvp',
     inputArtifactTypes: ['summary_report'],
@@ -212,11 +215,11 @@ test('every builtin scenario can be referenced by a Run record via createWorkRun
   const { root, service } = await setup();
   try {
     const declaredCases: Array<{ appId: string; scenario: string; formation: string }> = [
-      { appId: 'ec.dvp', scenario: 'dvp.produce', formation: 'coauthor' },
-      { appId: 'ec.dvp', scenario: 'dvp.revise', formation: 'production-qc' },
-      { appId: 'ec.listing', scenario: 'listing.produce', formation: 'production-qc' },
-      { appId: 'ec.listing', scenario: 'listing.rerun-batch', formation: 'single-direct' },
-      { appId: 'ec.participants', scenario: 'participants.produce', formation: 'production-qc' },
+      { appId: 'ec.dvp', scenario: 'dvp.produce', formation: 'autonomous' },
+      { appId: 'ec.dvp', scenario: 'dvp.revise', formation: 'autonomous' },
+      { appId: 'ec.listing', scenario: 'listing.produce', formation: 'autonomous' },
+      { appId: 'ec.listing', scenario: 'listing.rerun-batch', formation: 'autonomous' },
+      { appId: 'ec.participants', scenario: 'participants.produce', formation: 'autonomous' },
     ];
     for (const item of declaredCases) {
       const work = service.createWork(
@@ -288,8 +291,10 @@ test('runs fall back to the app default scenario or an honest no-scenario record
   }
 });
 
-test('the dvp.produce coauthor structure matches the architecture table row by row', () => {
-  const structure = scenarioById('dvp.produce').coauthorStructure;
+test('the explicit dvp.produce template still matches the architecture table row by row (template mode only)', () => {
+  assert.equal(scenarioById('dvp.produce').planningMode, 'autonomous');
+  assert.equal(scenarioById('dvp.produce').coauthorStructure, undefined);
+  const structure = templateScenario('dvp.produce')!.coauthorStructure;
   assert.ok(structure);
   assert.equal(structure.leadAuthor.roleId, 'clinical.dm-programmer');
   assert.equal(structure.leadAuthor.section, '文档结构、术语、编号、总则');

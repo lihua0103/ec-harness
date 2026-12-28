@@ -42,7 +42,8 @@
     "./binding": "./lib/binding.js",
     "./residency": "./lib/residency/index.js",
     "./pg": "./lib/pg/index.js",
-    "./run-binding-file": "./lib/run-binding-file.js"
+    "./run-binding-file": "./lib/run-binding-file.js",
+    "./unified": "./lib/unified/index.js"
   },
   "files": [
     "lib",

@@ -1,10 +1,11 @@
 /** 由已登记场景生成编排计划（架构 §4.6）：七种队形各自一个生成函数，入口只按队形分派。
  *  产出的计划必须能过 runtime 的 parseOrchestrationPlan；队形推导沿用 formations.ts 的唯一判定。 */
-import type {
-  FormationScenarioInput,
-  OrchestrationPlan,
-  PlanBudget,
-  PlanStep,
+import {
+  createFormation,
+  type FormationScenarioInput,
+  type OrchestrationPlan,
+  type PlanBudget,
+  type PlanStep,
 } from '@ec-clinical/platform-runtime';
 import {
   createFrozenRoleContextStrict,
@@ -77,7 +78,7 @@ function fail(code: string, detail: string): never {
 
 /** 取必备角色的首位；场景合同保证非空，这里兜底为不支持的队形声明。 */
 const firstRequiredRole = (scenario: Scenario): string => {
-  const roleId = scenario.requiredRoles.at(0);
+  const roleId = (scenario.requiredRoles ?? []).at(0);
   if (roleId === undefined) return fail(SCENARIO_PLAN_FORMATION_UNSUPPORTED, `${scenario.id}:requiredRoles`);
   return roleId;
 };
@@ -162,7 +163,7 @@ const productionQcSteps = (input: PlanFromScenarioInput, stepBudget: PlanStep['b
 /** 评审会：每个必备岗位按自己的镜头并行审同一件东西，互不依赖。 */
 const reviewBoardSteps = (input: PlanFromScenarioInput, stepBudget: PlanStep['budget']): PlanStep[] => {
   const { scenario } = input;
-  return scenario.requiredRoles.map((roleId, index) => buildStep(
+  return (scenario.requiredRoles ?? []).map((roleId, index) => buildStep(
     `lens-${index + 1}`,
     roleId,
     [],
@@ -176,7 +177,7 @@ const reviewBoardSteps = (input: PlanFromScenarioInput, stepBudget: PlanStep['bu
 const relaySteps = (input: PlanFromScenarioInput, stepBudget: PlanStep['budget']): PlanStep[] => {
   const { scenario } = input;
   const steps: PlanStep[] = [];
-  scenario.requiredRoles.forEach((roleId, index) => {
+  (scenario.requiredRoles ?? []).forEach((roleId, index) => {
     const previous = steps.at(-1);
     steps.push(buildStep(
       `relay-${index + 1}`,
@@ -397,6 +398,21 @@ export function formationScenarioInput(
       if (!row.degradable || !stepIds.has(stepId)) return;
       degradable[stepId] = row.arbitrationRole ?? structure.leadAuthor.roleId;
     });
+  }
+  // 策略型（自主规划）场景没有固定合著结构：按运行时推导的步骤类别，供稿步骤可降级，补位角色取主步骤岗位
+  // （与合著模板同一语义：主笔补位供稿并保留缺岗标注）；主步骤/整合/复核不可降级。
+  else if (scenario.planningMode === 'autonomous') {
+    const formed = createFormation(plan, {
+      scenarioId: scenario.id,
+      degradable: {},
+      maxConcurrency: plan.budget.maxConcurrency,
+    });
+    const leadRole = formed.steps.find((step) => step.kind === 'lead')?.roleId;
+    if (leadRole !== undefined) {
+      for (const step of formed.steps) {
+        if (step.kind === 'contribution') degradable[step.stepId] = leadRole;
+      }
+    }
   }
   return {
     scenarioId: scenario.id,

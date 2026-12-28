@@ -1,6 +1,6 @@
 /** 检索 role 维度过滤（Phase 0，KNOWLEDGE-UPGRADE-PLAN-20261221 §2.5 断链补齐）：
  *
- *  capture 上下文七键已带 roleId（learning_cases role_id 列 + 候选指纹 v3），但检索侧此前没有
+ *  capture 上下文七键已带 roleId（候选指纹 v3），但检索侧此前没有
  *  role 过滤。本模块给出唯一判定口径：
  *  - 记录 `roles` 为空/缺省 = 未声明岗位维度 → 对任何 roleId 查询都适用（存量兼容，不因过滤消失）。
  *  - 记录声明 `roles` 时 → 仅当包含请求 roleId 才适用；不匹配的记录排除并记原因 ROLE_NOT_APPLICABLE。

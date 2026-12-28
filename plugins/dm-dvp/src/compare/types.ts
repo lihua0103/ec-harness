@@ -11,6 +11,8 @@ export interface ExtractedRule {
   row: number;
   id: string;
   key: string;
+  /** 覆盖键外的等价语义键（如 ManualReview 一行用「、」合并多张表单时，每个表单一键）。 */
+  extraKeys?: readonly string[];
   ambiguous: boolean;
   visit: string;
   required: string;

@@ -140,6 +140,26 @@ const resolveKnowledgeTokenEnv = () => {
   return name;
 };
 
+/** 语义检索（部署数据，2026-12-27）：仓库根 knowledge-retrieval.json（--retrieval-config 可改）存在时，把检索键
+ *  并入知识服务配置；与 setup-worker-profile.cjs --retrieval-config、apply-knowledge-retrieval-profile.cjs 写入
+ *  的是同一组键——权威服务、worker、web 宿主的知识检索口径来自同一份部署数据。 */
+const knowledgeRetrievalKeys = () => {
+  const file = option('--retrieval-config', path.join(root, 'knowledge-retrieval.json'));
+  if (!existsSync(file)) return {};
+  const resolvedPath = path.resolve(file);
+  const raw = JSON.parse(readFileSync(resolvedPath, 'utf8'));
+  const passthrough = ['hybridSearch', 'embedding', 'rerank', 'semanticMinScore'];
+  for (const key of Object.keys(raw)) {
+    if (!passthrough.includes(key) && key !== 'evalBaselineFile') throw new Error(`--retrieval-config unknown key: ${key}`);
+  }
+  return {
+    ...Object.fromEntries(passthrough.filter((key) => raw[key] !== undefined).map((key) => [key, raw[key]])),
+    ...(typeof raw.evalBaselineFile === 'string'
+      ? { evalBaselineFile: path.resolve(path.dirname(resolvedPath), raw.evalBaselineFile).replaceAll('\\', '/') }
+      : {}),
+  };
+};
+
 /** 写出 knowledge-service.json（与可选的 release-policy.json + 摘要封印）。
  *  - enforceWithPolicy=true：生成签署策略文件并写 enforceReleasePolicy:true + 封印摘要；
  *  - tokenEnvRef：受管通道 token（`env:VAR` secretRef）；回环迁移不带 token（不引入启动期 env 依赖）。 */
@@ -167,6 +187,7 @@ const writeKnowledgeServiceArtifacts = ({ artifactDir, storePath, port, tokenEnv
       releasePolicyFile,
       releasePolicyDigest,
     } : {}),
+    ...knowledgeRetrievalKeys(),
   };
   writeFileSync(path.join(artifactDir, 'knowledge-service.json'), `${JSON.stringify(knowledgeServiceConfig, null, 2)}\n`, { flag: 'wx' });
   return { knowledgePort, releasePolicyFile, releasePolicyDigest };

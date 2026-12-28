@@ -1324,13 +1324,41 @@ export class PgSchedulerDeadLetterLedger {
   }
 }
 
+/** 同步占位在途行（dispatch_state='HOLD'）的租约时长：持位进程在回调期间崩溃会遗留 HOLD 行，
+ *  到期后按「可重新占位」处理（到期前任一进程都不得重入，与在途占位同一口径）。 */
+export const PG_OUTBOX_HOLD_TTL_MS = 15 * 60 * 1000;
+
+interface OutboxDedupRow extends PgRow {
+  event_id: string;
+  event_type: string;
+  aggregate_id: string | null;
+  recorded_at: string;
+  suppression_count: number | string;
+  last_suppressed_at: string | null;
+  dispatch_state: string;
+}
+
+/** 同域去重行解析：正式账行，或（仅在未过期时）他进程/本进程的在途 HOLD 行；
+ *  过期 HOLD 行以 staleHold 带回物理键与占位时刻，供占位/记账按 recorded_at CAS 接管。 */
+interface ResolvedOutboxRow {
+  readonly physicalKey: string;
+  readonly row?: OutboxDedupRow;
+  readonly staleHold?: { readonly physicalKey: string; readonly recordedAt: string };
+}
+
 /** 生产 PG outbox 去重账（实现 scheduling/dead-letter.ts 的 OutboxDedupStore 端口的去重部分）：
- *  find/insert/suppression 三方法映射 scheduler_outbox_dedup 表；事件源表（delivery_outbox）的
- *  outboxEventFind/List/MarkDelivered 由调度器接线（L2）按既有 outbox 表补齐，本票不越界。 */
+ *  find/insert/suppression 三方法映射 scheduler_outbox_dedup 表；同步原子占位端口
+ *  （outboxDedupTryHold/ReleaseHold）以唯一键上的 HOLD 行实现——跨进程原子，回调正常返回后
+ *  由本实例把 HOLD 行提交为正式账（DISPATCHED/ACCOUNTED/ASYNC_UNKNOWN），回调抛错则删除占位；
+ *  事件源表（delivery_outbox）的 outboxEventFind/List/MarkDelivered 由调度器接线（L2）按既有
+ *  outbox 表补齐，本票不越界。 */
 export class PgSchedulerOutboxDedupStore implements OutboxDedupStore {
   private readonly conn: PgConnection;
   private readonly scope: { readonly tenantId: string; readonly projectId: string };
   private readonly nowIso: () => string;
+  /** 本实例当前持有的占位：域化物理键 → 实际持位的行键（接管历史原始键的过期占位时二者不同）；
+   *  释放/提交时成对移除。 */
+  private readonly holds = new Map<string, string>();
 
   constructor(conn: PgConnection, scope: SchedulerScope, options: { now?: () => string } = {}) {
     this.conn = conn;
@@ -1338,24 +1366,46 @@ export class PgSchedulerOutboxDedupStore implements OutboxDedupStore {
     this.nowIso = options.now ?? (() => new Date().toISOString());
   }
 
-  /** 按 eventId 查去重账；不存在返 undefined（域化物理键解码还原逻辑 eventId）。 */
+  private selectOutboxRow(physicalKey: string): OutboxDedupRow | undefined {
+    return this.conn.prepare(
+      `SELECT tenant_id,project_id,event_id,event_type,aggregate_id,recorded_at,suppression_count,last_suppressed_at,dispatch_state
+       FROM scheduler_outbox_dedup WHERE tenant_id=? AND project_id=? AND event_id=?`,
+    ).get(this.scope.tenantId, this.scope.projectId, physicalKey) as OutboxDedupRow | undefined;
+  }
+
+  /** 同域行解析（域化键与历史原始键两种形态）；行键解出的逻辑 ID 与请求不符或两形态并存按歧义拒绝。 */
+  private resolveOutboxRow(logicalId: string): ResolvedOutboxRow | undefined {
+    const scopedKey = schedulerScopedPhysicalKey(this.scope, logicalId);
+    const rows = this.conn.prepare(
+      `SELECT event_id, dispatch_state, recorded_at FROM scheduler_outbox_dedup
+        WHERE tenant_id=? AND project_id=? AND event_id IN (?,?)`,
+    ).all(this.scope.tenantId, this.scope.projectId, scopedKey, logicalId) as Array<Pick<OutboxDedupRow, 'event_id' | 'dispatch_state' | 'recorded_at'>>;
+    if (rows.length > 1) {
+      throw new PlatformError('SCHEDULER_SCOPE_KEY_CONFLICT', `同域键歧义（历史原始键与域化键并存）：${this.scope.tenantId}/${this.scope.projectId}/${logicalId}`);
+    }
+    const hit = rows[0];
+    if (hit === undefined) return undefined;
+    const physicalKey = String(hit.event_id);
+    if (decodeSchedulerRowLogicalId(physicalKey, this.scope.tenantId, this.scope.projectId) !== logicalId) {
+      throw new PlatformError('SCHEDULER_SCOPE_KEY_CONFLICT', `行键与逻辑 ID 不一致：${this.scope.tenantId}/${this.scope.projectId}/${logicalId}`);
+    }
+    const row = this.selectOutboxRow(physicalKey);
+    if (row === undefined) return undefined;
+    if (row.dispatch_state !== 'HOLD') return { physicalKey, row };
+    const heldAt = Date.parse(row.recorded_at);
+    const holdExpired = Number.isNaN(heldAt) || heldAt + PG_OUTBOX_HOLD_TTL_MS <= Date.parse(this.nowIso());
+    return holdExpired ? { physicalKey, staleHold: { physicalKey, recordedAt: String(row.recorded_at) } } : { physicalKey, row };
+  }
+
+  /** 按 eventId 查去重账；不存在返 undefined（域化物理键解码还原逻辑 eventId）。
+   *  在途 HOLD 行（任一进程、未过期）不算已记账，由 outboxDedupTryHold 仲裁。 */
   outboxDedupFind(eventId: string): OutboxDedupEntry | undefined {
     const id = requireText(eventId, 'eventId');
-    const existing = resolveScopedRowPhysicalKey(
-      this.conn, 'scheduler_outbox_dedup', 'event_id', this.scope.tenantId, this.scope.projectId, id,
-    );
-    if (existing === undefined) return undefined;
-    const row = this.conn.prepare(
-      `SELECT tenant_id,project_id,event_id,event_type,aggregate_id,recorded_at,suppression_count,last_suppressed_at
-       FROM scheduler_outbox_dedup WHERE tenant_id=? AND project_id=? AND event_id=?`,
-    ).get(this.scope.tenantId, this.scope.projectId, existing.physicalKey);
-    if (row === undefined) return undefined;
-    const logicalId = decodeSchedulerRowLogicalId(row.event_id, String(row.tenant_id), String(row.project_id));
-    if (logicalId !== id) {
-      throw new PlatformError('SCHEDULER_SCOPE_KEY_CONFLICT', `outbox 物理键与逻辑 ID 不一致：${String(row.event_id)}`);
-    }
+    const resolved = this.resolveOutboxRow(id);
+    const row = resolved?.row;
+    if (row === undefined || row.dispatch_state === 'HOLD') return undefined;
     return {
-      eventId: logicalId,
+      eventId: id,
       eventType: String(row.event_type),
       ...(row.aggregate_id === null || row.aggregate_id === undefined ? {} : { aggregateId: String(row.aggregate_id) }),
       recordedAt: String(row.recorded_at),
@@ -1364,32 +1414,72 @@ export class PgSchedulerOutboxDedupStore implements OutboxDedupStore {
     };
   }
 
-  /** 以 eventId 唯一键抢占插入；同域已有行（含历史原始行）返回 false（并发第二次派发被抑制）。 */
+  /** 同步原子占位：以唯一键插入 HOLD 行（跨进程只会有一个赢家）；已记账、他进程在途或本实例
+   *  已持位返回 false；过期 HOLD（持位进程崩溃遗留）按 recorded_at CAS 接管。 */
+  outboxDedupTryHold(eventId: string): boolean {
+    const id = requireText(eventId, 'eventId');
+    const scopedKey = schedulerScopedPhysicalKey(this.scope, id);
+    if (this.holds.has(scopedKey)) return false;
+    const resolved = this.resolveOutboxRow(id);
+    if (resolved?.row !== undefined) return false;
+    const at = this.nowIso();
+    const taken = resolved?.staleHold === undefined
+      ? this.conn.prepare(
+        `INSERT INTO scheduler_outbox_dedup(tenant_id,project_id,event_id,event_type,aggregate_id,recorded_at,suppression_count,last_suppressed_at,dispatch_state)
+         VALUES(?,?,?,'',NULL,?,0,NULL,'HOLD') ON CONFLICT(event_id) DO NOTHING`,
+      ).run(this.scope.tenantId, this.scope.projectId, scopedKey, at)
+      : this.conn.prepare(
+        `UPDATE scheduler_outbox_dedup SET recorded_at=?
+          WHERE tenant_id=? AND project_id=? AND event_id=? AND dispatch_state='HOLD' AND recorded_at=?`,
+      ).run(at, this.scope.tenantId, this.scope.projectId, resolved.staleHold.physicalKey, resolved.staleHold.recordedAt);
+    if (taken.changes === 0) return false;
+    this.holds.set(scopedKey, resolved?.staleHold?.physicalKey ?? scopedKey);
+    return true;
+  }
+
+  /** 释放未提交的同步占位（同步回调抛错时）：只删仍是 HOLD 的行；已提交为正式账的行不动。 */
+  outboxDedupReleaseHold(eventId: string): void {
+    const id = requireText(eventId, 'eventId');
+    const scopedKey = schedulerScopedPhysicalKey(this.scope, id);
+    const heldKey = this.holds.get(scopedKey);
+    if (heldKey === undefined || !this.holds.delete(scopedKey)) return;
+    this.conn.prepare(
+      `DELETE FROM scheduler_outbox_dedup WHERE tenant_id=? AND project_id=? AND event_id=? AND dispatch_state='HOLD'`,
+    ).run(this.scope.tenantId, this.scope.projectId, heldKey);
+  }
+
+  /** 以 eventId 唯一键抢占插入；同域已有行（含历史原始行）返回 false（并发第二次派发被抑制）。
+   *  本实例持位中的行在此提交为正式账（抑制计数保留在行上）；过期 HOLD 行被接管记账。 */
   outboxDedupInsert(entry: OutboxDedupEntry): boolean {
     const id = requireText(entry.eventId, 'eventId');
-    const existing = resolveScopedRowPhysicalKey(
-      this.conn, 'scheduler_outbox_dedup', 'event_id', this.scope.tenantId, this.scope.projectId, id,
-    );
-    if (existing !== undefined) return false;
-    const inserted = this.conn.prepare(
-      `INSERT INTO scheduler_outbox_dedup(tenant_id,project_id,event_id,event_type,aggregate_id,recorded_at,suppression_count,last_suppressed_at)
-       VALUES(?,?,?,?,?,?,0,NULL) ON CONFLICT(event_id) DO NOTHING`,
-    ).run(this.scope.tenantId, this.scope.projectId, schedulerScopedPhysicalKey(this.scope, id),
-      entry.eventType ?? '', entry.aggregateId ?? null, entry.recordedAt);
-    return ((inserted as { changes?: number }).changes ?? 0) > 0;
+    const scopedKey = schedulerScopedPhysicalKey(this.scope, id);
+    const resolved = this.resolveOutboxRow(id);
+    if (resolved?.row !== undefined && !this.holds.has(scopedKey)) return false;
+    const heldKey = this.holds.get(scopedKey);
+    const physicalKey = heldKey ?? resolved?.staleHold?.physicalKey ?? scopedKey;
+    const dispatchState = entry.dispatchState ?? 'ACCOUNTED';
+    const committed = this.conn.prepare(
+      `INSERT INTO scheduler_outbox_dedup(tenant_id,project_id,event_id,event_type,aggregate_id,recorded_at,suppression_count,last_suppressed_at,dispatch_state)
+       VALUES(?,?,?,?,?,?,0,NULL,?)
+       ON CONFLICT(event_id) DO UPDATE SET event_type=excluded.event_type, aggregate_id=excluded.aggregate_id,
+         recorded_at=excluded.recorded_at, dispatch_state=excluded.dispatch_state
+       WHERE scheduler_outbox_dedup.dispatch_state='HOLD'`,
+    ).run(this.scope.tenantId, this.scope.projectId, physicalKey,
+      entry.eventType ?? '', entry.aggregateId ?? null, entry.recordedAt, dispatchState);
+    if (committed.changes === 0) return false;
+    this.holds.delete(scopedKey);
+    return true;
   }
 
   /** 记录一次重复抑制（OUTBOX_DUPLICATE_SUPPRESSED）：只累加计数与时刻，不派发不通知。 */
   readonly outboxSuppressionRecord = (record: OutboxSuppressionRecord): void => {
     const id = requireText(record.eventId, 'eventId');
-    const existing = resolveScopedRowPhysicalKey(
-      this.conn, 'scheduler_outbox_dedup', 'event_id', this.scope.tenantId, this.scope.projectId, id,
-    );
-    if (existing === undefined) return;
+    const resolved = this.resolveOutboxRow(id);
+    if (resolved?.row === undefined) return;
     this.conn.prepare(
       `UPDATE scheduler_outbox_dedup SET suppression_count=suppression_count+1, last_suppressed_at=?
        WHERE tenant_id=? AND project_id=? AND event_id=?`,
-    ).run(record.recordedAt, this.scope.tenantId, this.scope.projectId, existing.physicalKey);
+    ).run(record.recordedAt, this.scope.tenantId, this.scope.projectId, resolved.physicalKey);
   };
 
   /** 可注入时钟（ISO）；缺省系统时间。 */
